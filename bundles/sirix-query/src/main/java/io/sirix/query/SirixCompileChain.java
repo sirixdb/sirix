@@ -389,21 +389,26 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     if (autoExecutorSession == null || closed && !executorLifecycle.isEnteredByCurrentThread())
       return null;
     SirixVectorizedExecutor exec = autoExecutor;
-    // A chain pinned to an explicit revision keeps one executor for its whole life; that revision
-    // is immutable, so its caches can never go stale.
+    // A chain pinned to an explicit revision keeps one executor while that revision exists: it is
+    // immutable, so its caches go stale only when a truncation gives its number away (TXN-404).
     if (autoExecutorRevision != MOST_RECENT_REVISION) {
-      if (exec != null)
+      if (exec != null && exec.answersFor(autoExecutorRevision))
         return exec;
+      final SirixVectorizedExecutor ended;
       synchronized (this) {
         if (closed && !executorLifecycle.isEnteredByCurrentThread()) {
           return null;
         }
         exec = autoExecutor;
-        if (exec == null) {
+        if (exec == null || !exec.answersFor(autoExecutorRevision)) {
+          ended = exec;
           exec = newAutoExecutor(autoExecutorRevision);
           autoExecutor = exec;
+        } else {
+          ended = null;
         }
       }
+      retireExecutorQuietly(ended);
       return exec;
     }
     // "Most recent" has to mean most recent AT EACH COMPILE, not at the first one. The executor is
@@ -412,7 +417,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     // chain answer from the pre-commit state. It reads as a stale cache long after the write that
     // invalidated it, and only for callers that used the auto-wiring.
     int mostRecent = autoExecutorSession.getMostRecentRevisionNumber();
-    if (exec != null && exec.getRevision() == mostRecent)
+    if (exec != null && exec.answersFor(mostRecent))
       return exec;
     SirixVectorizedExecutor superseded = null;
     synchronized (this) {
@@ -424,7 +429,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       // "latest" revision it observed before waiting.
       mostRecent = autoExecutorSession.getMostRecentRevisionNumber();
       exec = autoExecutor;
-      if (exec == null || exec.getRevision() != mostRecent) {
+      if (exec == null || !exec.answersFor(mostRecent)) {
         superseded = exec;
         exec = newAutoExecutor(mostRecent);
         autoExecutor = exec;

@@ -1155,6 +1155,7 @@ public final class BufferManagerImpl implements BufferManager {
     // As for one resource: a database made again under the same id must not be answered with the
     // names of the one before it.
     namesCache.removeIf(key -> key.databaseId() == databaseId);
+    pathSummaryCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId);
     // CRITICAL FIX: Remove all pages belonging to this database from global caches
     // This prevents cache pollution when database is removed and recreated with same ID
     // THREAD-SAFE: Collect keys first, then remove atomically to avoid concurrent modification
@@ -1259,6 +1260,8 @@ public final class BufferManagerImpl implements BufferManager {
     // next commits. Left here, the names of a removed revision answered for the one that took its
     // number.
     namesCache.removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+    // Path summaries are kept by revision number, too.
+    pathSummaryCache.asMap().keySet().removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is

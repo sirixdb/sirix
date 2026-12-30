@@ -50,6 +50,7 @@ import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
+import io.sirix.index.pageskip.PageSkipRegistry;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
@@ -7006,52 +7007,35 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           ((AbstractResourceSession<?, ?>) getResourceSession()).getDerivedResource();
       indexController.notifyTransactionAbort();
       if (derived == null) {
-        return truncateStorageTo(revision);
+        return truncateStorageTo(revision, null);
       }
       derived.lockHistory();
       try {
-        final StorageEngineWriter result = truncateStorageTo(revision);
-        derived.truncate(revision);
-        return result;
+        return truncateStorageTo(revision, derived);
       } finally {
         derived.unlockHistory();
       }
     }
   }
 
-  // The marker must be left after an Error too; the Error then propagates as itself.
-  @SuppressWarnings("java:S1181")
-  private StorageEngineWriter truncateStorageTo(final int revision) {
+  private StorageEngineWriter truncateStorageTo(final int revision,
+      final DerivedIndexMaintainer.@Nullable Resource derived) {
     // FMT-218: REST diff admission and final result validation/publication take this same lock.
     // Computation runs outside it; final validation discards results from an ended incarnation.
     // Hold it through frontier installation and cache maintenance so admission sees neither half.
     final var commitLock = storageEngineReader.resourceSession.getCommitLock();
     commitLock.lock();
     try {
-      return truncateStorageToUnderCommitLock(revision);
-    } catch (final RuntimeException | Error failure) {
-      if (storageEngineReader.resourceSession.leaveHistoryInDoubtIfBarrierFailed()) {
-        // spec: TXN-705 clause 1 -- the beacons may name the target only in the operating system's cache.
-        // The marker makes the first writer after the reopen settle which history it is; without it, that
-        // writer would overwrite pages the device's older beacon still refers to.
-        try {
-          storageEngineReader.resourceSession.requireCommitRecovery();
-        } catch (final RuntimeException | Error markerFailure) {
-          retainFirstFailure(failure, markerFailure);
-        }
-      }
-      throw failure;
+      return truncateStorageToUnderCommitLock(revision, derived);
     } finally {
       commitLock.unlock();
     }
   }
 
-  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
+  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision,
+      final DerivedIndexMaintainer.@Nullable Resource derived) {
     // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
-    // ordered so the resource is at either the original or the target revision at any instant;
-    // a storage that throws from its own truncateTo lands outside that set — the beacons and
-    // the session's last-committed uber page already downgraded, the pages never discarded, and
-    // the cache never cleared, because the throw jumps past clearCachesForDatabase.
+    // ordered so the resource is at either the original or the target revision at any instant.
     if (!storagePageReaderWriter.supportsTruncateTo()) {
       throw new UnsupportedOperationException(
           "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
@@ -7082,38 +7066,107 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // beacons-first, a crash at any instant leaves the resource at either the original or
     // the target revision: the target's revision record and pages lie BELOW the truncation
     // point, so they satisfy pre-written beacons even when the truncates themselves are lost.
-    final var resourceSession = getResourceSession();
     final var rolledBackUberPage = readUberPage().withRevisionCount(revision + 1);
-    storagePageReaderWriter.writeUberPageReference(resourceSession.getResourceConfig(), new PageReference(),
-        rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
-    ((InternalResourceSession<?, ?>) resourceSession).setLastCommittedUberPage(rolledBackUberPage);
+    writeTruncatedFrontier(rolledBackUberPage);
 
-    storageEngineReader.resourceSession.invalidateIndexCataloguesAfter(revision);
-    storagePageReaderWriter.truncateTo(revision);
+    // ─────────── The commit point of the truncation is crossed: the newest revision is `revision`.
+    // ───────────
+    endRemovedRevisions(revision, rolledBackUberPage, derived, endingIncarnationId);
+    return this;
+  }
 
-    // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
-    // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
-    // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
-    // that the "run this before opening anything that reads the file" precondition never covered.
-    Databases.clearCachesForResource(resourceSession.getResourceConfig().getDatabaseId(),
-        storageEngineReader.getResourceId());
+  // The marker must be left after an Error too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private void writeTruncatedFrontier(final UberPage rolledBackUberPage) {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    try {
+      storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), new PageReference(),
+          rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
+    } catch (final RuntimeException | Error failure) {
+      // spec: TXN-705 clause 1 -- the beacons may name either history, or the target only in the
+      // operating system's cache. The marker makes the first writer after the reopen settle which
+      // history it is; without it, that writer would overwrite pages the device's older beacon still
+      // refers to.
+      session.leaveHistoryInDoubt(failure);
+      try {
+        session.requireCommitRecovery();
+      } catch (final RuntimeException | Error markerFailure) {
+        retainFirstFailure(failure, markerFailure);
+      }
+      throw failure;
+    }
+  }
+
+  /**
+   * Ends the revisions after {@code revision} once the beacons durably name it: publishes the target,
+   * removes the pages and drops everything this process keeps under the freed numbers. Each step runs
+   * whatever the ones before it did, because a step that is left out would answer for the commits
+   * that take those numbers next. The truncation has happened, so a failed step does not undo it: it
+   * is logged, and the next writer that is admitted removes from the files what is left.
+   * {@code spec: TXN-404}
+   */
+  // Every step must run after an Error, too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private void endRemovedRevisions(final int revision, final UberPage published,
+      final DerivedIndexMaintainer.@Nullable Resource derived, final long endingIncarnationId) {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    final ResourceConfiguration configuration = getResourceSession().getResourceConfig();
+    session.setLastCommittedUberPage(published);
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
-    clearRecordSnapshot();
-    storagePageReaderWriter.discardSpilledWrites();
-    closeDurableReadPages();
-    // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
-    // truncated revision numbers over different content -- the same offset-reuse hazard the page
-    // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
-    // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
-    // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
-    JsonPCRCollector.invalidateCache();
-    // Decoded projections are cached per (resource path, revision) as well.
-    ProjectionIndexCatalog.invalidateUnder(
-        resourceSession.getResourceConfig().getResource().toAbsolutePath().toString());
-    JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
-        resourceSession.getResourceConfig().getIncarnationId());
-    return this;
+    final Runnable[] steps = {() -> session.endRevisionsAfter(revision),
+        () -> session.invalidateIndexCataloguesAfter(revision), () -> storagePageReaderWriter.truncateTo(revision),
+        // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
+        // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
+        // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
+        // that the "run this before opening anything that reads the file" precondition never covered.
+        () -> Databases.clearCachesForResource(configuration.getDatabaseId(), storageEngineReader.getResourceId()),
+        this::clearRecordSnapshot, storagePageReaderWriter::discardSpilledWrites, this::closeDurableReadPages,
+        // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
+        // truncated revision numbers over different content -- the same offset-reuse hazard the page
+        // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
+        // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
+        // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
+        JsonPCRCollector::invalidateCache,
+        // Decoded projections are cached per (resource path, revision) as well, and the pages a scan
+        // may skip per resource path.
+        () -> ProjectionIndexCatalog.invalidateUnder(configuration.getResource().toAbsolutePath().toString()),
+        () -> PageSkipRegistry.uninstall(configuration.getResource().toAbsolutePath().toString()),
+        () -> JsonDiffSidecar.removeAbove(configuration.getResource(), revision, endingIncarnationId,
+            configuration.getIncarnationId()),
+        () -> {
+          if (derived != null) {
+            derived.truncate(revision);
+          }
+        }};
+    Throwable failure = null;
+    for (final Runnable step : steps) {
+      try {
+        step.run();
+      } catch (final RuntimeException | Error stepFailure) {
+        failure = retainFirstFailure(failure, stepFailure);
+      }
+    }
+    if (failure != null) {
+      reportUnfinishedTruncation(revision, failure);
+    }
+  }
+
+  // The marker must be left after an Error too; the Error of the step then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private void reportUnfinishedTruncation(final int revision, final Throwable failure) {
+    try {
+      storageEngineReader.resourceSession.requireCommitRecovery();
+    } catch (final RuntimeException | Error markerFailure) {
+      retainFirstFailure(failure, markerFailure);
+    }
+    if (failure instanceof final Error error) {
+      throw error;
+    }
+    LOGGER.warn(
+        "Resource {} is truncated to revision {}, but removing the later revisions failed in part. "
+            + "They are gone for every reader; the next write transaction removes what is left of them in the files.",
+        getResourceSession().getResourceConfig().getResource(), revision, failure);
   }
 
   @Override

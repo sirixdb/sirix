@@ -140,7 +140,7 @@ final class AbstractResourceSessionTest {
 
     final IOException failure = new IOException("injected force failure");
     failABarrier(failure);
-    assertTrue(session.leaveHistoryInDoubtIfBarrierFailed());
+    session.leaveHistoryInDoubt(new SirixIOException(failure));
 
     assertTrue(session.isHistoryInDoubt());
     assertFalse(session.isCommitOutcomeUnknown(), "no commit is in doubt");

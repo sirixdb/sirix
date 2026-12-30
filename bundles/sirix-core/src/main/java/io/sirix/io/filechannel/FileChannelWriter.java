@@ -477,6 +477,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   private void truncateTo(final int revision, final boolean rewriteBoth) {
+    long keptDataEnd = -1L;
     try {
       ResourceFormatCompatibility.verifyRepair(dataFileChannel, revisionsFileChannel, reader);
       requireCompatibleRevisionRoots(revision);
@@ -496,44 +497,59 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       alignBeaconSlots(revision, rewriteBoth);
       RevisionRecordDurability.invalidateFor(revisionsFilePath);
 
+      keptDataEnd = newSize;
       dataAllocationDurability.markMetadataDirty();
       dataFileChannel.truncate(newSize);
 
       // Also truncate the REVISIONS file to drop records of revisions beyond the target —
       // leftover records from failed/rolled-back commits otherwise shift or shadow later
-      // lookups — and drop now-stale cache entries (they were populated at WRITE time, before
-      // durability).
+      // lookups.
       final long revisionsKeep = IOStorage.revisionsFileOffset(revision + 1);
       if (revisionsFileChannel.size() > revisionsKeep) {
         revisionsFileChannel.truncate(revisionsKeep);
       }
-      // Drop cached RevisionFileData for THIS resource — entries are populated at write time
-      // (before durability), so any past the truncated revision are stale. The per-resource
-      // invalidateAll only clears this resource's entries; truncateTo is a cold recovery/
-      // rollback path, so re-fetching the survivors is fine.
-      cache.synchronous().invalidateAll();
-      revisionIndexHolder.update(revisionIndexHolder.get().truncateTo(revision));
-
-      // Claims above the truncated-to revision are stale (their record slots will be rewritten
-      // with different content), and the writer's UUID is known here — drop the whole entry and
-      // re-resolve, then re-derive the ring from the repaired slots at the next commit.
-      durability = RevisionRecordDurability.forFile(revisionsFilePath, resourceUuidMsb, resourceUuidLsb);
-      tailLog = null;
-      tailLogView = null;
-      if (highestWrittenRevision > revision) {
-        highestWrittenRevision = revision;
-      }
-
-      if (preallocatedCommit) {
-        // Recovery seeds the frontier from the revision we trimmed back to, so subsequent
-        // preallocated writes resume at the recovered data end (not past the crashed garbage).
-        dataLogicalEnd = newSize;
-        dataPreallocEnd = Math.max(newSize, IOStorage.DATA_REGION_START);
-        revisionsPreallocEnd = revisionsFileChannel.size();
-        frontiersInitialised = true;
-      }
-    } catch (IOException e) {
+    } catch (final IOException e) {
       throw new IllegalStateException(e);
+    } finally {
+      // TXN-404: whatever the files did, the numbers after the target are free. What this process
+      // remembers of them must not answer for the commits that take them next.
+      forgetRevisionsAfter(revision, keptDataEnd);
+    }
+  }
+
+  /**
+   * Drops what this process remembers of the revisions after {@code revision}. None of it touches a
+   * file, so it completes after a failure of the storage, too.
+   *
+   * @param keptDataEnd where the kept pages end, or {@code -1} if the truncation did not get that far
+   */
+  private void forgetRevisionsAfter(final int revision, final long keptDataEnd) {
+    // Drop cached RevisionFileData for THIS resource — entries are populated at write time
+    // (before durability), so any past the truncated revision are stale. The per-resource
+    // invalidateAll only clears this resource's entries; truncateTo is a cold recovery/
+    // rollback path, so re-fetching the survivors is fine.
+    cache.synchronous().invalidateAll();
+    revisionIndexHolder.update(revisionIndexHolder.get().truncateTo(revision));
+
+    // Claims above the truncated-to revision are stale (their record slots will be rewritten
+    // with different content), and the writer's UUID is known here — drop the whole entry and
+    // re-resolve, then re-derive the ring from the repaired slots at the next commit.
+    RevisionRecordDurability.invalidateFor(revisionsFilePath);
+    durability = RevisionRecordDurability.forFile(revisionsFilePath, resourceUuidMsb, resourceUuidLsb);
+    tailLog = null;
+    tailLogView = null;
+    if (highestWrittenRevision > revision) {
+      highestWrittenRevision = revision;
+    }
+
+    if (preallocatedCommit && keptDataEnd >= 0L) {
+      // Recovery seeds the frontier from the revision we trimmed back to, so subsequent
+      // preallocated writes resume at the recovered data end (not past the crashed garbage). Files
+      // that could not be shortened only hold more than these ends say: garbage that is overwritten.
+      dataLogicalEnd = keptDataEnd;
+      dataPreallocEnd = Math.max(keptDataEnd, IOStorage.DATA_REGION_START);
+      revisionsPreallocEnd = IOStorage.revisionsFileOffset(revision + 1);
+      frontiersInitialised = true;
     }
   }
 

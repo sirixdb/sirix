@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) and TXN-705 clause 1. A truncation has
+  three outcomes: not happened, in doubt from the first beacon write to the last, or happened, whatever fails after
+  it. In each the process answers for every revision as a new process does.
 - Add [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time). Whatever
   ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
   outcome, the writer refuses further writes, and its close works.

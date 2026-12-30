@@ -124,12 +124,20 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   boolean durabilityBarrierFailed();
 
   /**
-   * Leaves the history in doubt if a durability barrier of this resource failed: called by a
-   * truncation that failed. {@code spec: TXN-705} clause 1
+   * Leaves the history in doubt: called by a truncation that failed while it wrote the beacons, which
+   * may name either history from then on. {@code spec: TXN-705} clause 1
    *
-   * @return whether the history is in doubt
+   * @param cause the failure
    */
-  boolean leaveHistoryInDoubtIfBarrierFailed();
+  void leaveHistoryInDoubt(Throwable cause);
+
+  /**
+   * Ends what every handle of this resource keeps for the revisions after {@code revision}, because a
+   * truncation gives their numbers to later commits. {@code spec: TXN-404}
+   *
+   * @param revision the last revision that stays
+   */
+  void endRevisionsAfter(int revision);
 
   /**
    * Whether a failed truncation leaves the history of this resource in doubt. {@code spec: TXN-705}

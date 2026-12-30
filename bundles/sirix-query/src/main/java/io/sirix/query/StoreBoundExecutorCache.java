@@ -204,22 +204,25 @@ final class StoreBoundExecutorCache implements AutoCloseable {
     }
     final ExecutorKey key = new ExecutorKey(source.database(), source.resource(), revision);
     final SirixVectorizedExecutor built;
+    final SirixVectorizedExecutor ended;
     final SirixVectorizedExecutor evicted;
     synchronized (lock) {
       if (closed) {
         return null;
       }
       final SirixVectorizedExecutor cached = executors.get(key);
-      if (cached != null) {
+      if (cached != null && cached.answersFor(revision)) {
         return cached;
       }
       built = new SirixVectorizedExecutor(session, revision, executorLifecycle);
       built.useImplicitRevisions(store.implicitRevisions());
-      executors.put(key, built);
+      // A truncation has given the number of the one it replaces to another commit (TXN-404).
+      ended = executors.put(key, built);
       evicted = evictEldestOnOverflow();
     }
     // Executor shutdown may wait for in-flight work. Keep that wait out of the cache monitor so a
     // warm-up on the LRU victim cannot stall resolutions for otherwise unrelated resources.
+    retireQuietly(ended);
     retireQuietly(evicted);
     return built;
   }

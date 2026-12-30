@@ -710,8 +710,15 @@ final class PostDurableCleanupFailureTest {
     }
   }
 
-  @Test
-  void truncationFailureAfterChangingHistoryDoesNotProveSplit() {
+  /**
+   * The compensating truncation fails: at the beacons its outcome is in doubt; behind them it has
+   * happened ({@code spec: TXN-404}, clauses 2 and 3), so the compensation succeeded.
+   */
+  @ParameterizedTest
+  @CsvSource({"BEFORE_UBER_PAGE_REFERENCE_WRITE,INCOMPLETE,1", "AFTER_UBER_PAGE_REFERENCE_WRITE,INCOMPLETE,0",
+      "BEFORE_TRUNCATE_TO,COMPENSATED,0", "AFTER_TRUNCATE_TO,COMPENSATED,0"})
+  void aFailedCompensatingTruncationIsReportedByWhatBecameOfIt(final Point point, final Outcome outcome,
+      final int revisionAfterReopen) {
     final Path databasePath = createDatabase();
     final var veto = new IllegalStateException("veto");
     final var truncationWriter = new AtomicReference<FaultInjectingWriter>();
@@ -725,21 +732,25 @@ final class PostDurableCleanupFailureTest {
           final var later = laterSession.beginNodeTrx()) {
         later.insertArrayAsFirstChild();
         later.addPreCommitHook(view -> {
-          // The earlier commit has installed its next page writer. The truncation will change
-          // both beacons and the files, then fail before acknowledging completed cleanup.
+          // The earlier commit has installed its next page writer, which the truncation uses.
           final var injector = FaultInjectingStorage.lastWriter();
           truncationWriter.set(injector);
-          injector.injectAt(Point.AFTER_TRUNCATE_TO, 1);
+          injector.injectAt(point, 1);
           throw veto;
         });
         final var transaction = manager.beginTransaction().add(writer).add(later);
         final var failure = assertThrows(TransactionCommitException.class, transaction::commit);
         assertSame(veto, failure.getCause());
         assertEquals(1, failure.getFailedParticipantIndex());
-        assertEquals(Outcome.INCOMPLETE, failure.getOutcome());
-        assertEquals(1, failure.getSuppressed().length);
-        assertInstanceOf(SimulatedCrashException.class, failure.getSuppressed()[0].getCause());
-        assertFalse(truncationWriter.get().isArmedFor(Point.AFTER_TRUNCATE_TO));
+        assertEquals(outcome, failure.getOutcome());
+        if (outcome == Outcome.INCOMPLETE) {
+          assertEquals(1, failure.getSuppressed().length);
+          assertInstanceOf(SimulatedCrashException.class, failure.getSuppressed()[0].getCause());
+        } else {
+          assertEquals(0, failure.getSuppressed().length);
+          assertEquals(0, session.getMostRecentRevisionNumber());
+        }
+        assertFalse(truncationWriter.get().isArmedFor(point));
         assertDoesNotThrow(transaction::close);
         assertDoesNotThrow(manager::close);
       }
@@ -748,7 +759,7 @@ final class PostDurableCleanupFailureTest {
     try (final var database = Databases.openJsonDatabase(databasePath);
         final var session = database.beginResourceSession(RESOURCE);
         final var laterSession = database.beginResourceSession("vetoed")) {
-      assertEquals(0, session.getMostRecentRevisionNumber());
+      assertEquals(revisionAfterReopen, session.getMostRecentRevisionNumber());
       assertEquals(0, laterSession.getMostRecentRevisionNumber());
     }
   }

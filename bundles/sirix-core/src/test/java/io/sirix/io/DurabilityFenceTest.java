@@ -237,8 +237,8 @@ final class DurabilityFenceTest {
 
     final UberPage published = new UberPage(4, StoreFeatures.NONE);
     if (truncation) {
-      fence.leaveHistoryInDoubt(published);
-      fence.leaveHistoryInDoubt(new UberPage(5));
+      fence.leaveHistoryInDoubt(published, new IOException("injected"));
+      fence.leaveHistoryInDoubt(new UberPage(5), new IOException("injected"));
     } else {
       fence.commitOutcomeUnknown("shop", "orders", 4, 0L, published, new IOException("EIO"));
       fence.commitOutcomeUnknown("shop", "orders", 5, 1L, new UberPage(5), new IOException("later"));
@@ -272,13 +272,13 @@ final class DurabilityFenceTest {
     final Path staying = directory.resolve("staying");
     final UberPage published = new UberPage(4);
     final UberPage beacon = new UberPage(9);
-    DurabilityFence.of(staying.resolve("data")).leaveHistoryInDoubt(published);
+    DurabilityFence.of(staying.resolve("data")).leaveHistoryInDoubt(published, new IOException("injected"));
     final AtomicBoolean finished = new AtomicBoolean();
     final Thread others = new Thread(() -> {
       try {
         for (int i = 0; i < 20_000; i++) {
           final Path passing = directory.resolve("passing-" + (i & 7));
-          DurabilityFence.of(passing.resolve("data")).leaveHistoryInDoubt(published);
+          DurabilityFence.of(passing.resolve("data")).leaveHistoryInDoubt(published, new IOException("injected"));
           if ((i & 1) == 0) {
             DurabilityFence.moveUnder(passing, directory.resolve("moved"));
           }
@@ -311,8 +311,8 @@ final class DurabilityFenceTest {
     final Path second = directory.resolve("second").resolve("data");
     final DurabilityFence healthy = DurabilityFence.of(first);
     assertEquals(before, DurabilityFence.keptRoots(), "a healthy writer keeps no root");
-    healthy.leaveHistoryInDoubt(new UberPage(4));
-    healthy.leaveHistoryInDoubt(new UberPage(5));
+    healthy.leaveHistoryInDoubt(new UberPage(4), new IOException("injected"));
+    healthy.leaveHistoryInDoubt(new UberPage(5), new IOException("injected"));
     DurabilityFence.of(second).commitOutcomeUnknown("shop", "orders", 4, 0L, new UberPage(4), new IOException("EIO"));
     assertEquals(before + 2, DurabilityFence.keptRoots());
 
@@ -324,10 +324,10 @@ final class DurabilityFenceTest {
 
     DurabilityFence.discardUnder(second);
     assertEquals(before, DurabilityFence.keptRoots());
-    healthy.leaveHistoryInDoubt(new UberPage(4));
+    healthy.leaveHistoryInDoubt(new UberPage(4), new IOException("injected"));
     final DurabilityFence ended = DurabilityFence.of(first);
     DurabilityFence.discardUnder(first);
-    ended.leaveHistoryInDoubt(new UberPage(4));
+    ended.leaveHistoryInDoubt(new UberPage(4), new IOException("injected"));
     assertEquals(before, DurabilityFence.keptRoots(), "a fence that has left is not counted any more");
   }
 
