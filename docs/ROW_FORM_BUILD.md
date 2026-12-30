@@ -1302,6 +1302,9 @@ After the merge with the new reader and the repair for FSST, the lines of both g
 - Two were loads that no budget counted: the code of a dictionary and the smallest number of a column. `RowRecordWorkBudgetTest` has them. While it was written it showed that a decimal read both longs of its value twice.
 - Two, in `RowPage.findText`, change nothing that can be observed and have their entries.
 
+Since then `findText` was split and reads a text of a row with one load, and the choice of a dictionary goes by its bits. The changed methods gave 174 mutants. 171 are found; the three others are the two of `findText` and the
+direction in which the encoder searches its table, which change nothing that can be observed and had their entries before.
+
 **Scans.** The scans add `RowLanes`, `LaneKernels`, `RowPredicate`, `RowFieldScan`, `RowComparison`, `RowSlots` and `TimeBounds` with
 1,159 mutants. Eight live in the last reports. Five of them change nothing that can be observed. The other three only cost
 objects, and are found by a test in a process of its own: `RowScanAllocationBudgetTest` in the lane of the top compiler, and
