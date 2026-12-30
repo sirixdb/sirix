@@ -20,12 +20,14 @@ import io.sirix.cache.ShardedPageCache;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.io.Reader;
+import io.sirix.io.StorageType;
 import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.lang.reflect.Field;
@@ -54,8 +57,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -95,10 +100,15 @@ final class RowPageFragmentsConformanceTest {
 
   /** Two revisions; the second one changes a number on every page. */
   private Path store(final VersioningType versioning, final boolean isHeadOfRows, final boolean isOldestOfRows) {
-    final Path file = directory.resolve("store");
+    return store("store", versioning, StorageType.FILE_CHANNEL, 'a', isHeadOfRows, isOldestOfRows);
+  }
+
+  private Path store(final String name, final VersioningType versioning, final StorageType storage, final char letter,
+      final boolean isHeadOfRows, final boolean isOldestOfRows) {
+    final Path file = directory.resolve(name);
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
-      database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
+      database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).storageType(storage).build());
       try (final JsonResourceSession session = database.beginResourceSession("r")) {
         try (final ForcedForms _ = ForcedForms.on((_, _) -> isOldestOfRows); final JsonNodeTrx writer = session.beginNodeTrx()) {
           final StringBuilder document = new StringBuilder("[");
@@ -107,7 +117,7 @@ final class RowPageFragmentsConformanceTest {
                 ? ""
                 : ",").append("{\"n\":").append(i).append('}');
             if (i == PAGE * WITH_LARGE_TEXT / 2 + 100) {
-              document.append(",{\"t\":\"").append("a large text ".repeat(20_000)).append("\"}");
+              document.append(",{\"t\":\"").append((letter + " large text ").repeat(20_000)).append("\"}");
             }
           }
           writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document.append(']').toString()));
@@ -309,5 +319,114 @@ final class RowPageFragmentsConformanceTest {
         () -> reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 2, 0, 1), NUMBERS, false)));
 
     verify(rows).close();
+  }
+
+  /**
+   * Two databases of one build have their pages at the same places. The page of rows that a scan had to read is kept for the page, and the
+   * large text that it names is that of its own database.
+   */
+  @Test
+  void aLargeTextIsThatOfItsOwnDatabase() {
+    final List<Path> files = new ArrayList<>();
+    for (final char letter : new char[] {'a', 'b', 'c'}) {
+      files.add(store("store " + letter, VersioningType.SLIDING_SNAPSHOT, StorageType.FILE_CHANNEL, letter, true, true));
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> a = Databases.openJsonDatabase(files.get(0));
+        final Database<JsonResourceSession> b = Databases.openJsonDatabase(files.get(1));
+        final Database<JsonResourceSession> c = Databases.openJsonDatabase(files.get(2))) {
+      char letter = 'a';
+      for (final Database<JsonResourceSession> database : List.of(a, b, c)) {
+        try (final JsonResourceSession session = database.beginResourceSession("r");
+            final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+          final IndexLogKey key = new IndexLogKey(IndexType.DOCUMENT, WITH_LARGE_TEXT, 0, 2);
+          assertNull(cursor.getStorageEngineReader().getRecordPageFragmentRegions(key, NUMBERS, true));
+          assertTrue(cursor.moveTo(WITH_LARGE_TEXT * PAGE + 20));
+          while (cursor.getKind() != NodeKind.OBJECT_NAMED_STRING) {
+            assertTrue(cursor.moveTo(cursor.getNodeKey() + 1));
+          }
+          assertEquals((letter++ + " large text ").repeat(20_000), cursor.getValue());
+        }
+      }
+    }
+  }
+
+  /** Each storage answers with the columns of a page, and one that finds rows gives them to whoever takes them and to nobody else. */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void eachStorageHandsOverWhatItHasRead(final StorageType storage) {
+    final Path file = store("store", VersioningType.INCREMENTAL, storage, 'a', true, false);
+    final int[] before = liveFrames();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final ResourceConfiguration config = session.getResourceConfig();
+      final PageReference head = reader.getLeafPageReference(1, 0, IndexType.DOCUMENT);
+      final PageReference oldest = new PageReference().setKey(head.getPageFragments().getFirst().key());
+      final List<Page> given = new ArrayList<>();
+      assertNull(reader.getReader().readRegionsOnly(head, config, NUMBERS, 0), "rows have no columns");
+      assertNull(reader.getReader().readRegionsOnly(head, config, NUMBERS, 0, given::add));
+      assertEquals(1, given.size(), "the page of rows");
+      final KeyValueLeafPage rows = assertInstanceOf(KeyValueLeafPage.class, given.getFirst());
+      assertEquals(1, rows.getPageKey());
+      assertTrue(rows.needsShapes(), "whoever takes it opens it");
+      rows.close();
+      try (final RegionsOnlyPage columns = reader.getReader().readRegionsOnly(oldest, config, NUMBERS, 0);
+          final RegionsOnlyPage same = reader.getReader().readRegionsOnly(oldest, config, NUMBERS, 0, given::add)) {
+        assertNotNull(columns);
+        assertNotNull(same);
+        assertEquals(1, given.size(), "a page with columns is no page of rows");
+        for (final RegionsOnlyPage page : new RegionsOnlyPage[] {columns, same}) {
+          assertNull(page.rows());
+          assertNotNull(page.regionPayload(RegionTable.KIND_NUMBER));
+        }
+      }
+    }
+    assertArrayEquals(before, liveFrames(), "memory that nobody gave back");
+  }
+
+  /** The page that is handed over is what a read of the page gives: its references name the database and the resource, as the caches need it. */
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void thePageHandedOverIsWhatAReadGives(final StorageType storage) {
+    final Path file = store("store", VersioningType.INCREMENTAL, storage, 'a', true, true);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final ResourceConfiguration config = session.getResourceConfig();
+      final PageReference head = reader.getLeafPageReference(WITH_LARGE_TEXT, 0, IndexType.DOCUMENT);
+      final PageReference oldest = new PageReference().setKey(head.getPageFragments().getFirst().key());
+      final List<Page> given = new ArrayList<>();
+      assertNull(reader.getReader().readRegionsOnly(oldest, config, NUMBERS, 0, given::add));
+      try (final KeyValueLeafPage page = assertInstanceOf(KeyValueLeafPage.class, given.getFirst());
+          final KeyValueLeafPage read = assertInstanceOf(KeyValueLeafPage.class, reader.getReader().read(oldest, config))) {
+        assertEquals(1, page.getReferencesMap().size(), "the large text");
+        assertEquals(read.getReferencesMap().keySet(), page.getReferencesMap().keySet());
+        for (final PageReference reference : page.getReferencesMap().values()) {
+          assertEquals(config.getDatabaseId(), reference.getDatabaseId());
+          assertEquals(config.getID(), reference.getResourceId());
+        }
+      }
+    }
+  }
+
+  /** A storage that has no page of rows to give, and a reader that hands its calls on, answer as the one that does the work. */
+  @Test
+  void whoeverHandsTheCallOnGivesItsAnswer() {
+    final PageReference reference = new PageReference().setKey(8);
+    final RegionsOnlyPage columns = mock(RegionsOnlyPage.class);
+    final Reader disk = mock(Reader.class, CALLS_REAL_METHODS);
+    doReturn(columns).when(disk).readRegionsOnly(reference, null, NUMBERS, 0);
+    assertSame(columns, disk.readRegionsOnly(reference, null, NUMBERS, 0, _ -> fail("no page of rows")));
+
+    final IndexLogKey key = new IndexLogKey(IndexType.DOCUMENT, 1, 0, 1);
+    final RegionsOnlyPage[] fragments = {columns};
+    final StorageEngineReader worker = mock(StorageEngineReader.class);
+    when(worker.getRecordPageFragmentRegions(key, NUMBERS, true)).thenReturn(fragments);
+    final AbstractForwardingStorageEngineReader forwarding = mock(AbstractForwardingStorageEngineReader.class, CALLS_REAL_METHODS);
+    doReturn(worker).when(forwarding).delegate();
+    assertSame(fragments, forwarding.getRecordPageFragmentRegions(key, NUMBERS, true));
   }
 }
