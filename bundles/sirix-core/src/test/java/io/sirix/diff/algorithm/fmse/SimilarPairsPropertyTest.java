@@ -76,6 +76,22 @@ final class SimilarPairsPropertyTest {
     assertEquals(model(stored, imported, Set.of(), 0), find(stored, imported, Set.of(), 0));
   }
 
+  @Property(tries = 30)
+  void longNearlyTiedTextsFollowTheExactFractionOracle(@ForAll final long seed) throws IOException {
+    final Random random = new Random(seed);
+    final int courts = 800 + random.nextInt(1_000);
+    final int persons = 800 + random.nextInt(1_000);
+    final String target = "court ".repeat(courts) + "person ".repeat(persons - 1) + "person";
+    final String removed = "court ".repeat(courts) + "person ".repeat(persons - 2) + "person";
+    final String added = target + " duty";
+    final List<String> stored = random.nextBoolean()
+        ? List.of(removed, added)
+        : List.of(added, removed);
+    final List<String> imported = List.of(target);
+
+    assertEquals(model(stored, imported, Set.of(), 50), find(stored, imported, Set.of(), 50));
+  }
+
   /** Three of ten words, and one word less. */
   @Example
   void theThresholdIsPartOfTheSimilarTexts() throws IOException {
@@ -300,9 +316,17 @@ final class SimilarPairsPropertyTest {
         }
       }
     }
-    candidates.sort(Comparator.<Candidate>comparingDouble(candidate -> -(double) candidate.common() / candidate.total())
-                              .thenComparingInt(candidate -> candidate.pair().imported())
-                              .thenComparingInt(candidate -> candidate.pair().stored()));
+    candidates.sort((left, right) -> {
+      final int similarity = Long.compare((long) right.common() * left.total(),
+          (long) left.common() * right.total());
+      if (similarity != 0) {
+        return similarity;
+      }
+      final int importedPosition = Integer.compare(left.pair().imported(), right.pair().imported());
+      return importedPosition != 0
+          ? importedPosition
+          : Integer.compare(left.pair().stored(), right.pair().stored());
+    });
     final List<Pair> pairs = new ArrayList<>();
     for (final Candidate candidate : candidates) {
       if (pairs.stream().noneMatch(pair -> shareANode(pair, candidate.pair()))) {

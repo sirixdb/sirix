@@ -26,8 +26,19 @@ final class SimilarPairs {
   /** Candidates of one new node whose similarity is computed exactly. */
   private static final int CANDIDATES = 4;
 
-  /** Scale of a similarity. */
-  private static final int ONE = 1 << 20;
+  /**
+   * Bags.MAX_WORDS words of weight at most 4 bound both weights together by 2^15, so distinct
+   * shares differ by at least 2^-30. This scale preserves their order after rounding down.
+   * The numerator stays below 2^46 and the packed pair score stays nonnegative below 2^63.
+   */
+  private static final int ONE = 1 << 30;
+
+  static {
+    final long maximumTotal = 2L * Bags.MAX_WORDS * Math.max(WordHashes.weight(0), WordHashes.weight(1));
+    if (maximumTotal > ONE / maximumTotal) {
+      throw new ExceptionInInitializerError("Similarity scale cannot distinguish all bounded word shares");
+    }
+  }
 
   /** Decides whether two nodes may be partners at all. */
   @FunctionalInterface

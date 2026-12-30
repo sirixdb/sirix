@@ -67,3 +67,15 @@
 - Lesson: rank and consume evidence consistently across bounded candidate selection and matching
   transitions; see [the lesson fragment](../lessons.d/import-match-evidence-order.md), collected
   into [LESSONS.md](../LESSONS.md).
+
+- Near-tie ordering: final similarity scores at scale 2^20 collapsed distinct long-text fractions
+  into ties after candidate selection was already correct. Scale 2^30 distinguishes every share
+  under the 4,096-word and maximum word-weight bounds; a static check ties the scale to those
+  bounds. Numerator arithmetic and packed sort keys remain within `long`. The XML/JSON regression
+  `nearlyEqualSimilaritiesKeepTheMoreSimilarNodesHistory` checks the reported 2,000-word target;
+  `longNearlyTiedTextsFollowTheExactFractionOracle` varies long near-ties against exhaustive
+  multiset fractions compared by integer cross-products. Threshold semantics are unchanged.
+  Both public cases failed with the original scorer from `2daca8f426` (exit 1). The fixed focused
+  run passed 262 test/property entries with no failures or skips (exit 0), including 30 generated
+  long near-ties, existing exact-threshold checks, matcher tests, and unchanged import work and
+  allocation budgets. Counterfactual and fixed builds and test runs were sequential.

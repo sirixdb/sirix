@@ -300,6 +300,18 @@ final class ImportIdentityConformanceTest {
     assertSame(identity, stored, imported);
   }
 
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void nearlyEqualSimilaritiesKeepTheMoreSimilarNodesHistory(final Format format) {
+    final String target = "court ".repeat(1_000) + "person ".repeat(999) + "person";
+    final String lessSimilar = "court ".repeat(1_000) + "person ".repeat(998) + "person";
+    final String moreSimilar = target + " duty";
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT,
+        list(format, List.of(lessSimilar, moreSimilar)), list(format, List.of(target)));
+
+    assertSame(identity, moreSimilar, target);
+  }
+
   @Test
   void aRenamedChildDoesNotHideTheOnlyRemainingChildOfAName() {
     final Identity identity = load(Format.XML, VersioningType.SLIDING_SNAPSHOT,
