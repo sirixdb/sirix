@@ -196,13 +196,14 @@ public final class RegionsOnlyPage implements AutoCloseable {
 
   /**
    * The page of a fragment of rows, {@code null} for one that has columns. It is opened here and not before, because what the
-   * opener has found out about a page helps the scan that comes next, and only until another page is opened.
+   * opener has found out about a page helps the scan that comes next, and only until another page is opened. It is for {@code RowLanes}
+   * and for its covered slots only, for it cannot be asked for a single one.
    *
    * @throws io.sirix.exception.SirixIOException if the page is damaged
    */
   public @Nullable KeyValueLeafPage rows() {
     if (rows != null && rows.needsShapes()) {
-      rows.openRows(shapes);
+      rows.openRowsForScan(shapes);
     }
     return rows;
   }

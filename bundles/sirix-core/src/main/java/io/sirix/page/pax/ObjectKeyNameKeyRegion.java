@@ -5,7 +5,6 @@ package io.sirix.page.pax;
 
 import io.sirix.node.LE;
 import jdk.incubator.vector.ByteVector;
-import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorOperators;
 import jdk.incubator.vector.VectorSpecies;
 
@@ -607,13 +606,9 @@ public final class ObjectKeyNameKeyRegion {
       // arises here.
       final ByteVector v =
           ByteVector.fromMemorySegment(BYTE_SPECIES, payload, (long) dictIdsOff + i, ByteOrder.LITTLE_ENDIAN);
-      final VectorMask<Byte> mask = v.compare(VectorOperators.EQ, bNeedle);
-      if (!mask.anyTrue())
-        continue;
-      for (int lane = 0; lane < LANES; lane++) {
-        if (mask.laneIsSet(lane)) {
-          out[written++] = bitmapSlots[i + lane];
-        }
+      // In a page of wide records nearly every vector has a match, so the lanes are not asked one by one.
+      for (long hits = v.compare(VectorOperators.EQ, bNeedle).toLong(); hits != 0; hits &= hits - 1) {
+        out[written++] = bitmapSlots[i + Long.numberOfTrailingZeros(hits)];
       }
     }
     for (; i < okCount; i++) {

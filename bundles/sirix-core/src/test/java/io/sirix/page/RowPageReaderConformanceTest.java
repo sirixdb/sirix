@@ -66,7 +66,7 @@ final class RowPageReaderConformanceTest {
     MemorySegment.copy(body, front, frame, ValueLayout.JAVA_BYTE, 0, body.length - front);
     final RowLeaf leaf = new RowLeaf(frame, body.length - front);
     assertNull(leaf.openRows());
-    leaf.open(0, shapes.table(), Map.of());
+    leaf.open(0, shapes.table(), Map.of(), false);
     assertSame(leaf.rows(0), leaf.openRows());
     leaf.close();
   }

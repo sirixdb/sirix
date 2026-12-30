@@ -14,6 +14,7 @@ import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.json.ArrayNode;
 import io.sirix.node.json.BooleanNode;
 import io.sirix.node.json.ObjectNamedBooleanNode;
+import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
@@ -24,11 +25,14 @@ import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,6 +46,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RowPageReaderPropertyTest {
 
   private static final long[] PAGE_KEYS = {0, 1, 7, 300_000, RowPageImage.MAX_PAGE_KEY};
+  /** The kinds of the fields of an object. */
+  private static final Set<Integer> NAMED = Set.of(48, 49, 50, 51, 52, 53);
 
   @Property(tries = 1_500)
   void aReaderSeesTheRecordsThatWereStored(@ForAll final long seed) {
@@ -65,6 +71,83 @@ final class RowPageReaderPropertyTest {
     } finally {
       slotted.close();
     }
+  }
+
+  /**
+   * A page that is opened for one scan answers as one that is opened for everybody: which slots it covers, and which records of a field
+   * are left when newer fragments hide some. So it does also when another page was opened in between.
+   */
+  @Property(tries = 1_000)
+  @Verifies("FMT-279")
+  void aPageOpenedForAScanHasTheRecordsThatWereStored(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<List<RowRecordFixture>> records = new ArrayList<>();
+    final List<KeyValueLeafPage> pages = new ArrayList<>();
+    try {
+      final List<byte[]> images = new ArrayList<>();
+      for (int i = 0; i < 2; i++) {
+        records.add(RowPageFixture.random(random, i));
+        final KeyValueLeafPage slotted = RowPageFixture.page(i, 3, records.get(i));
+        try {
+          images.add(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes));
+        } finally {
+          slotted.close();
+        }
+      }
+      for (final byte[] image : images) {
+        final KeyValueLeafPage page = read(image);
+        pages.add(page);
+        page.openRowsForScan(shapes.table());
+      }
+      for (int i = 0; i < 6; i++) {
+        final int which = random.nextInt(2);
+        requireScan(pages.get(which).rows(), records.get(which), random);
+      }
+    } finally {
+      pages.forEach(KeyValueLeafPage::close);
+    }
+  }
+
+  private static void requireScan(final RowPage page, final List<RowRecordFixture> records, final Random random) {
+    final BitSet covered = new BitSet();
+    records.forEach(record -> covered.set(record.slot()));
+    final long[] says = new long[PageLayout.SLOT_COUNT >>> 6];
+    page.addCoveredTo(says);
+    assertEquals(covered, BitSet.valueOf(says));
+
+    final BitSet hidden = new BitSet();
+    for (int i = random.nextInt(3) * random.nextInt(200); i > 0; i--) {
+      hidden.set(random.nextInt(PageLayout.SLOT_COUNT));
+    }
+    final int name = records.get(random.nextInt(records.size())).name();
+    final BitSet expected = new BitSet();
+    for (final RowRecordFixture record : records) {
+      if (record.name() == name && NAMED.contains(record.kind())
+          && !hidden.get(record.slot())) {
+        expected.set(record.slot());
+      }
+    }
+    final RowLanes lanes = RowLanes.ofField(name, -1);
+    final int groups = lanes.open(page, Arrays.copyOf(hidden.toLongArray(), PageLayout.SLOT_COUNT >>> 6));
+    final BitSet found = new BitSet();
+    for (int i = 0; i < lanes.otherCount(); i++) {
+      found.set(lanes.others()[i]);
+    }
+    final int[] slots = new int[PageLayout.SLOT_COUNT];
+    for (int group = 0; group < groups; group++) {
+      lanes.slots(group, 0, slots);
+      int live = 0;
+      for (int row = 0; row < lanes.rows(group); row++) {
+        if (slots[row] >= 0) {
+          assertFalse(found.get(slots[row]), "slot " + slots[row] + " twice");
+          found.set(slots[row]);
+          live++;
+        }
+      }
+      assertEquals(live, lanes.liveCount(group));
+    }
+    assertEquals(expected, found);
   }
 
   static KeyValueLeafPage open(final byte[] image, final ShapeTable table) {

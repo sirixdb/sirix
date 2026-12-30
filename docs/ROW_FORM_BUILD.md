@@ -1128,13 +1128,18 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ef473eb8e`), the scans (`0c61068f5`) and the
-joined format with main (`71826f2d8`). Whoever goes on with one of them takes this branch first. What is different here:
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ef473eb8e`), the scans (`73a5779de`), the
+joined format with main (`71826f2d8`) and the [storage base](STORAGE_BASE.md) (`849b24a39`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
   a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
 - **Packed columns.** The page writes their texts out with the places of the values, when the first reader needs one, and not when it is opened (FMT-272, rule 3). `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
+- **Storage base.** A row page has the checksums of its older fragments as every page with fragments (FMT-249, flag `0x40`): in the image, in its size, and in the
+  smallest size of the slotted form that the choice compares with. A page that a transaction has spilled is refused if its list does not fit its reference, before it is written.
+  Where a reader takes the fragments of a page one by one, the head comes first, because it has the checksums of the others. A reader that takes columns alone began with the
+  oldest one until then. For a page whose head is slotted and whose oldest fragment is one of rows it now reads the columns of the head for nothing. The other choice is to read the
+  oldest fragment unchecked and compare it when the head is there; a damaged fragment would be opened before anybody knows.
 - **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: twelve more in eight classes of `sirix-query`. Their answers do not depend on it.
   `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
 
