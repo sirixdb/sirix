@@ -163,6 +163,7 @@ public final class RegionOnlyPredicateCountTest {
    * versioning strategy.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void reconstructedMixedTypePagesRebuildTheDoubleColumn() throws Exception {
     try (var store = BasicJsonDBStore.newBuilder().location(dbDir).buildPathSummary(true).build();
         var ctx =
@@ -197,6 +198,7 @@ public final class RegionOnlyPredicateCountTest {
    * because the reconstructed page is what the cache now holds.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void reconstructedPagesKeepTheirColumns() throws Exception {
     try (var store = BasicJsonDBStore.newBuilder().location(dbDir).buildPathSummary(true).build();
         var ctx =
@@ -252,6 +254,7 @@ public final class RegionOnlyPredicateCountTest {
    * such pages are detected (the fallback counter moves) and that the answer stays exact.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void pagesHoldingNonIntegerValuesAreServedByBothColumns() throws Exception {
     // These pages used to be this test's FALLBACK case: the long column's tag count fell short of
     // the anchor slots and the whole page went back to the records over a handful of doubles. The
@@ -282,6 +285,7 @@ public final class RegionOnlyPredicateCountTest {
    * Ground truth evaluates fractional thresholds in doubles, so the oracle is absolute.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void fractionalThresholdsAreServedFromBothColumns() throws Exception {
     for (final String predicate : new String[] {"$u.year gt 1990.5", "$u.year le 1990.5", "$u.year eq 1990.5",
         "$u.year ge 1950.5 and $u.year lt 2000.5"}) {
@@ -361,6 +365,7 @@ public final class RegionOnlyPredicateCountTest {
    * a predicate the dictionary can settle with two probes and one pass over the packed id column.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void stringDisjunctionsAreAnsweredFromTheDictionary() throws Exception {
     final String[] predicates = {"$u.title eq \"Gamma\" or $u.title eq \"Delta\"",
         "$u.title eq \"Alpha\" or $u.title eq \"Beta\" or $u.title eq \"Epsilon\"",
@@ -390,6 +395,7 @@ public final class RegionOnlyPredicateCountTest {
    * reconstructed records.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void booleanPredicatesAreAnsweredFromTheBitColumn() throws Exception {
     final long expected = groundTruth("$u.active");
     assertEquals(expected, count("$u.active", false), "record path");
@@ -447,6 +453,7 @@ public final class RegionOnlyPredicateCountTest {
    * so no record is ever visited under the wrong anchor.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void crossFieldDisjunctionIsServedByInclusionExclusion() throws Exception {
     Assumptions.assumeTrue(predicateTreeClaimed("$u.year gt 2015 or $u.note gt 90"),
         "requires a Brackit build that annotates decomposable counts");
@@ -644,6 +651,7 @@ public final class RegionOnlyPredicateCountTest {
 
   /** The parenthesized conjunctive branch, split out: it needs paren-transparent Brackit. */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void parenthesizedDisjunctionBranchIsServed() throws Exception {
     Assumptions.assumeTrue(brackitEmitsNotAndParens(), "requires a Brackit build that sees through grouping parens");
     final String predicate = "($u.year ge 1940 and $u.year le 1950) or $u.year gt 2000";
@@ -668,6 +676,7 @@ public final class RegionOnlyPredicateCountTest {
    * intervals instead of the branches.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void disjunctionsCombineBothColumnsWithoutFallback() throws Exception {
     for (final String predicate : new String[] {"$u.year lt 1950 or $u.year gt 1990",
         "$u.year le 1990 or $u.year ge 1991", "$u.year eq 1950 or $u.year eq 1990 or $u.year eq 2020",}) {
@@ -758,6 +767,7 @@ public final class RegionOnlyPredicateCountTest {
    * gave.
    */
   @Test
+  @SlottedPages("predicates that are answered from the columns of a page")
   void sparseFieldIsScatteredRatherThanRefused() throws Exception {
     final String predicate = "$u.note gt 50 and $u.active";
     final long expected = groundTruth(predicate);

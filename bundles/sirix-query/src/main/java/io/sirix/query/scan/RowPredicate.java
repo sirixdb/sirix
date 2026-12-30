@@ -99,11 +99,20 @@ final class RowPredicate {
     }
   }
 
-  /** @return null if the predicate asks for the elements of an array, which no lane has */
+  /**
+   * @return null if the predicate asks for the elements of an array, which no lane has, or compares
+   *         with half of a surrogate pair, which has no bytes that a stored text could be compared with
+   */
   static @Nullable RowPredicate of(final CompiledPredicate predicate, final long pathNodeKey) {
-    return predicate.hasArrayContains
-        ? null
-        : new RowPredicate(predicate, pathNodeKey);
+    if (predicate.hasArrayContains) {
+      return null;
+    }
+    for (int node = 0; node < predicate.ops.length; node++) {
+      if (SirixVectorizedExecutor.hasLossyStringLiteral(predicate, node)) {
+        return null;
+      }
+    }
+    return new RowPredicate(predicate, pathNodeKey);
   }
 
   // ==================== BOUNDS ====================
