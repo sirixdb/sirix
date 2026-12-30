@@ -358,9 +358,10 @@ final class StalledTaskReleaseTest {
     final TerminalBuilder terminals = mock(TerminalBuilder.class, RETURNS_SELF);
     final LineReaderBuilder readers = mock(LineReaderBuilder.class, RETURNS_SELF);
     when(readers.build()).thenReturn(reader);
+    final Terminal terminal = mock(Terminal.class);
     try (final MockedStatic<TerminalBuilder> terminalFactory = mockStatic(TerminalBuilder.class);
         final MockedStatic<LineReaderBuilder> readerFactory = mockStatic(LineReaderBuilder.class)) {
-      when(terminals.build()).thenReturn(mock(Terminal.class));
+      when(terminals.build()).thenReturn(terminal);
       terminalFactory.when(TerminalBuilder::builder).thenReturn(terminals);
       readerFactory.when(LineReaderBuilder::builder).thenReturn(readers);
       System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));

@@ -30,6 +30,7 @@ final class DiffReadPageLoadCancellationTest extends CoreDiffReadFixture {
     private long records;
 
     // Without @Override this class also compiles, and then fails, before the event exists (CONV-308).
+    @SuppressWarnings("java:S1161")
     public void pageLoads(final int count) {
       pages += count;
     }
