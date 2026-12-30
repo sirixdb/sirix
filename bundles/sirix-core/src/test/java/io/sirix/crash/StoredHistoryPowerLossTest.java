@@ -17,9 +17,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -125,7 +128,9 @@ final class StoredHistoryPowerLossTest {
           files.put(name, IS_DIRECTORY);
         } else if (target(name) == null) {
           try {
-            final byte[] bytes = Files.readAllBytes(path);
+            final byte[] bytes = path.endsWith(".lock")
+                ? lockFile(path)
+                : Files.readAllBytes(path);
             final byte[] known = last.get(name);
             files.put(name, Arrays.equals(bytes, known)
                 ? known
@@ -139,6 +144,23 @@ final class StoredHistoryPowerLossTest {
       throw new UncheckedIOException(e);
     }
     smallFiles.put(instant, files);
+  }
+
+  /**
+   * The lock file of the open database. Its first octet is locked and never written; Windows refuses
+   * to read a locked octet, so the read starts behind it.
+   */
+  private static byte[] lockFile(final Path path) throws IOException {
+    try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+      final ByteBuffer bytes = ByteBuffer.allocate(Math.toIntExact(channel.size()));
+      if (bytes.capacity() > 1) {
+        bytes.position(1);
+        while (bytes.hasRemaining() && channel.read(bytes, bytes.position()) >= 0) {
+          // Until the end of the file or of the buffer.
+        }
+      }
+      return bytes.array();
+    }
   }
 
   private static TargetFile target(final Path name) {
