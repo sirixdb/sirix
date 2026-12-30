@@ -17,6 +17,8 @@ import java.util.Set;
  * from its file; the copies made of its definitions afterwards come from this process.
  */
 final class IndexCatalogueForm {
+  /** The element of one index definition. */
+  private static final String INDEX = "index";
 
   /** The version of the form, as the root element carries it. */
   static final String VERSION = "1";
@@ -88,25 +90,25 @@ final class IndexCatalogueForm {
     final Attribute id = number("id");
     final Attribute dbType = text("dbType");
     return switch (value(type)) {
-      case "PATH" -> element("index").with(id, text("type"), dbType).holding(many(PATH));
+      case "PATH" -> element(INDEX).with(id, text("type"), dbType).holding(many(PATH));
       case "CAS" ->
-        element("index")
-                        .with(id, text("type"), dbType, text("keyType"), truth("unique").optional(),
-                            truth("numericValuesOnly").optional(), truth("completeNumericCoverage").optional())
-                        .holding(many(PATH));
-      case "NAME" -> element("index").with(id, text("type"), dbType).holding(one(EXCLUDING), one(INCLUDING));
+        element(INDEX)
+                      .with(id, text("type"), dbType, text("keyType"), truth("unique").optional(),
+                          truth("numericValuesOnly").optional(), truth("completeNumericCoverage").optional())
+                      .holding(many(PATH));
+      case "NAME" -> element(INDEX).with(id, text("type"), dbType).holding(one(EXCLUDING), one(INCLUDING));
       // Without its format, or with another one, the index exists but is not used (IndexDef).
       case "VALIDTIME" ->
-        element("index").with(id, text("type"), dbType, text("keyType"), text("validTimeFormat").optional())
-                        .holding(many(PATH));
-      case "VECTOR" -> element("index")
-                                       .with(id, text("type"), dbType, number("dimension"), text("distanceType"),
-                                           number("hnswM"), number("hnswEfConstruction"), number("hnswEfSearch"))
-                                       .holding(many(PATH));
-      case "PROJECTION" -> element("index").with(id, text("type"), dbType)
-                                           .holding(one(PATH), one(PROJECTION_FIELDS), one(PROJECTION_SORT));
+        element(INDEX).with(id, text("type"), dbType, text("keyType"), text("validTimeFormat").optional())
+                      .holding(many(PATH));
+      case "VECTOR" -> element(INDEX)
+                                     .with(id, text("type"), dbType, number("dimension"), text("distanceType"),
+                                         number("hnswM"), number("hnswEfConstruction"), number("hnswEfSearch"))
+                                     .holding(many(PATH));
+      case "PROJECTION" ->
+        element(INDEX).with(id, text("type"), dbType).holding(one(PATH), one(PROJECTION_FIELDS), one(PROJECTION_SORT));
       case "TEMPORAL_AGGREGATE" ->
-        element("index").with(id, text("type"), dbType).holding(one(PATH), one(TEMPORAL_AGGREGATE));
+        element(INDEX).with(id, text("type"), dbType).holding(one(PATH), one(TEMPORAL_AGGREGATE));
       default -> throw new DocumentException("Unknown index type '%s'", value(type));
     };
   }
@@ -195,7 +197,7 @@ final class IndexCatalogueForm {
     private static boolean isInteger(final String value) {
       try {
         return Integer.toString(Integer.parseInt(value)).equals(value);
-      } catch (final NumberFormatException notANumber) {
+      } catch (final NumberFormatException _) {
         return false;
       }
     }
@@ -210,6 +212,8 @@ final class IndexCatalogueForm {
   private record Child(Element element, boolean repeats) {
   }
 
+  // Sonar S6218: a private carrier that is never compared, hashed or printed.
+  @SuppressWarnings("java:S6218")
   private record Element(QNm name, Attribute[] attributes, List<Child> children, boolean text) {
 
     Element with(final Attribute... required) {

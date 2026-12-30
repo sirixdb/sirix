@@ -51,9 +51,9 @@ final class ReferenceCountConformanceTest {
         0L, 0L, 0, 0, 0, 0L);
   }
 
-  private static byte[] image(final DataRecord record) {
+  private static byte[] image(final DataRecord dataRecord) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    ((NodeKind) record.getKind()).serialize(sink, record, configuration());
+    ((NodeKind) dataRecord.getKind()).serialize(sink, dataRecord, configuration());
     return sink.toByteArray();
   }
 

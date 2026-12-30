@@ -54,8 +54,8 @@ final class ForeignColumnPageReleaseTest {
         mock(RevisionRootPageReader.class), null));
     doReturn(new PageReference().setKey(4_096)).when(reader).getLeafPageReference(2, -1, IndexType.DOCUMENT);
 
-    assertThrows(SirixIOException.class,
-        () -> reader.getRecordPageRegionsOnly(new IndexLogKey(IndexType.DOCUMENT, 2, -1, 1), RegionTable.ALL_KINDS, 0));
+    final var indexLogKey = new IndexLogKey(IndexType.DOCUMENT, 2, -1, 1);
+    assertThrows(SirixIOException.class, () -> reader.getRecordPageRegionsOnly(indexLogKey, RegionTable.ALL_KINDS, 0));
 
     verify(columns).close();
   }

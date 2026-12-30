@@ -1130,8 +1130,7 @@ final class RankTableReadViewTest {
     }
   }
 
-  private static long flushRankOrdered(final List<byte[]> sorted,
-      final StorageEngineWriter writer) {
+  private static long flushRankOrdered(final List<byte[]> sorted, final StorageEngineWriter writer) {
     final GlobalValueDictionaryWriter dictionary = new GlobalValueDictionaryWriter();
     dictionary.markRankOrdered();
     for (int i = 0; i < sorted.size(); i++) {

@@ -229,10 +229,10 @@ final class WholeFormatHistoryDifferentialTest {
         JsonNodeTrx writer = session.beginNodeTrx()) {
       final StringBuilder json = new StringBuilder("[");
       final List<Rec> values = new ArrayList<>();
-      for (int record = 0; record < RECORDS; record++) {
+      for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
         final Rec value = value(random);
         values.add(value);
-        json.append(record == 0
+        json.append(recordIndex == 0
             ? ""
             : ",").append(json(value));
       }
@@ -626,7 +626,7 @@ final class WholeFormatHistoryDifferentialTest {
   // Reading through queries
   // ---------------------------------------------------------------------------------------------
 
-  private void queries(final SplittableRandom random) throws Exception {
+  private void queries(final SplittableRandom random) {
     Databases.clearGlobalCaches();
     final long served = TemporalAggregateRoute.servedCount();
     try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();
@@ -725,8 +725,7 @@ final class WholeFormatHistoryDifferentialTest {
     return numbers;
   }
 
-  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String text)
-      throws Exception {
+  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String text) {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8)) {
       new Query(chain, text).serialize(context, printer);

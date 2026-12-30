@@ -159,8 +159,7 @@ final class ChangeLogPassedLeafTest {
   /** A slot that was removed from a leaf stays removed while later keys pass the leaf. */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  void aRemovedSlotOfAPassedLeafStaysRemoved(final VersioningType versioning, @TempDir final Path directory)
-      throws IOException {
+  void aRemovedSlotOfAPassedLeafStaysRemoved(final VersioningType versioning, @TempDir final Path directory) {
     final Path path = create(versioning, directory);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("data");
@@ -182,8 +181,7 @@ final class ChangeLogPassedLeafTest {
   /** Slabs in random order of size and revision, with later changes, over many windows. */
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  void everyRevisionReadsBackAfterManyPassedLeaves(final VersioningType versioning, @TempDir final Path directory)
-      throws IOException {
+  void everyRevisionReadsBackAfterManyPassedLeaves(final VersioningType versioning, @TempDir final Path directory) {
     final Path path = create(versioning, directory);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession("data");

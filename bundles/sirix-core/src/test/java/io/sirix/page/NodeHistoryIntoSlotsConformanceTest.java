@@ -34,8 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * FMT-243: the slotted page that takes the entries of an encoded one is as small as they allow,
@@ -68,10 +68,10 @@ final class NodeHistoryIntoSlotsConformanceTest {
     final MemorySegment image = reference == null
         ? page.getSlot(slot)
         : ((OverflowPage) reference.getPage()).getData();
-    final var record = config.recordPersister.deserialize(new MemorySegmentBytesIn(image), key, null, config);
-    return record instanceof DeletedNode
+    final var dataRecord = config.recordPersister.deserialize(new MemorySegmentBytesIn(image), key, null, config);
+    return dataRecord instanceof DeletedNode
         ? REMOVED
-        : assertInstanceOf(RevisionReferencesNode.class, record).getRevisions();
+        : assertInstanceOf(RevisionReferencesNode.class, dataRecord).getRevisions();
   }
 
   private static void assertSays(final ResourceConfiguration config, final Object[] entries,
@@ -147,7 +147,7 @@ final class NodeHistoryIntoSlotsConformanceTest {
         }
       }
     }
-    assertTrue(entries[7] != null, "fixture: a list at the limit");
+    assertNotNull(entries[7], "fixture: a list at the limit");
     assertEquals(deweyIds, entries[9] != null, "fixture: a list one byte beyond it");
     final ResourceConfiguration config = config(deweyIds);
     try (KeyValueLeafPage page = encoded(config, entries);
@@ -227,7 +227,8 @@ final class NodeHistoryIntoSlotsConformanceTest {
         frame.set(ValueLayout.JAVA_BYTE, at, (byte) 0);
       }
       final long before = framesInUse();
-      assertThrows(SirixIOException.class, () -> KeyValueLeafPage.mergeNodeHistory(List.of(newer, older), 13));
+      final var listValue = List.of(newer, older);
+      assertThrows(SirixIOException.class, () -> KeyValueLeafPage.mergeNodeHistory(listValue, 13));
       assertEquals(before, framesInUse());
     }
   }

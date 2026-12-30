@@ -8,7 +8,6 @@ import io.sirix.io.IOStorage;
 import io.sirix.io.Writer;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.page.OverflowPage;
-import io.sirix.page.PageKind;
 import io.sirix.page.PagePersister;
 import io.sirix.page.SerializationType;
 

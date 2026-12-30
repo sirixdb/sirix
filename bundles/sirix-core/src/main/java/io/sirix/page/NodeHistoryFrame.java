@@ -256,6 +256,9 @@ final class NodeHistoryFrame {
    * @param shape {@link #shape} of the frame
    * @return its bytes, negative with nothing written when {@code target} ends in front of its end
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   static int writeRecordImage(final MemorySegment frame, final long shape, final int code, final MemorySegment target,
       final int at) {
     final int longList = code - shortLists(shape) - 1;
@@ -285,6 +288,9 @@ final class NodeHistoryFrame {
     return length;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static int writeLongImage(final MemorySegment frame, final int longList, final MemorySegment target,
       final int at) {
     final int joined = longList - longLists(frame);
@@ -314,6 +320,9 @@ final class NodeHistoryFrame {
   }
 
   /** The own part and the common list side by side, which only a page under modification has. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static int writeJoinedImage(final MemorySegment frame, final int list, final int joined,
       final MemorySegment target, final int at) {
     final long own = longListRange(frame, list);
@@ -491,6 +500,9 @@ final class NodeHistoryFrame {
    *
    * @return the first rule that is broken, or {@code null}
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   static @Nullable String checkRunsAndMarkSlots(final MemorySegment frame, final NodeHistoryLanes lanes) {
     final String brokenStarts = lanes.hasStartMap()
         ? takeStartMap(frame, lanes)
@@ -558,6 +570,9 @@ final class NodeHistoryFrame {
     return null;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static @Nullable String mapListedStarts(final MemorySegment frame, final NodeHistoryLanes lanes) {
     long at = LANES + lanes.startsAt;
     for (int quarter = 0; quarter < NodeHistoryLanes.QUARTERS; quarter++) {
@@ -576,6 +591,9 @@ final class NodeHistoryFrame {
     return null;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static @Nullable String takeStartMap(final MemorySegment frame, final NodeHistoryLanes lanes) {
     MemorySegment.copy(frame, LANES + lanes.startsAt, frame, RUN_STARTS, NodeHistoryLanes.MAX_LISTED_STARTS);
     int word = 0;
@@ -611,6 +629,9 @@ final class NodeHistoryFrame {
   static final byte ALLOWED_FLAGS = FLAG_REMOVED | FLAG_LONG_LISTS | FLAG_OVERFLOW | FLAG_JOINED_LISTS;
 
   /** Read a page image from behind its flags and check it (FMT-242). */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   static KeyValueLeafPage read(final ResourceConfiguration resourceConfig, final BytesIn<?> source, final byte flags) {
     final long pageKey = readVarint(source, -1, "page key", (1L << 53) - 1);
     final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);
@@ -746,12 +767,18 @@ final class NodeHistoryFrame {
     return null;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static boolean hasUnusedBits(final MemorySegment frame, final int laneAt, final int values, final int width) {
     final int bits = values * width;
     return (bits & 7) != 0 && (frame.get(ValueLayout.JAVA_BYTE, laneAt + (bits >>> 3)) & 0xFF) >>> (bits & 7) != 0;
   }
 
   /** Rule 7. The revisions themselves are checked by the lookup that decodes them. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static @Nullable String checkLongLists(final MemorySegment frame, final NodeHistoryLanes lanes) {
     final int packedLists = lanes.packedLists();
     if (packedLists == 0) {

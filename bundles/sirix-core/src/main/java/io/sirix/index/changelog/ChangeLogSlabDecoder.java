@@ -114,17 +114,20 @@ final class ChangeLogSlabDecoder {
   /** Step over the record keys; returns where they begin. */
   private int checkRecords() {
     final int from = at;
-    long record = unsigned(Long.MAX_VALUE);
+    long recordKey = unsigned(Long.MAX_VALUE);
     for (int i = 1; i < count; i++) {
-      final long gap = unsigned(Long.MAX_VALUE - record);
+      final long gap = unsigned(Long.MAX_VALUE - recordKey);
       if (gap == 0) {
         throw damaged();
       }
-      record += gap;
+      recordKey += gap;
     }
     return from;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void checkShapes() {
     shapes = (int) unsigned(count);
     if (shapes == 0) {
@@ -238,7 +241,7 @@ final class ChangeLogSlabDecoder {
         ? null
         : new long[shapes][];
     entries = new Entry[count];
-    long record = 0;
+    long recordKey = 0;
     for (int i = 0; i < count; i++) {
       final int shape = shapeOf[i];
       long[] mask = masks == null
@@ -250,8 +253,8 @@ final class ChangeLogSlabDecoder {
           masks[shape] = mask;
         }
       }
-      record += unsigned();
-      entries[i] = new Entry(record, mask, row(shape, 0), row(shape, 1));
+      recordKey += unsigned();
+      entries[i] = new Entry(recordKey, mask, row(shape, 0), row(shape, 1));
     }
     at = behind;
   }

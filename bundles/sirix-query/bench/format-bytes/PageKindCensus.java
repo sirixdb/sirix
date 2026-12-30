@@ -117,6 +117,9 @@ public final class PageKindCensus {
     total[1] += bytes;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private void scan(final Path file) throws IOException {
     try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
       final long size = channel.size();

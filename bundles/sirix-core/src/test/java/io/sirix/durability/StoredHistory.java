@@ -160,7 +160,7 @@ public final class StoredHistory implements ModelledHistory {
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx writer = session.beginNodeTrx()) {
         final Node array = new Node(null, Kind.ARRAY, null);
-        for (int record = 0; record < plan.records; record++) {
+        for (int recordIndex = 0; recordIndex < plan.records; recordIndex++) {
           array.children.add(record());
         }
         final Node document = new Node(null, Kind.ARRAY, null);
@@ -290,27 +290,27 @@ public final class StoredHistory implements ModelledHistory {
         insert(writer, array);
         continue;
       }
-      final Node record = array.children.get(random.nextInt(array.children.size()));
+      final Node recordNode = array.children.get(random.nextInt(array.children.size()));
       switch (random.nextInt(16)) {
         case 0 -> {
-          writer.moveTo(record.key);
+          writer.moveTo(recordNode.key);
           writer.remove();
-          array.children.remove(record);
+          array.children.remove(recordNode);
         }
         case 1 -> insert(writer, array);
-        case 2 -> move(writer, array, record);
-        case 3, 4 -> zone(writer, record);
+        case 2 -> move(writer, array, recordNode);
+        case 3, 4 -> zone(writer, recordNode);
         case 5 -> {
-          final long lo = Instant.parse(record.always("lo").text()).getEpochSecond();
-          text(writer, record.always("hi"), time(lo + 1 + random.nextLong(VALID_SPAN)));
+          final long lo = Instant.parse(recordNode.always("lo").text()).getEpochSecond();
+          text(writer, recordNode.always("hi"), time(lo + 1 + random.nextLong(VALID_SPAN)));
         }
-        case 6 -> number(writer, record.always("price"), Long.toString(random.nextLong(-40, 40)));
-        case 7, 8 -> number(writer, record.always("num"), OddValues.number(random));
-        case 9, 10 -> text(writer, record.always("text"), OddValues.text(random));
-        case 11 -> note(writer, record);
-        case 12 -> tags(writer, record.always("tags"));
-        case 13 -> text(writer, record.always("stamp"), stamp());
-        default -> number(writer, record.always("hits"), Long.toString(++unique));
+        case 6 -> number(writer, recordNode.always("price"), Long.toString(random.nextLong(-40, 40)));
+        case 7, 8 -> number(writer, recordNode.always("num"), OddValues.number(random));
+        case 9, 10 -> text(writer, recordNode.always("text"), OddValues.text(random));
+        case 11 -> note(writer, recordNode);
+        case 12 -> tags(writer, recordNode.always("tags"));
+        case 13 -> text(writer, recordNode.always("stamp"), stamp());
+        default -> number(writer, recordNode.always("hits"), Long.toString(++unique));
       }
     }
   }
@@ -333,7 +333,7 @@ public final class StoredHistory implements ModelledHistory {
   }
 
   private void insert(final JsonNodeTrx writer, final Node array) {
-    final Node record = record();
+    final Node recordNode = record();
     final int at = array.children.isEmpty()
         ? 0
         : random.nextInt(4) == 0
@@ -341,58 +341,58 @@ public final class StoredHistory implements ModelledHistory {
             : array.children.size();
     if (at == 0) {
       writer.moveTo(array.key);
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(record.json()), JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(recordNode.json()), JsonNodeTrx.Commit.NO);
     } else {
       writer.moveTo(array.children.get(at - 1).key);
-      writer.insertSubtreeAsRightSibling(JsonShredder.createStringReader(record.json()), JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsRightSibling(JsonShredder.createStringReader(recordNode.json()), JsonNodeTrx.Commit.NO);
     }
-    array.children.add(at, record);
-    learn(writer, record);
+    array.children.add(at, recordNode);
+    learn(writer, recordNode);
   }
 
-  private void move(final JsonNodeTrx writer, final Node array, final Node record) {
+  private void move(final JsonNodeTrx writer, final Node array, final Node recordNode) {
     final Node neighbour = array.children.get(random.nextInt(array.children.size()));
     if (random.nextInt(4) == 0) {
-      if (array.children.getFirst() == record) {
+      if (array.children.getFirst() == recordNode) {
         return;
       }
       writer.moveTo(array.key);
-      writer.moveSubtreeToFirstChild(record.key);
-      array.children.remove(record);
-      array.children.addFirst(record);
+      writer.moveSubtreeToFirstChild(recordNode.key);
+      array.children.remove(recordNode);
+      array.children.addFirst(recordNode);
     } else {
-      final int of = array.children.indexOf(record);
+      final int of = array.children.indexOf(recordNode);
       final int to = array.children.indexOf(neighbour);
       if (to == of || to == of - 1) {
         return;
       }
       writer.moveTo(neighbour.key);
-      writer.moveSubtreeToRightSibling(record.key);
-      array.children.remove(record);
-      array.children.add(array.children.indexOf(neighbour) + 1, record);
+      writer.moveSubtreeToRightSibling(recordNode.key);
+      array.children.remove(recordNode);
+      array.children.add(array.children.indexOf(neighbour) + 1, recordNode);
     }
   }
 
-  private void zone(final JsonNodeTrx writer, final Node record) {
-    final Node zone = record.member("zone");
+  private void zone(final JsonNodeTrx writer, final Node recordNode) {
+    final Node zone = recordNode.member("zone");
     if (zone == null) {
       final Node inserted = JsonModel.string("zone", zoneName());
-      writer.moveTo(record.key);
+      writer.moveTo(recordNode.key);
       writer.insertObjectRecordAsFirstChild("zone", new StringValue(inserted.value));
-      record.children.addFirst(inserted);
-      learn(writer, record);
+      recordNode.children.addFirst(inserted);
+      learn(writer, recordNode);
     } else if (random.nextInt(4) == 0) {
       writer.moveTo(zone.key);
       writer.remove();
-      record.children.remove(zone);
+      recordNode.children.remove(zone);
     } else {
       text(writer, zone, zoneName());
     }
   }
 
   /** A member whose text has any size; now and then its value is not a text. */
-  private void note(final JsonNodeTrx writer, final Node record) {
-    final Node note = record.member("note");
+  private void note(final JsonNodeTrx writer, final Node recordNode) {
+    final Node note = recordNode.member("note");
     if (note != null && note.kind == Kind.STRING && random.nextInt(4) != 0) {
       text(writer, note, OddValues.anySize(random, plan.longestText));
       return;
@@ -400,13 +400,13 @@ public final class StoredHistory implements ModelledHistory {
     if (note != null) {
       writer.moveTo(note.key);
       writer.remove();
-      record.children.remove(note);
+      recordNode.children.remove(note);
     }
     if (random.nextInt(8) != 0) {
       final Node inserted = noteValue();
       inserted.binary = false;
       inserted.children.forEach(member -> member.binary = false);
-      writer.moveTo(record.key);
+      writer.moveTo(recordNode.key);
       writer.insertObjectRecordAsLastChild("note", value(inserted));
       if (inserted.kind == Kind.OBJECT) {
         final long object = writer.getNodeKey();
@@ -415,8 +415,8 @@ public final class StoredHistory implements ModelledHistory {
           writer.insertObjectRecordAsLastChild(member.name, value(member));
         }
       }
-      record.children.add(inserted);
-      learn(writer, record);
+      recordNode.children.add(inserted);
+      learn(writer, recordNode);
     }
   }
 
@@ -535,19 +535,19 @@ public final class StoredHistory implements ModelledHistory {
   // ---------------------------------------------------------------------------------------------
 
   private Node record() {
-    final Node record = new Node(null, Kind.OBJECT, null);
+    final Node recordNode = new Node(null, Kind.OBJECT, null);
     if (random.nextInt(8) != 0) {
-      record.children.add(JsonModel.string("zone", zoneName()));
+      recordNode.children.add(JsonModel.string("zone", zoneName()));
     }
-    record.children.add(JsonModel.number("id", Long.toString(++unique)));
-    record.children.add(JsonModel.number("hits", Long.toString(++unique)));
-    record.children.add(JsonModel.number("price", Long.toString(random.nextLong(-40, 40))));
-    record.children.add(JsonModel.number("num", OddValues.number(random)));
-    record.children.add(JsonModel.string("text", OddValues.text(random)));
-    record.children.add(JsonModel.string("stamp", stamp()));
+    recordNode.children.add(JsonModel.number("id", Long.toString(++unique)));
+    recordNode.children.add(JsonModel.number("hits", Long.toString(++unique)));
+    recordNode.children.add(JsonModel.number("price", Long.toString(random.nextLong(-40, 40))));
+    recordNode.children.add(JsonModel.number("num", OddValues.number(random)));
+    recordNode.children.add(JsonModel.string("text", OddValues.text(random)));
+    recordNode.children.add(JsonModel.string("stamp", stamp()));
     final long lo = START + random.nextLong(VALID_SPAN);
-    record.children.add(JsonModel.string("lo", time(lo)));
-    record.children.add(JsonModel.string("hi", time(lo + 1 + random.nextLong(VALID_SPAN))));
+    recordNode.children.add(JsonModel.string("lo", time(lo)));
+    recordNode.children.add(JsonModel.string("hi", time(lo + 1 + random.nextLong(VALID_SPAN))));
     final Node tags = new Node("tags", Kind.ARRAY, null);
     for (int tag = random.nextInt(4); tag > 0; tag--) {
       tags.children.add(switch (random.nextInt(5)) {
@@ -557,18 +557,18 @@ public final class StoredHistory implements ModelledHistory {
         default -> JsonModel.string(null, OddValues.text(random));
       });
     }
-    record.children.add(tags);
+    recordNode.children.add(tags);
     if (plan.symbolTables) {
       final Node phrases = new Node("phrases", Kind.ARRAY, null);
       for (int phrase = 0; phrase < Phrases.PER_RECORD; phrase++) {
         phrases.children.add(JsonModel.string(null, Phrases.of(random, era())));
       }
-      record.children.add(phrases);
+      recordNode.children.add(phrases);
     }
     if (random.nextInt(3) == 0) {
-      record.children.add(noteValue());
+      recordNode.children.add(noteValue());
     }
-    return record;
+    return recordNode;
   }
 
   private Node noteValue() {

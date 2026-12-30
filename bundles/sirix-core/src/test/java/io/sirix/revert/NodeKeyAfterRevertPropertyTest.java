@@ -26,6 +26,7 @@ import java.util.TreeMap;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -146,7 +147,7 @@ final class NodeKeyAfterRevertPropertyTest {
             assertTrue(first == null || first.equals(name),
                 "I2: key " + key + " names " + first + " and " + name + " (revision " + revision + ")");
             final String[] model = expected.get(key);
-            assertTrue(model != null, "I4: key " + key + " (" + name + ") is not in the model of revision " + revision);
+            assertNotNull(model, "I4: key " + key + " (" + name + ") is not in the model of revision " + revision);
             assertEquals(model[0], name, "I4: name of key " + key + " in revision " + revision);
             assertEquals(model[1], reader.getValue(), "I4: value of key " + key + " in revision " + revision);
           }
