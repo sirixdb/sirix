@@ -286,11 +286,23 @@ it, and the close asked for the second. That fits an error that comes at once. T
 
 ### Mutation of the changed lines
 
-174 mutants of the changed lines. A first run killed 150. Behaviour tests were added for 21 of the others: the refusal of the writer to
-store a page without its list (at the commit, ahead of it, and from the spill file), heads that are read as whole pages, the prepared
-column reader, a page that was written ahead and changed again, a leaf in the slot of a merged away one, the size of the side map of a copy,
-and each width of the routing index. Each of the 21 was put into the code by hand and fails one of them. Three are equivalent and recorded in
-`.github/mutation-dispositions.toml`: two bounds that no input reaches, and one comparison of numbers that always differ there.
+174 mutants of the changed lines, in two parts on `fe5b1e16`: 168 killed, one timed out, five survived the lane, none without a verdict.
+
+- Two survivors change when a copied index leaf makes its side map. Only an allocation test sees that, and those run outside the lane:
+  `OlderFragmentChecksumsAllocationBudgetTest` fails on both.
+- Three are equivalent: two bounds that no input reaches, and one comparison of numbers that always differ there.
+
+All five are in `.github/mutation-dispositions.toml`, the first two with their counterfactual runs. The five older entries for `splitTo`,
+`splitToWithInsert` and `recomputePrefix` were read again, because these methods now reset `discBitCount`; their guards are unchanged.
+
+A run before that had killed 150. Behaviour tests were added for 21 of the others: the refusal of the writer to store a page without its list
+(at the commit, ahead of it, and from the spill file), heads that are read as whole pages, the prepared column reader, a page that was
+written ahead and changed again, a leaf in the slot of a merged away one, the size of the side map of a copy, and each width of the routing
+index. Each of the 21 was put into the code by hand and fails one of them.
+
+Two remarks for whoever joins this. The parts were judged with the `pr_mutation.py` of main (`d2b4de4c`). The older one of this branch
+reports 20 mutants as measured by no part; these are mutants that PIT's own filters leave out (accessors of a record, `return null` made null, the step of a loop), which main's version knows. And the entry for
+`AbstractHOTIndexWriter.mergeIntoStoredLeaf` was stale before this change: the merge of main moved its index from 207 to 209.
 
 ## What must be timed on a quiet machine
 
