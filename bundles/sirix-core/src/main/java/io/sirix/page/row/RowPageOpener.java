@@ -299,7 +299,7 @@ public final class RowPageOpener {
     blockShift = runs > ROWS_OF_LARGE_BLOCKS
         ? 5
         : 6;
-    lanesAt = blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
+    lanesAt = RowPage.lanesBehind(blocksAt, blockShift);
     shapesAt = lanesAt + fragments * LANES_BYTES;
     valuesAt = shapesAt + (shapes + 1) * SHAPE_BYTES;
     runsAt = valuesAt + values * VALUE_BYTES;
@@ -389,6 +389,6 @@ public final class RowPageOpener {
   private RowPage page(final int used, final long pageKey, final ShapeTable table, final int fragments) {
     final MemorySegment made = frame;
     frame = MemorySegment.NULL; // the page owns it
-    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, lanesAt, fragments, shapesAt, shapes, slots);
+    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, fragments, shapesAt, shapes, slots);
   }
 }

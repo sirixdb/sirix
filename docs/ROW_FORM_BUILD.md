@@ -326,7 +326,7 @@ The measurement that led to these forms, with the ones that were not built, is `
 - **`PackedLane`** is the view for scans, reused from column to column: `find` codes a constant once and says whether to compare codes or bytes, `selectText` does both,
   `textOfRow` gives place and length without decoding, `numbers` and `decimals` give numbers without a text in between.
 
-**For whoever puts the row form together.** Take the fix of `RowRecords.readNumber` with this branch, or alone if this branch comes later. The writer's branch up to `de4fd803` stores a decimal, a float or a whole number of more than
+**For whoever puts the row form together.** The writer's branch has the repair of `RowRecords.readNumber` since `3cb4327c`. Every state before it stores a decimal, a float or a whole number of more than
 64 bits with foreign bytes when its page has a symbol table of FSST, and such a page cannot be read afterwards
 ([post-mortem](postmortems/row-page-number-among-compressed-texts.md)).
 
@@ -350,8 +350,12 @@ texts of packed columns at once. Both fit together in this way:
 - `RowPageDirectory` reads the body from an array here and from the frame there. The methods for packed columns read it by `HeapBits.decodeAt(body, ...)`, for which `bitsAt` is the same.
 
 Beyond the writer's branch these files of code conflict: `RowPage`, `RowPageDecoder`, `RowPageDirectory` and `RowPageOpener`, and `ForcedForms` of the tests. From here these parts have to stay:
-`RowPage.findText` asks `where < 0` first, as does `bytesNumber`; `RowRecord.findOfRow` with `entryOfTexts`, which `pageWithPlaces` sets back for another shape; and `RowPage` takes and gives back its memory by `RowFrames`,
+`RowPage.findText` asks `where < 0` first, as does `bytesNumber`; `RowRecord.findText` asks `PackedTexts.isOfRows` before that; and `RowPage` takes and gives back its memory by `RowFrames`,
 because a page can need more than the largest frame of the allocator ([post-mortem](postmortems/row-page-larger-than-a-frame.md)). Held reads have to be counted again after that with `GapTextReads`.
+
+**What the merges with the reader did.** The writer's branch and this one merged the same states apart from each other, `3cb4327c` and `9abf1923`. The result is the writer's version of the page and the cursor, with one
+difference: `RowRecord.findText` looks at the second long of a value first, and texts that the page has written out for each row need no more. Without that a text of 59 letters takes 1,085 instructions one record after the
+other, above the 1,082 of main. A version that kept the place from row to row took 35 less in order; it made plain texts dearer by 41 to 43 and is not used. `RowFormDiagnostics` counts the loads of packed columns like all others.
 
 **The frozen corpus** has the packed columns since the merge of the writer's head `2c854b21`: `json-packed-texts` holds numbers, letters and decimals, each with and without a
 dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-inventory.md)). The scanner reads the descriptors of the bytes and not the names of constants, so the bits are called
@@ -541,7 +545,7 @@ Reading, after the first use of a thread:
 | cursor that goes to another page that is in the cache | 180.5 | 180.5 | 141.3 | 141.3 | counted |
 | a copy of a record on another page, one field read | 230.8 | 167.6 | | **167.6** | `RowReadAllocationBudgetTest` |
 | the same, and the copy is kept | 248.1 | 184.9 | | **177.4** | `RowReadAllocationBudgetTest` |
-| open a page with 4 to 512 records, or with 1,024 | | | 784, 936 | 784, 936 | `RowReadAllocationBudgetTest` |
+| open a page with 4 to 512 records, or with 1,024 | | | 784, 936 | 840, 992 | `RowReadAllocationBudgetTest` |
 | open a page of the store, with all that a transaction adds | 4,458.2 | 4,461.1 | 2,159.3 | 2,131.5 | counted |
 
 By kind, a copy of which one field is read takes 128 bytes (boolean, null) to 176 (object) on a held page and 24 more on another one. The test holds each

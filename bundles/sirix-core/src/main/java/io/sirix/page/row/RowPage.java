@@ -115,22 +115,22 @@ public final class RowPage {
   private static final int SHORT_TEXT = 64;
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
+  // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
+  // object has no field that follows from others, so that these fields seldom stand on two cache lines.
   // The fields without an access modifier are read by RowRecord#moveToRow, which has to be one piece.
-  /** What the page owns, to read it. */
-  final MemorySegment frame;
   private final int usedBytes;
-  private final long pageKey;
-  final long firstKey;
-  private final ShapeTable table;
-  final long[] entries;
-  final int blocksAt;
-  final int blockShift;
-  private final int lanesAt;
   private final int fragments;
-  final int shapesAt;
   private final int shapes;
   private final int slots;
+  final long firstKey;
+  final int blocksAt;
+  final int blockShift;
+  final int shapesAt;
   private boolean closed;
+  /** What the page owns, to read it. */
+  final MemorySegment frame;
+  final long[] entries;
+  private final ShapeTable table;
   private final MemorySegment owned;
 
   /**
@@ -138,18 +138,16 @@ public final class RowPage {
    * @param slots how many slots its runs have
    */
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
-      final int blocksAt, final int blockShift, final int lanesAt, final int fragments, final int shapesAt,
-      final int shapes, final int slots) {
+      final int blocksAt, final int blockShift, final int fragments, final int shapesAt, final int shapes,
+      final int slots) {
     this.owned = frame;
     this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
-    this.pageKey = pageKey;
     this.firstKey = pageKey << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     this.table = table;
     this.entries = table.entries();
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
-    this.lanesAt = lanesAt;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
     this.shapes = shapes;
@@ -180,7 +178,7 @@ public final class RowPage {
 
   /** The page key. */
   public long pageKey() {
-    return pageKey;
+    return firstKey >> Integer.numberOfTrailingZeros(RowRecords.SLOTS);
   }
 
   /** The node key of slot 0. */
@@ -226,12 +224,17 @@ public final class RowPage {
   public int fragmentOf(final int slot) {
     final long run = run(slot);
     return run < 0
-        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesAt) / LANES_BYTES
+        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesOf(0)) / LANES_BYTES
         : -1;
   }
 
   int lanesOf(final int fragment) {
-    return lanesAt + fragment * LANES_BYTES;
+    return lanesBehind(blocksAt, blockShift) + fragment * LANES_BYTES;
+  }
+
+  /** Where the lanes start that follow the blocks. */
+  static int lanesBehind(final int blocksAt, final int blockShift) {
+    return blocksAt + (RowRecords.SLOTS >>> blockShift) * BLOCK_BYTES;
   }
 
   int usedShapes() {
@@ -511,7 +514,7 @@ public final class RowPage {
     VarHandle.loadLoadFence();
     if (closed) {
       throw new IllegalStateException(
-          "Page " + pageKey + " was given back. A copy of a record that outlives its page has to be unbound before");
+          "Page " + pageKey() + " was given back. A copy of a record that outlives its page has to be unbound before");
     }
   }
 
@@ -893,7 +896,7 @@ public final class RowPage {
   }
 
   SirixIOException damage(final String what) {
-    return damage(pageKey, what);
+    return damage(pageKey(), what);
   }
 
   static SirixIOException damage(final long pageKey, final String what) {
@@ -977,11 +980,17 @@ public final class RowPage {
   }
 
   private long findText(final long at, final long body, final int rank) {
+    return findText(word(at), word(at + Long.BYTES), body, rank);
+  }
+
+  /**
+   * @param texts the first long of the value
+   * @param where the second one
+   */
+  long findText(final long texts, final long where, final long body, final int rank) {
     final MemorySegment here = frame; // the checks of the segment are made once then
-    final long texts = load(here, at);
-    final long where = load(here, at + Long.BYTES);
     if (where < 0) {
-      return PackedTexts.find(here, body, texts, where, rank, pageKey);
+      return PackedTexts.find(here, body, texts, where, rank, pageKey());
     }
     final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
     final long code = bits(here, body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
@@ -1080,11 +1089,15 @@ public final class RowPage {
 
   /** Whether the text of a record is this one. Nothing is allocated unless it is a time of this length. */
   public boolean isText(final long reference, final byte[] expected) {
-    final int valueClass = classOf(reference);
+    return isText(classOf(reference), valueOf(reference), bodyOf(reference), rankOf(reference), expected);
+  }
+
+  boolean isText(final int valueClass, final long at, final long body, final int rank, final byte[] expected) {
     if (valueClass != ValueClass.TEXT) {
-      return TimestampText.length(valueClass) == expected.length && Arrays.equals(text(reference), expected);
+      return TimestampText.length(valueClass) == expected.length
+          && Arrays.equals(text(valueClass, at, body, rank), expected);
     }
-    return isTextOfPlace(findText(reference), expected);
+    return isTextOfPlace(findText(at, body, rank), expected);
   }
 
   boolean isTextOfPlace(final long found, final byte[] expected) {
@@ -1134,7 +1147,7 @@ public final class RowPage {
   private Number bytesNumber(final long at, final long body, final int rank) {
     final long found = findText(at, body, rank);
     if (found == PackedTexts.PACKED) {
-      return PackedTexts.decimalNumber(frame, body, word(at), word(at + Long.BYTES), rank, pageKey);
+      return PackedTexts.decimalNumber(frame, body, load(frame, at), load(frame, at + Long.BYTES), rank, pageKey());
     }
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {

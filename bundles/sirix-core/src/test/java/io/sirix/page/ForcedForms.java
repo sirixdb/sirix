@@ -6,6 +6,7 @@ package io.sirix.page;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.BytesOut;
 import io.sirix.page.interfaces.Page;
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowPageModel;
 import io.sirix.page.row.ShapeFixture;

@@ -9,6 +9,7 @@ import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeEntry;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
@@ -16,11 +17,13 @@ import net.jqwik.api.Property;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
@@ -147,6 +150,43 @@ final class PackedColumnPropertyTest {
       }
       assertEquals(Arrays.equals(before, text), rows.isText(reference, before));
       before = text;
+    }
+  }
+
+  /** Who reads one field of all rows asks once what the shape says of it: of the same record in another row only the kind is read. */
+  @Test
+  void theSameFieldOfAnotherRowNeedsOnlyItsKindFromTheShape() {
+    final String[] texts = {"1000", "2000", "3500", "7000", "7500"};
+    final List<RowRecordFixture> records = PackedColumnFixture.rows(PackedColumnFixture.TEXT,
+        PackedColumnFixture.texts(texts), PackedColumnFixture.texts("a", "bc", "", "d", "e"));
+    final long pageKey = 3;
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(pageKey, records, shapes);
+    final ShapeTable table = shapes.table();
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, table);
+    try {
+      final RowPage rows = Objects.requireNonNull(page.rows());
+      final RowRecord reader = new RowRecord();
+      final int second = 2 * 3 + 1; // a record and two fields: the first field of the third row
+      assertEquals(PackedColumnFixture.TEXT, reader.moveTo(rows, second));
+      final long[] entries = table.entries();
+      final long[] kept = entries.clone();
+      for (int i = 0; i < entries.length; i++) {
+        if (i % ShapeEntry.LONGS != 0) {
+          entries[i] = 0;
+        }
+      }
+      try {
+        for (final int row : new int[] {3, 4, 0, 1, 2}) {
+          assertEquals(PackedColumnFixture.TEXT, reader.moveTo(rows, row * 3 + 1));
+          assertEquals((pageKey << 10) + row * 3 + 1, reader.nodeKey());
+          assertEquals(texts[row], new String(reader.text(), StandardCharsets.US_ASCII));
+        }
+      } finally {
+        System.arraycopy(kept, 0, entries, 0, kept.length);
+      }
+    } finally {
+      page.close();
     }
   }
 }

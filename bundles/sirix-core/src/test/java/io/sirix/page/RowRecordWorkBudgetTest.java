@@ -116,8 +116,8 @@ final class RowRecordWorkBudgetTest {
   }
 
   /**
-   * Who reads one field of all rows learns once where its texts are if the page has written them out for each row (FMT-278).
-   * From then on a text takes the loads for its bytes, and one for its length if they are numbers.
+   * A text that the page has written out for its row (FMT-278) needs half of its value, the loads for its bytes, and one for
+   * its length if it is a number.
    */
   @Test
   void aPackedTextOfTheNextRowTakesTheLoadsOfItsBytes() {
@@ -131,8 +131,8 @@ final class RowRecordWorkBudgetTest {
       }
       final RowPage rows = open(texts(texts));
       reader.moveTo(rows, 1);
-      // Two for the places of the shape, one for the place of the texts.
-      assertEquals(2 + 1 + loadsOfPacked(texts.getFirst(), numbers), pageLongs(reader::text));
+      // Two more for the places of the shape.
+      assertEquals(2 + loadsOfPacked(texts.getFirst(), numbers), pageLongs(reader::text));
       for (int row = 0; row < texts.size(); row++) {
         reader.moveTo(rows, 2 * row + 1);
         final byte[] text = texts.get(row);
@@ -148,8 +148,8 @@ final class RowRecordWorkBudgetTest {
     return (text.length < Long.BYTES
         ? 0
         : (text.length + Long.BYTES - 1) / Long.BYTES) + (number
-            ? 1
-            : 0);
+            ? 2
+            : 1);
   }
 
   @Test

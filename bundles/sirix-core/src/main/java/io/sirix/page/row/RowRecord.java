@@ -28,8 +28,6 @@ public final class RowRecord {
   public static final int OTHER_PAGE = -3;
 
   private static final int NOT_READ = -1;
-  /** The page has not written out a text for the row. */
-  private static final long NOT_OF_ROWS = -1;
   private static final int ANY_ROW = -1;
   /** What a lookup reads at most: where rows start, where the runs are, the run, the shape. */
   private static final int LONGS_OF_LOOKUP = 4;
@@ -45,10 +43,6 @@ public final class RowRecord {
   private int lanes;
   private int values;
   private int body;
-  // Where the texts are that the page has written out for the rows of the shape, for the record of which the shape has
-  // its first long there: the next row has the same.
-  private int entryOfTexts = NOT_READ;
-  private long textsOfRows;
   // Both revisions of the last row whose were read, with the lanes that have them and the row, or that it is any row:
   // a row has one pair for all of its records, and often a body has one for all of its rows.
   private long revisions;
@@ -227,7 +221,6 @@ public final class RowRecord {
       body = (int) (lanesAndBody >>> 32);
       lanes = (int) lanesAndBody;
       shapeOfPlaces = shape;
-      entryOfTexts = NOT_READ;
     }
     return current;
   }
@@ -426,30 +419,26 @@ public final class RowRecord {
   }
 
   /**
-   * Find a text that the page has written out for the row. This is the shortest way, and packed columns go it.
+   * Find the text of the record: its place and in the high 32 bits its length.
    *
    * @param current {@link #pageWithPlaces()}
-   * @return the place and in the high 32 bits the length, or {@link #NOT_OF_ROWS}
    */
-  private long findOfRow(final RowPage current) {
-    if (entry != entryOfTexts) {
-      final long where = current.word(valueAt() + Long.BYTES);
-      if (!PackedTexts.isOfRows(where)) { // true for no other column, of whatever class
-        return NOT_OF_ROWS;
-      }
-      textsOfRows = where + body; // the place is in the lowest bits, and no place of a page fills them
-      entryOfTexts = entry;
-    }
-    return PackedTexts.findOfRow(current.frame, 0, textsOfRows, RowPage.rank(run));
+  private long findText(final RowPage current) {
+    final long at = valueAt();
+    final long where = current.word(at + Long.BYTES);
+    // The texts that the page has written out for each row need nothing else.
+    return PackedTexts.isOfRows(where)
+        ? PackedTexts.findOfRow(current.frame, body, where, RowPage.rank(run))
+        : current.findText(current.word(at), where, body, RowPage.rank(run));
   }
 
   /** The text of the record, as the bytes that were stored. */
   public byte[] text() {
     final RowPage current = pageWithPlaces();
-    final long found = findOfRow(current);
-    return found != NOT_OF_ROWS
-        ? current.textOfPlace(found)
-        : current.text(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
+    final int valueClass = ShapeEntry.valueClass(head);
+    return valueClass == ValueClass.TEXT
+        ? current.textOfPlace(findText(current))
+        : current.text(valueClass, valueAt(), body, RowPage.rank(run));
   }
 
   /**
@@ -459,19 +448,19 @@ public final class RowRecord {
    */
   public int copyText(final byte[] target) {
     final RowPage current = pageWithPlaces();
-    final long found = findOfRow(current);
-    return found != NOT_OF_ROWS
-        ? current.copyTextOfPlace(found, target)
-        : current.copyText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), target);
+    final int valueClass = ShapeEntry.valueClass(head);
+    return valueClass == ValueClass.TEXT
+        ? current.copyTextOfPlace(findText(current), target)
+        : current.copyText(valueClass, valueAt(), body, RowPage.rank(run), target);
   }
 
   /** Whether the text of the record is this one, as {@link RowPage#isText}. */
   public boolean isText(final byte[] expected) {
     final RowPage current = pageWithPlaces();
-    final long found = findOfRow(current);
-    return found != NOT_OF_ROWS
-        ? current.isTextOfPlace(found, expected)
-        : current.isText(valueReference(), expected);
+    final int valueClass = ShapeEntry.valueClass(head);
+    return valueClass == ValueClass.TEXT
+        ? current.isTextOfPlace(findText(current), expected)
+        : current.isText(valueClass, valueAt(), body, RowPage.rank(run), expected);
   }
 
   /** Whether the text of the record is stored as a time, and so has ASCII characters only. */

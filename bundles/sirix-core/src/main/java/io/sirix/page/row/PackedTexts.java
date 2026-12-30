@@ -215,12 +215,12 @@ final class PackedTexts {
   /** Find a text that the page has behind its body, as {@link RowPage} does for others, or answer {@link #PACKED}. */
   static long find(final MemorySegment memory, final long body, final long first, final long where, final int rank,
       final long pageKey) {
-    if ((where & WRITTEN) == 0) {
-      return PACKED;
+    if (isOfRows(where)) {
+      return findOfRow(memory, body, where, rank);
     }
-    return isInDictionary(where)
-        ? findPlace(memory, body, first, requirePlace(field(memory, body, where, rank), differentTexts(first), pageKey))
-        : findOfRow(memory, body, where, rank);
+    return (where & WRITTEN) == 0
+        ? PACKED
+        : findPlace(memory, body, first, requirePlace(field(memory, body, where, rank), differentTexts(first), pageKey));
   }
 
   /** Find a text behind the body by its place in the dictionary. */
