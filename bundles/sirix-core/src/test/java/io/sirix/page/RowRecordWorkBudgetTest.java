@@ -99,11 +99,14 @@ final class RowRecordWorkBudgetTest {
                .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "more than the head of the record");
   }
 
-  /** Eight bytes at a time from eight to 64 bytes; the last load may overlap. Other lengths are copied by the platform. */
+  /**
+   * A text in its row takes the two longs of its column and one word, which has its start and both of its ends (FMT-264).
+   * From eight to 24 bytes it is copied eight at a time; the last load may overlap. The platform copies other lengths.
+   */
   @Test
   void aShortTextTakesOneLoadForEightBytes() {
-    final int[] lengths = {7, 8, 9, 15, 16, 17, 24, 63, 64, 65};
-    final int[] loads = {0, 1, 2, 2, 2, 3, 3, 8, 8, 0};
+    final int[] lengths = {7, 8, 9, 15, 16, 17, 23, 24, 25, 64, 65};
+    final int[] loads = {0, 1, 2, 2, 2, 3, 3, 3, 0, 0, 0};
     final List<byte[]> texts = new ArrayList<>();
     for (int i = 0; i < lengths.length; i++) {
       texts.add(String.valueOf((char) ('a' + i)).repeat(lengths[i]).getBytes(StandardCharsets.US_ASCII));
@@ -112,6 +115,7 @@ final class RowRecordWorkBudgetTest {
     reader.moveTo(rows, 1);
     reader.text(); // the places of the shape are known from here on
     final long find = pageLongs(reader::text);
+    assertEquals(3, find, "loads for the place of a text");
     for (int i = 0; i < lengths.length; i++) {
       reader.moveTo(rows, 2 * i + 1);
       final long loaded = pageLongs(reader::text);
