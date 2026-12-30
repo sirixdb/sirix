@@ -124,7 +124,7 @@ GENERATED_SHAPES = ('K1_NULL_CHECK_INTRINSIC', 'K2_STATE_MACHINE_ENTRY', 'K3_SUS
 # and discarded every finished mutant. The STREAM listener flushes each analysed class as it
 # arrives; the reporter falls back to it and tolerates a record torn by the kill (CONV-202).
 STREAM_FILE = 'mutations-stream.xml'
-DAEMON_JVM_ARGS = '-Xmx3g'
+DAEMON_JVM_ARGS = '-Xmx2g'
 # CONV-206: the scheduled full-scope report mutates every line of the sources the default branch
 # changed within its window, which is stated in the report rather than fixed by the criterion.
 WINDOW_DAYS = 7
@@ -133,7 +133,7 @@ SUMMARY_MUTANT_LIMIT = 100
 # CONV-207: how much one analysis judges before the lane divides the change, and into how many
 # parts at most. The measurements behind both numbers are in the requirement.
 PART_LINES = 400
-PART_LIMIT = 10
+PART_LIMIT = 64
 PART_FILE = 'part.json'
 # The mutation jobs, by artifact name, and the modules each analyses (CONV-204).
 LANES = {'pr-mutation': {'skip': ('sirix-rest-api',)},

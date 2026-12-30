@@ -1,0 +1,10 @@
+# Bug: PR mutation coverage exhausts the controller heap
+
+- Fix / issue: [Joined format draft](https://github.com/sirixdb/sirix/pull/1740), CI run 52796398843.
+- Symptom: all nine core parts failed before executing a mutant. Part 7 failed after 388 seconds of PIT uptime, and its Gradle invocation lasted 7m02s.
+- Trigger: 413 changed compiled classes and 410 test patterns across the large format integration. Part 7 sent 667 test classes to coverage discovery.
+- Root cause: each part collects coverage from the full module selection as required by CONV-207. The PIT controller retains block-to-test and class coverage, and also resolves test identities while receiving the results. Its 1,536 MiB heap ran out in `CoverageData.createTestInfo`, while searching a classpath archive. Dividing changed lines alone leaves this baseline work in every part. The ten-part ceiling also forced much more mutation work per part than the normal 400-line budget.
+- Evidence: the joined-format selection at `81d228d0bd` reproduced 410 test patterns and reached 3,325 MiB used in the controller (2,970 MiB after collection) during coverage with a 4 GiB heap. The local run was stopped during resource contention before coverage finished. It supplies memory evidence but no complete mutation verdict or elapsed-time estimate.
+- Why tests missed it: the division and verdict tests model line membership and completeness, but the prior limit and heap were chosen with smaller real selections. The script tests did not check the actual Gradle task's controller budget.
+- Regression test: `DivisionTest` covers a 16,631-line core and 251-line query change, the per-lane part ceiling and its overflow. `PitMemoryContractTest` queries the configured PIT task. Existing part-run and judge tests preserve the complete selected test scope and reject incomplete evidence.
+- Lesson: measure both phases of a large mutation selection, with a bound on the memory of the controller and its concurrent children. A test associated with a different source can still kill a mutant, so retain the full selected baseline across parts. See [LESSONS.md](../LESSONS.md).
