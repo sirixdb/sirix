@@ -69,17 +69,23 @@ class PathSummaryEditScriptPropertyTest {
   private static final long NO_KEY = -1;
 
   /**
-   * Member names {@code k0} to {@code k4}: two more than the generated documents use, so that a
-   * rename or an insert finds a free name in most objects and still meets the documents' names
-   * elsewhere.
+   * Member names: more than the generated documents use, so that a rename or an insert finds a free
+   * name in most objects and still meets the documents' names elsewhere. {@code "Aa"} and
+   * {@code "BB"} have the same hash code, so they compete for one key of the name dictionary, and the
+   * second takes the key of the first once no record has the first any more.
    */
-  private static final int MEMBER_NAMES = 5;
+  private static final String[] MEMBER_NAMES = {"k0", "k1", "k2", "Aa", "BB"};
 
-  private enum Op {
-    INSERT, RENAME, MOVE, REMOVE, COMMIT, REOPEN
+  private static final QNm[] ELEMENT_NAMES = {new QNm("a"), new QNm("b"), new QNm("c"), new QNm("Aa"), new QNm("BB")};
+
+  private static final QNm[] ATTRIBUTE_NAMES = {new QNm("x"), new QNm("y"), new QNm("z"), new QNm("Aa"), new QNm("BB")};
+
+  /** UPDATE, COPY, REPLACE, REVERT and ROLLBACK are for {@link PathSummaryHistory} only. */
+  enum Op {
+    INSERT, UPDATE, RENAME, MOVE, REMOVE, COPY, REPLACE, COMMIT, REVERT, ROLLBACK, REOPEN
   }
 
-  private enum Position {
+  enum Position {
     FIRST_CHILD, RIGHT_SIBLING, LEFT_SIBLING
   }
 
@@ -94,11 +100,11 @@ class PathSummaryEditScriptPropertyTest {
   /**
    * The records of a document in document order, an element's namespaces and attributes behind it.
    */
-  private static final class Records {
+  static final class Records {
     private final LongArrayList keys = new LongArrayList();
     private final List<NodeKind> kinds = new ArrayList<>();
     private final List<NodeKind> parentKinds = new ArrayList<>();
-    private final Long2LongOpenHashMap parents = new Long2LongOpenHashMap();
+    final Long2LongOpenHashMap parents = new Long2LongOpenHashMap();
 
     Records(final XmlNodeReadOnlyTrx trx) {
       parents.defaultReturnValue(NO_KEY);
@@ -200,7 +206,7 @@ class PathSummaryEditScriptPropertyTest {
               writer.commit();
               applied = true;
             } else {
-              applied = applyXml(writer, step);
+              applied = applyXml(writer, step, ELEMENT_NAMES);
             }
             Statistics.label("XML steps")
                       .collect(step.op(), applied
@@ -229,12 +235,13 @@ class PathSummaryEditScriptPropertyTest {
     PathSummaryOracle.assertXmlMatchesFresh(database, writer, context);
   }
 
-  private static boolean applyXml(final XmlNodeTrx writer, final Step step) {
+  /** @param elementNames the names the step picks an element's name from */
+  static boolean applyXml(final XmlNodeTrx writer, final Step step, final QNm[] elementNames) {
     final Records records = new Records(writer);
     final Position position = Position.values()[step.position() % Position.values().length];
     return switch (step.op()) {
-      case INSERT -> insertXml(writer, records, step, position);
-      case RENAME -> renameXml(writer, records, step);
+      case INSERT -> insertXml(writer, records, step, position, elementNames);
+      case RENAME -> renameXml(writer, records, step, elementNames);
       case MOVE -> moveXml(writer, records, step, position);
       case REMOVE -> {
         // The root element stays: a document without one takes no structural insert.
@@ -250,12 +257,12 @@ class PathSummaryEditScriptPropertyTest {
     };
   }
 
-  private static boolean isStructural(final NodeKind kind) {
+  static boolean isStructural(final NodeKind kind) {
     return kind != NodeKind.ATTRIBUTE && kind != NodeKind.NAMESPACE;
   }
 
   private static boolean insertXml(final XmlNodeTrx writer, final Records records, final Step step,
-      final Position position) {
+      final Position position, final QNm[] elementNames) {
     final int value = step.value();
     final int kind = value % 6;
     if (kind >= 4) {
@@ -288,7 +295,7 @@ class PathSummaryEditScriptPropertyTest {
     switch (position) {
       case FIRST_CHILD -> {
         switch (kind) {
-          case 0 -> writer.insertElementAsFirstChild(elementName(value));
+          case 0 -> writer.insertElementAsFirstChild(elementNames[value % elementNames.length]);
           case 1 -> writer.insertTextAsFirstChild("t" + value);
           case 2 -> writer.insertCommentAsFirstChild("c" + value);
           default -> writer.insertPIAsFirstChild(piTarget(value), "v" + value);
@@ -296,7 +303,7 @@ class PathSummaryEditScriptPropertyTest {
       }
       case RIGHT_SIBLING -> {
         switch (kind) {
-          case 0 -> writer.insertElementAsRightSibling(elementName(value));
+          case 0 -> writer.insertElementAsRightSibling(elementNames[value % elementNames.length]);
           case 1 -> writer.insertTextAsRightSibling("t" + value);
           case 2 -> writer.insertCommentAsRightSibling("c" + value);
           default -> writer.insertPIAsRightSibling(piTarget(value), "v" + value);
@@ -304,7 +311,7 @@ class PathSummaryEditScriptPropertyTest {
       }
       case LEFT_SIBLING -> {
         switch (kind) {
-          case 0 -> writer.insertElementAsLeftSibling(elementName(value));
+          case 0 -> writer.insertElementAsLeftSibling(elementNames[value % elementNames.length]);
           case 1 -> writer.insertTextAsLeftSibling("t" + value);
           case 2 -> writer.insertCommentAsLeftSibling("c" + value);
           default -> writer.insertPIAsLeftSibling(piTarget(value), "v" + value);
@@ -314,7 +321,8 @@ class PathSummaryEditScriptPropertyTest {
     return true;
   }
 
-  private static boolean renameXml(final XmlNodeTrx writer, final Records records, final Step step) {
+  private static boolean renameXml(final XmlNodeTrx writer, final Records records, final Step step,
+      final QNm[] elementNames) {
     final int target = records.firstFitting(step.target(), index -> switch (records.kind(index)) {
       case ELEMENT, ATTRIBUTE, NAMESPACE, PROCESSING_INSTRUCTION -> true;
       default -> false;
@@ -325,7 +333,7 @@ class PathSummaryEditScriptPropertyTest {
     final long key = records.key(target);
     final int value = step.value();
     final QNm name = switch (records.kind(target)) {
-      case ELEMENT -> elementName(value);
+      case ELEMENT -> elementNames[value % elementNames.length];
       case ATTRIBUTE -> attributeName(value);
       case NAMESPACE -> namespaceName(value);
       default -> new QNm(piTarget(value));
@@ -371,12 +379,12 @@ class PathSummaryEditScriptPropertyTest {
     return true;
   }
 
-  private static boolean firstChildIsText(final XmlNodeTrx writer, final long element) {
+  static boolean firstChildIsText(final XmlNodeTrx writer, final long element) {
     assertTrue(writer.moveTo(element));
     return writer.moveToFirstChild() && writer.getKind() == NodeKind.TEXT;
   }
 
-  private static boolean meetsText(final XmlNodeTrx writer, final long anchor, final Position position) {
+  static boolean meetsText(final XmlNodeTrx writer, final long anchor, final Position position) {
     assertTrue(writer.moveTo(anchor));
     if (writer.getKind() == NodeKind.TEXT) {
       return true;
@@ -387,7 +395,7 @@ class PathSummaryEditScriptPropertyTest {
     return moved && writer.getKind() == NodeKind.TEXT;
   }
 
-  private static boolean hasAttribute(final XmlNodeTrx writer, final QNm name) {
+  static boolean hasAttribute(final XmlNodeTrx writer, final QNm name) {
     final long element = writer.getNodeKey();
     for (int i = 0, n = writer.getAttributeCount(); i < n; i++) {
       assertTrue(writer.moveToAttribute(i));
@@ -400,7 +408,7 @@ class PathSummaryEditScriptPropertyTest {
     return false;
   }
 
-  private static boolean hasNamespacePrefix(final XmlNodeTrx writer, final String prefix) {
+  static boolean hasNamespacePrefix(final XmlNodeTrx writer, final String prefix) {
     final long element = writer.getNodeKey();
     for (int i = 0, n = writer.getNamespaceCount(); i < n; i++) {
       assertTrue(writer.moveToNamespace(i));
@@ -413,12 +421,8 @@ class PathSummaryEditScriptPropertyTest {
     return false;
   }
 
-  private static QNm elementName(final int value) {
-    return new QNm(String.valueOf((char) ('a' + value % 3)));
-  }
-
   private static QNm attributeName(final int value) {
-    return new QNm(String.valueOf((char) ('x' + value % 3)));
+    return ATTRIBUTE_NAMES[value % ATTRIBUTE_NAMES.length];
   }
 
   private static QNm namespaceName(final int value) {
@@ -495,7 +499,7 @@ class PathSummaryEditScriptPropertyTest {
     PathSummaryOracle.assertJsonMatchesFresh(database, writer, context);
   }
 
-  private static boolean isMember(final NodeKind kind) {
+  static boolean isMember(final NodeKind kind) {
     return kind.isFusedAnyNamed();
   }
 
@@ -507,7 +511,7 @@ class PathSummaryEditScriptPropertyTest {
     return kind == NodeKind.ARRAY || kind == NodeKind.OBJECT_NAMED_ARRAY;
   }
 
-  private static boolean applyJson(final JsonNodeTrx writer, final Step step) {
+  static boolean applyJson(final JsonNodeTrx writer, final Step step) {
     final Records records = new Records(writer);
     final Position position = Position.values()[step.position() % Position.values().length];
     return switch (step.op()) {
@@ -519,7 +523,7 @@ class PathSummaryEditScriptPropertyTest {
         }
         // The drawn name or the next one its object does not hold yet.
         final long key = records.key(target);
-        for (int i = 0; i < MEMBER_NAMES; i++) {
+        for (int i = 0; i < MEMBER_NAMES.length; i++) {
           final String name = memberName(step.value() + i);
           if (!hasMember(writer, records.parents.get(key), name)) {
             assertTrue(writer.moveTo(key));
@@ -544,8 +548,7 @@ class PathSummaryEditScriptPropertyTest {
   }
 
   /** Where a record may go: a member into an object, any other record into an array. */
-  private static boolean fitsJson(final Records records, final int anchor, final Position position,
-      final boolean member) {
+  static boolean fitsJson(final Records records, final int anchor, final Position position, final boolean member) {
     final NodeKind anchorKind = records.kind(anchor);
     if (position == Position.FIRST_CHILD) {
       return member
@@ -558,7 +561,7 @@ class PathSummaryEditScriptPropertyTest {
   }
 
   /** The object a member put at the anchor would belong to. */
-  private static long objectOf(final Records records, final int anchor, final Position position) {
+  static long objectOf(final Records records, final int anchor, final Position position) {
     return position == Position.FIRST_CHILD
         ? records.key(anchor)
         : records.parents.get(records.key(anchor));
@@ -652,7 +655,7 @@ class PathSummaryEditScriptPropertyTest {
   }
 
   /** {@code true} if the object already holds a member of that name. */
-  private static boolean hasMember(final JsonNodeTrx writer, final long object, final String name) {
+  static boolean hasMember(final JsonNodeTrx writer, final long object, final String name) {
     assertTrue(writer.moveTo(object));
     if (writer.moveToFirstChild()) {
       do {
@@ -665,10 +668,10 @@ class PathSummaryEditScriptPropertyTest {
   }
 
   private static String memberName(final int value) {
-    return "k" + value % MEMBER_NAMES;
+    return MEMBER_NAMES[value % MEMBER_NAMES.length];
   }
 
-  private static ObjectRecordValue<?> memberValue(final int value) {
+  static ObjectRecordValue<?> memberValue(final int value) {
     return switch (value % 4) {
       case 0 -> new StringValue("s" + value);
       case 1 -> value % 8 == 1
@@ -684,7 +687,7 @@ class PathSummaryEditScriptPropertyTest {
   // ------------------------------------------------------------------ resources
 
   /** Rolls back and closes after a failed check, keeping the failure as what the run reports. */
-  private static void release(final AutoCloseable writer, final AutoCloseable session, final Throwable failure) {
+  static void release(final AutoCloseable writer, final AutoCloseable session, final Throwable failure) {
     try {
       if (writer instanceof XmlNodeTrx xml) {
         xml.rollback();
@@ -707,7 +710,7 @@ class PathSummaryEditScriptPropertyTest {
     return ResourceConfiguration.newBuilder(RESOURCE).buildPathSummary(true).build();
   }
 
-  private static void discard(final Path directory) {
+  static void discard(final Path directory) {
     Databases.removeDatabase(directory);
     try {
       Files.deleteIfExists(directory.getParent());
@@ -716,7 +719,7 @@ class PathSummaryEditScriptPropertyTest {
     }
   }
 
-  private static Path temporaryDirectory() {
+  static Path temporaryDirectory() {
     try {
       return Files.createTempDirectory("path-summary-property").resolve("database");
     } catch (final IOException e) {

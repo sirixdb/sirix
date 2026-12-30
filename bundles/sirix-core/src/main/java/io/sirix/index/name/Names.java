@@ -1,6 +1,7 @@
 package io.sirix.index.name;
 
 import java.util.Objects;
+import java.util.function.IntFunction;
 
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
@@ -10,6 +11,7 @@ import io.sirix.node.HashEntryNode;
 import io.sirix.node.NodeKind;
 import io.sirix.settings.Constants;
 import io.sirix.utils.Utf8;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
@@ -249,11 +251,7 @@ public final class Names {
   private void releaseUnusedEntries(final int lastKey, final StorageEngineWriter storageEngineWriter) {
     int key = lastKey;
     while (nameMap.containsKey(key) && countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
-      nameMap.remove(key);
-      countNameMapping.remove(key);
-      final long countNodeKey = countNodeMap.remove(key);
-      storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
-      storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+      dropEntry(key, storageEngineWriter);
 
       if (key == 0) {
         // Two keys lead to 0: the largest one, and the one in front of the "no name" key.
@@ -265,6 +263,25 @@ public final class Names {
         key--;
       }
     }
+  }
+
+  private void dropEntry(final int key, final StorageEngineWriter storageEngineWriter) {
+    nameMap.remove(key);
+    countNameMapping.remove(key);
+    final long countNodeKey = countNodeMap.remove(key);
+    storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
+    storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+  }
+
+  /**
+   * The first key of the probe chain of a hash. -1 is the "this node has no name" sentinel every name
+   * node carries, so it can never be handed out as a real key: a name stored there would read back as
+   * having no name at all. It is skipped both here (a name CAN hash to -1) and mid-walk.
+   */
+  private static int firstKey(final int hash) {
+    return hash == NO_NAME_KEY
+        ? 0
+        : hash;
   }
 
   /** The key behind this one in every probe chain. */
@@ -300,22 +317,8 @@ public final class Names {
     if (previousEntry == null) {
       // Encoding is paid exactly once per distinct dictionary entry. ClickBench repeats the same
       // 105 keys for every row; encoding before lookup allocated a byte[] for every field of every
-      // row even though only the first occurrence needs stored bytes. It comes first because it
-      // refuses a name that has no exact form (TXN-921), and nothing may have changed by then.
-      final byte[] encoded = Utf8.encode(name);
-      maxNodeKey++;
-
-      final HashEntryNode hashEntryNode = new HashEntryNode(maxNodeKey, key, name);
-      final HashCountEntryNode hashCountEntryNode = new HashCountEntryNode(maxNodeKey + 1, 1);
-
-      storageEngineWriter.createRecord(hashEntryNode, IndexType.NAME, indexNumber);
-      maxNodeKey++;
-
-      countNodeMap.put(key, maxNodeKey);
-      storageEngineWriter.createRecord(hashCountEntryNode, IndexType.NAME, indexNumber);
-
-      nameMap.put(key, new NameEntry(name, encoded));
-      countNameMapping.put(key, 1);
+      // row even though only the first occurrence needs stored bytes.
+      createEntry(key, name, 1, storageEngineWriter);
 
       return key;
     } else {
@@ -349,30 +352,79 @@ public final class Names {
   /**
    * Rebuild one occurrence in an import-owned name namespace. The explicit binding preserves
    * collision assignments used by persisted document hashes; ordinary inserts still use probing.
+   *
+   * <p>
+   * The free keys in front of {@code key} on the walk of the name get kept entries, so that the walk
+   * reaches the name in the copy too (FMT-503).
+   *
+   * @param key the key the name has in the source
+   * @param name the name
+   * @param sourceNames the name the source has at a key, in use or kept, or {@code null}
+   * @param writer the writer of the copy
    */
-  public void importName(final int key, final String name, final StorageEngineWriter writer) {
+  public void importName(final int key, final String name, final IntFunction<@Nullable String> sourceNames,
+      final StorageEngineWriter writer) {
     Objects.requireNonNull(name);
+    Objects.requireNonNull(sourceNames);
     Objects.requireNonNull(writer);
     if (key == NO_NAME_KEY) {
       throw new IllegalArgumentException("The no-name sentinel cannot be imported");
     }
     final NameEntry existing = nameMap.get(key);
+    if (existing != null && !existing.string().equals(name)) {
+      throw new IllegalStateException("Conflicting imported name binding at " + key);
+    }
     if (existing != null) {
-      if (!existing.string().equals(name)) {
-        throw new IllegalStateException("Conflicting imported name binding at " + key);
-      }
       addCount(key, 1, writer);
       return;
     }
+    keepEntriesInFront(key, name, sourceNames, writer);
+    createEntry(key, name, 1, writer);
+  }
+
+  /**
+   * Give every free key on the walk of a name a kept entry with the name the source has there. A kept
+   * entry is reached by the walk of its own name, so the same holds for each one this adds.
+   */
+  private void keepEntriesInFront(final int key, final String name, final IntFunction<@Nullable String> sourceNames,
+      final StorageEngineWriter writer) {
+    IntArrayList added = null; // almost always none: only names with colliding hashes stand behind another one
+    int currentKey = key;
+    String currentName = name;
+    while (true) {
+      for (int front = firstKey(currentName.hashCode()); front != currentKey; front = nextKey(front)) {
+        if (!nameMap.containsKey(front)) {
+          final String sourceName = sourceNames.apply(front);
+          if (sourceName == null) {
+            throw new IllegalStateException(
+                "The source has the name '" + currentName + "' at " + currentKey + " behind the free key " + front);
+          }
+          createEntry(front, sourceName, 0, writer);
+          if (added == null) {
+            added = new IntArrayList();
+          }
+          added.add(front);
+        }
+      }
+      if (added == null || added.isEmpty()) {
+        return;
+      }
+      currentKey = added.popInt();
+      currentName = nameMap.get(currentKey).string();
+    }
+  }
+
+  private void createEntry(final int key, final String name, final long count, final StorageEngineWriter writer) {
+    // First, because it refuses a name that has no exact form (TXN-921) before anything has changed.
     final byte[] encoded = Utf8.encode(name);
     final long entryKey = Math.addExact(maxNodeKey, 1);
     final long countKey = Math.addExact(entryKey, 1);
     writer.createRecord(new HashEntryNode(entryKey, key, name), IndexType.NAME, indexNumber);
-    writer.createRecord(new HashCountEntryNode(countKey, 1), IndexType.NAME, indexNumber);
+    writer.createRecord(new HashCountEntryNode(countKey, count), IndexType.NAME, indexNumber);
     maxNodeKey = countKey;
     countNodeMap.put(key, countKey);
     nameMap.put(key, new NameEntry(name, encoded));
-    countNameMapping.put(key, 1);
+    countNameMapping.put(key, count);
   }
 
   /**
@@ -426,12 +478,7 @@ public final class Names {
    * @return the key the name owns, occupied or free
    */
   private int probe(final String name, final int hash) {
-    // -1 is the "this node has no name" sentinel every name node carries, so it can never be handed
-    // out as a real key: a name stored there would read back as having no name at all. Skip it both
-    // as a chain head (a name CAN hash to -1) and mid-walk.
-    int key = hash == NO_NAME_KEY
-        ? 0
-        : hash;
+    int key = firstKey(hash);
     // Bound the walk by the table's population: a full pass means every slot is taken, and the
     // dictionary cannot hold another name.
     for (int probed = 0, live = nameMap.size(); probed <= live; probed++) {

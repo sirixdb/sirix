@@ -36,6 +36,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.TreeSet;
+import java.util.function.IntFunction;
 import io.sirix.page.delegates.BitmapReferencesPage;
 import io.sirix.page.delegates.FullReferencesPage;
 import it.unimi.dsi.fastutil.ints.Int2IntMap;
@@ -563,12 +564,20 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     }
   }
 
-  /** Rebuild an explicit JSON name binding in the private identity-import namespace. */
-  public void importJsonName(final int key, final String name, final StorageEngineWriter writer) {
+  /**
+   * Rebuild an explicit JSON name binding in the private identity-import namespace.
+   *
+   * @param key the key the name has in the source
+   * @param name the name
+   * @param sourceNames the name the source has at a key, in use or kept, or {@code null}
+   * @param writer the writer of the copy
+   */
+  public void importJsonName(final int key, final String name, final IntFunction<@Nullable String> sourceNames,
+      final StorageEngineWriter writer) {
     if (jsonObjectKeys == null) {
       jsonObjectKeys = getNames(writer, JSON_OBJECT_KEY_REFERENCE_OFFSET);
     }
-    jsonObjectKeys.importName(key, name, writer);
+    jsonObjectKeys.importName(key, name, sourceNames, writer);
   }
 
   /**

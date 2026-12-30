@@ -3122,10 +3122,10 @@ decrements with exact integers.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`
-- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java)
+- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`, `importName`
+- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java); [CopiedNameKeysPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CopiedNameKeysPropertyTest.java) (the names of a history copy)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S6 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The audit proposed to keep the entry of every removed name. That would let a dictionary grow with the names it once had, so an entry is kept only while something stands behind it.
+- **Gap/note:** Written on 2026-12-25 for finding S6 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The audit proposed to keep the entry of every removed name. That would let a dictionary grow with the names it once had, so an entry is kept only while something stands behind it. The rule for a history copy was added on 2026-12-30 ([write-up](../docs/postmortems/path-summary-name-key-reuse.md)): a copy that left out the first of two names with one hash left out its kept entry too, so the second name was not found by name and got a second key at its next insertion.
 
 A name dictionary gives each name a key. The key of a name is its Java string hash when that key is
 free, otherwise the first free key behind it, or the key that the name already has on the way there.
@@ -3145,11 +3145,22 @@ A kept entry MUST NOT be given to another name. The next occurrence of its own n
 carries it, and a reader finds it by the walk alone. A dictionary whose names are all in use has no
 kept entry.
 
+A history copy (TXN-406) gives each record of the copy the name key that it has in the source. Before
+it binds a name to a key, the copy MUST have an entry for every key in front of it on the walk of that
+name; for one that no record of the copy uses it MUST store a kept entry with the name that the source
+has there. The same holds for the keys in front of each kept entry that it stores. A copied revision gives up the
+names that the source gave up before it binds the new ones, so a key that the source has given to
+another name is free in the copy too. After the copy every rule above holds in the copied resource, so
+that it can be read and written by name like any other.
+
 **Acceptance criteria.** Compare random insertions and removals of names whose hashes are equal or
 neighbours, also around 2^31 − 1, −2, −1 and 0, with a plain map: one key for each name in use, exact
 counts, no key with two names, and a kept entry only in front of another entry; load the dictionary
 again on the way. In a store with "Aa" and "BB", which have the same hash, remove every "Aa", insert
 "BB" again, and require one key for "BB" in each revision, with and without a new process between them.
+Copy random histories of insertions, renames and removals of such names, from the first and from a later
+revision: each name of each copied revision has one key, the one it has in the source, a lookup by name
+finds it, its count is exact, and a name inserted into the copy afterwards gets the key it has there.
 
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 
@@ -3597,7 +3608,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-408 | See [FMT-408 evidence and remaining gaps](#fmt-408--the-freeze-and-the-frozen-files). | partial |
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
-| FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
+| FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java); [CopiedNameKeysPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CopiedNameKeysPropertyTest.java) | partial |
 | FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
 | FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
 | FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |

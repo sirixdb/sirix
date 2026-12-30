@@ -204,6 +204,12 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clause 5. A rename or a removal gives up a record's names only after the path summary has let go
+  of them, because a freed dictionary key goes to the next name with the same hash code.
+- Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). A history copy stores a kept
+  entry for each free key in front of a copied name, so that a name behind another one with the same
+  hash is found by name in the copy and keeps its one key. No byte of an ordinary commit changes.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
