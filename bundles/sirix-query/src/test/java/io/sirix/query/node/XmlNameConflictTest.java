@@ -17,6 +17,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
+import io.sirix.spec.Verifies;
 import java.nio.file.Path;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -27,6 +28,7 @@ final class XmlNameConflictTest {
   Path directory;
 
   @ParameterizedTest
+  @Verifies("TXN-921")
   @ValueSource(strings = {"rename node $$/r/@a as 'b'", "replace node $$/r/@a with attribute b {'replacement'}"})
   void aConflictingUpdateLeavesBothAttributes(final String update) {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build();
@@ -42,6 +44,7 @@ final class XmlNameConflictTest {
   }
 
   @ParameterizedTest
+  @Verifies("TXN-921")
   @ValueSource(strings = {"rename", "rename-read-wrapper", "replace", "replace-same-writer", "replace-read-wrapper", "replace-kind"})
   void aConflictingNodeCallLeavesTheWriterUsable(final String operation) {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
