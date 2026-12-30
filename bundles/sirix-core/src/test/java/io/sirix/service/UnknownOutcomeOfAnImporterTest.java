@@ -3,7 +3,10 @@
  */
 package io.sirix.service;
 
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
@@ -15,6 +18,7 @@ import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,10 +28,13 @@ import org.mockito.MockedStatic;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
 
@@ -130,6 +137,24 @@ final class UnknownOutcomeOfAnImporterTest {
       }
     }
     assertTrue(unknown > 0, "no barrier left the outcome unknown");
+  }
+
+  /** TXN-705 clause 5: settling keeps the complete original report for diagnostics. */
+  @Test
+  void aRemovedTargetRetainsTheOriginalFailureAsDetail() {
+    final Path target = directory.resolve("target");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(target)));
+    final IllegalStateException cause = new IllegalStateException("force failed");
+    final CommitOutcomeUnknownException failure =
+        new CommitOutcomeUnknownException("target", "resource", 1, Instant.EPOCH, false, cause);
+    final Database<JsonResourceSession> database = Databases.openJsonDatabase(target);
+
+    final RuntimeException settled = ShredderTarget.discard(target, database, failure);
+
+    assertSame(cause, settled.getCause());
+    assertArrayEquals(new Throwable[] {failure}, settled.getSuppressed());
+    assertNull(CommitOutcomeUnknownException.findIn(settled));
+    assertFalse(Files.exists(target));
   }
 
   private Exception run(final Tool tool, final Path source, final Path target, final int barrier) {
