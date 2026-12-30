@@ -83,8 +83,6 @@ final class RowPredicate {
   private void makeRoom() {
     final int nodes = predicate.ops.length;
     lanes = scan.lanes();
-    numbers = new long[Constants.NDP_NODE_COUNT];
-    texts = new long[Constants.NDP_NODE_COUNT];
     text = new byte[TimestampText.MAX_LENGTH];
     bitmaps = new long[nodes][WORDS];
     satisfying = new long[nodes][];
@@ -419,6 +417,7 @@ final class RowPredicate {
   }
 
   private void compareDoubles(final int group, final int node, final long[] target) {
+    numbers = LongArrays.grow(numbers, Constants.NDP_NODE_COUNT, 0);
     lanes.numbers(group, numbers);
     clear(group, target);
     final long from = lowDouble[node];
@@ -452,6 +451,7 @@ final class RowPredicate {
     }
     clear(group, target);
     final int rows = lanes.rows(group);
+    texts = LongArrays.grow(texts, Constants.NDP_NODE_COUNT, 0);
     lanes.ownTexts(group, texts);
     for (int row = 0; row < rows; row++) {
       if (isNumberOfBytesIn(node, texts[row])) {
@@ -524,6 +524,7 @@ final class RowPredicate {
         }
         clear(group, target);
         final int rows = lanes.rows(group);
+        texts = LongArrays.grow(texts, Constants.NDP_NODE_COUNT, 0);
         lanes.ownTexts(group, texts);
         for (int row = 0; row < rows; row++) {
           if (isTextIn(node, memory, texts[row])) {

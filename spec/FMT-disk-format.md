@@ -3351,7 +3351,9 @@ name or a path, not for one node key.
 9. *A page that is read for a few columns.* A scan that comes to a page whose places of values are not written (rule 3 of FMT-272)
    MUST find the place of a lane from the values of its shape and the descriptors of the columns, and MUST NOT write a place
    of a value that it does not ask for. What it has found out about the page is gone when it goes to the next one. A scan
-   that comes back to a page after another one was opened in between has all places written, so that no scan after it looks for one.
+   that comes back to a page after another one was opened in between writes more than it needs: the next 64 places of the page, or those that
+   are left. So a page that is scanned again and again gets all of its places, no scan after that looks for one, and no scan pays for a
+   whole page that may not be read again. Whoever has all places written starts with the first one that is missing.
 
 *Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none. The
 reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). The form of a page is known
@@ -3377,14 +3379,16 @@ once the places of the values are written. The first scan after a page was loade
 body again if another page was opened in between, and follows for each lane the values of its shape up to the one that it wants. It
 allocates nothing for a page, a lane or a value; a text that becomes part of the answer is allocated
 once for each entry of a dictionary, not for each row. A page without the path costs the first line of this table.
+A thread MUST NOT take room for the records of a page before it sees a page of rows, and takes it only for what its query reads then: a store with a few
+such pages has threads that see one.
 A page of the slotted form costs what it cost before this requirement.
 
 **Acceptance criteria.** Rules 2 to 4: for each width and each stride compare every kernel with a plain
 loop over the values, with none, some and all rows live, at both ends of the number range. Rule 5: each class with texts of its
 own form, of another, shorter, longer, and at both ends. Rules 1, 3, 7 and 8: every query of the
 query tests on a store of each form, under all four versioning types, and random histories with stores that
-mix both forms. Rule 9: count the places that are written for a page of many columns by one scan, by scans of two pages in turn, by a second scan
-and by a cursor, for pages of one and of several fragments, and compare what lanes, cursor and copies answer whichever of them comes first
+mix both forms. Rule 9: count the places that are written for a page of many columns by one scan, by scans of two pages in turn until none is missing, by a second scan
+and by a cursor before and after them, for pages of one and of several fragments, and compare what lanes, cursor and copies answer whichever of them comes first
 and with several threads at once. Rule 6 and the table: fill every byte of the page that is not in the table with other values
 and require the same answer. Work: budgets for page reads, expansions and allocated bytes.
 

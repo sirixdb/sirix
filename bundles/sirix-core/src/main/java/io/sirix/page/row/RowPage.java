@@ -118,6 +118,8 @@ public final class RowPage {
 
   /** So long is a text that is copied by loads. A longer one takes fewer instructions with the copy of the platform. */
   private static final int SHORT_TEXT = 24;
+  /** In {@link #nextValue()}, over the number of a value in its shape. */
+  static final int SHIFT_OF_SHAPE = Integer.numberOfTrailingZeros(RowRecords.SLOTS);
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
@@ -140,6 +142,11 @@ public final class RowPage {
   private final MemorySegment owned;
   /** Whether the places of the values are in the table (FMT-272, rule 3). Who sees this sees them. */
   private volatile boolean valuesWritten;
+  /**
+   * The first value whose place is not written: its shape, and in the low bits its number in the shape. Who sees it sees the
+   * places before it. A thread may set it back, which only repeats work, so it is read once for a decision.
+   */
+  private volatile int nextValue;
   /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
   private boolean scanned;
   private boolean hasNoBlocks;
@@ -313,8 +320,16 @@ public final class RowPage {
     }
   }
 
-  void valuesAreWritten() {
-    valuesWritten = true;
+  int nextValue() {
+    return nextValue;
+  }
+
+  /** The places in front of a value of a shape are written, and nobody has to write them again. */
+  void valuesAreWritten(final int shape, final int value) {
+    nextValue = shape << SHIFT_OF_SHAPE | value;
+    if (shape == shapes) {
+      valuesWritten = true;
+    }
   }
 
   boolean wasScanned() {

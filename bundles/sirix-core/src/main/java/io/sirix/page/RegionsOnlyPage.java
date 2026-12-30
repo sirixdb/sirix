@@ -53,6 +53,9 @@ public final class RegionsOnlyPage implements AutoCloseable {
   /** Revision the page fragment was written in. */
   private final int revision;
 
+  /** The columns of every fragment of rows: none. It is never closed. */
+  private static final RegionTable NO_COLUMNS = new RegionTable();
+
   /** The regions the caller asked for; kinds not requested are absent. */
   private final RegionTable regions;
 
@@ -179,7 +182,7 @@ public final class RegionsOnlyPage implements AutoCloseable {
   }
 
   private RegionsOnlyPage(final KeyValueLeafPage rows, final ShapeTable shapes) {
-    this(rows.getPageKey(), rows.getRevision(), 0, 0, new RegionTable(), null, false);
+    this(rows.getPageKey(), rows.getRevision(), 0, 0, NO_COLUMNS, null, false);
     this.rows = rows;
     this.shapes = shapes;
   }
@@ -462,12 +465,10 @@ public final class RegionsOnlyPage implements AutoCloseable {
       return;
     }
     closed = true;
-    try {
+    if (rows != null) {
+      rows.close();
+    } else {
       regions.close();
-    } finally {
-      if (rows != null) {
-        rows.close();
-      }
     }
   }
 }

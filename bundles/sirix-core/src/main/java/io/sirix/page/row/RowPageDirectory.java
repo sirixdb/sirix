@@ -148,6 +148,13 @@ final class RowPageDirectory {
    * @throws SirixIOException if the body breaks a rule
    */
   void open(final MemorySegment source, final long from, final int length, final long key, final ShapeTable table) {
+    openAgain(source, from, length, key, table);
+    checkLinks();
+    checkLinksOfShapes();
+  }
+
+  /** As {@link #open} for a body in the memory of a page, whose links were checked when it came there. */
+  void openAgain(final MemorySegment source, final long from, final int length, final long key, final ShapeTable table) {
     memory = source;
     bodyAt = from;
     end = length;
@@ -189,8 +196,6 @@ final class RowPageDirectory {
     if (at != end) {
       throw damage((end - at) + " bytes follow its last field");
     }
-    checkLinks();
-    checkLinksOfShapes();
   }
 
   /** The page has its body in other memory from here on. */
@@ -898,18 +903,23 @@ final class RowPageDirectory {
   }
 
   /**
-   * Write the places of the values of a shape as a {@link RowPage} has them, and the texts of its packed columns.
+   * Write the places of some values of a shape as a {@link RowPage} has them, and the texts of their packed columns.
    *
-   * @param offset where the first place belongs
+   * @param from the first value of them
+   * @param offset where the place of the first value of the shape belongs
    */
-  void writeValues(final int shape, final MemorySegment target, final long offset) {
+  void writeValues(final int shape, final int from, final int count, final MemorySegment target, final long offset) {
     placeValues(shape, ALL_PLACES);
     final int first = columns.firstPlace[shape];
-    final int last = columns.firstPlace[shape + 1];
-    for (int place = first; place < last; place++) {
+    for (int place = first + from; place < first + from + count; place++) {
       writeTexts(shape, place);
       writeValue(place, target, offset + (long) (place - first) * RowPage.VALUE_BYTES);
     }
+  }
+
+  /** How many records of a shape have a value. */
+  int values(final int shape) {
+    return columns.firstPlace[shape + 1] - columns.firstPlace[shape];
   }
 
   /** How many records of a shape have their value in an overflow page. */

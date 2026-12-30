@@ -893,6 +893,7 @@ What was above the slotted form before, and what repaired it:
   dictionaries once, without the codes of the rows. One dictionary for a path and page that all shapes use was the other way; it needs a place for each path in the
   head of a page and an exception for texts that never repeat, and the two smaller steps were enough.
 - **ClickBench Q0 cold, 0.75 to 4.10 MB before.** The shape table is read where a page names a shape of it, segment by segment, and not when the resource opens.
+  The room for loaded shapes is made for those that the first page names, and doubles.
 - **JSONBench, 1.06 to 1.10 before.** No scan runs here; each post is walked with a cursor. The repair is the reader's shorter way to bind a row.
 - **A store with pages of both forms.** A scan guessed from the page before whether the next one has rows, and read it whole then. The
   read that asks for the columns tells the form now, and the bytes that it read become the page.
@@ -1018,6 +1019,7 @@ These were open or came up on the way:
 | A scan asks each page for its columns, and a page of rows is opened from the bytes that this read (FMT-279, *Work*) | *A guess by the pages before*, as built for a while: no hand-over in the reader, but in a store with pages of both forms every wrong guess reads a page twice, or a slotted page whole for one column. *The form in the reference:* a bit for each page, in a structure that all pages use |
 | The first scan with a filter on one field reads the fragments of a page as they are; the page is put together for the one that comes back | *Putting it together at once*, as before: 99.2 instead of 62.6 million cost for `NUMBERS` with rows and `DIFFERENTIAL`. *Never putting it together:* each warm scan would pay for all fragments again. *Columns made of small fragments of rows*, as built for a while: 104.3 instead of 81.2 where the writer chooses the form. *A writer that keeps a chain in one form:* it would have to give up rows for small changes, which are where they save most |
 | Such a fragment is opened without the blocks that find the record of a slot | One way to open a page: 1,500 instructions and 15 first-level misses more for each fragment |
+| The room for loaded shapes doubles, up to an estimate for the whole table | *The estimate at once*, as built for a while: a query that needs few shapes allocated 0.6 MB more, once for each opened resource. A query that needs all of them copies each once or twice now. A writer needs all and takes the estimate |
 | No columns of a row page are read without the page | A read of single parts of a row page would need their places in the reference. A cold scan of one field over a slotted store loads less of each page |
 | The difference of two revisions compares two records field by field, also a row with a slotted record; only compressed texts and overflow values are read | Comparing images of records, as before: a page of rows would make its slotted form for it |
 
@@ -1090,7 +1092,7 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`a37a758c1`), the
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`0fec926c3`), the
 joined format with main (`e2bf1ea3f`) and the [storage base](STORAGE_BASE.md) (`849b24a39`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.

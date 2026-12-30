@@ -163,6 +163,30 @@ final class RowScanAllocationBudgetTest {
     }
   }
 
+  /**
+   * Each thread of a query has a filter of its own. In a store with few row pages most of them see one page or two, so a
+   * filter of numbers makes no room for texts, for counts of a dictionary, for single records or for values that it
+   * compares where they are.
+   */
+  @Test
+  void aFilterMakesRoomOnlyForWhatItReads() throws Exception {
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    withPages((executor, pages) -> {
+      final CompiledPredicate compiled = executor.compile(new PredicateNode.NumCmp("id", "lt", 1_200));
+      long least = Long.MAX_VALUE;
+      for (int run = 0; run < 20; run++) {
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        final RowPredicate filter = RowPredicate.of(compiled, -1);
+        assertTrue(filter.open(pages.get(run % 2)));
+        assertTrue(filter.count() > 0);
+        least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+      }
+      // An array of a long for each record of a page takes 8,208 bytes. One is needed, for the rows of a page with several
+      // shapes. The arrays of a filter that needs all of them take 57,000 more than what is left.
+      assertTrue(least <= 8_208 + 9_500, least + " bytes for a filter of one number and its first page");
+    });
+  }
+
   @Test
   void valuesAndGroupsAllocateNothingForAPage() throws Exception {
     withPages((executor, pages) -> {
