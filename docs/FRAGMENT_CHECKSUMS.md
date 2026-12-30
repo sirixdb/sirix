@@ -366,7 +366,7 @@ checksum lists, the reference blocks and the XML histories pass. The whole suite
 | `RowPageImage.renumber`, used when a spilled page is copied | the list is stepped over and copied; it is final when the page is spilled |
 | the choice of the form in `PageKind` | the flag is set for the slotted form, as here, and for the row form in the image; the size that decides between them has the same list on both sides, so it cannot change the choice |
 | `opened` in `NodeStorageEngineReader` | both: `requireChecksumsOfHead` first, then the shapes. Damage is refused before the shape table is looked up |
-| `readRegionsOrKeepRows` in `NodeStorageEngineReader`, two calls | `requireChecksumsOfHead` on what it returns, a page of columns or of rows, before an older fragment is read. Without it a query over columns reads the older fragments unchecked, and no test that reads whole pages sees it |
+| `readRegionsOrKeepRows` in `NodeStorageEngineReader`, two calls | `requireChecksumsOfHead` on the columns it returns, before an older fragment is read; a page of rows that it keeps is checked where `readOrTakeRows` hands it out. Without it a query over columns reads the older fragments unchecked, and no test that reads whole pages sees it |
 | `encodeSpilledPage` in `NodeStorageEngineWriter` | `OlderFragmentChecksums.requireStorable` in front of the write; the hunk of this branch only added that line |
 | `VersioningType` | keep both methods, they are independent |
 | `FragmentReplacementTest`, `OlderFragmentChecksumsReadTest` | page kind 22 as a fourth kind |
