@@ -15,7 +15,7 @@ In the order of their merges.
 | Data integrity: a value is stored exactly or refused, and every name is indexed | TXN-921, JAPI-303 and postmortems | `00574c016` | [half surrogates](postmortems/half-surrogate-pair.md), [removed names](postmortems/removed-name-gap.md) and the others of that branch |
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
-| Joined format, as it went on | | `81d228d0b` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Joined format, as it went on | | `43d70d7c9` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
@@ -236,6 +236,20 @@ The table is of the program code after the last repairs of the writer (the check
 the refusals before the automatic commit). The same proof with other seeds passed on the code before them, with 65,437 crashed stores.
 
 The whole core and query suites, the allocation budgets, the MCP tests and the REST tests without a network passed on the same program code.
+
+### The last steps, 30 December
+
+After the table above came the refusals of all changing calls before they change anything, the merge of the joined format with the aggregate
+leaves of 4,128 bytes, and the merge of its limit for large values on the heap. What has run since:
+
+| What ran | On | Result |
+|---|---|---|
+| Core suite, 27,571 tests in 1,551 classes (97 skipped) | `425414138` | no fault of the program; one test of allocation failed [beside a mock](postmortems/allocation-test-beside-mocks.md) and runs in a clean process now |
+| Core classes that the merge of the limit touches, 4,294 tests in 169 classes | the merged head | passed |
+| Query suite, 6,785 tests in 473 classes (34 skipped) | the merged head | passed |
+| Clean processes of core and query, 476 tests; MCP, 165; REST without a network, 1,259 | the merged head | passed |
+| Crashes and histories, full size, new seeds | the merged head | running |
+| Mutation lane over all lines since `f1eddc979` | the merged head | waits for the suites |
 
 ## Mutants of the added lines
 

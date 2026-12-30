@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /** Nothing of a Supply History 1 campaign is read or written outside of its directory. */
 final class BitemporalCampaignTest {
@@ -22,6 +24,8 @@ final class BitemporalCampaignTest {
   }
 
   @Test
+  @DisabledOnOs(value = OS.WINDOWS,
+      disabledReason = "the default root is a path of Linux and macOS; on Windows a campaign names its root")
   void theDefaultRootHoldsTheCampaign() {
     assertEquals(Path.of("/var/tmp/sirix-bitemporal/events"),
         BitemporalCampaign.requireInside(Path.of("/var/tmp/sirix-bitemporal/run/../events"), "path"));
@@ -32,10 +36,13 @@ final class BitemporalCampaignTest {
 
   @Test
   void aNamedRootReplacesTheDefaultOne() {
-    System.setProperty(PROPERTY, "/data/kit/./run");
-    assertEquals(Path.of("/data/kit/run/sh1"), BitemporalCampaign.requireInside(Path.of("/data/kit/run/sh1"), "path"));
+    // Below the root of the working directory, so that the named root is absolute on every system.
+    final Path kit = Path.of("").toAbsolutePath().getRoot().resolve("data").resolve("kit");
+    System.setProperty(PROPERTY, kit.resolve(".").resolve("run").toString());
+    final Path inside = kit.resolve("run").resolve("sh1");
+    assertEquals(inside, BitemporalCampaign.requireInside(inside, "path"));
     refused("/var/tmp/sirix-bitemporal/events");
-    refused("/data/kit");
+    refused(kit.toString());
   }
 
   @Test
