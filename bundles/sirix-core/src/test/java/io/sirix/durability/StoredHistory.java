@@ -35,6 +35,7 @@ import io.sirix.settings.VersioningType;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -103,6 +104,7 @@ public final class StoredHistory implements ModelledHistory {
 
   final Plan plan;
   final java.nio.file.Path location;
+  final String resource;
   /** Index 0 is the empty revision of the bootstrap. */
   final List<State> revisions = new ArrayList<>();
   private final SplittableRandom random;
@@ -110,15 +112,21 @@ public final class StoredHistory implements ModelledHistory {
   private long write;
 
   public StoredHistory(final Plan plan, final java.nio.file.Path location) {
+    this(plan, location, RESOURCE);
+  }
+
+  /** The history of one resource; {@link #create} makes the database unless another one did. */
+  public StoredHistory(final Plan plan, final java.nio.file.Path location, final String resource) {
     this.plan = plan;
     this.location = location;
+    this.resource = resource;
     random = new SplittableRandom(plan.seed);
   }
 
   /** This history up to {@code newest}, to be continued in a copy of the store at another place. */
   @Override
   public StoredHistory continuedAt(final java.nio.file.Path copy, final int newest) {
-    final StoredHistory continued = new StoredHistory(plan, copy);
+    final StoredHistory continued = new StoredHistory(plan, copy, resource);
     continued.revisions.addAll(revisions.subList(0, newest + 1));
     continued.unique = unique + 1_000_000;
     continued.write = write + 1_000_000;
@@ -127,6 +135,11 @@ public final class StoredHistory implements ModelledHistory {
 
   static Path<QNm> path(final String text) {
     return Path.parse(text, PathParser.Type.JSON);
+  }
+
+  @Override
+  public void revertedElsewhere(final int revision) {
+    revisions.add(revisions.get(revision).copy());
   }
 
   @Override
@@ -140,9 +153,11 @@ public final class StoredHistory implements ModelledHistory {
 
   @Override
   public void create() {
-    Databases.createJsonDatabase(new DatabaseConfiguration(location));
+    if (!Files.exists(location)) {
+      Databases.createJsonDatabase(new DatabaseConfiguration(location));
+    }
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+      database.createResource(ResourceConfiguration.newBuilder(resource)
                                                    .storageType(StorageType.FILE_CHANNEL)
                                                    .versioningApproach(plan.versioning)
                                                    .stringCompressionType(plan.symbolTables
@@ -157,7 +172,7 @@ public final class StoredHistory implements ModelledHistory {
                                                    .validTimePaths("lo", "hi")
                                                    .storeDiffs(false)
                                                    .build());
-      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+      try (JsonResourceSession session = database.beginResourceSession(resource);
           JsonNodeTrx writer = session.beginNodeTrx()) {
         final Node array = new Node(null, Kind.ARRAY, null);
         for (int recordIndex = 0; recordIndex < plan.records; recordIndex++) {
@@ -209,7 +224,7 @@ public final class StoredHistory implements ModelledHistory {
   @Override
   public Phrases.Use valuePageUse() {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
-        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonResourceSession session = database.beginResourceSession(resource);
         JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       return Phrases.Use.of(reader.getStorageEngineReader());
     }
@@ -220,7 +235,7 @@ public final class StoredHistory implements ModelledHistory {
   public int recoveredRevision(final java.nio.file.Path crashed) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(crashed);
-        JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        JsonResourceSession session = database.beginResourceSession(resource)) {
       DerivedIndexTestSupport.await(session);
       return session.getMostRecentRevisionNumber();
     }
@@ -234,7 +249,7 @@ public final class StoredHistory implements ModelledHistory {
   @Override
   public String step() {
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
-        JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        JsonResourceSession session = database.beginResourceSession(resource);
         JsonNodeTrx writer = session.beginNodeTrx()) {
       return step(session, writer);
     }

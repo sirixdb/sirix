@@ -838,7 +838,7 @@ For resources included under TXN-615 clause 10, backup MUST copy hidden `$derive
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [BackupManager.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupManager.java):`backupDatabase`; [BackupSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/backup/BackupSnapshot.java):`start`; [BackupPins.java](../bundles/sirix-core/src/main/java/io/sirix/access/BackupPins.java):`pinCurrentResources`; [BackupPinRegistry.java](../bundles/sirix-core/src/main/java/io/sirix/access/BackupPinRegistry.java):`isPinned`, `beginDatabaseRemoval`; [PinnedRevisionFiles.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/PinnedRevisionFiles.java):`capture`, `copyTo`; [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`pinPersistentResources`, `removeResource`, `beginResourceReplacement`; [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`removeDatabase`
-- **Verified by:** [BackupStartSnapshotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotConformanceTest.java); [BackupStartSnapshotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotPropertyTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java)
+- **Verified by:** [BackupStartSnapshotConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotConformanceTest.java); [BackupStartSnapshotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupStartSnapshotPropertyTest.java); [BackupRestoreTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupRestoreTest.java); [BackupOfHistoriesTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/BackupOfHistoriesTest.java) (every index kind, the value page and the derived resource, under commits); [KilledBackupTest.java](../bundles/sirix-core/src/test/java/io/sirix/backup/KilledBackupTest.java) (the process is killed)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** The pins and the refusals are process-local, as clause 6 says. An idle or slow backup keeps truncation below its pins refused for as long as it runs.
 
@@ -866,7 +866,9 @@ At backup start, subject to TXN-615 clause 10, backup MUST pin the set of resour
    IN_MEMORY ones included, can be dropped.
 4. **Pinned data.** A committed revision's bytes never change and later commits only append, so the
    copy takes the page store up to the end of the pinned revision root and the revision records up to
-   the pinned revision. What is replaced in place (the superblock and beacon region, and the
+   the pinned revision. A commit writes its root last, so everything the revision refers to lies
+   before that end: records, every index, the value page with its symbol tables and dictionaries
+   (FMT-274), and the older fragments with their checksums (FMT-249). What is replaced in place (the superblock and beacon region, and the
    resource settings with the policy of CONF-109) is captured at the start. Index catalogues and update-diff sidecars of later
    revisions, spill files and other runtime files are not copied. The backup keeps a read-only
    transaction open at each pinned head until it ends. It is a reader like any other, so TXN-404

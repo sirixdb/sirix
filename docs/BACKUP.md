@@ -86,6 +86,10 @@ state) under TXN-615, retirement tombstones, and the runtime files listed below.
   commit.
 - **Full history.** SirixDB never rewrites old revisions, so the backup contains *all*
   revisions up to the start of the backup, per resource.
+- **Every page kind.** The copy ends with the pinned revision root, and a commit writes that root
+  last. So the symbol tables and dictionaries below the value page, the older page fragments with their
+  checksums, and every index are in it. `BackupOfHistoriesTest` compares each restored revision with a
+  model of what was written, for the four versioning types, JSON and XML, with commits during the copy.
 - **Independence.** Commits made to the original after the start of the backup do not affect it.
 - **Skipped resources.** `BackupSummary.notBackedUp()` lists the IN_MEMORY resources omitted
   under TXN-615. The CLI prints these names even without `-v`; their files and settings are
@@ -180,3 +184,12 @@ leftover cleanup follow TXN-615.
 
 Filesystem snapshots (LVM, ZFS) are safe only if the snapshot is atomic across all files of
 the resource. ext4 + LVM is fine; per-file snapshots are not.
+
+## Choices and their price
+
+| Choice | The other way, and what it costs |
+|---|---|
+| Writers go on during the copy; the backup ends at the heads of its start. | Holding every writer lock for the whole copy would include nothing more, and every commit would wait for as long as the copy takes. |
+| Dropping a pinned resource and truncating below a pin fail at once. | Waiting for the backup would hold the caller, and a server request with it, for the whole copy. Letting them through would lose revisions the backup promised. The price is that an idle or slow backup keeps both refused until it ends. |
+| A killed backup or restore leaves a directory that is refused, and the caller deletes it. | Continuing one would need a journal in the target and a check of every byte already there. Starting again costs one full copy. |
+| A restore opens the newest revision of each resource and does not read every page. | Reading every page would find damage of the backup medium at restore time, and would cost a full read of the database. Damage is found by the page checksums when a page is read. |

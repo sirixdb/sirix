@@ -210,6 +210,8 @@
   or replacing the resource, removing its database), how the pinned bytes stay available while writers
   go on, and what is not covered. A pin is an open reader, so TXN-404 refuses to truncate below it.
   The target of an unfinished backup or restore never passes for a database: its settings enter last.
+  The copy ends with the pinned revision root, so it holds the value page (FMT-274) and the fragment
+  checksums (FMT-249) of every revision up to it.
   TXN-613 now refers to the common start instant.
 - Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
   can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how

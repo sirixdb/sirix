@@ -88,10 +88,7 @@ final class BackupStartSnapshotPropertyTest {
       @ForAll("windows") final int window, @ForAll("histories") final List<Step> history) throws Exception {
     final Path root = Files.createTempDirectory("sirix-backup-property-");
     try (final BackupTestStore store = new BackupTestStore(model, root.resolve("db")).versionedBy(versioning,
-        // A window of 1 fails for these two with the first commit, backup or not.
-        versioning == VersioningType.FULL || versioning == VersioningType.DIFFERENTIAL
-            ? window
-            : Math.max(2, window));
+        window);
         final ExecutorService threads = Executors.newFixedThreadPool(2)) {
       final Run run = new Run(store, root, threads);
       try {

@@ -15,6 +15,11 @@ public interface ModelledHistory {
    */
   String step();
 
+  /**
+   * Another writer of the store reverted it to {@code revision} and committed that as the next one.
+   */
+  void revertedElsewhere(int revision);
+
   /** The newest revision of the model. */
   int newestRevision();
 

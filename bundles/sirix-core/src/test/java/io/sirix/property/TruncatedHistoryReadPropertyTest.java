@@ -73,17 +73,10 @@ final class TruncatedHistoryReadPropertyTest {
   record Versioning(VersioningType type, int window) {
   }
 
-  /**
-   * Windows 1, 3 and 8. INCREMENTAL and SLIDING_SNAPSHOT start at 2: with a window of 1 their first
-   * commit already fails an assertion of {@code VersioningType.combineRecordPages}, truncated or not.
-   */
   @Provide
   Arbitrary<Versioning> versionings() {
     return Combinators.combine(Arbitraries.of(VersioningType.class), Arbitraries.of(1, 3, 8))
-                      .as((type, window) -> new Versioning(type,
-                          type == VersioningType.INCREMENTAL || type == VersioningType.SLIDING_SNAPSHOT
-                              ? Math.max(2, window)
-                              : window));
+                      .as(Versioning::new);
   }
 
   @Property(tries = 80)
