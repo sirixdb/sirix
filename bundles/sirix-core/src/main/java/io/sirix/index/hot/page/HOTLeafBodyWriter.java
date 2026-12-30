@@ -20,8 +20,6 @@ public final class HOTLeafBodyWriter {
   private static final int MAX_ENTRIES = HOTLeafPage.MAX_ENTRIES;
   /** Each ordinal takes eight bytes of a slot region. */
   private static final int MAX_ORDINALS = HOTLeafPage.DEFAULT_SIZE / Long.BYTES;
-  /** Least count, ordinal total, least ordinal, ordinal width, carried count (FMT-235). */
-  private static final int POSTING_SECTION_HEADER_BYTES = 8;
   /**
    * Bytes no stored leaf exceeds that fits a slot region: its suffixes and values as bytes, the masks
    * and columns of at most 64 bits a word and entry in front of them, and the ends and lengths.

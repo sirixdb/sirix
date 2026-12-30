@@ -111,6 +111,9 @@ public final class TemporalAggregateParts {
   private final class Sums {
     private final long[] data = new long[1 + 3 * lanes];
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private void row(final long[] values, final long mask, final int sign) {
       data[0] = Math.addExact(data[0], sign);
       for (int lane = 0; lane < lanes; lane++) {
@@ -676,6 +679,9 @@ public final class TemporalAggregateParts {
     }
 
     /** Whether this publication cancels completely before any persistent work is needed. */
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     public boolean isEmpty() {
       for (final Sums sums : endpoints.values()) {
         for (final long value : sums.data) {
@@ -769,6 +775,9 @@ public final class TemporalAggregateParts {
     }
 
     /** Nodes with values, and the nodes above two halves that both have some, by ascending identity. */
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private List<Node> compactTree() {
       final long[] existing = nodes.keySet().toLongArray();
       for (final long id : existing) {
@@ -838,7 +847,7 @@ public final class TemporalAggregateParts {
         }
       }
       vectors.place();
-      weight = totals.weight() + (long) compact.size() * (2 + 2L * extremaLanes) + 2 * vectors.entryCount;
+      weight = totals.weight() + compact.size() * (2 + 2L * extremaLanes) + 2 * vectors.entryCount;
       final int linkWidth = bits(compact.size());
       final int identityWidth = identities.width();
       final long rowBits = identityWidth + 2L * linkWidth + vectors.rowBits();
@@ -865,6 +874,9 @@ public final class TemporalAggregateParts {
       return out.bytes();
     }
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private byte[] encodeCandidates(final Totals totals, final List<IntervalChange> changes) {
       final Range[] values = new Range[lanes];
       final int[] counts = new int[lanes];
@@ -1801,6 +1813,9 @@ public final class TemporalAggregateParts {
       }
     }
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private void descend(final long point, final List<List<Vector>> vectors) {
       int row = 0;
       for (int visited = 0; visited <= height; visited++) {

@@ -257,6 +257,9 @@ public final class HeapBits {
    * @throws IllegalArgumentException if the width is not 0..64 or the count is negative
    * @throws IndexOutOfBoundsException if the values do not lie inside the array
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static int countThrough(final byte[] packed, final long bitOffset, final int bitWidth, final int count,
       final long bound) {
     if (bitWidth < 0 || bitWidth > 64 || count < 0) {
@@ -326,7 +329,7 @@ public final class HeapBits {
   }
 
   private static void checkRun(final byte[] packed, final int offset, final int bitWidth, final int count) {
-    Objects.checkFromIndexSize((long) offset, ((long) count * bitWidth + 7L) >>> 3, packed.length);
+    Objects.checkFromIndexSize(offset, ((long) count * bitWidth + 7L) >>> 3, packed.length);
   }
 
   private static void requireInside(final byte[] packed, final long bitOffset, final int bitWidth) {

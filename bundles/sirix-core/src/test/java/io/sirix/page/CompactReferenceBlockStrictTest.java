@@ -147,8 +147,10 @@ final class CompactReferenceBlockStrictTest {
     readBitmapBody(new ByteArrayBytesIn(image));
     for (int length = 0; length < image.length; length++) {
       final byte[] cut = Arrays.copyOf(image, length);
-      assertThrows(RuntimeException.class, () -> readBitmapBody(new ByteArrayBytesIn(cut)), "cut at " + length);
-      assertThrows(RuntimeException.class, () -> readBitmapBody(offHeap(cut)), "cut at " + length);
+      final var byteArrayBytesIn = new ByteArrayBytesIn(cut);
+      assertThrows(RuntimeException.class, () -> readBitmapBody(byteArrayBytesIn), "cut at " + length);
+      final var offHeapValue = offHeap(cut);
+      assertThrows(RuntimeException.class, () -> readBitmapBody(offHeapValue), "cut at " + length);
     }
 
     // Bytes behind the last child are the page's to refuse.
@@ -157,8 +159,10 @@ final class CompactReferenceBlockStrictTest {
     final byte[] pageImage = pageImage(page);
     new PagePersister().deserializePage(CONFIGURATION, Bytes.wrapForRead(pageImage), SerializationType.DATA);
     final byte[] longer = Arrays.copyOf(pageImage, pageImage.length + 1);
+    final var pagePersister = new PagePersister();
+    final var bytesValue = Bytes.wrapForRead(longer);
     assertThrows(IllegalStateException.class,
-        () -> new PagePersister().deserializePage(CONFIGURATION, Bytes.wrapForRead(longer), SerializationType.DATA));
+        () -> pagePersister.deserializePage(CONFIGURATION, bytesValue, SerializationType.DATA));
   }
 
   @Test
@@ -172,11 +176,12 @@ final class CompactReferenceBlockStrictTest {
 
     readPage(concat(prefix, hex("64 00" + "00" + "8005")));
     readPage(concat(prefix, hex("64 01" + "02 1122334455667788" + "8005")));
-    assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("64 01" + "00" + "8005"))));
-    assertThrows(IllegalStateException.class,
-        () -> readPage(concat(prefix, hex("64 00" + "02 1122334455667788" + "8005"))));
-    final IllegalStateException reserved =
-        assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("64 02" + "00" + "8005"))));
+    final var concatValue = concat(prefix, hex("64 01" + "00" + "8005"));
+    assertThrows(IllegalStateException.class, () -> readPage(concatValue));
+    final var concatValue2 = concat(prefix, hex("64 00" + "02 1122334455667788" + "8005"));
+    assertThrows(IllegalStateException.class, () -> readPage(concatValue2));
+    final var concatValue3 = concat(prefix, hex("64 02" + "00" + "8005"));
+    final IllegalStateException reserved = assertThrows(IllegalStateException.class, () -> readPage(concatValue3));
     assertTrue(reserved.getMessage().contains("reserved for a 32-byte digest"), reserved.getMessage());
   }
 
@@ -189,8 +194,8 @@ final class CompactReferenceBlockStrictTest {
 
     readPage(concat(prefix, hex("64 00" + "00" + "8005")));
     // The same two keys under a base of 101.
-    final IllegalStateException refused =
-        assertThrows(IllegalStateException.class, () -> readPage(concat(prefix, hex("65 00" + "08" + "8805"))));
+    final var concatValue = concat(prefix, hex("65 00" + "08" + "8805"));
+    final IllegalStateException refused = assertThrows(IllegalStateException.class, () -> readPage(concatValue));
     assertTrue(refused.getMessage().contains("not the largest regular head key"), refused.getMessage());
   }
 
@@ -281,7 +286,7 @@ final class CompactReferenceBlockStrictTest {
     final DeserializedBitmapReferencesPageTuple read;
     try {
       read = SerializationType.DATA.deserializeBitmapReferencesPage(Constants.INP_REFERENCE_COUNT, source);
-    } catch (final RuntimeException refused) {
+    } catch (final RuntimeException _) {
       return null;
     }
     if (source.remaining() != 0) {
@@ -314,14 +319,17 @@ final class CompactReferenceBlockStrictTest {
 
   private static IllegalStateException refused(final String imageHex, final String reason) {
     final byte[] image = hex(imageHex);
+    final var byteArrayBytesIn = new ByteArrayBytesIn(image);
     final IllegalStateException onHeap =
-        assertThrows(IllegalStateException.class, () -> readBitmapBody(new ByteArrayBytesIn(image)), imageHex);
+        assertThrows(IllegalStateException.class, () -> readBitmapBody(byteArrayBytesIn), imageHex);
+    final var offHeapValue = offHeap(image);
     final IllegalStateException offHeap =
-        assertThrows(IllegalStateException.class, () -> readBitmapBody(offHeap(image)), imageHex);
+        assertThrows(IllegalStateException.class, () -> readBitmapBody(offHeapValue), imageHex);
     assertTrue(onHeap.getMessage().contains(reason), imageHex + ": " + onHeap.getMessage());
     assertEquals(onHeap.getMessage(), offHeap.getMessage());
+    final var byteArrayBytesInValue = new ByteArrayBytesIn(image);
     final IllegalStateException fullBody = assertThrows(IllegalStateException.class,
-        () -> SerializationType.DATA.deserializeFullReferencesPage(new ByteArrayBytesIn(image)), imageHex);
+        () -> SerializationType.DATA.deserializeFullReferencesPage(byteArrayBytesInValue), imageHex);
     assertEquals(onHeap.getMessage(), fullBody.getMessage(), "a full body refuses the same image");
     return onHeap;
   }

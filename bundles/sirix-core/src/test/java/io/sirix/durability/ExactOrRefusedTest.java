@@ -32,6 +32,7 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -177,7 +178,7 @@ final class ExactOrRefusedTest {
         writer.commit();
         return true;
       } catch (final RuntimeException refusal) {
-        assertTrue(refusal.getMessage() != null, "a refusal says why");
+        assertNotNull(refusal.getMessage(), "a refusal says why");
         writer.rollback();
         assertEquals(newest, session.getMostRecentRevisionNumber(), "a refusal commits nothing");
         return false;

@@ -48,9 +48,9 @@ final class RevisionListCodecConformanceTest {
     return sink.toByteArray();
   }
 
-  private static int[] read(final byte[] record) {
-    return ((RevisionReferencesNode) NodeKind.REVISION_REFERENCES_NODE.deserialize(Bytes.wrapForRead(record), 7, null,
-        null)).getRevisions();
+  private static int[] read(final byte[] recordBytes) {
+    return ((RevisionReferencesNode) NodeKind.REVISION_REFERENCES_NODE.deserialize(Bytes.wrapForRead(recordBytes), 7,
+        null, null)).getRevisions();
   }
 
   private static int[] decode(final int... bytes) {
@@ -87,14 +87,14 @@ final class RevisionListCodecConformanceTest {
   }
 
   private static void assertPacked(final int[] revisions) {
-    final byte[] record = record(revisions);
+    final byte[] recordBytes = record(revisions);
     final byte[] packed = NodeHistoryImage.packed(revisions);
-    assertEquals(1, record[0], "the compression flag");
-    assertArrayEquals(packed, Arrays.copyOfRange(record, KIND_FLAG_AND_LENGTH - 1, record.length));
+    assertEquals(1, recordBytes[0], "the compression flag");
+    assertArrayEquals(packed, Arrays.copyOfRange(recordBytes, KIND_FLAG_AND_LENGTH - 1, recordBytes.length));
     BitUnpackSimd.setWarmupRemainingForTesting(Integer.MAX_VALUE);
-    assertArrayEquals(revisions, read(record));
+    assertArrayEquals(revisions, read(recordBytes));
     BitUnpackSimd.setWarmupRemainingForTesting(0);
-    assertArrayEquals(revisions, read(record), "vectors");
+    assertArrayEquals(revisions, read(recordBytes), "vectors");
     final int before = 4 * new IntegratedIntCompressor().compress(revisions).length;
     assertTrue(packed.length <= before, packed.length + " bytes, " + before + " before");
   }
@@ -114,9 +114,9 @@ final class RevisionListCodecConformanceTest {
   }
 
   private static String hex(final int[] revisions) {
-    final byte[] record = record(revisions);
+    final byte[] recordBytes = record(revisions);
     assertPacked(revisions);
-    return HexFormat.of().formatHex(record, KIND_FLAG_AND_LENGTH - 1, record.length);
+    return HexFormat.of().formatHex(recordBytes, KIND_FLAG_AND_LENGTH - 1, recordBytes.length);
   }
 
   /** Blocks of 1, 31, 32 and 33 gaps, with every width and with outliers of every width. */
@@ -199,10 +199,10 @@ final class RevisionListCodecConformanceTest {
   @Test
   void aShortListIsNotPacked() {
     final int[] ten = list(3, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-    final byte[] record = record(ten);
-    assertEquals(0, record[0]);
-    assertEquals(5 + 4 * 10, record.length);
-    assertArrayEquals(ten, read(record));
+    final byte[] recordBytes = record(ten);
+    assertEquals(0, recordBytes[0]);
+    assertEquals(5 + 4 * 10, recordBytes.length);
+    assertArrayEquals(ten, read(recordBytes));
   }
 
   @Test
@@ -325,12 +325,12 @@ final class RevisionListCodecConformanceTest {
 
   @Test
   void aDamagedRecordIsRefused() {
-    final byte[] record = record(list(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
-    final byte[] head = record.clone();
-    head[record.length - 1] = 0x40;
+    final byte[] recordBytes = record(list(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+    final byte[] head = recordBytes.clone();
+    head[recordBytes.length - 1] = 0x40;
     assertThrows(IllegalStateException.class, () -> read(head), "no packed history");
-    for (final int length : new int[] {-1, 0, record.length}) {
-      final byte[] damaged = record.clone();
+    for (final int length : new int[] {-1, 0, recordBytes.length}) {
+      final byte[] damaged = recordBytes.clone();
       for (int i = 0; i < 4; i++) {
         damaged[1 + i] = (byte) (length >>> 8 * i);
       }

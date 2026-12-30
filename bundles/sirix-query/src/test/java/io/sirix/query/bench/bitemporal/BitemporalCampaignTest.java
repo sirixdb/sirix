@@ -17,7 +17,8 @@ final class BitemporalCampaignTest {
   }
 
   private static void refused(final String path) {
-    assertThrows(IllegalArgumentException.class, () -> BitemporalCampaign.requireInside(Path.of(path), "path"), path);
+    final var pathValue = Path.of(path);
+    assertThrows(IllegalArgumentException.class, () -> BitemporalCampaign.requireInside(pathValue, "path"), path);
   }
 
   @Test

@@ -890,6 +890,9 @@ public final class TemporalAggregateIndexes {
       finish(null);
     }
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private void finish(final @Nullable ObjIntConsumer<byte[]> foldCandidate) {
       for (final Map.Entry<byte[], Group> entry : groups.entrySet()) {
         final Group group = entry.getValue();
