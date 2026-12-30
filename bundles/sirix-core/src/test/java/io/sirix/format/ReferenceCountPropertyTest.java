@@ -42,11 +42,11 @@ final class ReferenceCountPropertyTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static <T extends DataRecord> T stored(final T record) {
+  private static <T extends DataRecord> T stored(final T dataRecord) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    final NodeKind kind = (NodeKind) record.getKind();
-    kind.serialize(sink, record, CONFIGURATION);
-    return (T) kind.deserialize(sink.asBytesIn(), record.getNodeKey(), null, CONFIGURATION);
+    final NodeKind kind = (NodeKind) dataRecord.getKind();
+    kind.serialize(sink, dataRecord, CONFIGURATION);
+    return (T) kind.deserialize(sink.asBytesIn(), dataRecord.getNodeKey(), null, CONFIGURATION);
   }
 
   @Property(tries = 500)

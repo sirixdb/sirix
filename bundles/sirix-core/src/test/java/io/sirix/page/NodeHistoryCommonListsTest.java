@@ -106,7 +106,7 @@ final class NodeHistoryCommonListsTest {
     for (int slot = 0; slot < nodes; slot++) {
       try {
         assertArrayEquals(revisions(slot, commons), lookup(page, slot), "slot " + slot);
-      } catch (final SirixIOException refusal) {
+      } catch (final SirixIOException _) {
         decoding++;
       }
     }
@@ -251,9 +251,9 @@ final class NodeHistoryCommonListsTest {
   private static int listsDecodedInSlots(final KeyValueLeafPage working, final int nodes, final List<int[]> commons) {
     final Set<Object> decoded = Collections.newSetFromMap(new IdentityHashMap<>());
     for (int slot = 0; slot < nodes; slot++) {
-      final DataRecord record = working.readLongNodeHistory(PAGE_KEY * NodeHistoryPageFixture.SLOTS + slot);
+      final DataRecord dataRecord = working.readLongNodeHistory(PAGE_KEY * NodeHistoryPageFixture.SLOTS + slot);
       assertArrayEquals(revisions(slot, commons),
-          assertInstanceOf(RevisionReferencesNode.class, record, "slot " + slot).getRevisions(), "slot " + slot);
+          assertInstanceOf(RevisionReferencesNode.class, dataRecord, "slot " + slot).getRevisions(), "slot " + slot);
       decoded.add(commonListInSlot(working, slot));
     }
     return decoded.size();

@@ -17,7 +17,6 @@ import io.sirix.service.json.shredder.JsonShredder;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import java.io.File;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -41,7 +40,7 @@ public final class ChangeLogStoreMain {
 
   private ChangeLogStoreMain() {}
 
-  public static void main(final String[] args) throws IOException {
+  public static void main(final String[] args) {
     if (args.length != 2) {
       throw new IllegalArgumentException("Usage: ChangeLogStoreMain <new-database-directory> <records>");
     }
@@ -64,8 +63,8 @@ public final class ChangeLogStoreMain {
     try (JsonResourceSession session = database.beginResourceSession(name);
         JsonNodeTrx writer = session.beginNodeTrx()) {
       final StringBuilder json = new StringBuilder(count * 180).append('[');
-      for (int record = 0; record < count; record++) {
-        record(json.append(record == 0
+      for (int recordIndex = 0; recordIndex < count; recordIndex++) {
+        record(json.append(recordIndex == 0
             ? ""
             : ","), random, typed);
       }
@@ -91,13 +90,13 @@ public final class ChangeLogStoreMain {
       writer.commit();
       for (int commit = 0; commit < COMMITS; commit++) {
         for (int update = 0; update < UPDATES; update++) {
-          final long record = records.getLong(random.nextInt(records.size()));
-          number(writer, record, "hits", random.nextInt(10_000));
+          final long recordKey = records.getLong(random.nextInt(records.size()));
+          number(writer, recordKey, "hits", random.nextInt(10_000));
           if (update % 3 == 0) {
-            string(writer, record, "hi", time(EPOCH + YEAR + random.nextLong(YEAR), typed));
+            string(writer, recordKey, "hi", time(EPOCH + YEAR + random.nextLong(YEAR), typed));
           }
           if (update % 10 == 0) {
-            string(writer, record, "state", state(random));
+            string(writer, recordKey, "state", state(random));
           }
         }
         for (int replaced = 0; replaced < REPLACED; replaced++) {
@@ -153,18 +152,18 @@ public final class ChangeLogStoreMain {
         : Instant.ofEpochMilli(millis | 1).toString();
   }
 
-  private static void number(final JsonNodeTrx writer, final long record, final String name, final int value) {
-    moveToValue(writer, record, name);
+  private static void number(final JsonNodeTrx writer, final long recordKey, final String name, final int value) {
+    moveToValue(writer, recordKey, name);
     writer.setNumberValue(value);
   }
 
-  private static void string(final JsonNodeTrx writer, final long record, final String name, final String value) {
-    moveToValue(writer, record, name);
+  private static void string(final JsonNodeTrx writer, final long recordKey, final String name, final String value) {
+    moveToValue(writer, recordKey, name);
     writer.setStringValue(value);
   }
 
-  private static void moveToValue(final JsonNodeTrx writer, final long record, final String name) {
-    writer.moveTo(record);
+  private static void moveToValue(final JsonNodeTrx writer, final long recordKey, final String name) {
+    writer.moveTo(recordKey);
     writer.moveToFirstChild();
     while (!name.equals(writer.getName().getLocalName())) {
       if (!writer.moveToRightSibling()) {

@@ -230,7 +230,7 @@ final class NodeHistoryAcrossRevertsPropertyTest {
       }
     }
     final List<Integer> visited = new ArrayList<>();
-    session.scanRecordHistory(key, (revision, record) -> visited.add(revision));
+    session.scanRecordHistory(key, (revision, dataRecord) -> visited.add(revision));
     final List<Integer> changesHolding = new ArrayList<>();
     for (final int change : changes) {
       if (walked[change][(int) key] != null) {
@@ -241,7 +241,7 @@ final class NodeHistoryAcrossRevertsPropertyTest {
     // The runs cover every revision that holds the node once, and no revision that lacks it; the
     // value is the same throughout a run.
     final boolean[] covered = new boolean[head + 1];
-    session.scanValueRuns(key, (from, to, record) -> {
+    session.scanValueRuns(key, (from, to, dataRecord) -> {
       for (int revision = from; revision <= to; revision++) {
         assertTrue(!covered[revision], what + ": revision " + revision + " is in two runs");
         covered[revision] = true;

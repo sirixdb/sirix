@@ -656,12 +656,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** The record of an overflow page; the joined form of a history is one of memory only (FMT-244). */
-  private static MemorySegment requireStoredForm(final MemorySegment record, final long nodeKey) {
-    if (record.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
-        && (record.byteSize() == 1 || record.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
+  private static MemorySegment requireStoredForm(final MemorySegment recordSegment, final long nodeKey) {
+    if (recordSegment.get(ValueLayout.JAVA_BYTE, 0) == NodeKind.REVISION_REFERENCES_NODE.getId()
+        && (recordSegment.byteSize() == 1
+            || recordSegment.get(ValueLayout.JAVA_BYTE, 1) == RevisionReferencesNode.JOINED_FORM)) {
       throw new IllegalStateException("The overflow page of node " + nodeKey + " holds a history in no stored form");
     }
-    return record;
+    return recordSegment;
   }
 
   private @Nullable DataRecord getSlottedValue(final KeyValueLeafPage page, final long nodeKey) {
@@ -678,9 +679,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // can locate its field metadata. It is not a complete record: point reads must resolve the
     // authoritative same-key OverflowPage below. The slotted-page decoder performs that cold
     // descriptor check once; doing it here as well taxes every ordinary point read.
-    final DataRecord record = getRecordFromSlottedPage(page, nodeKey, offset);
-    if (record != null) {
-      return record;
+    final DataRecord dataRecord = getRecordFromSlottedPage(page, nodeKey, offset);
+    if (dataRecord != null) {
+      return dataRecord;
     }
     // Overflow page fallback
     final PageReference reference = page.getPageReference(nodeKey);
@@ -1480,6 +1481,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param index the index number
    * @return SlotOrCachedResult with either cachedRecord or slotLocation, or both null if not found
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S1181", "java:S3776"})
   public SlotOrCachedResult lookupSlotOrCached(final long recordKey, final IndexType indexType, final int index) {
     requireNonNull(indexType);
     assertNotClosed();
@@ -1591,6 +1597,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param index the index number (-1 for DOCUMENT)
    * @return SlotLocation with page guard, or null if not found
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   public SlotLocation lookupSlotWithGuard(long recordKey, IndexType indexType, int index) {
     requireNonNull(indexType);
     assertNotClosed();
@@ -3902,6 +3911,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return rootPage.getCommitCredentials();
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   @Override
   public @Nullable HOTLeafPage getHOTLeafPage(IndexType indexType, int indexNumber) {
     assertNotClosed();
@@ -4792,6 +4804,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return result;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private @Nullable HOTLeafEntry readHOTProjectionFragmentEntry(final PageReference reference,
       final PageReference canonicalKey, final byte[] key, final long sideReferenceKey) {
     // Raw images have their own cache ownership. Never swizzle one onto the complete leaf's

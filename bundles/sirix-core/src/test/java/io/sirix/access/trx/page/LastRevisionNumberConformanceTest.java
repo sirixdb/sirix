@@ -49,8 +49,10 @@ final class LastRevisionNumberConformanceTest {
   private static RuntimeException openAfter(final int newest, final Writer backend) {
     final JsonResourceSessionImpl session = mock(JsonResourceSessionImpl.class);
     when(session.getResourceConfig()).thenReturn(ResourceConfiguration.newBuilder("full").build());
-    return assertThrows(RuntimeException.class,
-        () -> new StorageEngineWriterFactory(DatabaseType.JSON).createStorageEngineWriter(session,
-            new UberPage(newest + 1), backend, 1, newest, newest, newest, true, mock(BufferManager.class)));
+    final var storageEngineWriterFactory = new StorageEngineWriterFactory(DatabaseType.JSON);
+    final var uberPage = new UberPage(newest + 1);
+    final var mockValue = mock(BufferManager.class);
+    return assertThrows(RuntimeException.class, () -> storageEngineWriterFactory.createStorageEngineWriter(session,
+        uberPage, backend, 1, newest, newest, newest, true, mockValue));
   }
 }

@@ -200,8 +200,9 @@ final class SettingsFormatNamesConformanceTest {
     create(database);
     final String text = Files.readString(settingsFile(database));
     StoreTextFiles.writeSettings(settingsFile(database), text.replace("\"byteHandlers\"", "\"byteHandlerClasses\""));
+    final var resourceValue = resource(database);
     final SirixIOException refusal =
-        assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resource(database)));
+        assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resourceValue));
     assertTrue(refusal.getMessage().contains("byteHandlerClasses"), refusal.getMessage());
   }
 
@@ -220,7 +221,8 @@ final class SettingsFormatNamesConformanceTest {
       if (handler) {
         builder.byteHandlerPipeline(new ByteHandlerPipeline(new ForeignHandler()));
       }
-      final SirixIOException refusal = assertThrows(SirixIOException.class, () -> db.createResource(builder.build()));
+      final var builderValue = builder.build();
+      final SirixIOException refusal = assertThrows(SirixIOException.class, () -> db.createResource(builderValue));
       assertTrue(refusal.getMessage()
                         .contains(serializer
                             ? "ForeignSerializer"
@@ -266,8 +268,9 @@ final class SettingsFormatNamesConformanceTest {
     settings.add(member, value);
     StoreTextFiles.writeSettings(settingsFile(database), settings.toString());
     final String before = Files.readString(settingsFile(database));
+    final var resourceValue = resource(database);
     final SirixIOException refusal =
-        assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resource(database)));
+        assertThrows(SirixIOException.class, () -> ResourceConfiguration.deserialize(resourceValue));
     assertTrue(refusal.getMessage().contains(member), refusal.getMessage());
     assertEquals(before, Files.readString(settingsFile(database)));
     return refusal;
@@ -376,7 +379,7 @@ final class SettingsFormatNamesConformanceTest {
     }
 
     @Override
-    public void serialize(final BytesOut<?> sink, final DataRecord record,
+    public void serialize(final BytesOut<?> sink, final DataRecord dataRecord,
         final ResourceConfiguration resourceConfiguration) {
       throw new UnsupportedOperationException();
     }

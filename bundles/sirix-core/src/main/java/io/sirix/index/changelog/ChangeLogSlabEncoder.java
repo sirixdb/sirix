@@ -111,12 +111,15 @@ final class ChangeLogSlabEncoder {
   private void writeRecords() {
     long previous = 0;
     for (int i = 0, count = entries.size(); i < count; i++) {
-      final long record = entries.get(i).record();
-      out.unsigned(record - previous);
-      previous = record;
+      final long recordKey = entries.get(i).record();
+      out.unsigned(recordKey - previous);
+      previous = recordKey;
     }
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void writeShapes() {
     final int columns = kinds.length;
     // Row kinds, then a byte of flags per column, then a byte of masks per column.
@@ -408,6 +411,8 @@ final class ChangeLogSlabEncoder {
     }
 
     /** A number lane: base, width, divisor and quotients. Overwrites {@code values}. */
+    // Sonar S2178: the eager OR is deliberate: one branch for both tests, in a loop over every value.
+    @SuppressWarnings("java:S2178")
     void numbers(final long[] values, final int count, final int leastWidth) {
       long base = Long.MAX_VALUE;
       for (int i = 0; i < count; i++) {
@@ -421,18 +426,18 @@ final class ChangeLogSlabEncoder {
       // value. Only a new divisor needs divisions, and there are at most 64 of them in a lane.
       int shift = 0;
       long inverse = 0;
-      long limit = 0;
+      long divisibleLimit = 0;
       for (int i = 0; i < count; i++) {
         final long distance = values[i] - base;
         values[i] = distance;
         used |= distance;
         if (divisor != 1
-            && Long.compareUnsigned(Long.rotateRight(distance * inverse, shift), limit) > 0 | divisor == 0) {
+            && Long.compareUnsigned(Long.rotateRight(distance * inverse, shift), divisibleLimit) > 0 | divisor == 0) {
           divisor = commonDivisor(distance, divisor);
           if (divisor != 0) {
             shift = Long.numberOfTrailingZeros(divisor);
             inverse = inverse(divisor >>> shift);
-            limit = Long.divideUnsigned(-1L, divisor);
+            divisibleLimit = Long.divideUnsigned(-1L, divisor);
           }
         }
       }

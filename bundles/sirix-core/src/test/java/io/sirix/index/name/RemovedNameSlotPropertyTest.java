@@ -1,7 +1,6 @@
 package io.sirix.index.name;
 
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.index.IndexType;
 import io.sirix.node.HashCountEntryNode;
 import io.sirix.node.HashEntryNode;
 import io.sirix.node.interfaces.DataRecord;
@@ -25,6 +24,7 @@ import java.util.TreeMap;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,13 +50,13 @@ final class RemovedNameSlotPropertyTest {
     Records() {
       final Answer<Object> answer = call -> switch (call.getMethod().getName()) {
         case "createRecord" -> {
-          final DataRecord record = call.getArgument(0);
-          stored.put(record.getNodeKey(), record);
-          yield record;
+          final DataRecord dataRecord = call.getArgument(0);
+          stored.put(dataRecord.getNodeKey(), dataRecord);
+          yield dataRecord;
         }
         case "prepareRecordForModification", "getRecord" -> stored.get(call.<Long>getArgument(0));
         case "removeRecord" -> {
-          assertTrue(stored.remove(call.<Long>getArgument(0)) != null, "a record is removed once");
+          assertNotNull(stored.remove(call.<Long>getArgument(0)), "a record is removed once");
           yield null;
         }
         default -> throw new AssertionError(call.getMethod());
@@ -129,8 +129,8 @@ final class RemovedNameSlotPropertyTest {
     assertEquals(counts.size(), new HashSet<>(keys.values()).size(), "no key has two names");
     // What is stored: a count for each name in use, and an unused entry only in front of another entry.
     final Map<Integer, Long> stored = new HashMap<>();
-    records.stored.values().forEach(record -> {
-      if (record instanceof final HashEntryNode entry) {
+    records.stored.values().forEach(recordNode -> {
+      if (recordNode instanceof final HashEntryNode entry) {
         stored.put(entry.getKey(), ((HashCountEntryNode) records.stored.get(entry.getNodeKey() + 1)).getValue());
       }
     });

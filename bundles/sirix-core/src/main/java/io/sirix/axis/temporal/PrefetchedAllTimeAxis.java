@@ -60,7 +60,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
 
   /** A prefetcher over {@code startRevision}, {@code startRevision + 1}, ... up to the bound. */
   private RevisionPrefetcher<R, W> ascendingFrom(final int startRevision) {
-    final int[] cursor = new int[] {startRevision};
+    final int[] cursor = {startRevision};
     return new RevisionPrefetcher<>(resourceSession, nodeKey, () -> {
       final int next = cursor[0];
       if (next > maxRevision) {

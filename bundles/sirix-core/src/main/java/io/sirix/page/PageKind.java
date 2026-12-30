@@ -6990,6 +6990,11 @@ public enum PageKind {
    * exists, and damaged trailer bytes must close that unpublished leaf instead of stranding its
    * frame. An empty leaf has no sections; it gets ordinary slots of no bytes.
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S107", "java:S3776"})
   private static HOTLeafPage retainHOTLeaf(final BytesIn<?> source,
       final ByteHandler.@Nullable DecompressionResult decompressionResult, final boolean compactFragment,
       final @Nullable HOTLeafBody body, final int count, final long pageKey, final int revision,

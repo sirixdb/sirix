@@ -238,7 +238,7 @@ final class HOTLeafLayoutConformanceTest {
     final byte[] fits = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 6, List.of(entries).subList(0, 512), true,
         new long[0], KeyForm.CHOSEN);
     try (HOTLeafPage leaf = reader.read(fits)) {
-      assertEquals(512 * (4 + 58 + 66), 65_536);
+      assertEquals(65_536, 512 * (4 + 58 + 66));
       try (HOTLeafPage copy = leaf.copyForRead()) {
         HOTLeafFrames.assertReads(copy, List.of(entries), "exactly full");
       }

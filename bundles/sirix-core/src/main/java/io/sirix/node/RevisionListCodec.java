@@ -73,6 +73,9 @@ public final class RevisionListCodec {
   /** Lists of more revisions leave no scratch memory behind. */
   private static final int MOST_KEPT = 8192;
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<RevisionListCodec> SCRATCH = ThreadLocal.withInitial(RevisionListCodec::new);
 
   private final long[] gaps = new long[BLOCK];
@@ -117,6 +120,9 @@ public final class RevisionListCodec {
   }
 
   /** {@link #encode(int[])} for the first {@code count} revisions of an array. */
+  // Sonar S127: the loop moves its own position by what it consumed. A second variable would add a
+  // store to every step.
+  @SuppressWarnings("java:S127")
   private int encode(final int[] revisions, final int count) {
     // A block is never longer than its head and its gaps in 31 bits each: at most 5 bytes per gap.
     final int longest = LONGEST_VARINT * (count + 1);
@@ -174,6 +180,9 @@ public final class RevisionListCodec {
    * @return the byte that describes its period, and above {@link #GROUPS_SHIFT} its groups; 0 when no
    *         group repeats
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private int repetition(final int[] revisions, final int count, final int from, final int size) {
     final int limit = Math.min(count - from, MAX_GROUPS * BLOCK);
     final int longest = longestPeriod(limit);
@@ -394,6 +403,11 @@ public final class RevisionListCodec {
    * @param revisions room for {@code count} revisions, all of them 0
    * @return whether the bytes are a packed history
    */
+  // Sonar S127: the loop moves its own position by what it consumed. A second variable would add a
+  // store to every step.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S127", "java:S3776"})
   private static boolean decode(final MemorySegment source, final long from, final long end, final int count,
       final int[] revisions) {
     long at = from + varintBytes(count);
@@ -534,9 +548,9 @@ public final class RevisionListCodec {
     if (ownCount < 0) {
       return null;
     }
-    final int[] own = ownPart(ownCount);
-    return decodeInto(source, ownFrom, ownEnd, ownCount, own)
-        ? join(own, ownCount, common, commonCount)
+    final int[] ownList = ownPart(ownCount);
+    return decodeInto(source, ownFrom, ownEnd, ownCount, ownList)
+        ? join(ownList, ownCount, common, commonCount)
         : null;
   }
 
@@ -565,7 +579,7 @@ public final class RevisionListCodec {
       places = new int[Math.max(ownCount, 2 * places.length)];
     }
     // First where each own revision belongs, so that the list is allocated once in its size.
-    final int[] places = this.places;
+    final int[] localPlaces = this.places;
     final int start = behind(common, 0, commonCount, own[0]);
     int next = start;
     int omitted = 0;
@@ -575,7 +589,7 @@ public final class RevisionListCodec {
       if (next < commonCount && common[next] < revision) {
         next = behind(common, next, commonCount, revision - 1);
       }
-      places[i] = next;
+      localPlaces[i] = next;
       if (next < commonCount && common[next] == revision) {
         next++;
         omitted++;
@@ -587,7 +601,7 @@ public final class RevisionListCodec {
     next = start;
     for (int i = 1; i < ownCount; i++) {
       // The own revisions are few, so the common ones between two of them are copied at once.
-      final int place = places[i];
+      final int place = localPlaces[i];
       if (place != next) {
         System.arraycopy(common, next, joined, count, place - next);
         count += place - next;
@@ -687,6 +701,9 @@ public final class RevisionListCodec {
    * @return their sum, or -1 when the positions do not ascend within the block or an outlier has no
    *         high bits
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   private static long putHighBits(final MemorySegment source, final long lane, final int width, final int count,
       final int lowWidth, final int[] revisions, final int from, final int size) {
     final long mask = (1L << width) - 1;

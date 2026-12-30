@@ -44,6 +44,7 @@ import java.util.Set;
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -145,7 +146,7 @@ class UnreadablePageConformanceTest {
   void anAbsentRecordIsNotAnUnreadablePage() {
     withReader(reader -> {
       final long behindTheLast = reader.getMaxNodeKey() + 1;
-      assertTrue((behindTheLast & Constants.NDP_NODE_COUNT - 1) != 0, "fixture: the last page has room");
+      assertNotEquals(0, (behindTheLast & Constants.NDP_NODE_COUNT - 1), "fixture: the last page has room");
       final NodeStorageEngineReader engine = (NodeStorageEngineReader) reader.getStorageEngineReader();
       assertNotNull(engine.getRecord(behindTheLast - 1, IndexType.DOCUMENT, -1));
       assertNull(engine.getRecord(behindTheLast, IndexType.DOCUMENT, -1));

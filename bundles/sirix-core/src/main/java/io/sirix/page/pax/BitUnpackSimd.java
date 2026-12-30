@@ -246,7 +246,7 @@ public final class BitUnpackSimd {
     }
     // A group starting at value i loads bytes [base, base + 2*BYTES_PER_VECTOR) where
     // base = valuesByteOffset + baseWord*8 — two vector loads, the second offset by one word.
-    final long availableForBase = payloadLength - valuesByteOffset - (long) ColumnLoad.BYTES_PER_VECTOR - Long.BYTES;
+    final long availableForBase = payloadLength - valuesByteOffset - ColumnLoad.BYTES_PER_VECTOR - Long.BYTES;
     if (availableForBase < 0) {
       return -1;
     }

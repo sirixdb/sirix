@@ -66,12 +66,14 @@ final class ProjectionIntegerFormsTest {
   }
 
   private static void assertRefused(final byte[] lane, final int rows, final String what) {
+    final var cursorValue = new Cursor(lane, 0);
     assertThrows(IllegalStateException.class,
-        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(new Cursor(lane, 0), rows), what);
+        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursorValue, rows), what);
     try (Arena arena = Arena.ofConfined()) {
       final MemorySegment slab = arena.allocate(8L * rows, 8);
+      final var cursorValue2 = new Cursor(lane, 0);
       assertThrows(IllegalStateException.class,
-          () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(new Cursor(lane, 0), rows, slab, 0), what);
+          () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumnInto(cursorValue2, rows, slab, 0), what);
       assertEquals(-1L, slab.mismatch(arena.allocate(8L * rows, 8)), what + ": no cell is delivered first");
     }
   }
@@ -462,8 +464,9 @@ final class ProjectionIntegerFormsTest {
       for (int bit = 0; bit < body.length * 8; bit++) {
         final byte[] damaged = body.clone();
         damaged[bit >>> 3] ^= (byte) (1 << (bit & 7));
+        final var descriptorValue = encoded.descriptor();
         assertThrows(IllegalStateException.class,
-            () -> ProjectionIndexColumnSegmentCodec.decodeBodySlice(encoded.descriptor(), damaged, 0), "bit " + bit);
+            () -> ProjectionIndexColumnSegmentCodec.decodeBodySlice(descriptorValue, damaged, 0), "bit " + bit);
       }
     }
   }

@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -86,7 +87,7 @@ final class RecordPageHeadConformanceTest {
   @DisplayName("an unknown structural flag is refused by each of the three readers")
   void unknownStructuralFlags(final boolean chunked) throws IOException {
     final byte[] image = image(chunked);
-    assertTrue(image[TEMPLATE_COUNT] != 0, "the page has templates and with them structural flags");
+    assertNotEquals(0, image[TEMPLATE_COUNT], "the page has templates and with them structural flags");
     final byte[] changed = image.clone();
     changed[TEMPLATE_COUNT + 1] |= 0x40;
     assertRefused(changed, "structural flags");
@@ -133,8 +134,9 @@ final class RecordPageHeadConformanceTest {
       two[11] = (byte) ((kind + 1) % RegionTable.KIND_COUNT);
       for (final int mask : new int[] {RegionTable.ALL_KINDS, RegionTable.maskOf(two[11])}) {
         assertDoesNotThrow(() -> RegionTable.read(Bytes.wrapForRead(two), mask).close());
+        final var bytes = Bytes.wrapForRead(twice);
         final IllegalStateException refusal =
-            assertThrows(IllegalStateException.class, () -> RegionTable.read(Bytes.wrapForRead(twice), mask));
+            assertThrows(IllegalStateException.class, () -> RegionTable.read(bytes, mask));
         assertTrue(refusal.getMessage().contains("twice"), refusal.getMessage());
       }
     }
@@ -285,10 +287,15 @@ final class RecordPageHeadConformanceTest {
   private Path create(final boolean chunked) {
     final Path database = temporary.resolve("database-" + chunked);
     final StringBuilder json = new StringBuilder("[");
-    for (int record = 0; record < RECORDS; record++) {
-      json.append(record == 0
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
           ? ""
-          : ",").append("{\"name\":\"value ").append(record % 7).append("\",\"n\":").append(record).append('}');
+          : ",")
+          .append("{\"name\":\"value ")
+          .append(recordIndex % 7)
+          .append("\",\"n\":")
+          .append(recordIndex)
+          .append('}');
     }
     final boolean previous = ChunkedBodyConfig.setEnabledForTesting(chunked);
     try {

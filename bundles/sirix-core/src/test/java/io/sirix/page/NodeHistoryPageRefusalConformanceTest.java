@@ -180,7 +180,7 @@ final class NodeHistoryPageRefusalConformanceTest {
    * @param what the number of the broken rule and a description
    */
   private static void assertRefused(final byte[] image, final String what) {
-    final String message = assertThrows(SirixIOException.class, () -> read(UNSALTED, image).close(), what).getMessage();
+    final String message = assertThrows(SirixIOException.class, () -> read(UNSALTED, image), what).getMessage();
     assertTrue(message.contains("node-history page"), what + ": " + message);
     final List<String> reasons = REASONS.get(what.charAt(0));
     if (reasons != null) {
@@ -214,7 +214,8 @@ final class NodeHistoryPageRefusalConformanceTest {
   }
 
   private static void assertSaysOfDamage(final String reason, final NodeHistoryImage image) {
-    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
+    final var bytesValue = image.bytes();
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue));
     assertTrue(refusal.getMessage().contains(reason), refusal.getMessage());
   }
 
@@ -352,12 +353,14 @@ final class NodeHistoryPageRefusalConformanceTest {
   void theRefusalNamesThePageKey() {
     final NodeHistoryImage image = image();
     image.firstWidth = 32;
-    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()));
+    final var bytesValue = image.bytes();
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue));
     assertTrue(refusal.getMessage().contains("page " + PAGE_KEY), refusal.getMessage());
 
     final NodeHistoryImage first = NodeHistoryImage.of(0, 1, 0, new Object[SLOTS], new TreeMap<>());
     first.runCounts[0] = 257;
-    final SirixIOException ofFirst = assertThrows(SirixIOException.class, () -> read(UNSALTED, first.bytes()));
+    final var bytesValue2 = first.bytes();
+    final SirixIOException ofFirst = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue2));
     assertTrue(ofFirst.getMessage().contains("page 0"), ofFirst.getMessage());
   }
 
@@ -372,7 +375,8 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertEquals(9, image.ends[1]);
     image.ends[1] = 10;
     assertRefused(image.bytes(), "6: ten deltas in one list");
-    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()));
+    final var bytesValue = image.bytes();
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue));
     assertTrue(refusal.getMessage().contains("11 revisions"), refusal.getMessage());
   }
 
@@ -416,11 +420,13 @@ final class NodeHistoryPageRefusalConformanceTest {
     for (final int flag : new int[] {0x08, 0x10, 0x20, 0x40}) {
       final NodeHistoryImage image = image();
       image.flags |= flag;
-      assertThrows(RuntimeException.class, () -> read(UNSALTED, image.bytes()), "flag " + flag);
+      final var bytesValue = image.bytes();
+      assertThrows(RuntimeException.class, () -> read(UNSALTED, bytesValue), "flag " + flag);
     }
     final NodeHistoryImage image = image();
     image.version = 1;
-    assertThrows(RuntimeException.class, () -> read(UNSALTED, image.bytes()));
+    final var bytesValue2 = image.bytes();
+    assertThrows(RuntimeException.class, () -> read(UNSALTED, bytesValue2));
   }
 
   @Test
@@ -485,7 +491,7 @@ final class NodeHistoryPageRefusalConformanceTest {
       final KeyValueLeafPage page;
       try {
         page = read(UNSALTED, damaged);
-      } catch (final SirixIOException refusal) {
+      } catch (final SirixIOException _) {
         refused++;
         continue;
       }

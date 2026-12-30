@@ -687,7 +687,7 @@ public final class ResourceConfiguration {
 
   private static SirixIOException nonBooleanRequirePreconditions(final Path configFile) {
     return new SirixIOException(
-        configFile + ": settings field '" + REQUIRE_PRECONDITIONS_NAME + "' must be the boolean true or false");
+        configFile + SETTINGS_FIELD + REQUIRE_PRECONDITIONS_NAME + "' must be the boolean true or false");
   }
 
   /**
@@ -765,8 +765,8 @@ public final class ResourceConfiguration {
       throw missingIncarnationId(configFile);
     }
     if (!member.isJsonPrimitive() || !member.getAsJsonPrimitive().isString()) {
-      throw new SirixIOException(configFile + ": settings field '" + INCARNATION_ID_NAME
-          + "' must be a string of 16 lowercase hexadecimal digits");
+      throw new SirixIOException(
+          configFile + SETTINGS_FIELD + INCARNATION_ID_NAME + "' must be a string of 16 lowercase hexadecimal digits");
     }
     parseIncarnationId(member.getAsString(), configFile);
   }
@@ -785,7 +785,7 @@ public final class ResourceConfiguration {
   }
 
   private static SirixIOException malformedIncarnationId(final Path configFile) {
-    return new SirixIOException(configFile + ": settings field '" + INCARNATION_ID_NAME
+    return new SirixIOException(configFile + SETTINGS_FIELD + INCARNATION_ID_NAME
         + "' must be exactly 16 lowercase hexadecimal digits (CONF-102)");
   }
 
@@ -1004,6 +1004,9 @@ public final class ResourceConfiguration {
   /** The optional boolean member of CONF-109, written last and only when true. */
   private static final String REQUIRE_PRECONDITIONS_NAME = JSONNAMES[32];
 
+  /** Begins the message about a member of the settings file, behind the name of the file. */
+  private static final String SETTINGS_FIELD = ": settings field '";
+
   /**
    * The one name of the {@code persistenter} member: the record form of the FMT chapter (CONF-113).
    */
@@ -1213,7 +1216,7 @@ public final class ResourceConfiguration {
       // ByteHandlers.
       final List<ByteHandler> handlerList = new ArrayList<>();
       expectField(jsonReader, JSONNAMES[4], configFile);
-      final String handlerMember = configFile + ": settings field '" + JSONNAMES[4] + "'";
+      final String handlerMember = configFile + SETTINGS_FIELD + JSONNAMES[4] + "'";
       if (jsonReader.peek() != JsonToken.BEGIN_ARRAY) {
         throw new SirixIOException(handlerMember + ": expected an array but found " + jsonReader.peek());
       }
@@ -1332,7 +1335,7 @@ public final class ResourceConfiguration {
           }
           // peek first: nextString() would silently accept a JSON number.
           if (jsonReader.peek() != JsonToken.STRING) {
-            throw new SirixIOException(configFile + ": settings field '" + INCARNATION_ID_NAME
+            throw new SirixIOException(configFile + SETTINGS_FIELD + INCARNATION_ID_NAME
                 + "' must be a string of 16 lowercase hexadecimal digits");
           }
           incarnationId = parseIncarnationId(jsonReader.nextString(), configFile);
@@ -1344,7 +1347,7 @@ public final class ResourceConfiguration {
           // peek first: nextBoolean() would accept the strings "true" and "false".
           if (jsonReader.peek() != JsonToken.BOOLEAN) {
             throw new SirixIOException(
-                configFile + ": settings field '" + DESCENDANT_COUNTS_NAME + "' must be the boolean true or false");
+                configFile + SETTINGS_FIELD + DESCENDANT_COUNTS_NAME + "' must be the boolean true or false");
           }
           descendantCounts = jsonReader.nextBoolean();
           hasDescendantCounts = true;

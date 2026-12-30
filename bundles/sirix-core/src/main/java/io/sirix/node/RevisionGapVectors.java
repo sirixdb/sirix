@@ -69,6 +69,9 @@ final class RevisionGapVectors {
    * @param size how many, a multiple of 8
    * @param revision the revision in front of the block
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   static void addGaps(final MemorySegment source, final long lane, final int width, final int[] revisions,
       final int from, final int size, final int revision) {
     final LongVector pairs = PAIRS[width];
@@ -97,6 +100,9 @@ final class RevisionGapVectors {
    * It repeats the steps because a call that takes vectors makes an object of each when the compiler
    * does not inline it, and because a choice within the loop slows the usual one.
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   static void addWideGaps(final MemorySegment source, final long lane, final int width, final int[] revisions,
       final int from, final int size, final int revision) {
     final LongVector pairs = PAIRS[width];
