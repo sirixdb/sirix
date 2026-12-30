@@ -3662,12 +3662,12 @@ shift < 64 and shift <= 64 differ. Both loops take at most ten bytes, and refuse
 [[mutant]]
 class = "io.sirix.page.row.RowColumnEncoder"
 method = "findDifferent"
-descriptor = "(ILjava/lang/foreign/MemorySegment;)V"
+descriptor = "(ILjava/lang/foreign/MemorySegment;J)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [135]
+indexes = [131]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "e5477418b0b5815d07d620c1997cb78bbbef22fd"
+checked_at = "745b4587b8f3f57bc69c63d79a3c2d7f95c83fed"
 justification = """The table is searched from the place of the hash until an equal entry or a free place. The mask is a
 power of two less one, so stepping back visits every place as stepping on does, and every search and
 every entry of one table steps the same way. The table is cleared before each use and never full. An
