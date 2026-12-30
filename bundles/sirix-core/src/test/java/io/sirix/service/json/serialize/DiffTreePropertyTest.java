@@ -257,15 +257,15 @@ final class DiffTreePropertyTest {
     return text;
   }
 
-  private static void render(final JsonObject record, final int depth, final StringBuilder text) {
-    final JsonObject metadata = record.getAsJsonObject("metadata");
+  private static void render(final JsonObject row, final int depth, final StringBuilder text) {
+    final JsonObject metadata = row.getAsJsonObject("metadata");
     line(text, depth, metadata.get("nodeKey").getAsLong(), metadata.get("change").getAsString());
     text.append(" changes ").append(metadata.get("changes").getAsInt());
     counts(metadata.getAsJsonObject("changeCounts"), text);
     text.append(" mods ").append(metadata.get("mods").getAsInt());
     text.append(" descs ").append(metadata.get("descs").getAsInt());
     text.append(" size ").append(number(metadata, "size")).append('/').append(number(metadata, "oldSize"));
-    final JsonElement value = record.get("value");
+    final JsonElement value = row.get("value");
     if (value.isJsonArray()) {
       text.append('\n');
       for (final JsonElement child : value.getAsJsonArray()) {

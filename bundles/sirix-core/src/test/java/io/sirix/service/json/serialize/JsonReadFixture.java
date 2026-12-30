@@ -87,6 +87,7 @@ public final class JsonReadFixture implements AutoCloseable {
       case NODE_KEY_AND_CHILD_COUNT -> builder.withNodeKeyAndChildCountMetaData(true);
       case FULL -> builder.withMetaData(true);
       case NONE -> {
+        // No metadata is the default of the builder.
       }
     }
     if (read.maxLevel() != null) {
@@ -114,6 +115,7 @@ public final class JsonReadFixture implements AutoCloseable {
       case NODE_KEY_AND_CHILD_COUNT -> builder.withNodeKeyAndChildCountMetaData(true);
       case FULL -> builder.withMetaData(true);
       case NONE -> {
+        // No metadata is the default of the builder.
       }
     }
     if (read.maxLevel() != null) {

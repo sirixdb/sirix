@@ -201,6 +201,7 @@ public final class JsonSerializer extends AbstractSerializer<JsonNodeReadOnlyTrx
    * Override call() to delegate to JsonLimitedSerializer when appropriate. Delegates when maxLevel,
    * maxChildNodes, or maxNodes are set.
    */
+  @SuppressWarnings("java:S3776") // chooses the serializer and hands every setting on in one place
   @Override
   public Void call() {
     final Void result;

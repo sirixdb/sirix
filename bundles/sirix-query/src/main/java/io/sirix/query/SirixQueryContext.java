@@ -255,31 +255,19 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     if (commitTimestamp != null && commitStrategy == CommitStrategy.AUTO) {
       requireRecordableCommitTimestamp(pending.list());
     }
-    boolean hasXmlTargets = false;
-    for (final UpdateOp operation : pending.list()) {
-      if (operation.getTarget() instanceof XmlDBNode) {
-        hasXmlTargets = true;
-        break;
-      }
-    }
     // A failed apply must not leave behind a JSON writer it opened: a later query would reuse that
     // writer and commit this query's partial changes. Writers held before the apply stay open.
     final Set<JsonResourceSession> jsonSessionsWithoutWriter = jsonSessionsWithoutWriter(pending.list());
     final List<XmlNodeTrx> xmlWriters;
     try {
-      if (hasXmlTargets) {
+      if (hasXmlTarget(pending.list())) {
         xmlWriters = applyXmlUpdates(pending.list());
       } else {
         queryContextDelegate.applyUpdates();
         xmlWriters = Collections.emptyList();
       }
     } catch (final RuntimeException | Error failure) {
-      for (final JsonResourceSession session : jsonSessionsWithoutWriter) {
-        final Optional<JsonNodeTrx> opened = session.getNodeTrx();
-        if (opened.isPresent()) {
-          release(opened.get(), failure);
-        }
-      }
+      releaseWriters(jsonSessionsWithoutWriter, failure);
       clearRolledBackJsonTargets(pending.list(), jsonSessionsWithoutWriter);
       throw failure;
     }
@@ -295,6 +283,24 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
         updateList.clear();
       }
     }
+  }
+
+  private static void releaseWriters(final Set<JsonResourceSession> sessions, final Throwable failure) {
+    for (final JsonResourceSession session : sessions) {
+      final Optional<JsonNodeTrx> opened = session.getNodeTrx();
+      if (opened.isPresent()) {
+        release(opened.get(), failure);
+      }
+    }
+  }
+
+  private static boolean hasXmlTarget(final List<UpdateOp> operations) {
+    for (final UpdateOp operation : operations) {
+      if (operation.getTarget() instanceof XmlDBNode) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

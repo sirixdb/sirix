@@ -62,9 +62,9 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         }
         val maxLevel = ctx.queryParam("maxLevel").firstOrNull()?.let { requireLongParam("maxLevel", it) }
             ?: Long.MAX_VALUE
-        val budget = ctx.queryParam("changeBudget").firstOrNull()?.let { requireIntParam("changeBudget", it) }
+        val budget = ctx.queryParam(CHANGE_BUDGET_PARAMETER).firstOrNull()?.let { requireIntParam(CHANGE_BUDGET_PARAMETER, it) }
             ?: CHANGE_BUDGET
-        val runMin = ctx.queryParam("runMin").firstOrNull()?.let { requireIntParam("runMin", it) } ?: RUN_MIN
+        val runMin = ctx.queryParam(RUN_MIN_PARAMETER).firstOrNull()?.let { requireIntParam(RUN_MIN_PARAMETER, it) } ?: RUN_MIN
         require(maxLevel >= 1) { "maxLevel must be at least 1" }
         require(budget >= 4) { "changeBudget must be at least 4" }
         require(runMin >= 0) { "runMin must be non-negative" }
@@ -184,13 +184,15 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
     }
 
     companion object {
+        private const val CHANGE_BUDGET_PARAMETER = "changeBudget"
         private const val CHANGE_BUDGET = 5000
+        private const val RUN_MIN_PARAMETER = "runMin"
         private const val RUN_MIN = 8
         private val REFUSED = arrayOf(
             "query", "maxChildren", "numberOfNodes", "nextTopLevelNodes",
             "start-revision", "end-revision", "start-revision-timestamp", "end-revision-timestamp"
         )
-        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
+        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER)
 
         /**
          * REST-312: parameters whose silent loss would change the question: those of the flat diff, the
@@ -199,7 +201,7 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         private val REFUSED_ON_TREE = arrayOf(
             "maxDepth", "include-data",
             "startNodeKey", "startSide", "firstChildKey", "firstChildSide", "lastChildKey", "lastChildSide",
-            "changeBudget", "runMin",
+            CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER,
             "diffAgainst", "withMetaData", "revision", "revision-timestamp", "nodeId", "rootSide",
             "startNodeSide", "maxLevel"
         )

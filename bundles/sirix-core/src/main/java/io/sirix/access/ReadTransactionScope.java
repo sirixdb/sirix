@@ -146,6 +146,7 @@ public final class ReadTransactionScope {
         });
   }
 
+  @SuppressWarnings("java:S3398") // changes the state of the scope under its monitor, not that of the task
   private synchronized void begin(final Task<?> task) {
     if (failure != null) {
       throw new IllegalStateException("The query this task belongs to has failed");
@@ -153,6 +154,7 @@ public final class ReadTransactionScope {
     running.add(task);
   }
 
+  @SuppressWarnings("java:S3398") // changes the state of the scope under its monitor, not that of the task
   private void end(final Task<?> task) {
     final Throwable ended;
     synchronized (this) {
@@ -228,6 +230,7 @@ public final class ReadTransactionScope {
    * @param nanos the longest time to wait
    * @return what still runs, one description for each task
    */
+  @SuppressWarnings("java:S2142") // the interrupt is handed back after the loop: a rethrow would end the wait early
   public synchronized List<String> awaitTasks(final long nanos) {
     final long started = System.nanoTime();
     boolean interrupted = false;
@@ -235,7 +238,7 @@ public final class ReadTransactionScope {
     while (!running.isEmpty() && remaining > 0) {
       try {
         TimeUnit.NANOSECONDS.timedWait(this, remaining);
-      } catch (final InterruptedException e) {
+      } catch (final InterruptedException _) {
         interrupted = true;
       }
       remaining = nanos - (System.nanoTime() - started);

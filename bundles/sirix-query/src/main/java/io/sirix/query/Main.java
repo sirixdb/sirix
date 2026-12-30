@@ -426,7 +426,7 @@ public final class Main {
       Option option = findOption(s);
       if (option != null) {
         if (option.hasValue && i + 1 == args.length)
-          throw new Exception("Missing value of parameter: " + s);
+          throw new IllegalArgumentException("Missing value of parameter: " + s);
         String val = option.hasValue
             ? args[++i]
             : null;

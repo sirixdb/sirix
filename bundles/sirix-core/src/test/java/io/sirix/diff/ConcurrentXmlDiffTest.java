@@ -81,7 +81,7 @@ final class ConcurrentXmlDiffTest {
     try {
       diff.get(DEADLOCK_SECONDS, TimeUnit.SECONDS);
       return true;
-    } catch (final TimeoutException waiting) {
+    } catch (final TimeoutException _) {
       return false;
     }
   }

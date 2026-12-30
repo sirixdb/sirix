@@ -107,7 +107,7 @@ public final class DiffReadSerializer {
   /** Write the scope root's record with the {@code diff} member of REST-301. */
   public void serialize() {
     try {
-      record(0, true);
+      writeRecord(0, true);
       writer.flush();
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
@@ -121,7 +121,7 @@ public final class DiffReadSerializer {
       writer.field("format", "sirix-diff-tree");
       revisions();
       writer.name("root");
-      record(0, false);
+      writeRecord(0, false);
       totals();
       writer.endObject();
       writer.flush();
@@ -130,7 +130,8 @@ public final class DiffReadSerializer {
     }
   }
 
-  private void record(final int row, final boolean annotated) throws IOException {
+  @SuppressWarnings("java:S3776") // runs for each row of the answer; splitting it would add calls
+  private void writeRecord(final int row, final boolean annotated) throws IOException {
     final int type = display.type(row);
     writer.object();
     if (type != DiffReadDisplay.NODE) {
@@ -221,7 +222,7 @@ public final class DiffReadSerializer {
       } else {
         writer.array();
         for (int child = row + 1; child < display.end(row); child = display.end(child)) {
-          record(child, false);
+          writeRecord(child, false);
         }
         writer.endArray();
       }

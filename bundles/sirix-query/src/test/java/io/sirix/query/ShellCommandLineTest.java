@@ -151,9 +151,10 @@ final class ShellCommandLineTest {
     final PrintStream standardError = System.err;
     final ByteArrayOutputStream output = new ByteArrayOutputStream();
     final ByteArrayOutputStream errors = new ByteArrayOutputStream();
-    try {
-      System.setOut(new PrintStream(output, true, StandardCharsets.UTF_8));
-      System.setErr(new PrintStream(errors, true, StandardCharsets.UTF_8));
+    try (final PrintStream out = new PrintStream(output, true, StandardCharsets.UTF_8);
+        final PrintStream err = new PrintStream(errors, true, StandardCharsets.UTF_8)) {
+      System.setOut(out);
+      System.setErr(err);
       final int status = Main.run(arguments, null);
       return new Printed(status, output.toString(StandardCharsets.UTF_8), errors.toString(StandardCharsets.UTF_8));
     } finally {

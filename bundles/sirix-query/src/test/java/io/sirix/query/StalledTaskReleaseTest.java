@@ -198,28 +198,28 @@ final class StalledTaskReleaseTest {
     queries.add("jn:doc('$json','r')");
     final long[] openAfterTheStallEnds = new long[1];
     final boolean[] stillStalled = new boolean[1];
-    final List<Prompt> prompts = session(queries, () -> {
+    final List<Prompt> seen = session(queries, () -> {
       stillStalled[0] = !stall.usable.isDone();
       stall.proceed.countDown();
       assertTrue(readIsUsable());
       openAfterTheStallEnds[0] = awaitOpenReaders(prompt(before).openReaders() + 1);
     });
 
-    final Prompt failed = prompts.get(before + 1);
+    final Prompt failed = seen.get(before + 1);
     assertTrue(stillStalled[0], "The read must still be stalled when the last prompt appears");
     final List<String> reports = failed.errors().lines().toList();
     assertEquals(2, reports.size(), failed.errors());
     assertTrue(reports.get(0).startsWith("Error: err:FOAR0001"), failed.errors());
     assertTrue(reports.get(1).contains("revision 6 of resource 'r'"), failed.errors());
-    assertTrue(failed.openReaders() > prompts.get(before).openReaders(),
+    assertTrue(failed.openReaders() > seen.get(before).openReaders(),
         "Nothing of the failed query is closed while one of its reads runs");
-    assertEquals("", prompts.get(before + 2).errors());
-    assertTrue(prompts.get(before + 2).output().contains("2"));
-    assertEquals(1, prompts.get(before + 3).errors().lines().count(), prompts.get(before + 3).errors());
-    assertEquals(prompts.get(before + 2).openReaders(), prompts.get(before + 3).openReaders());
-    assertTrue(prompts.get(before + 4).output().contains("{\"a\":6}"), prompts.get(before + 4).output());
+    assertEquals("", seen.get(before + 2).errors());
+    assertTrue(seen.get(before + 2).output().contains("2"));
+    assertEquals(1, seen.get(before + 3).errors().lines().count(), seen.get(before + 3).errors());
+    assertEquals(seen.get(before + 2).openReaders(), seen.get(before + 3).openReaders());
+    assertTrue(seen.get(before + 4).output().contains("{\"a\":6}"), seen.get(before + 4).output());
     // The last document read is a successful query's and stays open, as before (QRY-802).
-    assertEquals(prompts.get(before).openReaders() + 1, openAfterTheStallEnds[0]);
+    assertEquals(seen.get(before).openReaders() + 1, openAfterTheStallEnds[0]);
   }
 
   @Test

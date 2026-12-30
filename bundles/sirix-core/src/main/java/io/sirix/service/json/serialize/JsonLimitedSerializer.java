@@ -205,6 +205,7 @@ public final class JsonLimitedSerializer implements Callable<Void> {
    * @param rtx the read-only transaction positioned at the parent
    * @return true if we should terminate (maxNodes exceeded), false otherwise
    */
+  @SuppressWarnings("java:S3776") // runs for each node of the answer; splitting it would add calls
   private boolean visitChildren(JsonNodeReadOnlyTrx rtx) throws IOException {
     if (!rtx.hasFirstChild()) {
       return false;
