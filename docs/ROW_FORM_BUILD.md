@@ -1499,9 +1499,9 @@ costs only work when it is not taken; `ROW_LONG_WAYS_TO_PAGES` counts that.
 
 Five entries for `setParentKey` are confirmed again: the setters have a line for late copies now, behind the branch that the entries are about.
 
-**Two mutants are open and have no entry:** the fences in `RowPage.close` and `RowPage.requireOpen`. They order the reads of a copy and the look whether its page is still there
-between threads. No test can show their absence on this processor, and they are not without effect on others, so neither kind of entry of CONV-201 says the truth. The lane of a pull request
-will name them, and the maintainer has to decide.
+**Two mutants cannot be found on this processor and have an entry:** the fences in `RowPage.close` and `RowPage.requireOpen`. They order the reads of a
+copy and the look whether its page is still there between threads. x86-64 keeps that order by itself; the Java memory model does not promise it. Both
+stay, and each entry names the rule that needs it.
 
 Mutants that change nothing that can be observed have an entry with the reason in
 [`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the

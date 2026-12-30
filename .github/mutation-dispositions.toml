@@ -4757,3 +4757,34 @@ justification = """The numbers of the fields start over once in about two billio
 when the count is exactly at the limit, where the original has room for this one page and starts over behind it. No column of a page depends on where the
 count stands, and the array is filled once in both, one page earlier at most. RowColumnsLongRunTest goes over the limit from
 every distance."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "close"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [8]
+description = "removed call to java/lang/invoke/VarHandle::fullFence"
+kind = "equivalent"
+checked_at = "d51d4b1214224ab6cc7aa8f9f730e4665598cdca"
+justification = """This fence is kept on purpose; the entry names the rule of the memory model that needs it.
+Equivalent on x86-64 alone, which is what the lane runs on: the processor keeps the order of stores, and the release of the frame is an atomic
+operation behind the store of closed. The Java memory model does not promise that order. closed is a plain field and the reader of a copy holds no
+lock, so no happens-before edge (JLS 17.4.5) goes from the store to a load in another thread, and an execution in which that thread sees the bytes
+of the next owner of the memory and still closed == false is allowed (JLS 17.4.8). The fence forbids that the store moves behind the stores after it
+(VarHandle.fullFence). Never remove the line: on a processor with weaker order a copy could return a value of another page."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "requireOpen"
+descriptor = "()V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [3]
+description = "removed call to java/lang/invoke/VarHandle::loadLoadFence"
+kind = "equivalent"
+checked_at = "d51d4b1214224ab6cc7aa8f9f730e4665598cdca"
+justification = """This fence is kept on purpose; the entry names the rule of the memory model that needs it.
+Equivalent on x86-64 alone, which is what the lane runs on: the processor keeps the order of loads, and the bytes of the page are read before closed
+is. The Java memory model does not promise that order: two plain loads without a happens-before edge to the store in close (JLS 17.4.5) may be seen
+in either order (JLS 17.4.8), so the look at closed could come before the bytes are read, and miss that the page was given back in between. The fence
+keeps the loads before it in front of the loads behind it (VarHandle.loadLoadFence). It is the other half of the fence in close. Never remove the line."""
