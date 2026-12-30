@@ -259,6 +259,8 @@ index. JSON and XML, four versioning types, windows 1, 2, 3 and 8.
 | power loss at every write and sync, the write in flight lost, applied and torn; first build | 48 + 48 | 22,574 crashed stores |
 | the same, final build | 64 + 64 | 29,714 crashed stores |
 
+One change came after these runs: the length of the first read of a scan with verification switched off. The runs verify, so they do not use it.
+
 After a crash the store recovers, all its revisions are read, it takes one more step, and all are read again. No answer was wrong in any
 of them.
 

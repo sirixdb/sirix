@@ -9,6 +9,7 @@ import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.access.trx.RevisionEpochTracker.Ticket;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.BufferManager;
@@ -277,13 +278,14 @@ final class OlderFragmentChecksumsColumnReadTest {
     });
   }
 
+  /** Read through a storage reader alone: a node transaction reads the records of document page 0 when it opens. */
   private static int read(final Path path, final PageReference head,
       final ToIntFunction<NodeStorageEngineReader> read) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
         JsonResourceSession session = database.beginResourceSession(ParentPageStores.RESOURCE);
-        JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
-      final NodeStorageEngineReader reader = spy((NodeStorageEngineReader) transaction.getStorageEngineReader());
+        StorageEngineReader opened = session.beginStorageEngineReader()) {
+      final NodeStorageEngineReader reader = spy((NodeStorageEngineReader) opened);
       doReturn(withOlder(head, head.getPageFragments())).when(reader).getLeafPageReference(0, 0, IndexType.DOCUMENT);
       return read.applyAsInt(reader);
     }
