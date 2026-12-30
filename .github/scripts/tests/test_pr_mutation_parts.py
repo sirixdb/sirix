@@ -76,9 +76,9 @@ class DivisionTest(unittest.TestCase):
         parts, size = self.divide({CORE: {'A': 30001}})
         self.assertEqual((len(parts), size), (64, 469))
 
-    def test_every_part_names_every_source_of_its_module(self):
+    def test_each_part_names_only_its_sources_and_assigns_zero_line_sources_once(self):
         parts, _ = mutation.divide(*selection({CORE: {'A': 1, 'B': 2, 'C': 0}}), size=1)
-        self.assertEqual([sorted(part[CORE]) for part in parts], [['A', 'B', 'C']] * 3)
+        self.assertEqual([sorted(part[CORE]) for part in parts], [['A', 'C'], ['B'], ['B']])
 
     def test_an_empty_selection_has_no_part(self):
         self.assertEqual(self.divide({}), ([], 400))
@@ -156,6 +156,7 @@ class Checkout:
         subprocess.run(['git', 'init', '-q', str(root)], check=True)
         self.commit()
         self.mutants, self.commands, self.failing_parts = [], [], ()
+        self.target_files = []
         self.evidence = root / 'evidence'
 
     def commit(self):
@@ -165,12 +166,17 @@ class Checkout:
 
     def pit(self, command, root, log, timeout):
         self.commands.append(command)
+        target_path = Path(next(value.partition('=')[2] for value in command
+                                 if value.startswith('-PprMutationTargetsFile=')))
+        self.target_files.append(target_path.read_text().splitlines())
         path = Path(next(value.partition('=')[2] for value in command
                          if value.startswith('-PprMutationChangedLinesFile=')))
         kept = {(record.split('\t')[1], int(line)) for record in path.read_text().splitlines()[1:]
                 for line in record.split('\t')[2].split()}
         reported, removed = [], []
         for status, line, name, index in self.mutants:
+            if f'a.{name}' not in self.target_files[-1]:
+                continue
             fields = {'klass': f'a.{name}', 'source': f'{name}.java', 'indexes': (index,)}
             if (f'{name}.java', line) in kept:
                 if status is not None:  # PIT can filter an equivalent mutant after the restriction.
@@ -197,7 +203,7 @@ class Checkout:
     def tools(self, size=2):
         divide = mutation.divide
         with patch.object(mutation, 'resolve_targets',
-                          return_value=(['a.Foo', 'a.Other'], [])) as self.targets, \
+                          wraps=REAL_TARGETS) as self.targets, \
              patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})) as self.scope, \
              patch.object(mutation, 'execute', side_effect=self.pit), \
              patch.object(mutation, 'divide', side_effect=lambda selected, changed: divide(
@@ -275,13 +281,13 @@ class PartRunTest(unittest.TestCase):
             self.assertEqual((len(work.commands), len(scopes)), (3, 1))
             maps = [(work.root / f'job-{number}/pr-mutation/sirix-core' / mutation.CHANGED_LINES_FILE)
                     .read_text().splitlines()[1:] for number in (1, 2, 3)]
-            self.assertEqual(maps, [['a\tFoo.java\t10', 'a\tOther.java\t20'],
-                                    ['a\tFoo.java\t11', 'a\tOther.java\t21'],
-                                    ['a\tFoo.java\t12', 'a\tOther.java\t']])
+            self.assertEqual(maps, [['a\tFoo.java\t10 11'],
+                                    ['a\tFoo.java\t12', 'a\tOther.java\t20'],
+                                    ['a\tOther.java\t21']])
             results = json.loads((work.evidence / 'pr-mutation-part-2/results.json').read_text())
             self.assertIsNone(results['dispositions'])
 
-    def test_a_part_selects_targets_and_tests_as_the_undivided_run_does(self):
+    def test_a_part_selects_its_targets_and_the_undivided_test_scope(self):
         with checkout() as work, work.tools(), \
                 patch.object(mutation, 'resolve_targets', wraps=REAL_TARGETS), \
                 patch.object(mutation, 'test_scope', wraps=REAL_SCOPE):
@@ -294,11 +300,34 @@ class PartRunTest(unittest.TestCase):
             for number in (1, 2, 3):
                 mutation.run_part(work.root, output, 60, True, (number, 3))
             self.assertEqual(len(work.commands), 4)
+            expected = [['a.Foo', 'a.Other'], ['a.Foo'], ['a.Foo', 'a.Other'], ['a.Other']]
             for command in work.commands:
                 self.assertIn('-PprMutationTests=a.FooAllocationTest*,a.RequirementTest*', command)
-                target = Path(next(value.split('=', 1)[1] for value in command
-                                   if value.startswith('-PprMutationTargetsFile=')))
-                self.assertEqual(target.read_text().splitlines(), ['a.Foo', 'a.Other'])
+            self.assertEqual(work.target_files, expected)
+
+    def test_part_targets_follow_source_attributes_including_nested_and_kotlin_classes(self):
+        with checkout() as work, work.tools(size=1):
+            module = work.root / 'bundles/sirix-core'
+            kotlin_source = 'src/main/kotlin/a/Functions.kt'
+            source = module / kotlin_source
+            source.parent.mkdir(parents=True)
+            source.write_text('package a\nfun function() = 1\n')
+            java_classes = module / 'build/classes/java/main/a'
+            kotlin_classes = module / 'build/classes/kotlin/main/a'
+            kotlin_classes.mkdir(parents=True)
+            (java_classes / 'Foo$Nested.class').write_bytes(
+                class_file('a.Foo$Nested', 'Foo.java', METHODS))
+            for name in ('FunctionsKt', 'FunctionsKt$1'):
+                (kotlin_classes / f'{name}.class').write_bytes(
+                    class_file(f'a.{name}', 'Functions.kt', METHODS))
+            work.mutants = FOUR
+            output = work.root / 'one/pr-mutation'
+            work.select(output, {SOURCE: [10, 11], OTHER: [], kotlin_source: [2]})
+            for number in (1, 2, 3):
+                mutation.run_part(work.root, output, 60, True, (number, 3))
+            self.assertEqual(work.target_files, [
+                ['a.Foo', 'a.Foo$Nested', 'a.Other'], ['a.Foo', 'a.Foo$Nested'],
+                ['a.FunctionsKt', 'a.FunctionsKt$1']])
 
     def two_modules(self, work):
         work.mutants = FOUR
@@ -441,7 +470,8 @@ class JudgePartsTest(unittest.TestCase):
 
     def test_a_clean_change_stays_clean_and_the_summary_says_how_it_was_divided(self):
         with checkout() as work:
-            work.mutants = [('KILLED', 10, 'Foo', 1), ('SURVIVED', 11, 'Foo', 7)]
+            work.mutants = [('KILLED', 10, 'Foo', 1), ('SURVIVED', 11, 'Foo', 7),
+                            ('KILLED', 12, 'Foo', 8), ('KILLED', 21, 'Other', 9)]
             whole, divided = self.both(work, head=entry())
             self.assertEqual(verdict(divided), verdict(whole))
             self.assertEqual(divided[0], 0)
@@ -475,13 +505,16 @@ class JudgePartsTest(unittest.TestCase):
     @given(MUTANTS, st.booleans())
     def test_any_statuses_are_judged_as_undivided(self, mutants, disposed):
         with checkout() as work:
-            work.mutants = mutants
+            # Exercise arbitrary statuses with independently complete evidence for every part.
+            work.mutants = mutants + [('KILLED', 10, 'Foo', 101), ('KILLED', 12, 'Foo', 102),
+                                      ('KILLED', 21, 'Other', 103)]
             whole, divided = self.both(work, head=entry() if disposed else None)
             self.assertEqual(verdict(divided), verdict(whole))
 
     def spoiled(self, spoil):
         with checkout() as work:
             work.mutants = [('KILLED', line, 'Foo', line) for line in (10, 11, 12)]
+            work.mutants.append(('KILLED', 21, 'Other', 21))
             work.analyse(CHANGED)
             spoil(work)
             return work.judge(CHANGED)
@@ -556,12 +589,13 @@ class JudgePartsTest(unittest.TestCase):
             code, results, summary = self.spoiled(lose)
             self.assertEqual({module['state'] for module in results['modules']}, {'complete'})
             self.assertEqual(code, 1)
-            self.assertIn('a.Foo:11', summary)
+            self.assertIn('a.Foo:12', summary)
             self.assertIn('part 2 of 3 reported nothing for its lines', summary)
 
     def test_a_part_with_only_filtered_equivalents_looks_like_a_lost_report(self):
         with checkout() as work:
-            work.mutants = [('KILLED', 10, 'Foo', 1), (None, 11, 'Foo', 2), ('KILLED', 12, 'Foo', 3)]
+            work.mutants = [('KILLED', 10, 'Foo', 1), ('KILLED', 11, 'Foo', 2),
+                            (None, 12, 'Foo', 3), ('KILLED', 21, 'Other', 4)]
             whole, divided = self.both(work)
             self.assertEqual((whole[0], divided[0]), (0, 1))
             self.assertIn('part 2 of 3 reported nothing for its lines', divided[2])
@@ -579,25 +613,22 @@ class JudgePartsTest(unittest.TestCase):
 
         def omit_line(selected, changed, size):
             parts, bound = divide(selected, changed, size)
-            parts[1][CORE][SOURCE].remove(11)
+            parts[1][CORE][SOURCE].remove(12)
             return parts, bound
 
-        with patch.object(mutation, 'divide', omit_line):
-            code, results, summary = self.spoiled(lambda work: None)
-        self.assertEqual({module['state'] for module in results['modules']}, {'complete'})
-        self.assertEqual(code, 1)
-        self.assertIn('a.Foo:11', summary)
-        self.assertIn('no part measured it', summary)
+        with patch.object(mutation, 'divide', omit_line), \
+                self.assertRaisesRegex(ValueError, 'assign every changed line exactly once'):
+            self.spoiled(lambda work: None)
 
     def test_the_owning_part_alone_cannot_remove_a_mutant_on_its_line(self):
         def remove(work):
             directory = work.evidence / 'pr-mutation-part-2/sirix-core'
             with (directory / mutation.CENSUS_FILE).open('a') as census:
-                census.write(census_record(11, indexes=(99,)) + '\n')
+                census.write(census_record(12, indexes=(99,)) + '\n')
 
         code, _, summary = self.spoiled(remove)
         self.assertEqual(code, 1)
-        self.assertIn('a.Foo:11', summary)
+        self.assertIn('a.Foo:12', summary)
         self.assertNotIn('no part measured it', summary)
 
     def test_a_generated_mutant_accounts_for_an_empty_report(self):
@@ -622,10 +653,10 @@ class JudgePartsTest(unittest.TestCase):
             # The first part reported one mutant and removed a compiler-generated one (CONV-205);
             # each part's census holds the mutants of the other part's lines.
             parts = [{'module': CORE, 'sources': [source], 'state': 'complete',
-                      '_mutants': [{'identity': reported[0]}], '_generated': dict([generated]),
+                      'targets': ['a.b.Foo', 'a.b.Neighbour'], '_mutants': [{'identity': reported[0]}], '_generated': dict([generated]),
                       '_census': {**off_the_diff, **dict([lost])}},
-                     {'module': CORE, 'sources': [source], 'state': 'complete', '_mutants': [],
-                      '_part_lines': {('a.b', 'Foo.kt'): {13}},
+                     {'module': CORE, 'sources': [source], 'state': 'complete', 'targets': ['a.b.Foo', 'a.b.Neighbour'], '_mutants': [],
+                      '_part_lines': {('a.b', 'Foo.kt'): set()},
                       '_generated': {}, '_census': {**off_the_diff, **dict([reported, generated, lost])}}]
             changed = {CORE: {source: [10, 11, 12]}}
             found = list(mutation.unmeasured_mutants(Path(temp), parts, changed))
@@ -636,7 +667,7 @@ class JudgePartsTest(unittest.TestCase):
             query.parent.mkdir(parents=True)
             query.write_text(path.read_text())
             parts.append({'module': QUERY, 'sources': [source], 'state': 'complete',
-                          '_mutants': [{'identity': lost[0]}], '_generated': {}, '_census': {}})
+                          'targets': ['a.b.Foo'], '_mutants': [{'identity': lost[0]}], '_generated': {}, '_census': {}})
             changed[QUERY] = {source: [12]}
             self.assertEqual(list(mutation.unmeasured_mutants(Path(temp), parts, changed)), found)
             parts[1]['state'] = 'timed out'
