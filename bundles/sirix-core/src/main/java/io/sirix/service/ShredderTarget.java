@@ -3,6 +3,8 @@ package io.sirix.service;
 import io.sirix.access.Databases;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import java.nio.file.Path;
 import org.jspecify.annotations.Nullable;
@@ -64,18 +66,30 @@ public final class ShredderTarget {
     try {
       load.into(database);
     } catch (final Throwable failure) {
-      discard(target, database, failure);
+      final SirixIOException settled = discard(target, database, failure);
+      if (settled != null) {
+        throw settled;
+      }
       throw failure;
     }
     database.close();
   }
 
-  /** Remove a failed creation while owned, close its handle, and attach cleanup failures. */
+  /**
+   * Remove a failed creation while owned, close its handle, and attach cleanup failures.
+   *
+   * @return the failure to throw in place of {@code failure} if that reports an unknown commit
+   *         outcome: once the database is gone the outcome is known ({@code spec: TXN-705} clause 5);
+   *         {@code null} if {@code failure} stays the failure
+   */
   @SuppressWarnings({"java:S1181", "ReferenceEquality"})
-  public static void discard(final Path target, final Database<?> created, final Throwable failure) {
+  public static @Nullable SirixIOException discard(final Path target, final Database<?> created,
+      final Throwable failure) {
+    boolean removed = false;
     final boolean interrupted = Thread.interrupted();
     try (created) {
       Databases.removeDatabase(target);
+      removed = true;
     } catch (final Throwable cleanupFailure) {
       if (cleanupFailure != failure) {
         failure.addSuppressed(cleanupFailure);
@@ -85,5 +99,16 @@ public final class ShredderTarget {
         Thread.currentThread().interrupt();
       }
     }
+    final CommitOutcomeUnknownException unknown = removed
+        ? CommitOutcomeUnknownException.findIn(failure)
+        : null;
+    if (unknown == null) {
+      return null;
+    }
+    final SirixIOException settled = new SirixIOException(
+        "Could not import into " + target + ": a commit could not be made durable. The new database was removed.",
+        unknown.getCause());
+    settled.addSuppressed(failure);
+    return settled;
   }
 }

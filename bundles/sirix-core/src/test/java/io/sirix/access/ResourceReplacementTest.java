@@ -6,6 +6,7 @@ package io.sirix.access;
 import io.sirix.access.InMemoryLifetimeFixture.Model;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.api.Database;
+import io.sirix.api.NodeTrx;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
@@ -16,6 +17,19 @@ import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.DurableFiles;
+import io.sirix.io.DurabilityFence;
+import io.sirix.io.DurabilityFence.BarrierRefusedException;
+import java.io.File;
+import java.nio.channels.FileChannel;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicReference;
+import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
+import io.sirix.io.fault.ForceFaults.Loss;
+import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.page.UberPage;
+import io.sirix.spec.Verifies;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.Encryptor;
 import io.sirix.io.IOStorage;
@@ -56,6 +70,7 @@ import org.junit.jupiter.api.extension.TestExecutionExceptionHandler;
 import org.mockito.MockedStatic;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -69,10 +84,12 @@ import static io.sirix.access.InMemoryLifetimeFixture.createResource;
 import static io.sirix.access.InMemoryLifetimeFixture.open;
 import static io.sirix.access.InMemoryLifetimeFixture.resourceNames;
 import static io.sirix.access.InMemoryLifetimeFixture.valueAt;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -86,6 +103,10 @@ import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 
 /**
  * TXN-405 (spec/TXN-transactions-durability.md#txn-405--atomic-resource-replacement): a replacement
@@ -873,6 +894,392 @@ final class ResourceReplacementTest {
       }
     }
     assertSurvivesReopen(OLD, 2);
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 3})
+  @Verifies("TXN-705")
+  void failedReplacementRetainsTheTargetsFence(final int failurePoint) {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      failNextCommit(database, TARGET, faults);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          final Path from = resourceDirectory(failurePoint < 2
+              ? TARGET
+              : replacement.stagedResourceName());
+          files.when(() -> DurableFiles.rename(eq(from), any(Path.class))).thenAnswer(invocation -> {
+            if ((failurePoint & 1) != 0) {
+              invocation.callRealMethod();
+            }
+            throw new IOException("injected move failure");
+          });
+          assertThrows(SirixIOException.class, replacement::publish);
+        }
+      }
+      assertWriterRefused(database, TARGET, faults);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  @Verifies("TXN-705")
+  void uncertainStagingCannotPublish(final StorageType storage) throws IOException {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath)) {
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+        stage(database, TARGET, OLD);
+        try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+          createResource(database, replacement.stagedResourceName(), storage);
+          try (ResourceSession<?, ?> session = database.beginResourceSession(replacement.stagedResourceName())) {
+            commitFirstValue(session, Model.JSON, NEW);
+          }
+          failNextCommit(database, replacement.stagedResourceName(), faults);
+          final int barriers = faults.barriers();
+          final CommitOutcomeUnknownException refusal =
+              assertThrows(CommitOutcomeUnknownException.class, replacement::publish);
+          assertTrue(refusal.isRefusal());
+          assertEquals(barriers, faults.barriers());
+          assertWriterRefused(database, replacement.stagedResourceName(), faults);
+          try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+            assertEquals(OLD, firstValue(session));
+          }
+          assertNull(ReplacementNames.readPublishMarker(resourceDirectory(TARGET)));
+          assertNull(ReplacementNames.readPublishMarker(resourceDirectory(replacement.stagedResourceName())));
+        }
+      }
+      faults.powerLoss();
+      assertSurvivesReopen(OLD, 1);
+    }
+  }
+
+  /**
+   * Clause 3 for a truncation: no commit is in doubt, but the staged files may hold either history,
+   * so they are not published in place of the target.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void stagingWhoseTruncationFailedCannotPublish() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath)) {
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+        stage(database, TARGET, OLD);
+        try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+          final String staged = replacement.stagedResourceName();
+          stage(database, staged, NEW);
+          try (ResourceSession<?, ?> session = database.beginResourceSession(staged)) {
+            commitNextValue(session, Model.JSON, 2, "truncated");
+            try (NodeTrx writer = session.beginNodeTrx()) {
+              faults.arm(1, Loss.KEPT);
+              assertThrows(RuntimeException.class, () -> writer.truncateTo(1));
+            }
+            assertFalse(fenceOf(resourceDirectory(staged)).isFenced(), "no commit is in doubt");
+          }
+
+          final int barriers = faults.barriers();
+          final SirixIOException refusal = assertThrows(SirixIOException.class, replacement::publish);
+          assertInstanceOf(InjectedBarrierFailure.class, refusal.getCause(), "it names the first failure");
+          assertEquals(barriers, faults.barriers());
+          assertNull(ReplacementNames.readPublishMarker(resourceDirectory(TARGET)));
+          assertNull(ReplacementNames.readPublishMarker(resourceDirectory(staged)));
+        }
+      }
+    }
+    assertSurvivesReopen(OLD, 1);
+  }
+
+  @Test
+  @Verifies("TXN-705")
+  void failedStagingRemovalRetainsItsFence() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      final ResourceReplacement replacement = database.beginResourceReplacement(TARGET);
+      final String staged = replacement.stagedResourceName();
+      stage(database, staged, NEW);
+      failNextCommit(database, staged, faults);
+      try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+        files.when(() -> DurableFiles.rename(eq(resourceDirectory(staged)), any(Path.class)))
+             .thenThrow(new IOException("injected removal failure"));
+        assertThrows(SirixIOException.class, replacement::close);
+      }
+      assertFenceRefusesBarrier(resourceDirectory(staged));
+    }
+  }
+
+  @Test
+  @Verifies("TXN-705")
+  void failedSupersededRemovalRetainsTheRelocatedFence() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      failNextCommit(database, TARGET, faults);
+      final AtomicReference<Path> superseded = new AtomicReference<>();
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(invocation -> {
+            final Path source = invocation.getArgument(0);
+            if (ReplacementNames.isSupersededName(source.getFileName().toString())) {
+              superseded.set(source);
+              throw new IOException("injected superseded removal failure");
+            }
+            return invocation.callRealMethod();
+          });
+          assertThrows(SirixIOException.class, replacement::publish);
+        }
+      }
+      assertNotNull(superseded.get());
+      assertFenceRefusesBarrier(superseded.get());
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        commitNextValue(session, Model.JSON, 2, "healthy");
+      }
+    }
+  }
+
+  @Test
+  @Verifies("TXN-705")
+  void failedCreationCleanupRetainsItsFence() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+        files.when(() -> DurableFiles.rename(eq(resourceDirectory(TARGET)), any(Path.class)))
+             .thenThrow(new IOException("injected creation cleanup failure"));
+        faults.arm(1, Loss.KEPT);
+        assertThrows(CommitOutcomeUnknownException.class,
+            () -> createResource(database, TARGET, StorageType.FILE_CHANNEL));
+      }
+      assertWriterRefused(database, TARGET, faults);
+    }
+  }
+
+  /**
+   * Clause 3: a resource whose first commit is uncertain has published nothing. It does not open, and
+   * the repair of an interrupted first commit neither empties nor forces its files.
+   */
+  @ParameterizedTest
+  @CsvSource({"2, KEPT", "2, LOST", "3, KEPT", "4, KEPT"})
+  @Verifies("TXN-705")
+  void anUncertainFirstCommitIsNotRepairedWhileItsFenceStands(final int barrier, final Loss loss) {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+        files.when(() -> DurableFiles.rename(eq(resourceDirectory(TARGET)), any(Path.class)))
+             .thenThrow(new IOException("injected creation cleanup failure"));
+        faults.arm(barrier, loss);
+        assertThrows(CommitOutcomeUnknownException.class,
+            () -> createResource(database, TARGET, StorageType.FILE_CHANNEL));
+      }
+      final Path data = resourceDirectory(TARGET).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
+      final Map<String, Long> sizes = fileSizes(data);
+      assertTrue(sizes.values().stream().allMatch(size -> size > 0), sizes::toString);
+      final CommitOutcomeUnknownException refusal =
+          assertThrows(CommitOutcomeUnknownException.class, () -> database.beginResourceSession(TARGET));
+      assertTrue(refusal.isRefusal());
+      assertEquals(0, refusal.getRevision());
+      assertEquals(1, refusal.getSuppressed().length, "the refusal carries why the files did not open");
+      assertInstanceOf(RuntimeException.class, refusal.getSuppressed()[0]);
+      assertEquals(sizes, fileSizes(data));
+      assertEquals(0, faults.barriersAfterFailure());
+
+      database.removeResource(TARGET);
+      stage(database, TARGET, NEW);
+    }
+    assertSurvivesReopen(NEW, 1);
+  }
+
+  /**
+   * The precondition of a conditional publish is compared with the published head, not with the
+   * uncertain one the beacons name.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void aConditionalPublishComparesWithThePublishedHeadOfAFencedTarget() {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath);
+        Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      final int head;
+      final long incarnation;
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        head = session.getMostRecentRevisionNumber();
+        incarnation = session.getResourceConfig().getIncarnationId();
+        // The second barrier follows the write of the beacons.
+        faults.arm(2, Loss.KEPT);
+        assertThrows(CommitOutcomeUnknownException.class, () -> commitNextValue(session, Model.JSON, 2, "uncertain"));
+      }
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        stage(database, replacement.stagedResourceName(), NEW);
+        final SirixPreconditionFailedException refusal =
+            assertThrows(SirixPreconditionFailedException.class, () -> replacement.publish(incarnation, head + 1));
+        assertEquals(head, refusal.getHeadRevision(), "the refusal names the published head");
+        replacement.publish(incarnation, head);
+      }
+      try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+        assertEquals(NEW, firstValue(session));
+        commitNextValue(session, Model.JSON, 2, "next");
+      }
+    }
+  }
+
+  private static Map<String, Long> fileSizes(final Path directory) {
+    final Map<String, Long> sizes = new TreeMap<>();
+    for (final File file : requireNonNull(directory.toFile().listFiles())) {
+      sizes.put(file.getName(), file.length());
+    }
+    return sizes;
+  }
+
+  /**
+   * The fence of the replaced resource goes with it: the published content is another resource, whose
+   * writer is admitted, and nothing is left fenced under any name the replacement used.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Verifies("TXN-705")
+  void aPublishedReplacementLeavesNoFenceBehind(final boolean uncertainTarget) {
+    createDatabase(Model.JSON, databasePath);
+    try (ForceFaults faults = ForceFaults.install(databasePath)) {
+      try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+        stage(database, TARGET, OLD);
+        if (uncertainTarget) {
+          failNextCommit(database, TARGET, faults);
+        }
+        final Set<Path> names = new HashSet<>(Set.of(resourceDirectory(TARGET)));
+        try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET);
+            MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          stage(database, replacement.stagedResourceName(), NEW);
+          files.when(() -> DurableFiles.rename(any(Path.class), any(Path.class))).thenAnswer(rename -> {
+            names.add(rename.getArgument(0));
+            names.add(rename.getArgument(1));
+            return rename.callRealMethod();
+          });
+          replacement.publish();
+        }
+        assertEquals(4, names.size(), "target, staged, superseded and tombstone: " + names);
+        for (final Path name : names) {
+          final DurabilityFence fence = fenceOf(name);
+          assertFalse(fence.isFenced(), "an unknown outcome is left under " + name);
+          assertNull(fence.failedBarrier(), "a failed barrier is left under " + name);
+        }
+        try (ResourceSession<?, ?> session = database.beginResourceSession(TARGET)) {
+          commitNextValue(session, Model.JSON, 2, "next");
+        }
+      }
+      assertSurvivesReopen(NEW, 2);
+    }
+  }
+
+  /** The fence of a derived companion follows it aside and back when the paired publication fails. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  @Verifies("TXN-705")
+  void aFailedPairedPublicationRetainsTheCompanionsFence(final boolean afterSourceMove) {
+    createDatabase(Model.JSON, databasePath);
+    createPairedTarget();
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      final Path companion = resourceDirectory(TARGET + DerivedIndexMaintainer.SUFFIX);
+      latchUnknownOutcome(companion);
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        final String staged = replacement.stagedResourceName();
+        stage(database, staged, NEW);
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          files.when(() -> DurableFiles.rename(resourceDirectory(staged), resourceDirectory(TARGET)))
+               .thenAnswer(rename -> {
+                 if (afterSourceMove) {
+                   rename.callRealMethod();
+                 }
+                 throw new IOException("injected paired source move failure");
+               });
+          assertThrows(SirixIOException.class, replacement::publish);
+          files.verify(() -> DurableFiles.rename(eq(companion), any(Path.class)), atLeastOnce());
+        }
+      }
+      assertTrue(Files.exists(companion), "the companion is back under its name");
+      assertFenceRefusesBarrier(companion);
+      assertTrue(fenceOf(companion).isFenced());
+    }
+    assertSurvivesReopen(OLD, 1);
+  }
+
+  /**
+   * A staged resource whose companion has an unknown outcome is no more publishable than its source.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void anUncertainStagedCompanionCannotPublish() {
+    createDatabase(Model.JSON, databasePath);
+    createPairedTarget();
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (ResourceReplacement replacement = database.beginResourceReplacement(TARGET)) {
+        final String staged = replacement.stagedResourceName();
+        stage(database, staged, NEW);
+        stage(database, "new-companion", "new-derived");
+        renameResource("new-companion", staged + DerivedIndexMaintainer.SUFFIX);
+        latchUnknownOutcome(resourceDirectory(staged + DerivedIndexMaintainer.SUFFIX));
+        try (MockedStatic<DurableFiles> files = mockStatic(DurableFiles.class, CALLS_REAL_METHODS)) {
+          assertTrue(assertThrows(CommitOutcomeUnknownException.class, replacement::publish).isRefusal());
+          files.verify(() -> DurableFiles.rename(any(Path.class), any(Path.class)), never());
+        }
+        assertNull(ReplacementNames.readPublishMarker(resourceDirectory(TARGET)));
+        assertNull(ReplacementNames.readPublishMarker(resourceDirectory(staged)));
+      }
+    }
+    assertSurvivesReopen(OLD, 1);
+    assertNoLeftovers();
+  }
+
+  /** A target with a companion under the derived name, built from two ordinary resources. */
+  private void createPairedTarget() {
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      stage(database, TARGET, OLD);
+      stage(database, "old-companion", "old-derived");
+    }
+    renameResource("old-companion", TARGET + DerivedIndexMaintainer.SUFFIX);
+  }
+
+  private static DurabilityFence fenceOf(final Path resource) {
+    return DurabilityFence.of(resource.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
+  }
+
+  private static void latchUnknownOutcome(final Path resource) {
+    fenceOf(resource).commitOutcomeUnknown("database", resource.getFileName().toString(), 2, 1L, new UberPage(2),
+        new IOException("injected force failure"));
+  }
+
+  private static void assertFenceRefusesBarrier(final Path resource) {
+    final FileChannel device = mock(FileChannel.class);
+    final FileChannel guarded = DurabilityFence.of(resource.resolve("data")).guard(device, false);
+    assertThrows(BarrierRefusedException.class, () -> guarded.force(true));
+    try {
+      verify(device, never()).force(anyBoolean());
+    } catch (final IOException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static void failNextCommit(final Database<? extends ResourceSession<?, ?>> database, final String resource,
+      final ForceFaults faults) {
+    try (ResourceSession<?, ?> session = database.beginResourceSession(resource)) {
+      faults.arm(1, Loss.KEPT);
+      assertThrows(CommitOutcomeUnknownException.class, () -> commitNextValue(session, Model.JSON, 2, "uncertain"));
+    }
+  }
+
+  private static void assertWriterRefused(final Database<? extends ResourceSession<?, ?>> database,
+      final String resource, final ForceFaults faults) {
+    final int barriers = faults.barriers();
+    try (ResourceSession<?, ?> session = database.beginResourceSession(resource)) {
+      assertTrue(assertThrows(CommitOutcomeUnknownException.class, session::beginNodeTrx).isRefusal());
+    }
+    assertEquals(barriers, faults.barriers());
   }
 
   @Test

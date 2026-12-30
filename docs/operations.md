@@ -480,7 +480,7 @@ Do not delete it to bypass a failed admission.
 
 When the marker or process guard requires recovery, ordinary node-bound and
 standalone page writer admission establishes the marker before constructing
-reader state, reads the verified durable uber beacon,
+reader state, reads the validated uber beacon,
 truncates to that revision, invalidates later index catalogues and clears only
 that resource's caches. This ordering prevents reuse of aborted offsets while
 stale pages remain cached. A failure after durable publication preserves the
@@ -489,7 +489,9 @@ published revision. The beacon protocol is owned by [DISK_FORMAT.md](DISK_FORMAT
 Recovery failures reject writer admission, name the marker and failing stage,
 close the temporary backend and release temporary write ownership. This includes
 backend-open failure and unsupported truncation; recovery is never silently
-skipped for a durable backend. Correct the reported cause and retry admission.
+skipped for a durable backend. If a durability barrier failed, follow
+[the unknown-outcome recovery procedure](#a-commit-with-an-unknown-outcome) before retrying;
+otherwise, correct the reported cause and retry admission.
 If marker creation itself fails, an in-process guard keyed by marker path and
 persisted database/resource identity retains the obligation across session close;
 admission must establish the marker before recovery can proceed. Successful
@@ -501,6 +503,75 @@ including after a failed commit or teardown. It does not retain a durable-recove
 admission guard; once the failed transaction releases ownership, another writer
 can open. This exception is based on storage durability, not truncate support:
 a durable backend that cannot truncate still refuses unsafe admission.
+
+### A commit with an unknown outcome
+
+When a force of a commit fails, or the commit fails after hardening started and before the commit
+point is known to be crossed, the revision may or may not be on the device. The commit then throws
+`CommitOutcomeUnknownException` with the candidate revision and its commit timestamp
+([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)).
+This is not a failed commit:
+
+- Do not retry it. The transaction and every other writer of the resource refuse to write, commit
+  and roll back with an exception that names the same commit, and the failed force is never issued
+  again, because a force that succeeds after one that failed proves nothing. Reads of published
+  revisions keep working, and other resources are unaffected.
+- `isRefusal()` tells the two cases apart. It is `false` for the transaction whose commit is in
+  doubt. It is `true` for a writer that was refused because of that commit: it wrote nothing and can be
+  repeated after the reopen. `getDatabaseName()` and `getResourceName()` say which resource it is.
+- A timed auto-commit has no caller. Its failure is logged as an error, and the next operation of the
+  transaction reports it; if that is the close, the close completes and then throws.
+- Close the transaction, the session and the database. The close succeeds, forces nothing and keeps
+  the `log/.commit` marker.
+- Open the database again and call `ResourceSession.resolveCommitOutcome(revision, commitTimestamp)`
+  with the two values of the exception. It answers `COMMITTED` or `NOT_COMMITTED`, which is what a
+  reader of the reopened resource sees. Ask before writing again: the next commit after one that
+  was not committed reuses the revision number.
+- `COMMITTED` read from the operating system's cache could still be lost if the power fails. The first
+  writer that is admitted after the reopen writes the revision's root again and forces it. If something
+  outside the database depends on the answer, open and close a write transaction first, then ask.
+
+```java
+try {
+  wtx.commit();
+} catch (CommitOutcomeUnknownException unknown) {
+  database.close(); // closes the session and the transaction; nothing is forced
+  try (var reopened = Databases.openJsonDatabase(path);
+      var session = reopened.beginResourceSession(resource)) {
+    session.beginNodeTrx().close(); // recovers: the answer below survives a power failure
+    if (session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp())
+        == CommitOutcome.NOT_COMMITTED) {
+      // apply the changes again
+    }
+  }
+}
+```
+
+Behind a layer that wraps failures, `CommitOutcomeUnknownException.findIn(failure)` finds the
+exception. For interface-specific reports and history checks, see the
+[REST schema](../bundles/sirix-rest-api/src/main/resources/openapi.yaml),
+[MCP error contract](MCP_SERVER_DESIGN.md#labels-and-guarded-revert) and
+[CLI exit statuses](../bundles/sirix-kotlin-cli/README.md#exit-status).
+
+The outcome is resolved when the last user of the open database is gone. A server whose requests on
+that database always overlap never reaches that point: the resource stays readable, refuses every
+write, and its history carries `commitOutcome: "unknown"`. Stop the requests to that database for a
+moment, or restart the server.
+
+For failures in newly created or staged resources, see
+[TXN-705, clause 5](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry):
+the report becomes an ordinary failure only after successful removal.
+
+`NodeTrx.truncateTo(revision)` whose force fails throws an ordinary unchecked exception, not a
+`CommitOutcomeUnknownException`. The published revisions stay readable. From then on the transaction and
+every other writer of the resource refuse to write with a `SirixIOException` that carries the first
+failed force as its cause. Close the database and open it again. The resource then holds either all
+revisions from before the call or only those up to `revision`; ask for the most recent revision number
+and repeat the truncation if it is still needed.
+
+The answer after a reopen comes from the files as the operating system returns them. If the
+device itself lost data that an earlier, successful force had acknowledged, no answer of the engine
+can be trusted; see [the commit protocol and integrity limits](DISK_FORMAT.md).
 
 ---
 

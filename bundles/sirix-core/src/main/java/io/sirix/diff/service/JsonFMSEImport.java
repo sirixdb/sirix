@@ -64,6 +64,8 @@ public final class JsonFMSEImport {
             new JsonShredder.Builder(wtx, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
         shredder.call();
       }
+    } catch (final RuntimeException failure) {
+      throw StagedDatabase.settle(newRev, failure);
     }
   }
 
