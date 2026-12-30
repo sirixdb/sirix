@@ -33,7 +33,8 @@ final class XmlNameConflictTest {
   void aConflictingUpdateLeavesBothAttributes(final String update) {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build();
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
-        final SirixQueryContext context = SirixQueryContext.createWithNodeStoreAndCommitStrategy(store, CommitStrategy.AUTO)) {
+        final SirixQueryContext context =
+            SirixQueryContext.createWithNodeStoreAndCommitStrategy(store, CommitStrategy.AUTO)) {
       final XmlDBCollection collection = store.create("data", new DocumentParser("<r a='one' b='two'/>"));
       final XmlDBNode original = collection.getDocument();
       context.setContextItem(original);
@@ -45,7 +46,8 @@ final class XmlNameConflictTest {
 
   @ParameterizedTest
   @Verifies("TXN-921")
-  @ValueSource(strings = {"rename", "rename-read-wrapper", "replace", "replace-same-writer", "replace-read-wrapper", "replace-kind"})
+  @ValueSource(strings = {"rename", "rename-read-wrapper", "replace", "replace-same-writer", "replace-read-wrapper",
+      "replace-kind"})
   void aConflictingNodeCallLeavesTheWriterUsable(final String operation) {
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
       final XmlDBCollection collection = store.create("data", new DocumentParser("<r a='one' b='two'/>"));

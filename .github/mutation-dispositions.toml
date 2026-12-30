@@ -2209,10 +2209,10 @@ patch = '''
 @@ -17,7 +17,7 @@ import kotlin.system.exitProcess
   */
  const val EXIT_COMMIT_OUTCOME_UNKNOWN = 3
- 
+
 -fun main(args: Array<String>) = main(args, System.err, ::exitProcess)
 +fun main(args: Array<String>) = main(args, System.err) { _: Int -> throw RuntimeException("System.exit returned normally, while it was supposed to halt JVM.") }
- 
+
  /**
   * The program, with the stream it reports on and the way it ends the process passed in: [exit] is
 '''
@@ -4643,6 +4643,46 @@ fails before the comparison. The retry therefore runs for precisely the same row
 results, errors, persisted bytes, work, allocation and latency."""
 
 [[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "42bacf5262c869c4c713d973f702faa6617f53c6"
+justification = """JAPI-305. This predicate now applies only to moves. XmlDeweyIDManager and
+JsonDeweyIDManager generate each move label with newBetween, getNewChildID, getNewAttributeID
+or getNewNamespaceID. Each ends in the odd division of its level, including the final division
+of attributes and namespaces, or in a negative division after overflow. A zero final division
+can be produced by newRecordValueID, which now uses the insert guard and is not called by either
+move manager. The two forms >= 0 and > 0 therefore accept and refuse the same moves and perform
+one comparison and conditional jump each, with identical work and no allocation. Zero remains
+an encodable division, so the nonnegative test expresses the storage guard's contract."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireInsertStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f750f97ee83edbdcd0b17be82e192984713a348d"
+justification = """JAPI-305. Changing the guard from >= 0 to > 0 differs only for a zero final division.
+First/last child and sibling inserts, attributes and namespaces use getNewChildID, newBetween,
+getNewAttributeID or getNewNamespaceID. The new child division is 1 or the positive even sibling
+step plus 1; newBetween rounds a final division to odd, or adds the even sibling step to an odd
+bound, including on integer overflow. Attribute and namespace prefixes may be zero but their final
+divisions are odd. JsonDeweyIDManager.newRecordValueID is the only insert generator that can append
+a final zero. Its four callers, insertObjectAsFirstChild/LastChild and insertArrayAsFirstChild/LastChild,
+all reject a bare child under an object field before the OBJECT_NAMED_OBJECT branch; fused named
+records use the structural sibling/child generators instead. Thus no admissible node insertion
+reaches the guard with a zero final division. The two comparisons execute the same branch and the
+same encoding and refusal operations, with identical persisted bytes, work and allocation. The
+protected helper is internal to the two node transaction implementations."""
+
+[[mutant]]
 class = "io.sirix.page.KeyValueLeafPage"
 method = "isFusedObjectNamedNumberOverflowDescriptor"
 descriptor = "(I)Z"
@@ -4678,20 +4718,6 @@ checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
 justification = """The loop starts at the place of the name in the first record of a shape and goes on by the length of a record,
 and the end is a whole number of records behind the start of the shape. The place of a name is the second of the four longs of a
 record, so the variable is never equal to the end, and only then would the two differ."""
-
-[[mutant]]
-class = "io.sirix.page.row.RowPageDirectory"
-method = "bitsAt"
-descriptor = "(JI)J"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [32]
-description = "Replaced integer subtraction with addition"
-kind = "equivalent"
-checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
-justification = """The two differ only for a value that does not end in the eight bytes at its first one. No checked page has such a
-value (FMT-264): a group of fields has at most 56 bits, which with the up to 7 bits in front of them are 63, and a wider field, which has 64
-bits, is a group of its own that starts at a whole byte. A width from 57 to 63 is refused when the page is opened. So both take the first
-way for every value, with the same load."""
 
 [[mutant]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"

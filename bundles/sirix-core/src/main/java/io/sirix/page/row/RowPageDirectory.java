@@ -211,16 +211,12 @@ final class RowPageDirectory {
     bodyAt = 0;
   }
 
-  /** The bits of a value of up to 64 bits that is inside the body. */
+  /**
+   * The bits of a value that is inside the body. One long has them all: a value of more than
+   * {@link RowPageLayout#MAX_SHARED_BITS} bits has 64 and begins at a whole byte (FMT-264).
+   */
   private long bitsAt(final long bit, final int width) {
-    final long place = bodyAt + (bit >>> 3);
-    final int shift = (int) bit & 7;
-    final long low = memory.get(LE.LONG, place) >>> shift;
-    if (width <= Long.SIZE - shift) {
-      return low & LaneKernels.mask(width);
-    }
-    return (low | (memory.get(ValueLayout.JAVA_BYTE, place + Long.BYTES) & 0xFFL) << Long.SIZE - shift)
-        & LaneKernels.mask(width);
+    return memory.get(LE.LONG, bodyAt + (bit >>> 3)) >>> (bit & 7) & LaneKernels.mask(width);
   }
 
   private boolean has(final int flag) {

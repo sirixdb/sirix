@@ -10,6 +10,9 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Change;
 import io.sirix.index.aggregate.TemporalAggregatePartImage.Lane;
 import io.sirix.index.aggregate.TemporalAggregateStorage.GroupHead;
+import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.hot.reader.HOTTrieReader;
+import io.sirix.page.PageReference;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
@@ -149,9 +152,11 @@ final class TemporalAggregateStorageStrategyTest {
 
   private void verify(final JsonResourceSession session, final List<List<List<Change>>> history) {
     boolean severalChunks = false;
+    int largestLeaf = 0;
     for (int revision = 1; revision < history.size(); revision++) {
       try (StorageEngineReader reader = session.beginStorageEngineReader(revision);
           TemporalAggregateStorage.Reader storage = new TemporalAggregateStorage.Reader(reader, 0)) {
+        largestLeaf = Math.max(largestLeaf, largestLeaf(reader));
         for (int group = 0; group < GROUPS.length; group++) {
           final List<Change> live = history.get(revision).get(group);
           final GroupHead head = GroupHead.decode(Objects.requireNonNull(storage.get(GROUPS[group])));
@@ -180,10 +185,37 @@ final class TemporalAggregateStorageStrategyTest {
             assertEquals(expected[2], answer.min(0));
             assertEquals(expected[3], answer.max(0));
             assertEquals(expected[4], answer.sum(1).longValue());
+            // The totals alone are read where the chunk of a part is stored, in the leaf of the page store.
+            final AggregateSummary totals = parts.point(storage.parts(), head.parts(), point, null,
+                TemporalAggregateParts.ALL_LANES, TemporalAggregateParts.ALL_LANES, 0);
+            assertEquals(expected[0], totals.count(), "revision " + revision);
+            assertEquals(expected[1], totals.present(0));
+            assertEquals(expected[4], totals.sum(1).longValue());
           }
         }
       }
     }
     assertTrue(severalChunks, "The history must contain parts of several chunks");
+    // FMT-604, size of a leaf: the parts of this history take many times the limit.
+    assertTrue(largestLeaf <= TemporalAggregateStorage.LEAF_BYTES, largestLeaf + " bytes in one leaf");
+    assertTrue(largestLeaf > TemporalAggregateStorage.LEAF_BYTES / 2, largestLeaf + " bytes in the largest leaf");
+  }
+
+  /**
+   * The most bytes that the slots of one leaf of the aggregate tree take, of the leaves with several
+   * slots.
+   */
+  private static int largestLeaf(final StorageEngineReader reader) {
+    final PageReference root = Objects.requireNonNull(
+        reader.getTemporalAggregateIndexPage(reader.getActualRevisionRootPage()).getIndexReference(0));
+    int largest = 0;
+    try (HOTTrieReader trie = new HOTTrieReader(reader)) {
+      for (HOTLeafPage leaf = trie.navigateToLeftmostLeaf(root); leaf != null; leaf = trie.advanceToNextLeaf()) {
+        if (leaf.getEntryCount() > 1) {
+          largest = Math.max(largest, leaf.getUsedSlotsSize());
+        }
+      }
+    }
+    return largest;
   }
 }

@@ -699,8 +699,9 @@ final class HOTUnchangedPageEdgeCaseTest {
       history.reopen();
       final int keys = 40;
       final byte[] key = new byte[9];
+      // A leaf of a full page: the aggregates themselves split their leaves earlier (FMT-604).
       try (TemporalAggregateStorage storage =
-          new TemporalAggregateStorage(history.transaction().getStorageEngineWriter(), 0)) {
+          TemporalAggregateStorage.withFullPagesForTesting(history.transaction().getStorageEngineWriter(), 0)) {
         for (int length = 100; length <= 1000; length += 100) {
           for (byte id = 0; id < keys; id++) {
             key[8] = id;

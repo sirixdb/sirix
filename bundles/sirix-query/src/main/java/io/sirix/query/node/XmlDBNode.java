@@ -1349,8 +1349,12 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       final String value;
       try {
         sourceIsAttribute = node.getKind() == Kind.ATTRIBUTE;
-        name = sourceIsAttribute ? node.getName() : null;
-        value = sourceIsAttribute ? node.getValue().stringValue() : null;
+        name = sourceIsAttribute
+            ? node.getName()
+            : null;
+        value = sourceIsAttribute
+            ? node.getValue().stringValue()
+            : null;
       } finally {
         // Even inspecting the source kind may move the shared write cursor.
         wtx.moveTo(targetKey);
@@ -1543,7 +1547,9 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
 
   private long existingWriterKey() {
     final XmlNodeTrx writer = rtx.getResourceSession().getNodeTrx().orElse(null);
-    return writer == null ? -1L : writer.getNodeKey();
+    return writer == null
+        ? -1L
+        : writer.getNodeKey();
   }
 
   private static DocumentException nameConflict(final XmlNodeTrx writer, final long originalKey,

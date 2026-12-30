@@ -377,7 +377,9 @@ See [the lifecycle budget postmortem](postmortems/lifecycle-work-budgets.md).
 
 A downstream guard does not prove that an early guard is redundant: invalid arguments and
 closed owners may return different errors before reaching it. Derive those boundary cases
-from the lifecycle contract. Deletion/recreation with a fresh identity cannot prove release
+from the lifecycle contract. When separating mutation accounting from refusal validation,
+check writer admission before any access to cursor, records or indexes, then account only
+after validation. A terminal writer may already have released its page. Deletion/recreation with a fresh identity cannot prove release
 of an obligation keyed by the old identity; restore a clean backup at the same path and
 identity and observe persisted markers and committed values instead of private bookkeeping.
 Remove a wake with no predicate transition rather than claiming universal cost equivalence.

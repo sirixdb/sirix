@@ -126,8 +126,8 @@ final class JsonInputExactnessTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"[NaN]", "[Infinity]", "[-Infinity]", "[a]", "['a']", "[01]", "[1.]", "[.5]", "[+1]", "[0x10]", "[1;2]",
-      "{a:1}", "{\"a\"=1}", "[1] // end", "[1,]", "[,1]", "[1f]"})
+  @ValueSource(strings = {"[NaN]", "[Infinity]", "[-Infinity]", "[a]", "['a']", "[01]", "[1.]", "[.5]", "[+1]",
+      "[0x10]", "[1;2]", "{a:1}", "{\"a\"=1}", "[1] // end", "[1,]", "[,1]", "[1f]"})
   @Verifies("TXN-921")
   void whatIsNoJsonIsRefused(final String text) throws IOException {
     for (final JsonReader reader : List.of(JsonShredder.createStringReader(text))) {

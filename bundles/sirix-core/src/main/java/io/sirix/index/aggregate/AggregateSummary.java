@@ -52,16 +52,18 @@ public final class AggregateSummary {
     return totals[0];
   }
 
+  // A lane is checked before its place is computed: the place of a lane far outside wraps around and
+  // lies in the arrays again, at the record count or at another lane.
   public long present(final int lane) {
-    return totals[1 + TOTALS * lane];
+    return totals[1 + TOTALS * Objects.checkIndex(lane, lanes)];
   }
 
   public long min(final int lane) {
-    return extrema[2 * lane];
+    return extrema[2 * Objects.checkIndex(lane, lanes)];
   }
 
   public long max(final int lane) {
-    return extrema[2 * lane + 1];
+    return extrema[2 * Objects.checkIndex(lane, lanes) + 1];
   }
 
   private long low(final int lane) {
@@ -69,7 +71,6 @@ public final class AggregateSummary {
   }
 
   private long high(final int lane) {
-    // Lane -1 would be the record count; every other lane outside the summary is outside the array.
     return totals[3 + TOTALS * Objects.checkIndex(lane, lanes)];
   }
 
