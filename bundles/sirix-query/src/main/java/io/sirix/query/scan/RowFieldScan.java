@@ -209,6 +209,20 @@ final class RowFieldScan {
     return lanes.textsOfPage(values, counted);
   }
 
+  /**
+   * As {@link #open} and {@link #textsOfPage} for a page of which that is all that a scan needs.
+   *
+   * @return how many texts are in {@link #values}; -1 if the page has to be opened
+   */
+  int textsOfWholePage(final KeyValueLeafPage page) {
+    final RowPage rows = page.rows();
+    if (rows == null || lanes == null || !rows.isWhole() || page.slottedRest() != null) {
+      return -1;
+    }
+    makeRoomForValues(Constants.NDP_NODE_COUNT);
+    return lanes.textsOfWholePage(rows, values);
+  }
+
   private int keepLive(final int group) {
     final int count = lanes.rows(group);
     if (lanes.liveCount(group) == count) {

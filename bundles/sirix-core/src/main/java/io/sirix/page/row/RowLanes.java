@@ -183,12 +183,7 @@ public final class RowLanes {
     opened = next;
     hidden = hiddenSlots;
     otherCount = 0;
-    if (entries != next.entries()) {
-      // Another table can have other shapes at the same place, and one that has loaded shapes stands in a larger array.
-      entries = next.entries();
-      templates.clear();
-      templatesWithField = 0;
-    }
+    useTableOf(next);
     final int usedShapes = next.usedShapes();
     growTo(usedShapes);
     // This loop is most of the work on pages of wide records, where nearly every row has a shape of its own.
@@ -198,8 +193,9 @@ public final class RowLanes {
     int covered = 0;
     boolean elsewhere = false;
     boolean oneByOne = false;
+    final MemorySegment frame = next.frame();
     for (int shape = 0; shape < usedShapes; shape++) {
-      final long known = templateOf(next, shape);
+      final long known = templateOf(next, shape, (int) RowPage.load(frame, next.shapeAt(shape)));
       final int at = (int) (known >> 32);
       recordsOf[shape] = (int) known;
       covered += (int) known;
@@ -252,13 +248,25 @@ public final class RowLanes {
 
   // ==================== WHAT IS KNOWN OF A SHAPE ====================
 
-  /** What {@link #templates} has for a shape. */
-  private long templateOf(final RowPage page, final int shape) {
-    final int firstLong = (int) page.word(page.shapeAt(shape));
-    final long known = templates.get(firstLong);
-    if (known != UNKNOWN) {
-      return known;
+  private void useTableOf(final RowPage next) {
+    if (entries != next.entries()) {
+      // Another table can have other shapes at the same place, and one that has loaded shapes stands in a larger array.
+      entries = next.entries();
+      templates.clear();
+      templatesWithField = 0;
     }
+  }
+
+  /** What {@link #templates} has for a shape, whose first long is the lower half of the word that the page has for it. */
+  private long templateOf(final RowPage page, final int shape, final int firstLong) {
+    final long known = templates.get(firstLong);
+    return known != UNKNOWN
+        ? known
+        : newTemplateOf(page, shape, firstLong);
+  }
+
+  /** Apart from {@link #templateOf}, which is small enough so to become a part of the loops over the shapes of a page. */
+  private long newTemplateOf(final RowPage page, final int shape, final int firstLong) {
     final int records = page.shapes().records(page.shapeNumber(shape));
     final long made = (long) makeTemplate(firstLong, records) << 32 | records;
     templates.put(firstLong, made);
@@ -272,8 +280,13 @@ public final class RowLanes {
     // A store of wide records has hundreds of shapes of a hundred records, and each query looks through all of them once.
     final long[] all = entries;
     final int name = names[0];
-    for (int record = 0, at = firstLong + ShapeEntry.NAME; record < records; record++, at += ShapeEntry.LONGS) {
-      if (ShapeEntry.nameKey(all[at]) == name && isNamed(firstLong, record, 0)) {
+    final int end = firstLong + records * ShapeEntry.LONGS;
+    for (int at = firstLong + ShapeEntry.NAME; at < end; at += ShapeEntry.LONGS) {
+      if (ShapeEntry.nameKey(all[at]) != name) {
+        continue;
+      }
+      final int record = (at - firstLong) / ShapeEntry.LONGS;
+      if (isNamed(firstLong, record, 0)) {
         if (isOnPath(firstLong, record, 0)) {
           repeated |= first != NO_FIELD;
           first = record;
@@ -392,6 +405,7 @@ public final class RowLanes {
         rows[group] = each;
         live[group] = each;
       }
+      page.foundWhole();
       return true;
     }
     Arrays.fill(rows, 0, groups, 0);
@@ -399,6 +413,7 @@ public final class RowLanes {
       return false;
     }
     System.arraycopy(rows, 0, live, 0, groups);
+    page.foundWhole();
     return true;
   }
 
@@ -987,27 +1002,97 @@ public final class RowLanes {
    * @return how many there are; 0 for a page whose rows have texts of their own, or without a text of the path
    */
   private int dictionaryOfPath(final RowPage page, final long[] target, final long[] taken) {
-    int different = 0;
+    boolean found = false;
     for (int group = 0; group < groups; group++) {
       final long head = templateHeads[template[group] + 2];
       if (ShapeEntry.valueClass(head) != ValueClass.TEXT) {
         continue;
       }
-      if (different == 0) {
-        final long shape = page.shapeAt(shapes[group]);
-        final long value = (page.word(shape) >>> 32) + (long) ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
-        texts = page.word(value);
-        where = page.word(value + Long.BYTES);
-        body = page.word(shape + Long.BYTES) >>> 32;
-        different = different();
-        if (different == 0) {
+      if (!found) {
+        found = true;
+        toTexts(page, shapes[group], head);
+        if (different() == 0) {
           return 0;
         }
       }
       taken[group >>> 6] |= 1L << group;
     }
+    return found
+        ? textsOfDictionary(page, target)
+        : 0;
+  }
+
+  /**
+   * What {@link #open} and {@link #textsOfPage} find on a page that is one body with all rows live, if some scan has found that out. They
+   * would look for the groups and count their rows, and no answer depends on them. The view is at no page after an answer below 0, and
+   * has no group after another.
+   *
+   * @param next a page of which nothing is beside its rows
+   * @param target gets each text of the field once; it has room for {@link RowRecords#SLOTS}
+   * @return how many texts there are; -1 if the page has to be opened, because the field has other values or no dictionary, or nobody knows that
+   *         the rows are live
+   */
+  public int textsOfWholePage(final RowPage next, final long[] target) {
+    opened = null;
+    groups = 0;
+    otherCount = 0;
+    if (!next.isWhole() || !next.hasValues() || fields != 1 || paths[0] <= 0) {
+      return -1;
+    }
+    useTableOf(next);
+    final int usedShapes = next.usedShapes();
+    boolean found = false;
+    final MemorySegment frame = next.frame();
+    for (int shape = 0; shape < usedShapes; shape++) {
+      final int at = (int) (templateOf(next, shape, (int) RowPage.load(frame, next.shapeAt(shape))) >> 32);
+      if (at < 0) {
+        continue;
+      }
+      final long head = templateHeads[at + 2];
+      if (templateRecords[at] == ONE_BY_ONE || ShapeEntry.valueClass(head) != ValueClass.TEXT) {
+        return -1;
+      }
+      if (!found) {
+        found = true;
+        toTexts(next, shape, head);
+        if (different() == 0) {
+          return -1;
+        }
+      }
+    }
+    opened = next;
+    return found
+        ? textsOfDictionary(next, target)
+        : 0;
+  }
+
+  /** Go to the texts of a shape without its rows. */
+  private void toTexts(final RowPage page, final int shape, final long head) {
+    final long at = page.shapeAt(shape);
+    final long value = (page.word(at) >>> 32) + (long) ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
+    valueClass = ValueClass.TEXT;
+    toDictionary(page.word(at + Long.BYTES) >>> 32, page.word(value), page.word(value + Long.BYTES));
+  }
+
+  private int textsOfDictionary(final RowPage page, final long[] target) {
+    final int different = different();
+    if (packed) {
+      for (int code = 0; code < different; code++) {
+        target[code] = textOfCode(code);
+      }
+      return different;
+    }
+    // One text ends where the next one starts, so each offset is read once.
+    final int offsetWidth = (int) (texts >>> RowPage.OFFSET_WIDTH_SHIFT) & RowPage.FIVE_BITS;
+    final long mask = LaneKernels.mask(offsetWidth);
+    final long textsAt = body + (texts >>> RowPage.TEXTS_SHIFT & RowPage.PLACE_MASK);
+    long offset = body + (texts & RowPage.PLACE_MASK) << 3;
+    long start = page.word(offset >>> 3) >>> (offset & 7) & mask;
     for (int code = 0; code < different; code++) {
-      target[code] = textOfCode(code);
+      offset += offsetWidth;
+      final long end = page.word(offset >>> 3) >>> (offset & 7) & mask;
+      target[code] = textsAt + start | end - start << 32;
+      start = end;
     }
     return different;
   }

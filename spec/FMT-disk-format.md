@@ -3333,7 +3333,8 @@ name or a path, not for one node key.
    another text. A scan MUST NOT compare such a constant with the bytes of a lane.
    Who wants to know which texts a path has takes them in one pass over the shapes of a page: every text of a dictionary
    that a row has once, and those of rows with texts of their own. If the page is one body, all of its rows are live and the column
-   of the path has a dictionary, that has exactly these texts, and no row is read.
+   of the path has a dictionary, that has exactly these texts, and no row is read. That all rows are live is found out once for a loaded page; from then on
+   the shapes and the dictionary are all that such a question reads.
 
 6. *A page without the path.* A page of which no shape has the path has no value of it. A scan MUST
    find that out from the shapes of the page and MUST NOT read its rows or its values.
@@ -3385,7 +3386,7 @@ A page of the slotted form costs what it cost before this requirement.
 
 **Acceptance criteria.** Rules 2 to 4: for each width and each stride compare every kernel with a plain
 loop over the values, with none, some and all rows live, at both ends of the number range. Rule 5: each class with texts of its
-own form, of another, shorter, longer, and at both ends. Rules 1, 3, 7 and 8: every query of the
+own form, of another, shorter, longer, and at both ends; and the texts of pages in turn whose column is packed, has no dictionary, or has numbers, by one scan. Rules 1, 3, 7 and 8: every query of the
 query tests on a store of each form, under all four versioning types, and random histories with stores that
 mix both forms. Rule 9: count the places that are written for a page of many columns by one scan, by scans of two pages in turn until none is missing, by a second scan
 and by a cursor before and after them, for pages of one and of several fragments, and compare what lanes, cursor and copies answer whichever of them comes first

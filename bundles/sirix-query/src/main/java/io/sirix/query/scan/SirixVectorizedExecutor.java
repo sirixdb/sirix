@@ -13519,6 +13519,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           continue;
         final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
 
+        final int texts = rowScan == null
+            ? -1
+            : rowScan.textsOfWholePage(kv);
+        if (texts >= 0) {
+          addHashes(rowScan, texts, local); // each value has given a text, so what was visited and what contributed stay equal
+          continue;
+        }
         final boolean fromRows = rowScan != null && rowScan.open(kv);
         if (fromRows) {
           final int taken = addDistinctTexts(rowScan, local, scratch);
@@ -13579,9 +13586,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                   final byte[] encoded = new byte[len];
                   MemorySegment.copy(payload, ValueLayout.JAVA_BYTE, off, encoded, 0, len);
                   final byte[] raw = FSSTCompressor.decodeRaw(encoded, symbols);
-                  local.add(fnv1a64(raw, 0, raw.length));
+                  local.add(TextHash.of(raw, 0, raw.length));
                 } else {
-                  local.add(fnv1a64(stageDictEntry(payload, off, len), 0, len));
+                  local.add(TextHash.of(payload, off, len));
                 }
               }
               if (!undecodable) {
@@ -13643,7 +13650,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             valueLen = rawValue.length;
           }
           contributed++;
-          local.add(fnv1a64(valueBytes, valueOff, valueLen));
+          local.add(TextHash.of(valueBytes, valueOff, valueLen));
         }
       }
       perThread[idx] = local;
@@ -13679,7 +13686,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static int addDistinctTexts(final RowFieldScan rowScan, final LongOpenHashSet hashes, final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();
-    addHashes(rowScan, rowScan.textsOfPage(), hashes, scratch);
+    addHashes(rowScan, rowScan.textsOfPage(), hashes);
     int taken = 0;
     for (int group = 0; group < rowScan.groups(); group++) {
       if (rowScan.isCounted(group)) {
@@ -13697,7 +13704,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           if (rowScan.counts[code] != 0) {
             final long text = lanes.textOfCode(code);
             final int length = (int) (text >>> 32);
-            hashes.add(fnv1a64(stageDictEntry(lanes.memory(), (int) text, length), 0, length));
+            hashes.add(TextHash.of(lanes.memory(), (int) text, length));
           }
         }
       } else if (valueClass == ValueClass.TEXT || ValueClass.isTime(valueClass)) {
@@ -13721,40 +13728,35 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       for (int i = 0; i < taken; i++) {
         final long time = rowScan.values[i];
         if (i == 0 || time != rowScan.values[i - 1]) {
-          hashes.add(fnv1a64(scratch, 0, TimestampText.write(time, valueClass, scratch, 0)));
+          hashes.add(TextHash.of(scratch, 0, TimestampText.write(time, valueClass, scratch, 0)));
         }
       }
       return taken;
     }
     final int taken = rowScan.ownTexts(group);
-    addHashes(rowScan, taken, hashes, scratch);
+    addHashes(rowScan, taken, hashes);
     return taken;
   }
 
   /** Put the first texts of {@link RowFieldScan#values} into a set of hashes. */
-  private static void addHashes(final RowFieldScan rowScan, final int count, final LongOpenHashSet hashes,
-      final byte[] scratch) {
-    final RowLanes lanes = rowScan.lanes();
+  private static void addHashes(final RowFieldScan rowScan, final int count, final LongOpenHashSet hashes) {
+    final MemorySegment memory = rowScan.lanes().memory();
+    final long[] texts = rowScan.values;
     boolean hasEmpty = false;
     for (int i = 0; i < count; i++) {
-      final long text = rowScan.values[i];
+      final long text = texts[i];
       final int length = (int) (text >>> 32);
       if (length == 0) {
         hasEmpty = true; // often many, and one is enough
       } else {
-        hashes.add(fnv1a64(stageDictEntry(lanes.memory(), (int) text, length), 0, length));
+        hashes.add(TextHash.of(memory, (int) text, length));
       }
     }
     if (hasEmpty) {
-      hashes.add(fnv1a64(scratch, 0, 0));
+      hashes.add(TextHash.of(memory, 0, 0));
     }
   }
 
-  /**
-   * 64-bit FNV-1a hash over a byte slice. Stable across JVMs; good distribution for short strings.
-   * Matches the hash used in {@link io.sirix.page.pax.StringRegion.Encoder} so encoder/decoder share
-   * the same key space when needed.
-   */
   /**
    * Per-thread staging for a single dictionary entry read out of a payload segment.
    *
@@ -13775,16 +13777,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     MemorySegment.copy(payload, ValueLayout.JAVA_BYTE, off, buf, 0, len);
     return buf;
-  }
-
-  private static long fnv1a64(final byte[] data, final int off, final int len) {
-    long h = 0xcbf29ce484222325L;
-    final int end = off + len;
-    for (int i = off; i < end; i++) {
-      h ^= data[i] & 0xFF;
-      h *= 0x100000001b3L;
-    }
-    return h;
   }
 
   /**

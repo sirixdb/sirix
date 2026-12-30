@@ -854,7 +854,7 @@ All answers are the same, and **no query expands a row page**.
 
 @@ALLOC@@
 
-**Instructions and cache lines.** `RowScanCounts callgrind` under valgrind, one processor, the smallest of six runs, after 40 others for a warm query and 12
+**Instructions and cache lines.** `RowScanCounts callgrind` under valgrind, one processor, of six runs the one with the smallest cost, on both sides, after 40 others for a warm query and 12
 for a cold one. Threads are counted apart and those of the compiler of the JVM left out. First-level data cache of the machine, last level of
 16 MB, no AVX on either side, for valgrind stops at an instruction of the cold queries with it. *Cost* is instructions + 10 × first-level misses + 100 × last-level
 misses. Last-level misses of one query differ by up to 25 % between two runs, first-level misses by 5 %, instructions by 3 %. ClickBench has 30,000 rows here,
@@ -867,21 +867,35 @@ What was above the slotted form before, and what repaired it:
 
 - **ClickBench Q3 cold, 1.44 before.** A page is opened without the places of its values (FMT-272, rule 3). The first cursor that comes to it has them written; a
   scan takes its lanes from what the shape says.
+- **ClickBench Q2 cold, 1.15 on the way.** It goes through the pages twice, and the second scan wrote the places of all values of a page, about 900 on a page of wide records. A scan that comes
+  back writes 64 now (FMT-279, rule 9), and a body that is read again in the memory of its page does not have its links checked a second time.
 - **ClickBench Q5 warm, 1.34 before.** Texts of a path were stored in each row when more than 80 % of them were different, and then the scan
   hashed each. A column has a dictionary now when that takes fewer bits (FMT-278, *Choice*), and the texts of a page are taken from its
   dictionaries once, without the codes of the rows. One dictionary for a path and page that all shapes use was the other way; it needs a place for each path in the
-  head of a page and an exception for texts that never repeat, and the two smaller steps were enough.
+  head of a page and an exception for texts that never repeat, and the smaller steps were enough. With these two it was still 1.09: a store of 30,000 rows with four shapes for each page
+  gives a page two texts, so what is done once for a page and a shape counts. A page that a scan has found to be one body with all rows live says so to
+  the next one, which then looks for the dictionary only and neither for groups nor for rows; the texts are hashed where they stand, eight bytes at a time, and not copied
+  first. The other forms of store are read with the same hash.
 - **ClickBench Q0 cold, 0.75 to 4.10 MB before.** The shape table is read where a page names a shape of it, segment by segment, and not when the resource opens.
   The room for loaded shapes is made for those that the first page names, and doubles.
 - **JSONBench, 1.06 to 1.10 before.** No scan runs here; each post is walked with a cursor. The repair is the reader's shorter way to bind a row.
 - **A store with pages of both forms.** A scan guessed from the page before whether the next one has rows, and read it whole then. The
   read that asks for the columns tells the form now, and the bytes that it read become the page.
-- **Pages of several fragments with rows among them.** They were put together before a filter counted in them. `NUMBERS` Q2 took 25 times the instructions of `main`
-  where the writer chose the form, and 1.19 times its cost where all pages were rows. The first scan reads each fragment in its own form now.
+- **Pages of several fragments with rows among them.** They were put together before a filter counted in them. With `DIFFERENTIAL` and rows on all pages `NUMBERS` Q2 cost
+  1.22 times what it costs on `main`. The first scan reads each fragment in its own form now.
+- **A few pages of rows among many slotted ones.** `NUMBERS` with `FULL` has six among 2,404. The filter of each thread took 57 kB for texts, dictionaries and single records
+  when it met one, and a filter of numbers uses none of that. It takes room for what the query reads now, and for the rows of a shape instead of 1,024 slots (FMT-279, *Work*).
+- **Names in the slotted form.** The kernel that looks up the slots of a name went through the lanes of a vector one by one. It goes from match to match now.
 
-**What is dearer than on `main` in the slotted form too:** each fragment of a page has a checksum (FMT-249), and a scan over a page of several
-fragments checks it. This is 5.7 million of the 70 million instructions of `NUMBERS` Q2 with `INCREMENTAL`. It is the price of finding a damaged fragment and not of rows. The
-kernel that looks up the slots of a name, which went through the lanes of a vector one by one, goes from match to match now, and that is worth as much.
+The checksums of older fragments (FMT-249) are part of these counts: about 5.7 million instructions for `NUMBERS` Q2 with `INCREMENTAL`, where each page has several.
+
+**What is still above `main`:** allocation in a store that has only a few pages of rows, and nothing else that was counted. The first page of rows that a query meets brings its
+shapes, about 20 kB, once for an opened resource, and a thread that meets one makes its view of it. In `NUMBERS` with `FULL` six pages of 2,404 have rows, so no saving stands against
+it: a cold query allocates 26 to 31 kB more (0.97 instead of 0.94 MB for Q1), a warm one up to 15 kB (1.47 instead of 1.46 MB for Q2). A store in which **every** page is forced to rows, which only the switch of the tests makes, allocates up to
+1.09 times as much for a cold query with `FULL`.
+
+`NUMBERS` Q1 and Q3 with `FULL` cost 1.04 to 1.06 of `main` in the table. The queries in front of a count are few there, so the code for the six pages of rows still runs in the interpreter. After
+600 queries in front the costs of Q1, Q2 and Q3 are 1.006, 0.998 and 1.005 of `main`, the mean of six runs, which is inside what two runs differ by.
 
 **The other tests on row stores.** The tests of `sirix-query` (443 classes) and of `sirix-core` (1,285 classes, 22,400
 tests) ran once each with the switch on for every store. No test got another answer. What failed asserts something of the slotted form
@@ -995,12 +1009,35 @@ These were open or came up on the way:
 | A text without a dictionary on its page is hashed or compared for each row | A dictionary made by the reader, for each page and query |
 | A plain column has a dictionary when that takes fewer bits (FMT-278), where own texts count with the mean bytes of texts for each row | *Only when the different texts take at most 80 % of all*, as before: ClickBench is 1.7 % larger, and Q5 reads more rows. *The exact width of the ends of own texts*: it depends on what the other columns take, so all choices would have to be tried together |
 | The texts of a path are taken from its dictionary, without a row, when the page is one body with all rows live | Reading the codes of all rows: the same answer, and needed for a page with removed records |
+| A count of different texts hashes eight bytes at a time and mixes all 64 bits after each step (`TextHash`) | *One byte at a time* (FNV), as before: four times the steps, and a copy of each text. *One multiplication for each step*, as tried first: a change of the highest bits of two bytes can give the same number, found by a test over all pairs of bits |
+| A loaded page remembers that a scan found all of its rows live | The rows are counted for each scan, about 100 instructions for each shape of a page |
+| The writer counts the bits of both forms of a text column at each commit (see [what the rule costs](#what-the-rule-for-dictionaries-costs-a-commit)) | The share of different texts, which it knows without counting: Q5 of ClickBench stays at 1.34 |
+| A scan that comes back to a page writes 64 places beside those that it needs (FMT-279, rule 9) | *All places at the second scan*, as built for a while: a query of two passes over wide records pays for a page that nobody reads again, 1.15 of `main` for ClickBench Q2 cold. *None until a cursor comes*: each warm scan of such a page reads its body again, about 28 million instructions for 620 pages |
+| A thread takes room for the values of a page when a query needs it (FMT-279, *Work*) | All room at the first page of rows: 57 kB for each thread that meets one |
 | A scan asks each page for its columns, and a page of rows is opened from the bytes that this read (FMT-279, *Work*) | *A guess by the pages before*, as built for a while: no hand-over in the reader, but in a store with pages of both forms every wrong guess reads a page twice, or a slotted page whole for one column. *The form in the reference:* a bit for each page, in a structure that all pages use |
 | The first scan with a filter on one field reads the fragments of a page as they are; the page is put together for the one that comes back | *Putting it together at once*, as before: 99.2 instead of 62.6 million cost for `NUMBERS` with rows and `DIFFERENTIAL`. *Never putting it together:* each warm scan would pay for all fragments again. *Columns made of small fragments of rows*, as built for a while: 104.3 instead of 81.2 where the writer chooses the form. *A writer that keeps a chain in one form:* it would have to give up rows for small changes, which are where they save most |
 | Such a fragment is opened without the blocks that find the record of a slot | One way to open a page: 1,500 instructions and 15 first-level misses more for each fragment |
 | The room for loaded shapes doubles, up to an estimate for the whole table | *The estimate at once*, as built for a while: a query that needs few shapes allocated 0.6 MB more, once for each opened resource. A query that needs all of them copies each once or twice now. A writer needs all and takes the estimate |
 | No columns of a row page are read without the page | A read of single parts of a row page would need their places in the reference. A cold scan of one field over a slotted store loads less of each page |
 | The difference of two revisions compares two records field by field, also a row with a slotted record; only compressed texts and overflow values are read | Comparing images of records, as before: a page of rows would make its slotted form for it |
+
+### What the rule for dictionaries costs a commit
+
+The same commits with the rule before and with the new one, C1 only, the smallest of the runs. A commit changes one field of each of so many records.
+
+| Store | Records | Bytes per commit | Allocated | Instructions |
+|---|---:|---:|---:|---:|
+| orders | 1 | 6,803 → 6,803 | | 25.6 → 25.7 M |
+| | 200 | 401,070 → 391,753 | 7.01 → 6.98 MB | 3,353 → 3,367 M |
+| | 5,000 | 1,048,171 → 1,037,401 | 27.65 → 27.49 MB | 3,499 → 3,516 M |
+| ClickBench | 1 | 15,147 → 15,091 | | 59.9 → 59.9 M |
+| | 200 | 555,618 → 545,514 | 5.53 → 5.44 MB | 4,359 → 4,358 M |
+| | 5,000 | | | 67,647 → 67,592 M |
+| JSONBench | 1 | 23,824 → 23,824 | | 61.2 → 61.1 M |
+| | 200 | 566,775 → 565,468 | 11.23 → 11.41 MB | 2,455 → 2,462 M |
+
+No commit is larger. Orders pay up to 0.5 % more instructions, which is inside what two runs of the same program differ by (3 %). JSONBench with 5,000 records and commits that insert were not counted.
+Whole stores are 0 to 2.8 % smaller.
 
 ### After a restart
 
@@ -1085,6 +1122,16 @@ joined format with main (`71826f2d8`) and the [storage base](STORAGE_BASE.md) (`
   oldest fragment unchecked and compare it when the head is there; a damaged fragment would be opened before anybody knows.
 - **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: twelve more in eight classes of `sirix-query`. Their answers do not depend on it.
   `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
+
+What whoever goes on after the scans of 30 December has to know:
+
+- `Reader.readRegionsOnly` has a form with a function that takes a page of rows. A reader that does not know it returns columns and refuses rows, as before.
+- `NodeStorageEngineReader.getRecordPageFragmentRegions(key, mask, rowsToo)` gives the fragments of a page as they are. `RegionsOnlyPage.rows()` is `null` for a fragment with columns.
+  The page of a fragment of rows has no blocks (`openRowsForScan`): it answers `RowLanes` and nothing that asks for one slot.
+- `PageReference.setFragmentsScanned()` remembers that one scan went through the fragments, `takeFragmentsScanned()` asks for it once. The next one puts the page together. The bit is not stored.
+- `ShapeStore.has` is the only way to ask whether a shape is loaded. A larger store shares the directory with the smaller one, so an entry in the directory is not enough: the smaller
+  one has no room for the shape that made it grow.
+- `ShapeTable.complete` is for the writer. It takes the room for all shapes at once.
 
 ## Proof that nothing is lost
 
