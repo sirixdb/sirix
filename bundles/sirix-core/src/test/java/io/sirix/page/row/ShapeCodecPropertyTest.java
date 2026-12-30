@@ -54,7 +54,7 @@ final class ShapeCodecPropertyTest {
     final ShapeTablePage page = appender.page();
     assertArrayEquals(ShapeFixture.concat(shapes), page.shapeBytes());
     final ShapeTablePage stored = ShapeFixture.page(ShapeFixture.image(page));
-    final ShapeTable table = ShapeTable.read(ShapeTable.EMPTY, reference(8), at -> stored);
+    final ShapeTable table = ShapeFixture.read(ShapeTable.EMPTY, reference(8), at -> stored);
     assertEquals(shapes, ShapeFixture.shapes(table));
     // In a table that is read, each shape is found again and gets no second number.
     final ShapeAppender next = new ShapeAppender(table);
@@ -107,6 +107,6 @@ final class ShapeCodecPropertyTest {
 
   private static ShapeTable table(final int count, final byte[] bytes) {
     final ShapeTablePage page = new ShapeTablePage(List.of(), new int[0], new int[0], count, bytes);
-    return ShapeTable.read(ShapeTable.EMPTY, reference(8), at -> page);
+    return ShapeFixture.read(ShapeTable.EMPTY, reference(8), at -> page);
   }
 }

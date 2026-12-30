@@ -8,6 +8,7 @@ import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.page.PagePersister;
+import io.sirix.page.PageReference;
 import io.sirix.page.SerializationType;
 import io.sirix.page.ShapeTablePage;
 import io.sirix.page.interfaces.Page;
@@ -316,6 +317,21 @@ public final class ShapeFixture {
     return batch.add(shape.entries().size());
   }
 
+  /** Read a table with all of its shapes, as a writer does that adds some. */
+  public static ShapeTable read(final ShapeTable known, final PageReference head, final ShapeTable.PageSource source) {
+    return ShapeTable.of(known, source.read(head), head, source).complete();
+  }
+
+  /** The shapes of an appender as a reader finds them that opens the store: none is loaded. */
+  public static ShapeTable stored(final ShapeAppender appender) {
+    final ShapeTablePage page = appender.page();
+    final PageReference head = new PageReference().setKey(4_096);
+    head.setHash(1);
+    return ShapeTable.of(ShapeTable.EMPTY, page(image(page)), head, reference -> {
+      throw new AssertionError("The only segment is read");
+    });
+  }
+
   static byte[] concat(final List<Shape> shapes) {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     for (final Shape shape : shapes) {
@@ -333,7 +349,15 @@ public final class ShapeFixture {
     }
   }
 
+  /** Read a page and check all of its shapes, as a tool does. */
   static ShapeTablePage page(final byte[] image) {
+    final ShapeTablePage page = unchecked(image);
+    page.requireShapes();
+    return page;
+  }
+
+  /** Read a page as a reader does that checks the shapes that it uses. */
+  static ShapeTablePage unchecked(final byte[] image) {
     try {
       final Page page =
           new PagePersister().deserializePage(CONFIG, new ByteArrayBytesIn(image), SerializationType.DATA);

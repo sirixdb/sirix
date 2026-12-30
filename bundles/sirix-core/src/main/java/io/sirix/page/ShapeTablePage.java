@@ -10,6 +10,8 @@ import io.sirix.page.pax.VarInt;
 import io.sirix.page.row.ShapeReader;
 import io.sirix.page.row.ShapeTable;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -23,17 +25,19 @@ public final class ShapeTablePage implements Page {
   static final int MAX_OLDER_SEGMENTS = 1_024;
   /** The most bytes of the shapes of one page. */
   static final int MAX_SHAPE_BYTES = 1 << 26;
-  /** A shape has at least its length and the kind of one record. */
   /** Five groups of seven bits hold every number in front of the shapes. */
   private static final int MAX_VARINT_BITS = 35;
+  /** A shape has at least its length and the kind of one record. */
   private static final int MIN_SHAPE_BYTES = 2;
+  /** Fewer bytes than these stay in the heap, where the objects that own other memory would take as much. */
+  private static final int SMALL_BYTES = 1 << 10;
 
   private final List<PageReference> older;
   private final int[] olderShapes;
   private final int[] olderBytes;
   private final int firstShape;
   private final int shapes;
-  private final byte[] shapeBytes;
+  private final MemorySegment shapeBytes;
 
   /**
    * @param older the pages of the older segments, oldest first
@@ -44,6 +48,11 @@ public final class ShapeTablePage implements Page {
    */
   public ShapeTablePage(final List<PageReference> older, final int[] olderShapes, final int[] olderBytes,
       final int shapes, final byte[] shapeBytes) {
+    this(older, olderShapes, olderBytes, shapes, MemorySegment.ofArray(shapeBytes));
+  }
+
+  private ShapeTablePage(final List<PageReference> older, final int[] olderShapes, final int[] olderBytes,
+      final int shapes, final MemorySegment shapeBytes) {
     if (olderShapes.length != older.size() || olderBytes.length != older.size()) {
       throw new IllegalArgumentException(older.size() + " older segments with " + olderShapes.length
           + " numbers of shapes and " + olderBytes.length + " sizes");
@@ -54,7 +63,7 @@ public final class ShapeTablePage implements Page {
       requireSegment(olderShapes[segment], olderBytes[segment]);
       first += olderShapes[segment];
     }
-    requireSegment(shapes, shapeBytes.length);
+    requireSegment(shapes, shapeBytes.byteSize());
     requireAtMost("shapes of all segments", first + shapes, 1, ShapeTable.MAX_SHAPES);
     this.older = older;
     this.olderShapes = olderShapes;
@@ -106,9 +115,23 @@ public final class ShapeTablePage implements Page {
     return shapes;
   }
 
-  /** The shapes of this page, one behind the other. The array is that of the page. */
+  /** The shapes of this page, one behind the other, as a copy. */
   public byte[] shapeBytes() {
+    return shapeBytes.toArray(ValueLayout.JAVA_BYTE);
+  }
+
+  /** The shapes of this page, one behind the other. The memory lives as long as somebody has it. */
+  public MemorySegment storedShapes() {
     return shapeBytes;
+  }
+
+  /**
+   * Check every shape of this page. A reader checks those that it uses (FMT-268).
+   *
+   * @throws IllegalStateException if the bytes are not exactly the shapes that the page says
+   */
+  public void requireShapes() {
+    ShapeReader.requireShapes(shapeBytes, shapes);
   }
 
   /** Read what follows the envelope. */
@@ -133,10 +156,11 @@ public final class ShapeTablePage implements Page {
     }
     final int own = readCount(source, "shapes of a segment", ShapeTable.MAX_SHAPES);
     requireSegment(own, source.remaining());
-    final byte[] shapeBytes = new byte[(int) source.remaining()];
-    source.read(shapeBytes);
-    // Here and not only when the table is made: a tool that reads one page finds its damage.
-    ShapeReader.requireShapes(shapeBytes, own);
+    final int length = (int) source.remaining();
+    final MemorySegment shapeBytes = length <= SMALL_BYTES
+        ? MemorySegment.ofArray(new byte[length])
+        : GcOwnedNativeMemory.allocate(length);
+    source.read(shapeBytes, 0, length);
     return new ShapeTablePage(references, shapes, bytes, own, shapeBytes);
   }
 
@@ -150,7 +174,7 @@ public final class ShapeTablePage implements Page {
       writeCount(sink, scratch, olderBytes[segment]);
     }
     writeCount(sink, scratch, shapes);
-    sink.write(shapeBytes);
+    sink.writeSegment(shapeBytes, 0, shapeBytes.byteSize());
   }
 
   private static void writeCount(final BytesOut<?> sink, final byte[] scratch, final int value) {

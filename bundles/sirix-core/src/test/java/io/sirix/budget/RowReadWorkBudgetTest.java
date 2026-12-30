@@ -372,6 +372,51 @@ final class RowReadWorkBudgetTest {
     }
   }
 
+  /**
+   * A page says itself that it has no record in a slot, with the marker of a removed one in a row or in a slotted
+   * fragment beside the rows. A move there is one visit, as on a page in the slotted form, and not a second search.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 1})
+  void aMoveToARecordThatIsNotThereIsOneVisit(final int slottedRevisions) throws Exception {
+    final Path store = directory.resolve("removed");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final ForcedForms _ = ForcedForms.on((_, revision) -> revision % 2 != slottedRevisions);
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(
+          ResourceConfiguration.newBuilder("resource").versioningApproach(VersioningType.INCREMENTAL).build());
+      try (final JsonResourceSession session = database.beginResourceSession("resource");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final StringBuilder text = new StringBuilder("[{\"n\":0}");
+        for (int i = 1; i < 60; i++) {
+          text.append(",{\"n\":").append(i).append('}');
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text.append(']').toString()));
+        assertTrue(writer.moveTo(20));
+        writer.remove();
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      for (final long inFront : new long[] {0, 30}) {
+        for (final long gone : new long[] {20, 21, 900}) {
+          assertTrue(cursor.moveTo(inFront));
+          final WorkCapture.Captured<Boolean> move =
+              WorkCapture.of(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, EngineWorkCounters.ROW_LONG_WAYS)
+                         .call(() -> cursor.moveTo(gone));
+          assertEquals(false, move.result());
+          move.work().assertExactly(EngineWorkCounters.LIFECYCLE_DOCUMENT_VISITS, 1, "the move to " + gone)
+              .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "the page itself says that it has no record " + gone);
+          assertEquals(inFront, cursor.getNodeKey());
+        }
+      }
+    }
+  }
+
   /** The control for the budgets of zero above: a text in an overflow page is looked for on the long way. */
   @Test
   void aRecordOfAnOverflowPageTakesTheLongWay() throws Exception {

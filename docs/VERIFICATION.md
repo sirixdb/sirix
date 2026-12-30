@@ -1123,6 +1123,7 @@ run in two further forks, both also started by the normal core task:
 that compiles in the requesting call, for the suites whose zero, or whose sibling budget in the same
 JVM, holds only in top-tier code. CONV-306 carries the inventory of which suite is in which fork and
 why, and its instrument refuses any other JVM, so a suite run outside its fork fails and says so.
+`:sirix-query:topTierAllocationBudgetTest` is the same for the scans of row pages (FMT-274).
 For only the HOT commit allocation checks, add
 `:sirix-core:topTierAllocationBudgetTest --tests 'io.sirix.index.hot.HOTCommitAllocationBudgetTest'`;
 the [HOT specification §2.6](HOT_INDEX_SPECIFICATION.md#26-partial-keys-and-routing) owns their
@@ -1235,6 +1236,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # The classes named one by one assert engine work from outside the budget packages (CONV-301).
 ./gradlew :sirix-query:test --tests 'io.sirix.query.budget.*' \
   --tests 'io.sirix.query.json.IndexedArrayPositionTest' \
+  --tests 'io.sirix.query.scan.RowScanWorkBudgetTest' \
   --tests 'io.sirix.query.TemporalAggregateBoundPresenceTest' \
   --tests 'io.sirix.query.bench.bitemporal.BitemporalTemporalAggregateTimestampTest' \
   --tests 'io.sirix.query.compiler.translator.BucketedSideReuseInterleavingTest' \
@@ -1254,7 +1256,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
           :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-query:zeroAllocationBudgetTest \
-          :sirix-query:bitemporalLoaderAllocationTest
+          :sirix-query:bitemporalLoaderAllocationTest :sirix-query:topTierAllocationBudgetTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
 ./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'

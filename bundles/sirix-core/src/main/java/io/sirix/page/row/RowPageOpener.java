@@ -37,7 +37,9 @@ public final class RowPageOpener {
 
   private final RowPageDirectory directory = new RowPageDirectory();
   private byte[] body = new byte[0];
-  private byte[] texts = new byte[0];
+  /** The page of whose body {@link #directory} knows everything, and which of its bodies that is. */
+  private @Nullable RowPage pageOfDirectory;
+  private int fragmentOfDirectory;
 
   // The runs of the page that is being made, by their first slot.
   private final long[] starts = new long[WORDS];
@@ -49,6 +51,7 @@ public final class RowPageOpener {
   // The shapes that a merged page takes: the fragment and the shape there.
   private final int[] fragmentOfShape = new int[RowRecords.SLOTS];
   private final int[] shapeInFragment = new int[RowRecords.SLOTS];
+  private final int[] numberOfShape = new int[RowRecords.SLOTS];
   private final int[] mergedShape = new int[RowRecords.SLOTS];
   private int shapes;
 
@@ -58,6 +61,7 @@ public final class RowPageOpener {
   private int blockShift;
   private int lanesAt;
   private int shapesAt;
+  private int sourcesAt;
   private int valuesAt;
   private int runsAt;
 
@@ -89,6 +93,7 @@ public final class RowPageOpener {
    * @throws io.sirix.exception.SirixIOException if the page is damaged, with what is wrong
    */
   public RowPage open(final MemorySegment image, final int bodyBytes, final long pageKey, final ShapeTable table) {
+    pageOfDirectory = null;
     body = ScratchBytes.withRoom(body, bodyBytes + Long.BYTES);
     MemorySegment.copy(image, ValueLayout.JAVA_BYTE, 0, body, 0, bodyBytes);
     directory.open(body, bodyBytes, pageKey, table);
@@ -101,12 +106,7 @@ public final class RowPageOpener {
     }
     shapes = directory.shapes;
     final int textsEnd = directory.placeTexts(bodyBytes);
-    final int textBytes = textsEnd - bodyBytes;
-    if (textBytes != 0) {
-      texts = ScratchBytes.withRoom(texts, textBytes + Long.BYTES);
-      directory.writeTexts(image, texts, bodyBytes);
-    }
-    final int used = place(aligned(textsEnd), 1, directory.columns.places);
+    final int used = place(aligned(textsEnd), 1, directory.columns.places, 0);
     final boolean fits = used <= image.byteSize();
     frame = fits
         ? image
@@ -116,7 +116,6 @@ public final class RowPageOpener {
       MemorySegment.copy(image, 0, frame, 0, bodyBytes);
       RowFrames.release(image);
     }
-    MemorySegment.copy(texts, 0, frame, ValueLayout.JAVA_BYTE, bodyBytes, textBytes);
     writeLanes(bodyBytes, textsEnd);
     for (int shape = 0; shape < shapes; shape++) {
       writeShape(shape, directory.firstLongOfShape[shape],
@@ -124,11 +123,76 @@ public final class RowPageOpener {
     }
     // A merge reads how many values a shape has from the shape behind it.
     writeShape(shapes, 0, valuesAt + directory.columns.places * VALUE_BYTES, lanesAt, 0);
-    for (int place = 0; place < directory.columns.places; place++) {
-      directory.writeValue(place, frame, valuesAt + (long) place * VALUE_BYTES);
-    }
     writeBlocks();
-    return page(used, pageKey, table, 1);
+    final RowPage opened = page(used, pageKey, table, directory.entries, 1);
+    pageOfDirectory = opened;
+    fragmentOfDirectory = 0;
+    return opened;
+  }
+
+  // ==================== THE PLACES OF VALUES ====================
+
+  /** Know everything of a body of a page. It was checked when the page was opened, so this fails only for lost memory. */
+  private void read(final RowPage page, final int fragment) {
+    if (isRead(page, fragment)) {
+      return;
+    }
+    pageOfDirectory = null;
+    final int bytes = page.bodyBytes(fragment);
+    body = ScratchBytes.withRoom(body, bytes + Long.BYTES);
+    page.copyBody(fragment, body);
+    directory.open(body, bytes, page.pageKey(), page.shapes());
+    directory.placeTexts(bytes);
+    pageOfDirectory = page;
+    fragmentOfDirectory = fragment;
+  }
+
+  private boolean isRead(final RowPage page, final int fragment) {
+    return page == pageOfDirectory && fragment == fragmentOfDirectory;
+  }
+
+  /**
+   * Write the places of all values of a page (FMT-272, rule 3), and the texts of its packed columns (FMT-278). Two threads may do so at the same time, as both write the
+   * same; the caller holds the page.
+   */
+  void writeValues(final RowPage page) {
+    final int used = page.usedShapes();
+    int fragment = NOT_USED;
+    for (int shape = 0; shape < used; shape++) {
+      final int of = page.fragmentOfShape(shape);
+      if (of != fragment) { // the shapes of a fragment stand side by side
+        fragment = of;
+        read(page, fragment);
+      }
+      directory.writeValues(page.shapeInBody(shape), page.frame(), page.valuesOfShape(shape), page.bodyOfShape(shape));
+    }
+    page.valuesAreWritten();
+  }
+
+  /**
+   * Write the place of one value of a page whose places are not written, with the texts if its column is packed.
+   *
+   * @param shape a shape of the page
+   * @param index the number of the value in the shape
+   */
+  void writeValue(final RowPage page, final int shape, final int index) {
+    read(page, page.fragmentOfShape(shape));
+    final int inBody = page.shapeInBody(shape);
+    final int place = directory.columns.firstPlace[inBody] + index;
+    directory.placeValues(inBody, place);
+    directory.writeTexts(inBody, place, page.frame(), page.bodyOfShape(shape));
+    directory.writeValue(place, page.frame(), page.valuesOfShape(shape) + (long) index * VALUE_BYTES);
+  }
+
+  /**
+   * A scan wants lanes of a page whose places are not written (FMT-274, rule 9). Pages that are read again and again get
+   * all of them the second time, but not if this is a second scan of the page that was just opened.
+   */
+  void beginScan(final RowPage page) {
+    if (page.wasScanned() && !(page.fragments() == 1 && isRead(page, 0))) {
+      writeValues(page);
+    }
+    page.scanned();
   }
 
   /** How many records of the page that was opened last have their value in an overflow page. */
@@ -162,7 +226,7 @@ public final class RowPageOpener {
             + " fragments is no fragment of page " + pageKey);
       }
       final int before = runs;
-      values += addLiveRuns(fragment, i, table.longs(), live);
+      values += addLiveRuns(fragment, i, table.size(), live);
       if (runs != before) {
         kept++;
         bytes += aligned(fragment.heldBytes(0));
@@ -174,11 +238,13 @@ public final class RowPageOpener {
     if (bytes > MAX_MERGED_BYTES) {
       throw new IllegalArgumentException("The fragments of page " + pageKey + " have " + bytes + " bytes");
     }
-    final int used = place((int) bytes, kept, values);
+    // Before memory is taken, because a shape that is loaded here can be damaged.
+    final ShapeStore store = table.with(numberOfShape, shapes);
+    final int used = place((int) bytes, kept, values, shapes);
     frame = RowFrames.allocate(used);
-    copyFragments(fragments);
+    copyFragments(fragments, store.directory);
     writeBlocks();
-    return page(used, pageKey, table, kept);
+    return page(used, pageKey, table, store.entries, kept);
   }
 
   private void clear() {
@@ -209,7 +275,7 @@ public final class RowPageOpener {
   }
 
   /** Add what is live of the rows of a fragment, and return how many values the shapes have that are new. */
-  private int addLiveRuns(final RowPage fragment, final int number, final int longsOfTable, final long[] live) {
+  private int addLiveRuns(final RowPage fragment, final int number, final int shapesOfTable, final long[] live) {
     Arrays.fill(mergedShape, 0, fragment.usedShapes(), NOT_USED);
     int values = 0;
     int slot = nextLive(live, number, 0);
@@ -221,9 +287,11 @@ public final class RowPageOpener {
       }
       final int shape = RowPage.shape(run);
       if (mergedShape[shape] == NOT_USED) {
-        if ((int) fragment.word(fragment.shapeAt(shape)) >= longsOfTable) {
+        final int shapeNumber = fragment.shapeNumber(shape);
+        if (shapeNumber >= shapesOfTable) {
           throw fragment.damage("it has a shape that the shape table does not have");
         }
+        numberOfShape[shapes] = shapeNumber;
         fragmentOfShape[shapes] = number;
         shapeInFragment[shapes] = shape;
         mergedShape[shape] = shapes++;
@@ -259,16 +327,12 @@ public final class RowPageOpener {
     return (word << 6) + Long.numberOfTrailingZeros(rest);
   }
 
-  private static int firstValue(final RowPage fragment, final int shape) {
-    return (int) (fragment.word(fragment.shapeAt(shape)) >>> 32);
-  }
-
   private static int valueBytes(final RowPage fragment, final int shape) {
-    return firstValue(fragment, shape + 1) - firstValue(fragment, shape);
+    return fragment.valuesOfShape(shape + 1) - fragment.valuesOfShape(shape);
   }
 
-  /** Copy bodies, lanes, shapes and values. The fragments with a run are those with a shape. */
-  private void copyFragments(final List<RowPage> fragments) {
+  /** Copy bodies, lanes and shapes, and say for each shape which one of its body it is. The fragments with a run are those with a shape. */
+  private void copyFragments(final List<RowPage> fragments, final long[] shapesOfTable) {
     int bodyAt = 0;
     int lanes = lanesAt;
     int values = valuesAt;
@@ -281,27 +345,31 @@ public final class RowPageOpener {
           lanes += LANES_BYTES;
         }
         fragment = fragmentOfShape[shape];
-        MemorySegment.copy(source.frame(), 0, frame, bodyAt, source.heldBytes(0));
+        MemorySegment.copy(source.frame(), 0, frame, bodyAt, source.bodyBytes(0)); // the texts come with the places
         MemorySegment.copy(source.frame(), source.lanesOf(0), frame, lanes, LANES_BYTES);
         frame.set(LE.INT, lanes + (long) RowPage.LANES_BODY, bodyAt);
       }
       final int from = shapeInFragment[shape];
-      writeShape(shape, (int) source.word(source.shapeAt(from)), values, lanes, bodyAt);
-      final int bytes = valueBytes(source, from);
-      MemorySegment.copy(source.frame(), firstValue(source, from), frame, values, bytes);
-      values += bytes;
+      writeShape(shape, ShapeStore.firstLongOf(shapesOfTable[numberOfShape[shape]]), values, lanes, bodyAt);
+      frame.set(LE.CHAR, sourcesAt + (long) shape * Character.BYTES, (char) from);
+      values += valueBytes(source, from);
     }
   }
 
-  /** Divide the frame, and return how many bytes are in use. */
-  private int place(final int bodies, final int fragments, final int values) {
+  /**
+   * Divide the frame, and return how many bytes are in use.
+   *
+   * @param sources for how many shapes the page says which one of their body they are
+   */
+  private int place(final int bodies, final int fragments, final int values, final int sources) {
     blocksAt = bodies;
     blockShift = runs > ROWS_OF_LARGE_BLOCKS
         ? 5
         : 6;
     lanesAt = RowPage.lanesBehind(blocksAt, blockShift);
     shapesAt = lanesAt + fragments * LANES_BYTES;
-    valuesAt = shapesAt + (shapes + 1) * SHAPE_BYTES;
+    sourcesAt = shapesAt + (shapes + 1) * SHAPE_BYTES;
+    valuesAt = sourcesAt + (sources * Character.BYTES + VALUE_BYTES - 1 & -VALUE_BYTES);
     runsAt = valuesAt + values * VALUE_BYTES;
     int elsewhere = 0;
     for (int block = 0; block < RowRecords.SLOTS >>> blockShift; block++) {
@@ -386,9 +454,14 @@ public final class RowPageOpener {
     frame.set(LE.INT, lanesAt + (long) RowPage.LANES_TEXTS_END, textsEnd);
   }
 
-  private RowPage page(final int used, final long pageKey, final ShapeTable table, final int fragments) {
+  private RowPage page(final int used, final long pageKey, final ShapeTable table, final long[] entries,
+      final int fragments) {
     final MemorySegment made = frame;
     frame = MemorySegment.NULL; // the page owns it
-    return new RowPage(made, used, pageKey, table, blocksAt, blockShift, fragments, shapesAt, shapes, slots);
+    return new RowPage(made, used, pageKey, table, entries, blocksAt, blockShift, fragments, shapesAt, shapes,
+        sourcesAt == valuesAt
+            ? RowPage.SHAPES_AS_IN_BODY
+            : sourcesAt,
+        slots);
   }
 }

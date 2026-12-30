@@ -21,6 +21,7 @@ import io.sirix.axis.PostOrderAxis;
 import io.sirix.axis.PrecedingAxis;
 import io.sirix.axis.PrecedingSiblingAxis;
 import io.sirix.node.NodeKind;
+import io.sirix.page.ForcedForms;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 

@@ -1958,7 +1958,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /** Adds shapes to the table that a revision root names. */
   ShapeAppender shapeAppender(final RevisionRootPage root) {
     final ResourceShapes tables = resourceShapes();
-    return tables.appender(shapes(tables, root));
+    return tables.appender(root.getShapeTableReference(), shapes(tables, root));
   }
 
   /**
@@ -2536,6 +2536,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // pages happen to be resident.
     final KeyValueLeafPage cached = resourceBufferManager.getRecordPageCache().get(reference);
     if (cached != null) {
+      if (cached.holdsRows()) {
+        return null; // rows have no columns of their own, and the caller reads the page itself
+      }
       final RegionTable regions = cached.getRegionTable();
       // Serve from the cache only when the resident table actually holds every kind that was
       // asked for. A writer-built page typically carries the number and field-name columns and

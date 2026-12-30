@@ -542,7 +542,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     pendingRevisionRoot = new AtomicReference<>();
     knownIndexCatalogueRevisions = new AtomicReference<>(new CatalogueRevisions(EMPTY_INT_ARRAY, false));
     parsedIndexCatalogues = new Int2ObjectLinkedOpenHashMap<>(PARSED_INDEX_CATALOGUE_CACHE_SIZE);
-    shapes = new ResourceShapes();
+    shapes = new ResourceShapes(storage::createReader);
     pool = new AtomicReference<>();
 
     // Use GLOBAL epoch tracker (shared across all databases/resources)

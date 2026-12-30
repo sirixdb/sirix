@@ -25,6 +25,7 @@ public final class RowFormDiagnostics {
   private static final LongAdder PAGE_LONGS = new LongAdder();
   private static final LongAdder LANE_WIDTHS = new LongAdder();
   private static final LongAdder LINKS_CHECKED = new LongAdder();
+  private static final LongAdder PLACES_OF_VALUES = new LongAdder();
 
   /** What a test does in the middle of a read. */
   private static volatile @Nullable Runnable atPageRead;
@@ -98,6 +99,17 @@ public final class RowFormDiagnostics {
     if (ENABLED) {
       LINKS_CHECKED.increment();
     }
+  }
+
+  static void placeOfValue() {
+    if (ENABLED) {
+      PLACES_OF_VALUES.increment();
+    }
+  }
+
+  /** Places of values that were written into the tables of opened pages. */
+  public static long placesOfValues() {
+    return PLACES_OF_VALUES.sum();
   }
 
   /** Links whose target was compared with node 0 when a page was opened. */

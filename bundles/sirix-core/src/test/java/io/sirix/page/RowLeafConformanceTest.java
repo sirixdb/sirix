@@ -10,6 +10,7 @@ import io.sirix.page.pax.NumberRegion;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeEntry;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
@@ -23,6 +24,9 @@ import java.lang.foreign.ValueLayout;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -31,7 +35,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -43,11 +49,21 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rules 10 to 12: whoever reads slots of a page of rows gets those of the slotted form, whichever
- * method of the page is the first that is asked.
+ * FMT-272, rules 10 to 12, and FMT-274, rule 1: whoever reads slots of a page of rows gets those of the slotted
+ * form, whichever method of the page is the first that is asked, and a scan gets them without that form.
  */
 @Verifies("FMT-272")
+@Verifies("FMT-274")
 final class RowLeafConformanceTest {
+
+  private static final int REVISION = 5;
+  private static final int NONE = -1;
+
+  /** The first node key of the page that is written by hand. */
+  private static final long KEY = 6L << Constants.NDP_NODE_COUNT_EXPONENT;
+
+  /** So many of the questions with buffers are those of a scan. */
+  private static final int SCAN_QUESTIONS = 6;
 
   /** They change the page, its place in a cache or what a writer keeps with it. */
   private static final Set<String> CHANGES = Set.of("acquireGuard", "addReferences", "clearHot", "clearRecordsForGC",
@@ -70,6 +86,10 @@ final class RowLeafConformanceTest {
       "needsShapes", "nonFrameRetainedBytes", "notify", "notifyAll", "overflowReferenceState", "readStamp",
       "readStampBinding", "rows", "slottedPageIfPresent", "slottedRest", "validateStamp", "wait");
 
+  /** They ask for a region, of which a page of rows has none. */
+  private static final Set<String> REGIONS = Set.of("getBooleanRegionPayload", "getNumberRegionHeader",
+      "getNumberRegionPayload", "getRegionTable", "getStringRegionHeader", "getStringRegionPayload");
+
   /** Tested below, or in {@link RowCopyConformanceTest}, for they need more than a slot. */
   private static final Set<String> WITH_ARGUMENTS = Set.of("addRowSlotsTo", "bulkDecodeObjectKeyColumns",
       "bulkDecodeObjectKeyParentAndChildKeys", "collectFsstStringSamples", "copySideSlotBitmapTo", "decodeRawIfCompressed",
@@ -79,6 +99,20 @@ final class RowLeafConformanceTest {
   /** Overloads that get an address in the slotted form. Only who has asked for that form knows one. */
   private static final Set<String> WITH_AN_ADDRESS = Set.of(
       "public boolean io.sirix.page.KeyValueLeafPage.isFusedOverflowDescriptor(int,long,boolean)");
+  /** FMT-274, rule 1: a scan asks these of a page of rows, and the page does not make its slots for it. */
+  private static final Set<String> FOR_SCANS = Set.of("bulkDecodeObjectKeyColumns",
+      "bulkDecodeObjectKeyParentAndChildKeys", "forEachPopulatedSlot", "getCachedPopulatedCount",
+      "getDistinctObjectKeyNameKeys", "getFusedObjectNamedBooleanValueFromSlot", "getFusedObjectNamedNameKeyFromSlot",
+      "getFusedObjectNamedNumberValueDecimalFromSlot", "getFusedObjectNamedNumberValueDoubleFromSlot",
+      "getFusedObjectNamedNumberValueLongFromSlot", "getFusedObjectNamedStructuralChildCountFromSlot",
+      "getFusedObjectNamedStructuralFirstChildKeyFromSlot", "getFusedObjectNamedStructuralLastChildKeyFromSlot",
+      "getFusedStructuralNameKeyFromSlot", "getInlineSlotNodeKindId", "getObjectKeyFirstChildKeyFromSlot",
+      "getObjectKeyNameKeyFromSlot", "getObjectKeyParentKeyFromSlot", "getObjectKeyPathNodeKeyFromSlot",
+      "getObjectKeySlotsForNameKey", "getSlotBitmap", "getSlotNodeKindId", "getSlotParentKey", "hasSlot",
+      "isFullyPopulated", "isFusedObjectNamedNumberDecimalSlot", "isFusedObjectNamedNumberOverflowDescriptor",
+      "isFusedObjectNamedStringOverflowDescriptor", "isFusedObjectNamedStringValueCompressed",
+      "isFusedOverflowDescriptor", "isSlotSet", "logicalSlotBitmapWord", "populatedSlotCount", "populatedSlots",
+      "readFusedObjectNamedStringBytes", "readFusedObjectNamedStringStoredBytes", "readStringValueBytes", "size");
 
   /** Methods that read a field which only these kinds have. For another one they say nothing. */
   private static final Map<String, Set<Integer>> KINDS = kinds();
@@ -102,7 +136,10 @@ final class RowLeafConformanceTest {
     kinds.put("getFusedObjectNamedStructuralFirstChildKeyFromSlot", containers);
     kinds.put("getFusedObjectNamedStructuralLastChildKeyFromSlot", containers);
     kinds.put("getFusedStructuralNameKeyFromSlot", containers);
-    kinds.put("getFusedObjectNamedNameKeyFromSlot", named);
+    // Its place in a named object or array is another one, which getFusedStructuralNameKeyFromSlot knows.
+    final Set<Integer> fields = new TreeSet<>(named);
+    fields.removeAll(containers);
+    kinds.put("getFusedObjectNamedNameKeyFromSlot", fields);
     kinds.put("getObjectKeyNameKeyFromSlot", named);
     kinds.put("getObjectKeyFirstChildKeyFromSlot", named);
     kinds.put("getObjectKeyParentKeyFromSlot", named);
@@ -118,12 +155,14 @@ final class RowLeafConformanceTest {
     return Stream.of(KeyValueLeafPage.class.getMethods())
                  .filter(method -> !Modifier.isStatic(method.getModifiers()) && !method.isBridge()
                      && !CHANGES.contains(method.getName()) && !ABOUT_THE_FORM.contains(method.getName())
-                     && !WITH_ARGUMENTS.contains(method.getName()) && !WITH_AN_ADDRESS.contains(method.toString()))
+                      && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName())
+                      && !WITH_AN_ADDRESS.contains(method.toString()))
                  .sorted(Comparator.comparing(Method::getName));
   }
 
   private interface Pages {
-    void compare(KeyValueLeafPage slotted, byte[] image, ShapeTable shapes, Random random);
+    /** @param rows opens the page of rows with the same records again; the caller closes it */
+    void compare(KeyValueLeafPage slotted, Supplier<KeyValueLeafPage> rows, Random random);
   }
 
   /** The memory of a page, in which only a part is written. */
@@ -147,17 +186,123 @@ final class RowLeafConformanceTest {
     for (int seed = 1; seed <= 6; seed++) {
       final Random random = new Random(seed);
       useMemory(0);
-      final long pageKey = seed - 1;
-      final List<RowRecordFixture> records = RowPageFixture.random(random, pageKey);
-      final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, seed, records);
-      try {
-        final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-        final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
-        comparison.compare(slotted, image, shapes.table(), random);
-      } finally {
-        slotted.close();
-      }
+      forPage(List.of(RowPageFixture.random(random, seed - 1)), NONE, seed - 1, comparison, random);
     }
+    forPage(List.of(objects(400, 1, 90), longRow(), withOverflowValues()), NONE, 6, comparison, new Random(7));
+    forPage(List.of(objects(400, 1, 90), longRow(), withOverflowValues()), 1, 6, comparison, new Random(7));
+    for (int seed = 8; seed <= 12; seed++) {
+      final Random ofFragments = new Random(seed);
+      final List<List<RowRecordFixture>> fragments = new ArrayList<>();
+      for (int i = 0; i < 3; i++) {
+        fragments.add(RowPageFixture.random(ofFragments, seed - 1));
+      }
+      forPage(fragments, seed - 9, seed - 1, comparison, ofFragments);
+    }
+  }
+
+  /**
+   * The page that has these fragments, the newest first, once in the slotted form and once in rows.
+   *
+   * @param slottedOne the fragment that stays in the slotted form beside the rows, if there is one
+   */
+  private static void forPage(final List<List<RowRecordFixture>> fragments, final int slottedOne, final long pageKey,
+      final Pages comparison, final Random random) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<Supplier<KeyValueLeafPage>> pages = new ArrayList<>();
+    final Map<Integer, RowRecordFixture> newest = new TreeMap<>();
+    for (final List<RowRecordFixture> records : fragments) {
+      if (pages.size() == slottedOne) {
+        pages.add(() -> RowPageFixture.page(pageKey, REVISION, records));
+      } else {
+        final KeyValueLeafPage fragment = RowPageFixture.page(pageKey, REVISION, records);
+        final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, fragment, shapes);
+        fragment.close();
+        pages.add(() -> RowPageReaderPropertyTest.open(image, shapes.table()));
+      }
+      records.forEach(record -> newest.putIfAbsent(record.slot(), record));
+    }
+    final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, REVISION, List.copyOf(newest.values()));
+    try {
+      comparison.compare(slotted, () -> open(pages, shapes.table()), random);
+    } finally {
+      slotted.close();
+    }
+  }
+
+  private static KeyValueLeafPage open(final List<Supplier<KeyValueLeafPage>> fragments, final ShapeTable shapes) {
+    if (fragments.size() == 1) {
+      return fragments.getFirst().get();
+    }
+    final List<KeyValueLeafPage> pages = fragments.stream().map(Supplier::get).toList();
+    final KeyValueLeafPage merged = RowLeaf.merge(pages, REVISION, shapes);
+    pages.forEach(KeyValueLeafPage::close);
+    return merged;
+  }
+
+  /** Objects with two fields, whose names are {@code name} and the next one. */
+  private static List<RowRecordFixture> objects(final int from, final int count, final int name) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = from; slot < from + 3 * count; slot += 3) {
+      final long object = KEY + slot;
+      records.add(new RowRecordFixture(slot, 24, new long[] {90_000, -1, -1, object + 1, object + 2}, 2, 2, -1, -1, -1,
+          1, null));
+      records.add(new RowRecordFixture(slot + 1, 49, new long[] {object, object + 2, -1, -1, -1}, 0, 0, name, 2, -1, 1,
+          RowRecordFixture.number(2, slot)));
+      records.add(new RowRecordFixture(slot + 2, 49, new long[] {object, -1, object + 1, -1, -1}, 0, 0, name + 1, 3, -1,
+          1, RowRecordFixture.number(2, 7 * slot)));
+    }
+    return records;
+  }
+
+  /** Twenty objects with a list that has more children than a shape can say. */
+  private static List<RowRecordFixture> longLists(final int from) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = from; slot < from + 40; slot += 2) {
+      records.add(new RowRecordFixture(slot, 24, new long[] {90_000, -1, -1, KEY + slot + 1, KEY + slot + 1}, 1, 9_001,
+          -1, -1, -1, 1, null));
+      records.add(new RowRecordFixture(slot + 1, 53, new long[] {KEY + slot, -1, -1, 70_000, 80_000}, 5_000L + slot,
+          9_000, 7, 8, -1, 1, null));
+    }
+    return records;
+  }
+
+  /**
+   * Lists, an object whose 150 fields cover more than a word of a bitmap, and objects of which a newer
+   * fragment replaces the first one but for its last field.
+   */
+  private static List<RowRecordFixture> longRow() {
+    final List<RowRecordFixture> records = longLists(0);
+    final int object = 40;
+    final int last = object + 150;
+    records.add(new RowRecordFixture(object, 24, new long[] {90_000, -1, -1, KEY + object + 1, KEY + last}, 150, 150,
+        -1, -1, -1, 1, null));
+    for (int slot = object + 1; slot <= last; slot++) {
+      final long next = slot == last
+          ? -1
+          : KEY + slot + 1;
+      final long previous = slot == object + 1
+          ? -1
+          : KEY + slot - 1;
+      records.add(new RowRecordFixture(slot, 49, new long[] {KEY + object, next, previous, -1, -1}, 0, 0, slot % 40,
+          slot, -1, 1, RowRecordFixture.number(2, slot)));
+    }
+    records.addAll(objects(401, 5, 95));
+    return records;
+  }
+
+  /** Lists, and objects with a text and a number that are in overflow pages. */
+  private static List<RowRecordFixture> withOverflowValues() {
+    final List<RowRecordFixture> records = longLists(200);
+    for (int slot = 240; slot < 360; slot += 3) {
+      final long object = KEY + slot;
+      records.add(new RowRecordFixture(slot, 24, new long[] {90_000, -1, -1, object + 1, object + 2}, 2, 2, -1, -1, -1,
+          1, null));
+      records.add(new RowRecordFixture(slot + 1, 50, new long[] {object, object + 2, -1, -1, -1}, 0, 0, 1, 2, -1, 1,
+          new byte[] {2, 0}));
+      records.add(new RowRecordFixture(slot + 2, 49, new long[] {object, -1, object + 1, -1, -1}, 0, 0, 2, 3, -1, 1,
+          new byte[] {0x7F}));
+    }
+    return records;
   }
 
   /** Values only: two pages have different objects and different memory. */
@@ -186,7 +331,11 @@ final class RowLeafConformanceTest {
 
   private static Object call(final Method method, final KeyValueLeafPage page, final Object... arguments) {
     try {
-      return value(method.invoke(page, arguments));
+      final Object answer = method.invoke(page, arguments);
+      if (method.getName().equals("getDistinctObjectKeyNameKeys")) {
+        Arrays.sort((int[]) answer); // no order is promised
+      }
+      return value(answer);
     } catch (final InvocationTargetException e) {
       return e.getCause().getClass() + ": " + e.getCause().getMessage();
     } catch (final IllegalAccessException e) {
@@ -213,7 +362,7 @@ final class RowLeafConformanceTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("methods")
   void aMethodThatReadsThePageAnswersAsOnTheSlottedForm(final Method method) {
-    forPages((slotted, image, shapes, random) -> {
+    forPages((slotted, open, random) -> {
       final int[] populated = slotted.populatedSlots();
       final List<Integer> slots = new ArrayList<>();
       for (int i = 0; i < 40; i++) {
@@ -238,11 +387,15 @@ final class RowLeafConformanceTest {
       int used = 0;
       for (final int slot : slots) {
         useMemory(++used);
-        final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes);
+        final KeyValueLeafPage page = open.get();
         try {
           final Object[] arguments = arguments(method, slotted.getPageKey(), slot);
           final Object expected = call(method, slotted, arguments);
+          final long expanded = RowLeaf.expandedPages();
           final Object actual = call(method, page, arguments);
+          if (FOR_SCANS.contains(method.getName())) {
+            assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+          }
           if (method.getReturnType() == MemorySegment.class && arguments.length == 0 && !expected.equals("null")
               && (method.getName().equals("getSlottedPage") || method.getName().equals("slots"))) {
             // The order of the records in the heap is not part of the form.
@@ -277,7 +430,7 @@ final class RowLeafConformanceTest {
 
   @Test
   void aMethodWithBuffersAnswersAsOnTheSlottedForm() {
-    forPages((slotted, image, shapes, random) -> {
+    forPages((slotted, open, random) -> {
       final int[] slots = Arrays.stream(slotted.populatedSlots())
                                 .filter(slot -> KeyValueLeafPage.isFusedAnyObjectNamedKindId(
                                     slotted.getSlotNodeKindId(slot)))
@@ -297,6 +450,15 @@ final class RowLeafConformanceTest {
           all.add(Arrays.toString(second));
         });
         questions.add(() -> {
+          final long[] paths = new long[slots.length];
+          final long[] first = new long[slots.length];
+          final long[] second = new long[slots.length];
+          page[0].bulkDecodeObjectKeyColumns(slots, slots.length, base, paths, first, second);
+          all.add(Arrays.toString(paths));
+          all.add(Arrays.toString(first));
+          all.add(Arrays.toString(second));
+        });
+        questions.add(() -> {
           final List<Integer> seen = new ArrayList<>();
           all.add(page[0].forEachPopulatedSlot(slot -> seen.add(slot)));
           all.add(seen);
@@ -304,7 +466,8 @@ final class RowLeafConformanceTest {
         questions.add(() -> {
           for (final int slot : slots) {
             final int[] scale = new int[1];
-            if (page[0].isFusedObjectNamedNumberDecimalSlot(slot)) {
+            if (slotted.getSlotNodeKindId(slot) == (NodeKind.OBJECT_NAMED_NUMBER.getId() & 0xFF)
+                && page[0].isFusedObjectNamedNumberDecimalSlot(slot)) {
               all.add(page[0].getFusedObjectNamedNumberValueDecimalFromSlot(slot, scale));
               all.add(scale[0]);
             }
@@ -316,13 +479,21 @@ final class RowLeafConformanceTest {
           }
         });
         questions.add(() -> {
-          page[0].ensureColumnRegions();
-          for (byte kind = 0; kind < 8; kind++) {
-            all.add(value(page[0].regionPayload(kind)));
+          for (final int slot : slots) {
+            if (slotted.getSlotNodeKindId(slot) == (NodeKind.OBJECT_NAMED_STRING.getId() & 0xFF)) {
+              final byte[] stored = slotted.readFusedObjectNamedStringStoredBytes(slot);
+              final int length = stored == null
+                  ? 0
+                  : stored.length;
+              for (final int room : new int[] {0, Math.max(0, length - 1), length, length + 1}) {
+                final byte[] buffer = new byte[room];
+                all.add(page[0].copyFusedObjectNamedStringStoredBytes(slot, buffer));
+                all.add(Arrays.toString(buffer));
+              }
+            }
           }
-          all.add(value(page[0].getNumberRegionPayload()));
-          all.add(value(page[0].getStringRegionPayload()));
         });
+        assertEquals(SCAN_QUESTIONS, questions.size());
         questions.add(() -> {
           final KeyValueLeafPage copy = page[0].deepCopy();
           RowPageReaderPropertyTest.requireSlots(slotted, copy);
@@ -330,24 +501,222 @@ final class RowLeafConformanceTest {
         });
         for (final Runnable question : questions) {
           page[0] = rows
-              ? RowPageReaderPropertyTest.open(image, shapes)
+              ? open.get()
               : slotted;
+          final long expanded = RowLeaf.expandedPages();
           question.run();
+          if (questions.indexOf(question) < SCAN_QUESTIONS) {
+            assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+          }
           if (rows) {
             page[0].close();
           }
         }
       }
-      assertTrue(answers.getFirst().size() > 10);
+      assertTrue(slots.length > 0, "a page without a field asks nothing");
       assertEquals(answers.getFirst(), answers.getLast());
+    });
+  }
+
+  /**
+   * Fields one by one, whose values {@code values} has. Once they are in rows, once in a slotted
+   * fragment beside rows.
+   */
+  private static void forFields(final int kind, final List<byte[]> values, final Fields comparison) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int i = 0; i < values.size(); i++) {
+      final long object = KEY + 2 * i;
+      records.add(new RowRecordFixture(2 * i, 24, new long[] {90_000, -1, -1, object + 1, object + 1}, 1, 1, -1, -1, -1,
+          1, null));
+      records.add(new RowRecordFixture(2 * i + 1, kind, new long[] {object, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          values.get(i)));
+    }
+    for (final int slottedOne : new int[] {NONE, 1}) {
+      forPage(slottedOne == NONE
+          ? List.of(records)
+          : List.of(objects(400, 5, 90), records), slottedOne, 6, (slotted, open, _) -> {
+            final KeyValueLeafPage page = open.get();
+            try {
+              final long expanded = RowLeaf.expandedPages();
+              for (int i = 0; i < values.size(); i++) {
+                comparison.compare(slotted, page, 2 * i + 1, i);
+              }
+              assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+            } finally {
+              page.close();
+            }
+          }, new Random(1));
+    }
+  }
+
+  private interface Fields {
+    void compare(KeyValueLeafPage slotted, KeyValueLeafPage page, int slot, int value);
+  }
+
+  /** The columns of decimals ask for the digits and the scale, or hear that the value has none that fit. */
+  @Test
+  void aNumberOfAFieldIsTheDecimalOfTheSlottedForm() {
+    final List<Number> numbers = List.of(new BigDecimal("2.25"), new BigDecimal("-0.01"), new BigDecimal("0.0"),
+        new BigDecimal("7"), new BigDecimal(BigInteger.valueOf(Long.MAX_VALUE), 14),
+        new BigDecimal(BigInteger.valueOf(Long.MIN_VALUE), 3), new BigDecimal(BigInteger.ONE.shiftLeft(63), 2),
+        new BigDecimal(BigInteger.valueOf(125), 15), new BigDecimal(BigInteger.valueOf(125), -2),
+        new BigDecimal(BigInteger.ONE.shiftLeft(90), 5), 2.25, 2.25f, 3, 4L, BigInteger.TEN);
+    final int[] expectedScale = new int[1];
+    final int[] scale = new int[1];
+    forFields(49, numbers.stream().map(RowPageFixture::stored).toList(), (slotted, page, slot, i) -> {
+      final String message = numbers.get(i) + " of type " + numbers.get(i).getClass().getSimpleName();
+      assertEquals(numbers.get(i) instanceof BigDecimal, page.isFusedObjectNamedNumberDecimalSlot(slot), message);
+      assertEquals(slotted.getFusedObjectNamedNumberValueDecimalFromSlot(slot, expectedScale),
+          page.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scale), message);
+      assertEquals(expectedScale[0], scale[0], message);
+      assertEquals(slotted.getFusedObjectNamedNumberValueDoubleFromSlot(slot),
+          page.getFusedObjectNamedNumberValueDoubleFromSlot(slot), message);
+      if (i == 0) {
+        assertEquals(225, page.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scale));
+        assertEquals(2, scale[0]);
+      }
+    });
+  }
+
+  /** Slot 1 has no record. The rows behind it have a decimal as the record after their first one. */
+  @Test
+  void aSlotWithoutARecordHasNoDecimal() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 2; slot < 12; slot += 2) {
+      final long object = KEY + slot;
+      records.add(new RowRecordFixture(slot, 24, new long[] {90_000, -1, -1, object + 1, object + 1}, 1, 1, -1, -1, -1,
+          1, null));
+      records.add(new RowRecordFixture(slot + 1, 49, new long[] {object, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          RowPageFixture.stored(new BigDecimal("2.25"))));
+    }
+    forPage(List.of(records), NONE, 6, (slotted, open, _) -> {
+      final KeyValueLeafPage page = open.get();
+      final int[] scale = new int[1];
+      for (final KeyValueLeafPage form : List.of(slotted, page)) {
+        assertEquals(0, form.getFusedObjectNamedNumberValueDecimalFromSlot(1, scale));
+        assertEquals(KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE, scale[0]);
+        assertEquals(225, form.getFusedObjectNamedNumberValueDecimalFromSlot(3, scale));
+      }
+      page.close();
+    }, new Random(1));
+  }
+
+  /** An empty text has a length, which is not that of a text on an overflow page. */
+  @Test
+  void aTextOfAFieldHasTheStoredBytesOfTheSlottedForm() {
+    final List<byte[]> texts = List.of(RowRecordFixture.text(""), RowRecordFixture.text("ab"), new byte[] {2, 0},
+        RowRecordFixture.text("a longer text of a field"));
+    final int[] lengths = {0, 2, -1, 24};
+    forFields(50, texts, (slotted, page, slot, i) -> {
+      for (final int room : new int[] {0, 1, 2, 24, 30}) {
+        final byte[] expected = new byte[room];
+        final byte[] buffer = new byte[room];
+        assertEquals(lengths[i], page.copyFusedObjectNamedStringStoredBytes(slot, buffer));
+        assertEquals(lengths[i], slotted.copyFusedObjectNamedStringStoredBytes(slot, expected));
+        assertArrayEquals(expected, buffer);
+      }
+      assertArrayEquals(slotted.readFusedObjectNamedStringStoredBytes(slot),
+          page.readFusedObjectNamedStringStoredBytes(slot));
+      assertFalse(page.isFusedObjectNamedStringValueCompressed(slot));
+    });
+  }
+
+  /** A page with coded texts stays slotted, and as a fragment it can be beside rows. */
+  @Test
+  void aCodedTextBesideTheRowsIsKnownAsCoded() {
+    final long object = KEY + 20;
+    final List<RowRecordFixture> records = new ArrayList<>(objects(0, 3, 95));
+    records.add(new RowRecordFixture(20, 24, new long[] {90_000, -1, -1, object + 1, object + 1}, 1, 1, -1, -1, -1, 1,
+        null));
+    records.add(new RowRecordFixture(21, 50, new long[] {object, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+        new byte[] {1, 4, 7, 8}));
+    forPage(List.of(objects(400, 5, 90), records), 1, 6, (slotted, open, _) -> {
+      final KeyValueLeafPage page = open.get();
+      assertTrue(slotted.isFusedObjectNamedStringValueCompressed(21));
+      assertTrue(page.isFusedObjectNamedStringValueCompressed(21));
+      assertFalse(page.isFusedObjectNamedStringValueCompressed(401));
+      page.close();
+    }, new Random(1));
+  }
+
+  /** The texts of an array, and for a record of another kind that it has none. */
+  @Test
+  void anElementOfAnArrayHasTheTextOfTheSlottedForm() {
+    final List<RowRecordFixture> records = new ArrayList<>(objects(0, 3, 95));
+    final long array = KEY + 20;
+    records.add(new RowRecordFixture(20, 25, new long[] {90_000, -1, -1, array + 1, array + 12}, 12, 12, -1, 1, -1, 1,
+        null));
+    for (int slot = 21; slot <= 32; slot++) {
+      records.add(new RowRecordFixture(slot, 30, new long[] {array, slot == 32
+          ? -1
+          : KEY + slot + 1,
+          slot == 21
+              ? -1
+              : KEY + slot - 1,
+          -1, -1}, 0, 0, -1, -1, -1, 1, RowRecordFixture.text("e".repeat(slot - 21))));
+    }
+    for (final int slottedOne : new int[] {NONE, 1}) {
+      forPage(List.of(objects(400, 5, 90), records), slottedOne, 6, (slotted, open, _) -> {
+        final KeyValueLeafPage page = open.get();
+        for (final int slot : slotted.populatedSlots()) {
+          assertArrayEquals(slotted.readStringValueBytes(slot), page.readStringValueBytes(slot), "slot " + slot);
+        }
+        assertEquals("eee", new String(page.readStringValueBytes(24), StandardCharsets.UTF_8));
+        page.close();
+      }, new Random(1));
+    }
+  }
+
+  /** The names are looked for in the records of the shape, also where nothing follows it in the table. */
+  @Test
+  void aNameThatNoShapeHasIsInNoSlot() {
+    int full = 0;
+    for (int size = 1; size < 1_024; size = 2 * size + 1) {
+      final List<RowRecordFixture> records = RowPageReaderConformanceTest.objects(1, size);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final KeyValueLeafPage page =
+          RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table());
+      final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, records);
+      full += shapes.table().firstLong(0) + records.size() * ShapeEntry.LONGS == shapes.table().entries().length
+          ? 1
+          : 0;
+      assertEquals(0, page.getObjectKeySlotsForNameKey(77_777).length);
+      assertArrayEquals(slotted.getDistinctObjectKeyNameKeys(), page.getDistinctObjectKeyNameKeys());
+      page.close();
+      slotted.close();
+    }
+    assertTrue(full > 0, "no table of shapes was full");
+  }
+
+  /** Rule 12: a page of rows has no regions, says so, and does not make its slots to find out. */
+  @Test
+  void aPageOfRowsHasNoRegions() {
+    forPages((slotted, open, random) -> {
+      final KeyValueLeafPage page = open.get();
+      try {
+        final long expanded = RowLeaf.expandedPages();
+        page.ensureColumnRegions();
+        page.ensureRegionsFor(-1);
+        for (byte kind = 0; kind < 8; kind++) {
+          assertNull(page.regionPayload(kind), "region " + kind);
+        }
+        assertNull(page.getNumberRegionHeader());
+        assertNull(page.getNumberRegionPayload());
+        assertNull(page.getStringRegionHeader());
+        assertNull(page.getStringRegionPayload());
+        assertNull(page.getBooleanRegionPayload());
+        assertEquals(expanded, RowLeaf.expandedPages(), "the page made its slots");
+      } finally {
+        page.close();
+      }
     });
   }
 
   /** Rule 10: the first change of a page of rows leaves every other record as it was. */
   @Test
   void aChangedPageHasAllOtherRecordsAsTheyWere() {
-    forPages((slotted, image, shapes, random) -> {
-      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes);
+    forPages((slotted, open, random) -> {
+      final KeyValueLeafPage page = open.get();
       final KeyValueLeafPage target = RowPageFixture.page(slotted.getPageKey(), slotted.getRevision(), List.of());
       try {
         final int[] populated = slotted.populatedSlots();
@@ -361,7 +730,7 @@ final class RowLeafConformanceTest {
               ? other
               : slot), page.getSlotAsByteArray(slot), "slot " + slot);
         }
-        final KeyValueLeafPage source = RowPageReaderPropertyTest.open(image, shapes);
+        final KeyValueLeafPage source = open.get();
         try {
           for (final int slot : populated) {
             target.copySlotFromPage(source, slot);
@@ -410,8 +779,8 @@ final class RowLeafConformanceTest {
   /** The slotted form is made once, belongs to the memory of the page and is released with it. */
   @Test
   void theSlottedFormIsMadeOnceAndCounted() {
-    forPages((slotted, image, shapes, random) -> {
-      final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes);
+    forPages((slotted, open, random) -> {
+      final KeyValueLeafPage page = open.get();
       try {
         final long before = page.getActualMemorySize();
         final long made = RowLeaf.expandedPages();

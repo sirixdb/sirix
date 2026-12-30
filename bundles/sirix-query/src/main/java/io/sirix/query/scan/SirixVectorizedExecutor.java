@@ -110,6 +110,9 @@ import io.sirix.page.pax.RecordOrdinalRegion;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.page.pax.StringDictSketch;
 import io.sirix.page.pax.StringRegion;
+import io.sirix.page.row.RowLanes;
+import io.sirix.page.row.TimestampText;
+import io.sirix.page.row.ValueClass;
 import io.sirix.settings.Constants;
 
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
@@ -4273,6 +4276,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final RegionGroupScratch regionScratch = regionEligible
           ? new RegionGroupScratch()
           : null;
+      final RowFieldScan rowScan = regionEligible
+          ? RowFieldScan.ofField(anchorNameKey, anchorPathNodeKey)
+          : null;
+      final RowPredicate rowPredicate = !regionEligible && predicateOrNull != null && structuralSourceMatcher == null
+          ? RowPredicate.of(cp, anchorPathNodeKey)
+          : null;
       while (true) {
         final long s = cursor.getAndAdd(STRIDE);
         if (s >= scheduleSize)
@@ -4285,16 +4294,31 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
             continue;
           final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-          final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
-          if (matches.length == 0)
+          final RowFieldScan fromRows;
+          if (rowScan != null && rowScan.open(kv)) {
+            groupLanes(rowScan, local, regionScratch, regionFilter, evidence);
+            fromRows = rowScan;
+          } else {
+            fromRows = matchingRows(rowPredicate, kv);
+          }
+          final int[] matches = fromRows != null
+              ? fromRows.slots()
+              : kv.getObjectKeySlotsForNameKey(anchorNameKey);
+          final int matchCount = fromRows != null
+              ? fromRows.slotCount()
+              : matches.length;
+          if (fromRows != null
+              ? !fromRows.hasName()
+              : matchCount == 0)
             continue;
           if (recordBuf != null)
             recordBuf.add((int) pk);
-          if (regionEligible && tryRegionGroupByPage(kv, matches.length, anchorPathNodeKey, anchorNameKey, local,
-              regionScratch, regionFilter, evidence)) {
+          if (fromRows == null && regionEligible && tryRegionGroupByPage(kv, matches.length, anchorPathNodeKey,
+              anchorNameKey, local, regionScratch, regionFilter, evidence)) {
             continue;
           }
-          for (final int slot : matches) {
+          for (int match = 0; match < matchCount; match++) {
+            final int slot = matches[match];
             final long anchorObjectKey = base + slot;
             if (anchorPathNodeKey != -1L
                 && kv.getObjectKeyPathNodeKeyFromSlot(slot, anchorObjectKey) != anchorPathNodeKey) {
@@ -4358,6 +4382,93 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
     }
     return merged;
+  }
+
+  /**
+   * The records of a page of rows that a scan with a predicate has to read: those that match, and
+   * those that no lane has. The scan may test them once more, so this only takes records away that do
+   * not match.
+   *
+   * @return null if the page has no rows
+   */
+  private static @Nullable RowFieldScan matchingRows(final @Nullable RowPredicate rowPredicate,
+      final KeyValueLeafPage page) {
+    if (rowPredicate == null || !rowPredicate.open(page)) {
+      return null;
+    }
+    rowPredicate.leaveMatches();
+    return rowPredicate.scan();
+  }
+
+  /**
+   * Count the values of the lanes of a page into the groups of {@link #encodeTypedGroupKey}: whole
+   * numbers, booleans and the texts of dictionaries. Every other record is left to be read by itself.
+   *
+   * @param filter a range that the numbers have to be in, or null
+   */
+  private static void groupLanes(final RowFieldScan rowScan, final Object2LongOpenHashMap<String> groups,
+      final RegionGroupScratch scratch, final @Nullable RegionCountPlan filter, final GroupKeyEvidence evidence) {
+    final RowLanes lanes = rowScan.lanes();
+    for (int group = 0; group < rowScan.groups(); group++) {
+      if (lanes.liveCount(group) == 0 || rowScan.isCounted(group)) {
+        continue;
+      }
+      final int valueClass = lanes.lane(group, 0);
+      if (valueClass == ValueClass.INTEGER || valueClass == ValueClass.LONG) {
+        countNumbers(rowScan, groups, scratch, filter == null
+            ? rowScan.decode(group)
+            : filter.isEmpty()
+                ? 0
+                : rowScan.decodeRange(group, filter.lo(), filter.hi()),
+            evidence);
+      } else if (filter == null && valueClass == ValueClass.BOOLEAN) {
+        final int count = rowScan.decode(group);
+        rowScan.aggregate(count);
+        if (rowScan.sum != 0) {
+          groups.addTo("b1", rowScan.sum);
+        }
+        if (rowScan.sum != count) {
+          groups.addTo("b0", count - rowScan.sum);
+        }
+      } else if (filter == null && valueClass == ValueClass.TEXT && lanes.different() != 0) {
+        final int different = rowScan.countTexts(group);
+        final StringBuilder key = scratch.keyBuf;
+        for (int code = 0; code < different; code++) {
+          if (rowScan.counts[code] != 0) {
+            final long found = lanes.textOfCode(code);
+            final int length = (int) (found >>> 32);
+            final String text =
+                new String(stageDictEntry(lanes.memory(), (int) found, length), 0, length, StandardCharsets.UTF_8);
+            key.setLength(0);
+            key.append('s').append(text.length()).append(':').append(text);
+            groups.addTo(key.toString(), rowScan.counts[code]);
+          }
+        }
+      } else {
+        rowScan.leave(group);
+      }
+    }
+  }
+
+  private static void countNumbers(final RowFieldScan rowScan, final Object2LongOpenHashMap<String> groups,
+      final RegionGroupScratch scratch, final int count, final GroupKeyEvidence evidence) {
+    if (count == 0) {
+      return;
+    }
+    final Long2LongOpenHashMap pageCounts = scratch.pageCounts;
+    pageCounts.clear();
+    for (int i = 0; i < count; i++) {
+      pageCounts.addTo(rowScan.values[i], 1L);
+    }
+    final StringBuilder key = scratch.keyBuf;
+    final ObjectIterator<Long2LongMap.Entry> entries = pageCounts.long2LongEntrySet().fastIterator();
+    while (entries.hasNext()) {
+      final Long2LongMap.Entry entry = entries.next();
+      key.setLength(0);
+      key.append('l').append(entry.getLongKey()).append('\u0000');
+      groups.addTo(key.toString(), entry.getLongValue());
+    }
+    evidence.longEncoded[0] = true;
   }
 
   /**
@@ -5553,6 +5664,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final Object2LongOpenHashMap<String> local = new Object2LongOpenHashMap<>();
       local.defaultReturnValue(0L);
       long passed = 0L;
+      final RowPredicate rowPredicate = structuralSourceMatcher == null
+          ? RowPredicate.of(cp, anchorPathNodeKey)
+          : null;
       if (useBatch) {
         final EvalBatch batch = new EvalBatch(cp.fieldNames.length, cp.ops.length, Constants.INP_REFERENCE_COUNT);
         final long[] rootOut = new long[batch.bitmapStride];
@@ -5568,12 +5682,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
               continue;
             final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-            final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
-            if (matches.length == 0)
+            final RowFieldScan fromRows = matchingRows(rowPredicate, kv);
+            final int[] matches = fromRows != null
+                ? fromRows.slots()
+                : kv.getObjectKeySlotsForNameKey(anchorNameKey);
+            final int matchCount = fromRows != null
+                ? fromRows.slotCount()
+                : matches.length;
+            if (fromRows != null
+                ? !fromRows.hasName()
+                : matchCount == 0)
               continue;
             if (recordBuf != null)
               recordBuf.add((int) pk);
-            collectColumns(kv, base, matches, cp, anchorPathNodeKey, structuralSourceMatcher, batch, rtx);
+            collectColumns(kv, base, matches, matchCount, cp, anchorPathNodeKey, structuralSourceMatcher, batch, rtx);
             if (batch.size == 0)
               continue;
             final long[] bitmap;
@@ -5623,12 +5745,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
               continue;
             final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-            final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
-            if (matches.length == 0)
+            final RowFieldScan fromRows = matchingRows(rowPredicate, kv);
+            final int[] matches = fromRows != null
+                ? fromRows.slots()
+                : kv.getObjectKeySlotsForNameKey(anchorNameKey);
+            final int matchCount = fromRows != null
+                ? fromRows.slotCount()
+                : matches.length;
+            if (fromRows != null
+                ? !fromRows.hasName()
+                : matchCount == 0)
               continue;
             if (recordBuf != null)
               recordBuf.add((int) pk);
-            for (final int slot : matches) {
+            for (int match = 0; match < matchCount; match++) {
+              final int slot = matches[match];
               final long anchorObjectKey = base + slot;
               // Path-scope filter: reject anchor slots whose pathNodeKey is not
               // the one the query targets. Cheap (one varint decode off the page)
@@ -5775,6 +5906,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
+  /**
+   * Whether the resource has had row pages: only they add shapes. Looks for the reference to the
+   * shapes and does not read them.
+   */
+  private static boolean hasRowPages(final StorageEngineReader reader) {
+    return reader.getActualRevisionRootPage().getShapeTableReference() != null;
+  }
+
   /** Per-worker prefetch window sized by the backend, or {@code null} when it cannot prefetch. */
   private static long @Nullable [] prefetchWindowOrNull(final StorageEngineReader reader) {
     final int batch = reader.recordPagePrefetchBatch();
@@ -5894,6 +6033,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final MixedAgg acc = new MixedAgg();
       perThread[idx] = acc;
       final RoaringBitmap recordBuf = schedule.recordBufferOrNull(idx);
+      final RowPredicate rowPredicate = structuralSourceMatcher == null
+          ? RowPredicate.of(cp, anchorPathNodeKey)
+          : null;
       // Contiguous range: advance the prefetch window as the scan walks it (a division-free
       // counter, not a per-page modulo). The stride loops above hand their whole claimed
       // chunk to one call instead, which submits as many windows as the chunk needs.
@@ -5911,12 +6053,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
           continue;
         final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-        final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
-        if (matches.length == 0)
+        final RowFieldScan fromRows = matchingRows(rowPredicate, kv);
+        final int[] matches = fromRows != null
+            ? fromRows.slots()
+            : kv.getObjectKeySlotsForNameKey(anchorNameKey);
+        final int matchCount = fromRows != null
+            ? fromRows.slotCount()
+            : matches.length;
+        if (fromRows != null
+            ? !fromRows.hasName()
+            : matchCount == 0)
           continue;
         if (recordBuf != null)
           recordBuf.add((int) pk);
-        for (final int slot : matches) {
+        for (int match = 0; match < matchCount; match++) {
+          final int slot = matches[match];
           final long anchorObjectKey = base + slot;
           if (anchorPathNodeKey != -1L
               && kv.getObjectKeyPathNodeKeyFromSlot(slot, anchorObjectKey) != anchorPathNodeKey) {
@@ -6619,7 +6770,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * small, type-stable representation; record-dispatch over {@link PredicateNode} reuses the switch
    * but pays one indirection + a virtual call per node.
    */
-  private static final class CompiledPredicate {
+  static final class CompiledPredicate {
     static final byte OP_ALWAYS_T = 0;
     static final byte OP_ALWAYS_F = 1;
     static final byte OP_NOT = 2;
@@ -6673,6 +6824,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     static final byte DEC_ARM_LE = 3;
     /** Long-row arm: {@code L == decLongLit}. */
     static final byte DEC_ARM_EQ = 4;
+    /** Long-row arm: {@code L != decLongLit}. */
+    static final byte DEC_ARM_NE = 5;
 
     /** Per-node opcode. Index 0 is the root. */
     byte[] ops;
@@ -6706,9 +6859,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     /**
      * Per-node precomputed long-row evaluation of a DecCmp: the exact decimal comparison
      * {@code L <op> c} collapses to a pure long-space predicate
-     * ({@link #DEC_ARM_GE}/{@link #DEC_ARM_LE}/{@link #DEC_ARM_EQ} against {@link #decLongLit}, or a
-     * constant) — computed once at compile time so the per-row hot path never touches BigDecimal for
-     * integer rows.
+     * ({@link #DEC_ARM_GE}/{@link #DEC_ARM_LE}/{@link #DEC_ARM_EQ}/{@link #DEC_ARM_NE} against
+     * {@link #decLongLit}, or a constant) — computed once at compile time so the per-row hot path never
+     * touches BigDecimal for integer rows.
      */
     byte[] decLongArm;
     long[] decLongLit;
@@ -6738,7 +6891,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Compile a {@link PredicateNode} tree to the flat {@link CompiledPredicate} form. Called once per
    * query; the compiled form is then consumed by the hot loop below without any allocation.
    */
-  private CompiledPredicate compile(final PredicateNode root) {
+  CompiledPredicate compile(final PredicateNode root) {
     return compile(root, true);
   }
 
@@ -6921,7 +7074,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
         }
       }
-      default -> cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_FALSE;
+      case OP_NE -> {
+        if (floor.compareTo(ceil) == 0 && inLongRange(floor)) {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_NE;
+          cp.decLongLit[nodeIdx] = floor.longValueExact();
+        } else {
+          cp.decLongArm[nodeIdx] = CompiledPredicate.DEC_ARM_TRUE;
+        }
+      }
+      default -> throw new IllegalStateException("unsupported comparison op: " + cp.cmpOp[nodeIdx]);
     }
   }
 
@@ -6963,6 +7124,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       case CompiledPredicate.DEC_ARM_GE -> v >= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_LE -> v <= cp.decLongLit[nodeIdx];
       case CompiledPredicate.DEC_ARM_EQ -> v == cp.decLongLit[nodeIdx];
+      case CompiledPredicate.DEC_ARM_NE -> v != cp.decLongLit[nodeIdx];
       default -> false;
     };
   }
@@ -8727,6 +8889,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.LE, cp.decLongLit[n]);
               case CompiledPredicate.DEC_ARM_EQ ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.EQ, cp.decLongLit[n]);
+              case CompiledPredicate.DEC_ARM_NE ->
+                ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.NE, cp.decLongLit[n]);
               // Constant false: no long is greater than Long.MAX_VALUE.
               case CompiledPredicate.DEC_ARM_FALSE ->
                 ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.GT, Long.MAX_VALUE);
@@ -10144,12 +10308,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final JsonNodeReadOnlyTrx rtx = workerTrx();
       final var reader = rtx.getStorageEngineReader();
       final RoaringBitmap recordBuf = schedule.recordBufferOrNull(idx);
+      // The page in front had rows, or the resource has shapes of some. The next page will have them too,
+      // and to ask it
+      // for columns is a read for nothing.
+      boolean expectsRows = hasRowPages(reader);
       // With no plan every page materializes records, so warm from the start. With a plan most
       // pages serve columnar (that path bypasses the record-page cache, so prefetching it would
       // re-read warm bytes) — but columnarPageCount declines per page, and those pages fall
       // through to the record path. Arm the window on the first decline rather than forfeiting
       // prefetch for the whole scan.
-      long[] prefetchWindow = regionPlan == null
+      long[] prefetchWindow = regionPlan == null || expectsRows
           ? prefetchWindowOrNull(reader)
           : null;
       final boolean prefetchArmable = regionPlan != null;
@@ -10166,6 +10334,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             fusedFieldPathNodeKeys.length);
       }
       long localCount = 0;
+      final RowPredicate rowPredicate = structuralSourceMatcher == null
+          ? RowPredicate.of(cp, anchorPathNodeKey)
+          : null;
       if (useBatch) {
         final EvalBatch batch = new EvalBatch(cp.fieldNames.length, cp.ops.length, Constants.INP_REFERENCE_COUNT);
         final long[] rootOut = new long[batch.bitmapStride];
@@ -10184,7 +10355,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           prefetchScheduledPages(reader, schedule, s, e, prefetchWindow);
           for (long j = s; j < e; j++) {
             final long pk = schedule.pageAt(j);
-            if (regionPlan != null) {
+            if (regionPlan != null && !expectsRows) {
               final long c = columnarPageCount(reader, reusableKey, pk, regionPlan, regionMask, regionDeferMask,
                   regionCache, dictCache, anchorNameKey, anchorPathNodeKey, anchorSlotOut, headerScratch, recordBuf,
                   rtx, cp, patchScratch);
@@ -10202,8 +10373,22 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
               continue;
             final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-            final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
-            if (matches.length == 0)
+            final RowFieldScan fromRows = rowPredicate != null && rowPredicate.open(kv)
+                ? rowPredicate.scan()
+                : null;
+            expectsRows = kv.holdsRows();
+            if (fromRows != null) {
+              localCount += rowPredicate.count();
+            }
+            final int[] matches = fromRows != null
+                ? fromRows.slots()
+                : kv.getObjectKeySlotsForNameKey(anchorNameKey);
+            final int matchCount = fromRows != null
+                ? fromRows.slotCount()
+                : matches.length;
+            if (fromRows != null
+                ? !fromRows.hasName()
+                : matchCount == 0)
               continue;
             // Zone-map pre-check: if the anchor field's per-page tagMin/tagMax
             // proves no row on this page can satisfy the conjunctive NumCmp
@@ -10214,7 +10399,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             // only sound when the tag covers EVERY anchor slot. Without the
             // tagCount check, `rating gt 3` on a page holding {3, 3.7} pruned
             // via tagMin=tagMax=3 and silently dropped the 3.7 match.
-            if (zoneProbe != null) {
+            if (zoneProbe != null && fromRows == null) {
               final NumberRegion.Header numHdr = kv.getNumberRegionHeader();
               if (numHdr != null && numHdr.tagMin != null) {
                 final int lookupKey = (numHdr.tagKind == NumberRegion.TAG_KIND_PATH_NODE && anchorPathNodeKey > 0
@@ -10230,7 +10415,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             }
             if (recordBuf != null)
               recordBuf.add((int) pk);
-            collectColumns(kv, base, matches, cp, anchorPathNodeKey, structuralSourceMatcher, batch, rtx);
+            collectColumns(kv, base, matches, matchCount, cp, anchorPathNodeKey, structuralSourceMatcher, batch, rtx);
             if (batch.size == 0)
               continue;
             final long[] bitmap;
@@ -10258,7 +10443,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final long pk = schedule.pageAt(j);
             // Column-only fast path — the same helper the batch arm calls, so the two arms
             // cannot drift on the serve-and-patch protocol.
-            if (regionPlan != null) {
+            if (regionPlan != null && !expectsRows) {
               final long c = columnarPageCount(reader, reusableKey, pk, regionPlan, regionMask, regionDeferMask,
                   regionCache, dictCache, anchorNameKey, anchorPathNodeKey, anchorSlotOut, headerScratch, recordBuf,
                   rtx, cp, scratch);
@@ -10276,7 +10461,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             // unscoped anchor key (the slots carry the array layer's key, not the field's), so
             // requiring the matcher would retire this route by construction. The layer key proves
             // scope for column-decided values; seams go through the records WITH the matcher.
-            if (singleArrayContains && arrayElementPathKey > 0 && columnarWorthIt) {
+            if (singleArrayContains && arrayElementPathKey > 0 && columnarWorthIt && !expectsRows) {
               columnarAttempts++;
               // Try the COLUMNS before touching the record page. This is the one-shot cost of the
               // shape: getRecordPage below rebuilds the whole slotted page, which profiles at 78 %
@@ -10319,12 +10504,27 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
               continue;
             final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-            final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
-            if (matches.length == 0)
+            final RowFieldScan fromRows = rowPredicate != null && rowPredicate.open(kv)
+                ? rowPredicate.scan()
+                : null;
+            expectsRows = kv.holdsRows();
+            if (fromRows != null) {
+              localCount += rowPredicate.count();
+            }
+            final int[] matches = fromRows != null
+                ? fromRows.slots()
+                : kv.getObjectKeySlotsForNameKey(anchorNameKey);
+            final int matchCount = fromRows != null
+                ? fromRows.slotCount()
+                : matches.length;
+            if (fromRows != null
+                ? !fromRows.hasName()
+                : matchCount == 0)
               continue;
             if (recordBuf != null)
               recordBuf.add((int) pk);
-            for (final int slot : matches) {
+            for (int match = 0; match < matchCount; match++) {
+              final int slot = matches[match];
               final long anchorObjectKey = base + slot;
               if (anchorPathNodeKey != -1L
                   && kv.getObjectKeyPathNodeKeyFromSlot(slot, anchorObjectKey) != anchorPathNodeKey) {
@@ -11103,6 +11303,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : 0L;
   }
 
+  /**
+   * Whether a number of any type satisfies the comparison of one leaf, for a type that
+   * {@link RowPredicate} has no range for.
+   */
+  static boolean isNumberIn(final CompiledPredicate cp, final int nodeIdx, final Number number) {
+    final EvalScratch scratch = new EvalScratch(cp.fieldNames.length, cp.ops.length);
+    loadNumberIntoScratch(scratch, cp, cp.fieldIdx[nodeIdx], number);
+    return evalCompiled(cp, nodeIdx, scratch);
+  }
+
   /** Typed number load for the record-at-a-time scratch — see {@link #classifyNumberForPredicate}. */
   private static void loadNumberIntoScratch(final EvalScratch scratch, final CompiledPredicate cp, final int fi,
       final Number n) {
@@ -11435,13 +11645,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Single-field predicates keep the existing anchor-only fast path.
    */
   private static void collectColumns(final KeyValueLeafPage kv, final long pageBase, final int[] anchorSlots,
-      final CompiledPredicate cp, final long anchorPathNodeKey,
+      final int anchorCount, final CompiledPredicate cp, final long anchorPathNodeKey,
       final @Nullable SourcePathMatcher structuralSourceMatcher, final EvalBatch batch, final JsonNodeReadOnlyTrx rtx) {
     batch.size = 0;
     batch.hasDecimalRows = false;
-    if (anchorSlots.length == 0)
+    if (anchorCount == 0)
       return;
-    batch.ensureCapacity(anchorSlots.length);
+    batch.ensureCapacity(anchorCount);
     final int[] fieldKeys = cp.fieldNameKeys;
     final int nFields = fieldKeys.length;
     final int anchorFieldIdx = 0;
@@ -11476,11 +11686,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final long[] slotParentKeys = batch.slotParentKeys;
     final long[] slotFirstChildKeys = batch.slotFirstChildKeys;
     if (useBulk) {
-      kv.bulkDecodeObjectKeyColumns(anchorSlots, anchorSlots.length, pageBase, slotPathNodeKeys, slotParentKeys,
+      kv.bulkDecodeObjectKeyColumns(anchorSlots, anchorCount, pageBase, slotPathNodeKeys, slotParentKeys,
           slotFirstChildKeys);
     }
     int row = 0;
-    for (int si = 0, nSlots = anchorSlots.length; si < nSlots; si++) {
+    for (int si = 0, nSlots = anchorCount; si < nSlots; si++) {
       final int slot = anchorSlots[si];
       final long anchorObjectKey = pageBase + slot;
       if (needPath && slotPathNodeKeys[si] != anchorPathNodeKey) {
@@ -12070,6 +12280,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // MIN_VALUE==lit would be a collision
         // only for lit == MIN_VALUE — guarded)
         // LT, LE → Long.MAX_VALUE
+        // NE → the literal, which no other value can stand for
         // If the literal happens to coincide with the sentinel we fall back
         // to the presence-masked scalar loop — correctness over perf.
         final long sentinel;
@@ -12082,6 +12293,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           case OP_LT, OP_LE -> {
             sentinel = Long.MAX_VALUE;
             sentinelCollides = (lit == Long.MAX_VALUE);
+          }
+          case OP_NE -> {
+            // The one number that is not unequal to the literal.
+            sentinel = lit;
+            sentinelCollides = false;
           }
           default -> throw new IllegalStateException("bad cmpOp " + cmp);
         }
@@ -13302,6 +13518,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final var reader = rtx.getStorageEngineReader();
       final int SLOT_MASK = Constants.NDP_NODE_COUNT - 1;
       final byte[] scratch = new byte[256];
+      final RowFieldScan rowScan = structuralSourceMatcher == null
+          ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
+          : null;
       final it.unimi.dsi.fastutil.longs.LongOpenHashSet local = new it.unimi.dsi.fastutil.longs.LongOpenHashSet(16);
       for (long pk = s; pk < e; pk++) {
         final var res = reader.getRecordPage(reusableKey.setRecordPageKey(pk));
@@ -13309,11 +13528,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           continue;
         final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
 
+        final boolean fromRows = rowScan != null && rowScan.open(kv);
+        if (fromRows) {
+          final int taken = addDistinctTexts(rowScan, local, scratch);
+          visited += taken;
+          contributed += taken;
+        }
+
         // Fast path: iterate the StringRegion's per-tag dict directly.
         // 3–10 unique values per page — one long-hash per entry, no
         // per-record touch. Matches the same dispatch rules as the
         // groupByCount fast path (path-tagged region if path-scoped).
-        final StringRegion.Header sh = kv.getStringRegionHeader();
+        final StringRegion.Header sh = fromRows
+            ? null
+            : kv.getStringRegionHeader();
         final int fastLookupTag;
         if (sh == null) {
           fastLookupTag = Integer.MIN_VALUE;
@@ -13380,10 +13608,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // Since legacy OBJECT_*_VALUE kinds are gone, OBJECT_KEY only flags object/array-valued
         // fields (no string leaf), so the only string-leaf fast read is the fused inline path.
         // OBJECT_KEY slots accordingly fall through to the rtx fallback.
-        final int[] matches = kv.getObjectKeySlotsForNameKey(fieldKey);
-        if (matches.length == 0)
-          continue;
-        for (final int slot : matches) {
+        final int[] matches = fromRows
+            ? rowScan.slots()
+            : kv.getObjectKeySlotsForNameKey(fieldKey);
+        final int matchCount = fromRows
+            ? rowScan.slotCount()
+            : matches.length;
+        for (int match = 0; match < matchCount; match++) {
+          final int slot = matches[match];
           final long objectKeyNodeKey = base + slot;
           if (targetPathNodeKey != -1L
               && kv.getObjectKeyPathNodeKeyFromSlot(slot, objectKeyNodeKey) != targetPathNodeKey) {
@@ -13445,6 +13677,74 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       statsOut[1] = c;
     }
     return merged.size();
+  }
+
+  /**
+   * Put the texts of the lanes of a page into a set of hashes, each text of a dictionary once. What
+   * is no text is left to be read record by record.
+   *
+   * @param scratch room for a time
+   * @return how many records that was
+   */
+  private static int addDistinctTexts(final RowFieldScan rowScan, final LongOpenHashSet hashes, final byte[] scratch) {
+    final RowLanes lanes = rowScan.lanes();
+    int taken = 0;
+    for (int group = 0; group < rowScan.groups(); group++) {
+      if (lanes.liveCount(group) == 0 || rowScan.isCounted(group)) {
+        continue;
+      }
+      final int valueClass = lanes.lane(group, 0);
+      if (valueClass == ValueClass.TEXT && lanes.different() != 0) {
+        final int different = rowScan.countTexts(group);
+        for (int code = 0; code < different; code++) {
+          if (rowScan.counts[code] != 0) {
+            final long text = lanes.textOfCode(code);
+            final int length = (int) (text >>> 32);
+            hashes.add(fnv1a64(stageDictEntry(lanes.memory(), (int) text, length), 0, length));
+            taken += rowScan.counts[code];
+          }
+        }
+      } else if (valueClass == ValueClass.TEXT || ValueClass.isTime(valueClass)) {
+        taken += addDistinctTextsOfRows(rowScan, group, valueClass, hashes, scratch);
+      } else {
+        rowScan.leave(group);
+      }
+    }
+    return taken;
+  }
+
+  /**
+   * The rows have texts of their own, or times, of which only those that differ from the one in front
+   * are written.
+   */
+  private static int addDistinctTextsOfRows(final RowFieldScan rowScan, final int group, final int valueClass,
+      final LongOpenHashSet hashes, final byte[] scratch) {
+    final RowLanes lanes = rowScan.lanes();
+    if (valueClass != ValueClass.TEXT) {
+      final int taken = rowScan.decode(group);
+      for (int i = 0; i < taken; i++) {
+        final long time = rowScan.values[i];
+        if (i == 0 || time != rowScan.values[i - 1]) {
+          hashes.add(fnv1a64(scratch, 0, TimestampText.write(time, valueClass, scratch, 0)));
+        }
+      }
+      return taken;
+    }
+    final int taken = rowScan.ownTexts(group);
+    boolean hasEmpty = false;
+    for (int i = 0; i < taken; i++) {
+      final long text = rowScan.values[i];
+      final int length = (int) (text >>> 32);
+      if (length == 0) {
+        hasEmpty = true; // often many, and one is enough
+      } else {
+        hashes.add(fnv1a64(stageDictEntry(lanes.memory(), (int) text, length), 0, length));
+      }
+    }
+    if (hasEmpty) {
+      hashes.add(fnv1a64(scratch, 0, 0));
+    }
+    return taken;
   }
 
   /**
@@ -24399,20 +24699,38 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final IndexLogKey reusableKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision);
       final JsonNodeReadOnlyTrx rtx = workerTrx();
       final var reader = rtx.getStorageEngineReader();
+      final RowFieldScan rowScan = structuralSourceMatcher == null
+          ? RowFieldScan.ofField(fieldKey, -1L)
+          : null;
       long count = 0L;
       for (long pageKey = fromPage; pageKey < toPage; pageKey++) {
         final var result = reader.getRecordPage(reusableKey.setRecordPageKey(pageKey));
         if (result == null || !(result.page() instanceof KeyValueLeafPage page)) {
           continue;
         }
-        final int[] matches = page.getObjectKeySlotsForNameKey(fieldKey);
+        final boolean fromRows = rowScan != null && rowScan.open(page);
+        if (fromRows) {
+          final RowLanes lanes = rowScan.lanes();
+          for (int group = 0; group < rowScan.groups(); group++) {
+            if (lanes.liveCount(group) != 0 && countPathScope.matches(lanes.pathNodeKey(group, 0))) {
+              count = Math.addExact(count, lanes.liveCount(group));
+            }
+          }
+        }
+        final int[] matches = fromRows
+            ? rowScan.slots()
+            : page.getObjectKeySlotsForNameKey(fieldKey);
+        final int matchCount = fromRows
+            ? rowScan.slotCount()
+            : matches.length;
         if (countPathScope.namedPathNodeKey() < 0L && structuralSourceMatcher == null) {
-          count = Math.addExact(count, matches.length);
+          count = Math.addExact(count, matchCount);
           continue;
         }
         final long pageNodeKeyBase = pageKey << Constants.INP_REFERENCE_COUNT_EXPONENT;
         int pageCount = 0;
-        for (final int slot : matches) {
+        for (int match = 0; match < matchCount; match++) {
+          final int slot = matches[match];
           final long nodeKey = pageNodeKeyBase + slot;
           if (countPathScope.matches(page.getObjectKeyPathNodeKeyFromSlot(slot, nodeKey))
               && (structuralSourceMatcher == null || positionOnScopedAnchor(rtx, nodeKey, structuralSourceMatcher))) {
@@ -24460,9 +24778,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final MixedAgg acc = new MixedAgg();
       final NumberRegion.Header numberHeader = new NumberRegion.Header();
       final long[] simdAggOut = new long[3];
+      final RowFieldScan rowScan = structuralSourceMatcher == null
+          ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
+          : null;
+      // The page in front had rows, or the resource has shapes of some. The next page will have them too,
+      // and to ask it
+      // for columns is a read for nothing.
+      boolean expectsRows = hasRowPages(reader);
       long visited = 0L;
       for (long pk = s; pk < e; pk++) {
-        if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null) {
+        if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null && !expectsRows) {
           final RegionsOnlyPage columns =
               reader.getRecordPageRegionsOnly(reusableKey.setRecordPageKey(pk), regionMask, 0);
           if (columns != null) {
@@ -24483,8 +24808,19 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
           continue;
         final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-        final int[] matches = kv.getObjectKeySlotsForNameKey(fieldKey);
-        for (final int slot : matches) {
+        final boolean fromRows = rowScan != null && rowScan.open(kv);
+        expectsRows = kv.holdsRows();
+        if (fromRows) {
+          visited = Math.addExact(visited, aggregateLanes(rowScan, acc));
+        }
+        final int[] matches = fromRows
+            ? rowScan.slots()
+            : kv.getObjectKeySlotsForNameKey(fieldKey);
+        final int matchCount = fromRows
+            ? rowScan.slotCount()
+            : matches.length;
+        for (int match = 0; match < matchCount; match++) {
+          final int slot = matches[match];
           final long objectKeyNodeKey = base + slot;
           if (targetPathNodeKey != -1L
               && kv.getObjectKeyPathNodeKeyFromSlot(slot, objectKeyNodeKey) != targetPathNodeKey) {
@@ -24524,15 +24860,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           }
           if (n == null)
             continue;
-          if (n instanceof Long || n instanceof Integer || n instanceof Short || n instanceof Byte) {
-            acc.addLong(n.longValue());
-          } else if (n instanceof BigDecimal bd) {
-            acc.addDecimal(bd);
-          } else if (n instanceof BigInteger bi) {
-            acc.addDecimal(new BigDecimal(bi));
-          } else {
-            acc.addDouble(n.doubleValue());
-          }
+          addNumber(acc, n);
         }
       }
       perThread[idx] = acc;
@@ -24545,6 +24873,68 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       visited = Math.addExact(visited, visitedPerThread[i]);
     }
     return new AggregateScan(merged, visited);
+  }
+
+  /**
+   * Fold the numbers of the lanes of a page. Objects and arrays are left to be read by themselves.
+   *
+   * @return how many records with the field the lanes had, of any type
+   */
+  private static int aggregateLanes(final RowFieldScan rowScan, final MixedAgg acc) {
+    final RowLanes lanes = rowScan.lanes();
+    int visited = 0;
+    for (int group = 0; group < rowScan.groups(); group++) {
+      if (lanes.liveCount(group) == 0) {
+        continue;
+      }
+      if (!KeyValueLeafPage.isFusedObjectNamedKindId(lanes.kind(group, 0))) {
+        rowScan.leave(group);
+        continue;
+      }
+      visited += lanes.liveCount(group);
+      switch (lanes.lane(group, 0)) {
+        case ValueClass.INTEGER, ValueClass.LONG -> {
+          final int count = rowScan.decode(group);
+          if (rowScan.aggregate(count)) {
+            acc.addLongBatch(count, rowScan.sum, rowScan.min, rowScan.max);
+          } else {
+            for (int i = 0; i < count; i++) {
+              acc.addLong(rowScan.values[i]);
+            }
+          }
+        }
+        case ValueClass.DOUBLE -> {
+          final int count = rowScan.decode(group);
+          for (int i = 0; i < count; i++) {
+            acc.addDouble(Double.longBitsToDouble(rowScan.values[i]));
+          }
+        }
+        case ValueClass.NUMBER_BYTES -> {
+          rowScan.takeLive(group);
+          for (int row = 0; row < lanes.rows(group); row++) {
+            if (rowScan.isTaken(row)) {
+              addNumber(acc, lanes.numberValue(row));
+            }
+          }
+        }
+        default -> {
+          // Texts, booleans and nulls are there, but give no number.
+        }
+      }
+    }
+    return visited;
+  }
+
+  private static void addNumber(final MixedAgg acc, final Number n) {
+    if (n instanceof Long || n instanceof Integer || n instanceof Short || n instanceof Byte) {
+      acc.addLong(n.longValue());
+    } else if (n instanceof BigDecimal bd) {
+      acc.addDecimal(bd);
+    } else if (n instanceof BigInteger bi) {
+      acc.addDecimal(new BigDecimal(bi));
+    } else {
+      acc.addDouble(n.doubleValue());
+    }
   }
 
   /**
@@ -24684,6 +25074,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Per-worker scratch for the SIMD aggregate kernel — out[0]=sum, out[1]=min, out[2]=max.
       // One allocation per worker, reused across every page.
       final long[] simdAggOut = new long[3];
+      final RowFieldScan rowScan = structuralSourceMatcher == null
+          ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
+          : null;
       // Reuse one IndexLogKey across all pages for this worker — eliminates the per-page
       // allocation in the hot loop. Safe because getRecordPage() only reads the fields
       // and does not retain a reference to the key object.
@@ -24698,6 +25091,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           continue;
         long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
 
+        final boolean fromRows = rowScan != null && rowScan.open(kv);
+        if (fromRows) {
+          aggregateIntegralLanes(rowScan, acc, flagsOut);
+        }
+
         // PAX fast path: jump straight to the target field's value range via
         // per-tag directory. SIMD aggregate kernel computes sum/min/max in one
         // vector pass — single memory sweep, hardware-pipelined reductions.
@@ -24710,7 +25108,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // to the requested pathNodeKey, so the SIMD kernel cannot over-count).
         // * Path-scope + region is nameKey-tagged — skip the SIMD path, fall
         // through to the slot-walk which filters per-slot by pathNodeKey.
-        if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null) {
+        if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null && !fromRows) {
           final NumberRegion.Header hdr = kv.getNumberRegionHeader();
           if (hdr != null) {
             final int simdLookupTag;
@@ -24781,8 +25179,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // writer landed) or the target field isn't in the region's parent-nameKey dictionary.
         // Since legacy OBJECT_NUMBER_VALUE is gone, OBJECT_KEY slots only flag object/array-
         // valued fields and route through rtx; fused records carry the value inline.
-        final int[] matches = kv.getObjectKeySlotsForNameKey(fieldKey);
-        for (final int slot : matches) {
+        final int[] matches = fromRows
+            ? rowScan.slots()
+            : kv.getObjectKeySlotsForNameKey(fieldKey);
+        final int matchCount = fromRows
+            ? rowScan.slotCount()
+            : matches.length;
+        for (int match = 0; match < matchCount; match++) {
+          final int slot = matches[match];
           final long objectKeyNodeKey = base + slot;
           // Path-scope filter: drop matches that share the field name but sit
           // at a different tree depth (e.g. $doc.items[].age vs $doc.age).
@@ -24855,6 +25259,36 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
     }
     return new long[] {count, sum, min, max, visited};
+  }
+
+  /**
+   * Fold the whole numbers of the lanes of a page; every other record that has the field is left to
+   * be read by itself.
+   */
+  private static void aggregateIntegralLanes(final RowFieldScan rowScan, final long[] acc, final boolean[] flagsOut) {
+    final RowLanes lanes = rowScan.lanes();
+    for (int group = 0; group < rowScan.groups(); group++) {
+      if (lanes.liveCount(group) == 0) {
+        continue;
+      }
+      final int valueClass = lanes.lane(group, 0);
+      if (valueClass != ValueClass.INTEGER && valueClass != ValueClass.LONG) {
+        rowScan.leave(group);
+        continue;
+      }
+      final int count = rowScan.decode(group);
+      acc[0] += count;
+      acc[4] += count;
+      if (rowScan.aggregate(count)) {
+        accumulateChecked(acc, rowScan.sum, flagsOut);
+      } else {
+        for (int i = 0; i < count; i++) {
+          accumulateChecked(acc, rowScan.values[i], flagsOut);
+        }
+      }
+      acc[2] = Math.min(acc[2], rowScan.min);
+      acc[3] = Math.max(acc[3], rowScan.max);
+    }
   }
 
   private static boolean scalarEval(final long v, final int op, final long t) {
@@ -24960,6 +25394,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Per-page scratch for the StringRegion fast path: counts per local
       // dict-id (≤ 256 supported by 8-bit lane width). Reset per page.
       final long[] localDictCounts = new long[256];
+      final RowFieldScan rowScan = structuralSourceMatcher == null
+          ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
+          : null;
       for (long pk = s; pk < e; pk++) {
         var res = reader.getRecordPage(reusableKey.setRecordPageKey(pk));
         if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
@@ -24969,6 +25406,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           diag.pagesSlowPath++;
         }
         long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
+
+        final boolean fromRows = rowScan != null && rowScan.open(kv);
+        if (fromRows) {
+          visited += countTextsOfLanes(rowScan, acc, scratch);
+        }
 
         // Diagnostic kill switch for the StringRegion fast path. Setting
         // {@code -Dsirix.scan.stringRegion.off=true} bypasses the fast
@@ -24990,7 +25432,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // tree path, not just the local name.
         // * Path-scope AND region is name-tagged: skip the SIMD path and fall
         // through to the slot-walk, which filters per-slot by pathNodeKey.
-        final StringRegion.Header sh = stringRegionFastOff
+        final StringRegion.Header sh = stringRegionFastOff || fromRows
             ? null
             : kv.getStringRegionHeader();
         final int fastLookupTag;
@@ -25089,8 +25531,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // each string value. Since legacy OBJECT_STRING_VALUE is gone, OBJECT_KEY only
         // flags object/array-valued fields (no string leaf), so the fast inline path is
         // limited to fused records and OBJECT_KEY slots route through rtx.
-        final int[] matches = kv.getObjectKeySlotsForNameKey(fieldKey);
-        for (final int slot : matches) {
+        final int[] matches = fromRows
+            ? rowScan.slots()
+            : kv.getObjectKeySlotsForNameKey(fieldKey);
+        final int matchCount = fromRows
+            ? rowScan.slotCount()
+            : matches.length;
+        for (int match = 0; match < matchCount; match++) {
+          final int slot = matches[match];
           if (DIAGNOSTICS_ENABLED)
             diag.recordsSlowPath++;
 
@@ -25175,18 +25623,78 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return new ItemSequence(items.toArray(new Item[0]));
   }
 
+  /**
+   * Count the texts of the lanes of a page, each text of a dictionary once. What is no text is left
+   * to be read record by record.
+   *
+   * @param scratch room for a time
+   * @return how many records that was
+   */
+  private static int countTextsOfLanes(final RowFieldScan rowScan, final ScanResult.GroupByResult groups,
+      final byte[] scratch) {
+    final RowLanes lanes = rowScan.lanes();
+    int taken = 0;
+    for (int group = 0; group < rowScan.groups(); group++) {
+      if (lanes.liveCount(group) == 0 || rowScan.isCounted(group)) {
+        continue;
+      }
+      final int valueClass = lanes.lane(group, 0);
+      if (valueClass == ValueClass.TEXT && lanes.different() != 0) {
+        final int different = rowScan.countTexts(group);
+        for (int code = 0; code < different; code++) {
+          if (rowScan.counts[code] != 0) {
+            final long text = lanes.textOfCode(code);
+            final int length = (int) (text >>> 32);
+            groups.addN(stageDictEntry(lanes.memory(), (int) text, length), 0, length, rowScan.counts[code]);
+            taken += rowScan.counts[code];
+          }
+        }
+      } else if (valueClass == ValueClass.TEXT) {
+        final int count = rowScan.ownTexts(group);
+        int empty = 0;
+        for (int i = 0; i < count; i++) {
+          final long text = rowScan.values[i];
+          final int length = (int) (text >>> 32);
+          if (length == 0) {
+            empty++;
+          } else {
+            groups.add(stageDictEntry(lanes.memory(), (int) text, length), 0, length);
+          }
+        }
+        if (empty != 0) {
+          groups.addN(scratch, 0, 0, empty);
+        }
+        taken += count;
+      } else if (ValueClass.isTime(valueClass)) {
+        final int count = rowScan.decode(group);
+        for (int from = 0, to; from < count; from = to) {
+          final long time = rowScan.values[from];
+          to = from + 1;
+          while (to < count && rowScan.values[to] == time) {
+            to++;
+          }
+          groups.addN(scratch, 0, TimestampText.write(time, valueClass, scratch, 0), to - from);
+        }
+        taken += count;
+      } else {
+        rowScan.leave(group);
+      }
+    }
+    return taken;
+  }
+
   // Filter operator encoding — int compare in hot loop, decoded once.
-  private static final int OP_GT = 1;
-  private static final int OP_LT = 2;
-  private static final int OP_GE = 3;
-  private static final int OP_LE = 4;
-  private static final int OP_EQ = 5;
+  static final int OP_GT = 1;
+  static final int OP_LT = 2;
+  static final int OP_GE = 3;
+  static final int OP_LE = 4;
+  static final int OP_EQ = 5;
   /**
    * {@code !=}. Its own code, never a negation of {@link #OP_EQ}: over a MISSING field the
    * interpreter yields the empty sequence, which a filter reads as false, whereas a negated equality
    * would read as true.
    */
-  private static final int OP_NE = 6;
+  static final int OP_NE = 6;
 
   // Zone-map pre-check outcomes — lets the scan skip a tag range or shortcut
   // the count without iterating values.

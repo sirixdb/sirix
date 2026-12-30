@@ -1,7 +1,7 @@
 # The row form of document pages: what is built
 
 The row form stores the records of a document page as rows with a common shape. The specification is
-[FMT-260 to FMT-273](../spec/FMT-disk-format.md#fmt-260--row-page) and [FMT-278](../spec/FMT-disk-format.md#fmt-278--packed-text-columns). This document is for whoever builds
+[FMT-260 to FMT-274](../spec/FMT-disk-format.md#fmt-260--row-page) and [FMT-278](../spec/FMT-disk-format.md#fmt-278--packed-text-columns). This document is for whoever builds
 on it: what exists, how to call it, what was decided on the way and what the other
 choice would have cost. [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) explains the form to a reader who knows no database.
 
@@ -26,7 +26,7 @@ is one format and no switch. What the writer does, what it costs and what it sav
 | Memory of row pages, for every thread | `page/row/RowFrames` | FMT-272 |
 | Cursor and node views | `AbstractNodeReadOnlyTrx`, `NodeStorageEngineReader`, `bindRow` of the 13 JSON node classes | FMT-272 |
 
-Not built: scans that read rows, the second layer (zstd), hashes, DeweyIDs and XML.
+Not built: the second layer (zstd), hashes, DeweyIDs and XML.
 
 ## Interfaces
 
@@ -94,8 +94,8 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | the same: page for a cursor on another page | `acquireDocumentPage` | in place; the cursor asks the page for its rows and binds the row |
 | the same: open a page, all fragments of a chain | 1963, 3222, 3799 | opens the rows with the shape table of the revision, merges them in place |
 | the same: is the cached page alive | 2310, 2338, 2344, 3457 | asks for a form of any kind |
-| the same: columns without the page | 2541, 2708 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12) |
-| the same: columns of a page in memory | 2580, 2609 | slotted: made from all records of the page |
+| the same: columns without the page | 2541, 2708 | refused: `null` when a page or a fragment is of rows, so the caller reads the page (FMT-272, rule 12); at once, without a read, when the page is in the cache |
+| the same: columns of a page in memory | 2580, 2609 | a row page has none, and says so; its lanes take their place (`RowLanes`, FMT-274) |
 | the same: symbol tables, texts that are numbers in a dictionary | 1220, 1334, 2253, 3362 | a row page has neither, and says so |
 | `AbstractNodeReadOnlyTrx`: move | 817, 827, 973, 1100, 1259 | in place |
 | the same: move of a writer | 1431 | slotted, for its pages are changed |
@@ -113,10 +113,12 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | `JsonNodeFactoryImpl`, `WorkerPageBuilder`, `ParallelBulkJsonImporter` | new records | see only pages that they made, or slotted through the methods above |
 | `FileChannelWriter` | 1455 to 1459 | takes the image that is there and does not look inside |
 | **Whole pages** (`sirix-core`) | | |
-| `PageScanIterator`, `ColumnarPageExtractor` | 132; 102, 244 | slotted |
-| `DiffReadPageCandidates` (difference of two revisions) | 136 to 192 | slotted: compares the bytes of the records, which come back as they were |
-| `JsonReplayPageWalk` (replay of changes) | 151 to 168 | slotted |
-| `DocumentLongColumn`, `PreparedLongReader`, `PreparedScalarReader` | their pages | refused through the reads of columns above |
+| `RowLanes`, `LaneKernels` (columns of a row page) | all | their purpose: a lane for each field of the rows of a shape |
+| `RowSlots` (kind, name, path, links and value of a slot) | all | in place, for whoever goes from slot to slot |
+| `PageScanIterator`, `ColumnarPageExtractor` | 132; 102, 244 | slotted. No query reaches them: `VectorizedRoutingStage` is not among the stages of `SirixOptimizer` |
+| `DiffReadPageCandidates` (difference of two revisions) | 136 to 192 | in place: `RowComparison` compares a row with a row, or with the slotted record where one revision has the page in the slotted form |
+| `JsonReplayPageWalk` (replay of changes) | 151 to 168 | in place: slots, kind and parent |
+| `DocumentLongColumn`, `PreparedLongReader`, `PreparedScalarReader` | their pages | refused through the reads of columns above; no caller outside the tests |
 | **Tools and copies** | | |
 | export (`JsonSerializer`, `JsonRecordSerializer`) and every axis | | the cursor, in place |
 | building of name, path, value, valid-time and projection indexes | | the cursor, in place |
@@ -127,14 +129,18 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | `StorageProfiler` (benchmarks) | 45 | knows the kind by name now; it had counted it as unrecognized |
 | `CursorGuardCostBenchmark`, `PageRangeScanProbeMain` (benchmarks) | 254; 162 | make their own stores, without row pages |
 | **Queries** (`sirix-query`) | | |
-| `SirixVectorizedExecutor`: columns without the page | 10491, 10846, 24467, 29963, 30066, 30118 | refused, then the page |
-| the same: scans over pages | 3927, 4284, 4449, 5567, 5622, 5910, 10201, 10318, 13307, 24104, 24404, 24482, 24696, 24964 | slotted |
-| `DirectPageScanner`, `ArrayPageRangeSequence`, `ColumnarScanAxis` | 74, 80, 125; 162 to 202; 156 | slotted |
+| `SirixVectorizedExecutor`: columns without the page | `getRecordPageRegionsOnly` | not asked when the revision has a shape table (`hasRowPages`); else refused, then the page |
+| the same: filters with count, sum, min, max, avg and group by | `parallelGenericPredicateCount`, `…Aggregate`, `…GroupByCount`, `typedGroupKeyCounts` | in place: `RowPredicate` over lanes, then the matching rows |
+| the same: count, count of distinct values, sum, min, max, avg, group by of a field | `parallelCountPresentField`, `parallelCountDistinct`, `parallelAggregateMixed`, `parallelAggregate`, `parallelGroupByCount` | in place: `RowFieldScan` over lanes |
+| the same: other scans over pages (several keys, sorted, below a path, `array contains`) | all other `getRecordPage` | in place, record by record: `RowSlots` and the cursor |
+| `ArrayPageRangeSequence` | 162 to 202 | in place: slots, kind and parent |
+| `DirectPageScanner`, `ColumnarScanAxis` | 74, 80, 125; 156 | slotted; no caller in the main code |
 | `PrefetchingDescendantAxis` (`sirix-kotlin-api`) | 326 | loads the page and does not look inside |
 
 How this was checked: the whole test suite of `sirix-query` and of `sirix-core` ran once with every document page
 that can be one as a row page (see [Proof that nothing is lost](#proof-that-nothing-is-lost)), and
-`RowPageQueryConformanceTest` compares 31 queries over three revisions with a store in the slotted form.
+`RowPageQueryConformanceTest` compares 31 queries over three revisions with a store in the slotted form. After the scans
+could read rows, all tests of `sirix-query` ran like this again ([Scans](#scans)).
 
 A slotted form that is made on demand is counted in the memory of the page. The cache weighs a page when it
 comes in, so it learns of the frame only when the page comes in again. Today's columns that are made on
@@ -762,6 +768,129 @@ from the page. `RowRecordWorkBudgetTest` does the same for one record.
 - Two builds of the same source differ by up to 12 instructions for an operation, depending on what the compiler puts into which caller. A
   difference below that means nothing.
 
+### Scans
+
+What scans must do with rows is FMT-274. `RowLanes` is the view of the columns of a page: for each field that is asked for
+and each shape that has it, a *lane*, that is a first bit, a stride, a width, a base and a divisor. It is one final
+class for numbers, texts and times, so no call per value goes through an interface. `LaneKernels` reads the
+codes of a lane, four at a time where the machine has vectors of 32 bytes, and one by one else. `RowFieldScan` counts, sums and groups one
+field, `RowPredicate` evaluates a filter into a bitmap for each shape. Today's regions keep their own code: both forms meet in the
+executor, which asks a page once whether it has rows. No scan that a query reaches makes the slotted form of a row page.
+
+**Allocation.** `RowScanAllocationBudgetTest` holds each of these to 0 bytes for a page, in code of the top compiler
+(`:sirix-query:topTierAllocationBudgetTest`, CONV-306):
+
+| Operation on a page of rows | Bytes allocated |
+|---|---:|
+| filter on whole numbers, on decimals, on a text of a dictionary, on texts of their own, on a time | 0 |
+| filter with `and`, `or` and `not` over five fields | 0 |
+| sum, smallest and largest of a field | 0 |
+| groups of a text, by its dictionary | 0 |
+
+**Counts of whole queries.** `RowScanCounts` in the tests runs the queries of the three workloads on two stores of the same
+data, one of today's pages and one of row pages. *Cold* starts with empty caches, *warm* is a run after others.
+All answers are the same, and **no query expands a row page**.
+
+| Workload | Bytes allocated, rows to slotted | Page reads, slotted and rows |
+|---|---|---|
+| SH1, 100,000 contracts, 12 queries, cold | 0.87 to 1.10, all together 0.98 | 7,126 and 7,176 |
+| the same, warm | 1.00 each | 2,030 and 2,028 |
+| ClickBench, 200,000 rows, Q1 to Q42, cold | 0.24 to 0.99 | 21,260 and 21,262 each; Q2 and Q6 41,963 and 21,262 |
+| the same, warm | 0.06 to 1.02 | 2 and 2 each; Q2 41,408 and 2, Q3 20,705 and 2 |
+| JSONBench, 300,000 posts, 5 queries, cold | 1.61 to 4.48 | 494 and 504 together |
+| the same, warm | 1.00 each | 29 and 29 together |
+
+Where rows allocate more:
+
+| Query | Slotted | Rows | Why |
+|---|---:|---:|---|
+| ClickBench Q0, cold | 0.75 MB | 4.10 MB | the shape table of the resource, read once when it is opened |
+| JSONBench, 300,000 posts, all five, cold | 1.0 to 5.9 MB | +3.5 to +3.6 MB | the same. With the rule of FMT-265 the pages of this store stay slotted and there is no table; the store was forced |
+| SH1 Q7, Q11, cold | 1.41, 4.25 MB | 1.55, 4.48 MB | the same |
+| ClickBench Q1, Q5, warm | 2.39, 2.11 MB | 2.43, 2.14 MB | 37 kB for each run, not for each page: the view and its arrays, once for each thread |
+
+Q2, Q3 and Q6 read pages twice in the slotted form because a page that was read for its number columns only is not kept.
+A row page is read whole, once, and stays in the cache.
+
+**Instructions and cache lines.** `RowScanCounts callgrind` under valgrind, one processor, warm: the median of six runs after
+20 to 40 others. Threads are counted apart and those of the compiler of the JVM left out; with them the numbers say nothing,
+for they are up to 99 % of a run of SH1. First-level data cache of the machine, last level of 16 MB. Two runs of one
+query differ by up to 15 %, a ratio of two medians by about 3 %. The stores are smaller than above where valgrind needs it: ClickBench
+with 20,000 rows, JSONBench with 60,000 posts. ClickBench Q2, Q3 and all cold queries were counted without AVX for both
+forms, for valgrind stops at an instruction of theirs with it. This can make the slotted form look dearer than it is where it has vector code. A cold query is the median of the runs that ended in 15
+minutes, two to six, each with empty caches but compiled code. Queries that the table does
+not have were not counted in instructions; their allocations and page reads are in the table above.
+
+| Query, warm where nothing else is said | Million instructions, slotted | Rows | Rows to slotted | First-level misses | Last-level misses |
+|---|---:|---:|---:|---:|---:|
+| SH1 Q1 | 25.5 | 26.1 | 1.02 | 1.01 | 1.02 |
+| SH1 Q2 | 22.6 | 23.1 | 1.02 | 1.03 | 0.98 |
+| SH1 Q3 | 24.5 | 26.1 | 1.07 | 1.02 | 1.02 |
+| SH1 Q6 | 31.9 | 32.4 | 1.02 | 0.99 | 1.00 |
+| SH1 Q7 | 20.8 | 22.1 | 1.06 | 1.01 | 1.02 |
+| SH1 Q9 | 150.2 | 150.9 | 1.00 | 1.01 | 1.00 |
+| SH1 Q11 | 31.5 | 31.7 | 1.01 | 0.98 | 0.99 |
+| ClickBench Q0 | 7.42 | 7.61 | 1.03 | 1.02 | 1.00 |
+| ClickBench Q1 | 20.3 | 17.9 | 0.88 | 0.81 | 0.57 |
+| ClickBench Q2 | 378.1 | 24.7 | 0.07 | 0.27 | 0.12 |
+| ClickBench Q3 | 196.3 | 16.9 | 0.09 | 0.34 | 0.18 |
+| ClickBench Q4 | 178.1 | 179.4 | 1.01 | 0.98 | 0.77 |
+| ClickBench Q5 | 12.7 | 17.0 | 1.34 | 0.99 | 0.84 |
+| ClickBench Q6 | 2701.2 | 2498.8 | 0.93 | 0.27 | 0.10 |
+| ClickBench Q7 | 700.8 | 666.4 | 0.95 | 0.52 | 0.30 |
+| ClickBench Q8 | 419.7 | 409.7 | 0.98 | 0.89 | 0.56 |
+| ClickBench Q12 | 692.4 | 659.2 | 0.95 | 0.55 | 0.34 |
+| ClickBench Q20 | 1272.1 | 27.6 | 0.02 | 0.19 | 0.08 |
+| ClickBench Q24 | 710.6 | 677.4 | 0.95 | 0.57 | 0.34 |
+| ClickBench Q29 | 2662.2 | 2657.9 | 1.00 | 1.00 | 0.98 |
+| JSONBench Q1 | 610.0 | 670.9 | 1.10 | 0.76 | 0.69 |
+| JSONBench Q2 | 1117.3 | 1213.2 | 1.09 | 0.87 | 0.81 |
+| JSONBench Q3 | 1014.1 | 1076.0 | 1.06 | 0.80 | 0.76 |
+| JSONBench Q4 | 613.2 | 677.5 | 1.10 | 0.78 | 0.70 |
+| JSONBench Q5 | 622.5 | 684.9 | 1.10 | 0.79 | 0.70 |
+| SH1 Q1, cold | 62.7 | 51.4 | 0.82 | 0.97 | 1.03 |
+| ClickBench Q1, cold | 8893.0 | 311.7 | 0.04 | 0.26 | 0.24 |
+| ClickBench Q3, cold | 214.0 | 308.0 | 1.44 | 3.15 | 1.11 |
+| ClickBench Q5, cold | 8849.6 | 309.3 | 0.03 | 0.27 | 0.23 |
+| ClickBench Q20, cold | 10114.8 | 319.6 | 0.03 | 0.24 | 0.24 |
+| JSONBench Q1, cold | 4446.3 | 839.0 | 0.19 | 0.41 | 0.60 |
+
+A warm query of SH1 is answered by indexes. It spends less than 2 % of its time with records, by samples of Q3, so its
+1.00 to 1.07 are not the work of rows but how the compiler of the JVM took the rest.
+
+Three kinds of query need more instructions on rows:
+
+- **JSONBench, all five: 1.06 to 1.10**, with 13 to 24 % fewer misses of the first level and 19 to 31 % fewer of the last. No scan runs here,
+  neither on rows nor on slots. Each post is walked with a cursor (`JsonDBObject.get`), and the difference is
+  `AbstractNodeReadOnlyTrx.bindRow`, which takes 27 % of the time. This is the reader's; the work on reads of a held page is what
+  repairs it. By the rule of FMT-265 a writer keeps the pages of this store slotted, so it pays only where the form is forced.
+- **ClickBench Q3 cold: 1.44**, the average of one number column, with 3.15 times the first-level misses and 1.11 times those of
+  the last level. The slotted form loads only the number columns of a page for it. A row page is opened whole, and
+  opening makes the places of all its values: about 45,000 instructions more for each page of ClickBench. Another query that
+  needs nothing but number columns, and each of them once, will pay the same. A cold query that touches a text costs 0.03 to 0.04 of
+  the slotted form, and a second query on the same pages finds them open (Q3 warm: 0.09). The scans cannot repair it, for
+  opening belongs to the reader; [the last chapter](#what-the-next-session-must-know) says what it would take.
+- **ClickBench Q5: 1.34**, count of the different search phrases, with as many first-level misses and 16 % fewer of the last level. A slotted page
+  has one dictionary for all texts of a path, and the scan looks up each entry once. The rows of a page have a lane
+  for each shape, with a dictionary of its own or without one, so a text that several shapes have is
+  hashed once for each. A cheaper `RowLanes.open` was worth 4 % of the scan. The rest needs another format: one dictionary of a page
+  for each path, which all its shapes use. Its price is a place for each path in the head of the page, and that a shape with
+  texts that never repeat needs an exception.
+
+**Today's pages before and after.** The same queries on the slotted stores, with the classes of `2e59ba5c` and with those of
+this branch: the same answers and the same page reads; bytes allocated 0.99 to 1.02 on ClickBench
+(20,000 rows, 43 queries), 0.99 to 1.00 on SH1 and 1.00 on JSONBench.
+A scan of rows makes its room at the first page that has rows, so a store without one pays nothing for it
+(`aStoreWithoutRowPagesPaysForNoRoom`).
+
+**The other tests on row stores.** The tests of `sirix-query` (443 classes) and of `sirix-core` (1,285 classes, 22,400
+tests) ran once each with the switch on for every store. No test got another answer. What failed asserts something of the slotted form
+itself (its regions, its header, its frames in the file, an empty shape table), turns the switch on
+itself, or needs a JVM of its own and fails here also without row pages; each of the 93 classes with a failure ran again
+with the switch off and on to tell these apart. One failure was a fault of the scans: where the two revisions of a difference
+had a page in different forms, each record of the page was read. `RowComparison` now compares across the forms.
+
+
 ### Memory of an open page
 
 `RowPageMemoryConformanceTest` holds each number and that all of it comes back when the page is closed.
@@ -854,6 +983,20 @@ These were open or came up on the way:
 | Structure is checked when a page is opened, values when they are read | All values at opening: each opened page would cost what reading it costs |
 | The month table is built into a native image | Filling 960 kB at the first time that a process reads or stores as text |
 
+### Choices of the scans
+
+| Choice | Other choice and its price |
+|---|---|
+| A view of lanes beside today's regions, and one question for each page | One interface over both: a call with two receivers for each value or each block, in the path of today's pages too |
+| Rows are read as columns of each shape | Making today's column regions from the rows when a page is loaded: 0.1 to 0.3 million instructions and some kB for each page, also for queries that need one field |
+| A filter over several fields takes an object from the lanes if the object and the fields are in one row, and reads any other by itself | Joining lanes of different rows: a table from object to row for each page. After many changes of single fields a store has more such objects; how many a store of a user has is not known |
+| An object with an array in a compared field, other than the first, is read by itself | Lanes of elements: a list for each row. No query of the three workloads needs it |
+| `array contains` is evaluated record by record | The same lists |
+| A text without a dictionary on its page is hashed or compared for each row | A dictionary made by the reader, for each page and query. ClickBench Q5 pays for this, see [Scans](#scans) |
+| A store with a shape table is not asked for columns without the page | Asking: a read of the page for nothing, for each page |
+| No columns of a row page are read without the page | A read of single parts of a row page would need their places in the reference. A cold scan of one field over a slotted store loads less of each page |
+| The difference of two revisions compares two records field by field, also a row with a slotted record; only compressed texts and overflow values are read | Comparing images of records, as before: a page of rows would make its slotted form for it |
+
 ### After a restart
 
 What declined pages would have saved is kept in memory only. After a restart, and for each new
@@ -907,6 +1050,20 @@ The lean page lookup of a cursor ([CURSOR_PAGE_LOOKUP.md](CURSOR_PAGE_LOOKUP.md)
   way each time, which was measured against `main` as it is; it asks for each indirect page through the page cache.
 - `lookupSlotWithGuard` and `lookupSlotOrCached` are gone, and with them two tests of the reader that asked only `lookupSlotOrCached`. No code of the product called it.
 
+### The scans on packed columns
+
+The scans were written before the packed columns, and the packed columns before the places of values were written late. Both hold together now:
+
+- **The texts of a packed column are written with the places of its values.** Opening a page only says where the texts will be. The first cursor that needs a
+  value has all of them written; a scan that wants one lane has the texts of that column written, a dictionary once and not once for each shape. Two threads
+  that come at the same time write the same bytes. The other choice is to write all texts when a page is opened. A scan of one column would pay for all others then.
+- **A merge copies the bodies and leaves room for the texts.** It copied the texts too when they were written at opening. The merged page writes its own.
+- **A number that leaves the range of a number** is refused when the texts are written, each time that somebody asks, and no longer at opening. FMT-278 lists it among what is
+  refused when a value is read.
+- **`RowLanes` knows packed columns.** A lane of texts gives their places behind the body, with the codes of the dictionary where there is one. A lane of
+  decimal numbers has no bytes: what `textOfCode`, `textOfRow` and `ownTexts` give for it is the code, and only `decimal` and `numberOf` understand it.
+- **`RowComparison` and `RowSlots`** ask first whether a number is packed. The bytes of a packed number are written to the side to compare them.
+
 ## Proof that nothing is lost
 
 FMT-273 asks for random histories against a model outside the store. `ModelHistoryConformanceTest` runs
@@ -930,8 +1087,8 @@ page. The encoder declines such a page, as it has to, and the check of the test 
 case is now a test of its own (`aFragmentThatOnlyNamesAnOverflowPage`), and the numbers are those of the run after that.
 
 The histories clear the caches after a truncation: what a process keeps in memory about revisions that a truncation
-touched has a task of its own. Until the merge of the joined format branch they left out texts of 1,009 to 1,014 bytes, which the base misread;
-#1682 repaired that, and the histories take every length now.
+touched has a task of its own. The runs of this part left out one length of text, because a writer misread a text of 1,009 to 1,014 bytes on
+the base they ran on. Main repaired that (#1682). Since the merge of the joined format branch the histories have texts of every length.
 
 The same with row pages in the store, which the reader reads. Each setting runs twice: once in the slotted form, and once with
 every page as rows that can be (1 and 3 revisions to restore) or with a random choice for each page and revision (2 and 8).
@@ -951,6 +1108,12 @@ No difference was found. The log of a long run has errors of `JsonDiffSidecar`: 
 diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
 that can be one: about 20,000 tests, of which about 100 failed and none with a wrong answer. Those that failed ask for bytes of the slotted form, or
 that a scan is served from columns, or need options of the build. The 89 classes of `io.sirix.index.hot` did not run in this way.
+
+Scans have histories of their own (`RowScanValuesConformanceTest`): 900 objects with ten fields that hold every class of value,
+several classes in one field, overflow values and gaps; then four revisions that change, remove and append. 1,280
+queries, which are filters, aggregates, groups and sorted scans, have to give the answers of the store in the slotted form, and may expand no page.
+The suite runs one history for each versioning type, and `-Dsirix.rowform.scanHistories=N` runs N. A run of 25 each, on stores
+with rows everywhere and with a mixture of both forms, found no difference.
 
 ### Forms that a test chooses
 
@@ -1043,6 +1206,16 @@ fault. With the test repaired, eleven more survivors came to light; tests find t
 - One was a value that no page could return; the branch is gone.
 - One, in `RowPage.findText`, changes nothing that can be observed and has its entry.
 
+**Scans.** The scans add `RowLanes`, `LaneKernels`, `RowPredicate`, `RowFieldScan`, `RowComparison`, `RowSlots` and `TimeBounds` with
+1,159 mutants. Eight live in the last reports. Five of them change nothing that can be observed. The other three only cost
+objects, and are found by a test in a process of its own: `RowScanAllocationBudgetTest` in the lane of the top compiler, and
+`aPlanBringsEveryCodeToTheFrontOfItsLane` in a new JVM. All eight have an entry; those of the three carry the runs with the
+mutant in place. In `RowLeaf`, whose methods for scans are new, and in the new lines of `DiffReadPageCandidates` no mutant
+lives. The last four of these were killed by hand, one at a time, and not by a further run of PIT: a decimal of a slot without a
+record, a record that did not change but its page's form did (both directions), and a page that is
+read in chunks. The older lines of the two classes have survivors that this work did not touch. The changed lines of `SirixVectorizedExecutor` and of `KeyValueLeafPage` were
+not measured here: a mutant of theirs needs the query tests, and only the lane of a pull request has the time for that.
+
 Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. One of
 them is found by an allocation test that cannot run in PIT.
 
@@ -1085,16 +1258,24 @@ Two were open until 2026-12-29. Both are found by a test of the behaviour now, w
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
   store. A writer that handed over the rows would save memory and pay for it at the next change of the page.
+- Scans read rows ([Scans](#scans)). `DirectPageScanner`, `ColumnarScanAxis`, `PageScanIterator`, `ColumnarPageExtractor`
+  and `DocumentLongColumn` still make or ask for the slotted form; no query reaches them. Whoever wires one of them has to
+  give it lanes first, or `expandedPages` in `RowScanWorkBudgetTest` will tell.
 - A copy of a record that outlives its page has to be unbound first, in the row form as in the slotted one. With rows a forgotten `unbind()`
   is an error that names the page; with slots it can be a wrong value.
-- The regions of the slotted form serve today's scans. Until scans can read rows, a store in
-  the row form loses them.
+- `RecordPagePrefetcher` can ask a transaction that its session has just closed. With assertions on, its thread ends
+  with "Transaction is already closed!"; without them the page is only not fetched ahead. It is older than row pages.
+- `ShapeReader` accepts a link over 0 node keys, which FMT-261 excludes and no writer makes. The scans read such a
+  record by itself and do not go round in circles.
 - `RowPageEncoder.encodeAgain` throws when a decoded record cannot be read back from its own image. No page reaches
   this today, because the decoder refuses such a record before.
 - `:sirix-core:test` in one process stopped with `OutOfMemoryError` in a container with 15 GB: in
   `PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` (aggregation grant) and `JacksonJsonShredderTest.testLarge`
   (page slots). The base branch stops there in the same way. Gradle then skips the classes that are left, so look at
-  which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass.
+  which classes ran and not only at the failures. With a heap of 3 GB in a process of their own they pass. With the scans the suite stopped once
+  more, killed for lack of memory beside a run of valgrind; the 548 classes without a result ran afterwards in four parts, without a
+  failure. `ResourceReplacementTest#recoveryPreservesWhitespaceInResourceNames` needs a file system encoding of UTF-8
+  (`LC_ALL=C.UTF-8`), which this container does not have by itself.
 - Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. A store has row pages now, so
   this is owed before the format is frozen, for the reads of a held page and for the commits in [What a commit costs](#what-a-commit-costs).
 - The two examples of [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) are held by tests of `RowPageConformanceTest`; change both or none.

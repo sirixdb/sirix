@@ -18,6 +18,8 @@ import io.sirix.cache.BufferManager;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;

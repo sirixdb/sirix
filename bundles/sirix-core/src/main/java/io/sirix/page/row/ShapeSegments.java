@@ -40,7 +40,7 @@ record ShapeSegments(long[] keys, long[] hashes, int[] shapes, int[] bytes) {
     keys[older] = head.getKey();
     hashes[older] = head.getHashAsLong();
     shapes[older] = page.shapes();
-    bytes[older] = page.shapeBytes().length;
+    bytes[older] = (int) page.storedShapes().byteSize();
     return new ShapeSegments(keys, hashes, shapes, bytes);
   }
 
@@ -49,6 +49,20 @@ record ShapeSegments(long[] keys, long[] hashes, int[] shapes, int[] bytes) {
     final PageReference reference = page.olderReference(segment);
     return keys[segment] == reference.getKey() && hashes[segment] == reference.getHashAsLong()
         && shapes[segment] == page.olderShapes(segment) && bytes[segment] == page.olderBytes(segment);
+  }
+
+  /** How many shapes stand in the first segments that this table shares with the one whose newest page {@code page} is. */
+  int sharedShapes(final ShapeTablePage page, final PageReference head) {
+    final int older = page.olderSegments();
+    int shared = 0;
+    int segment = 0;
+    while (segment < older && segment < count() && isOlderSegmentOf(page, segment)) {
+      shared += shapes[segment++];
+    }
+    return segment == older && segment < count() && keys[segment] == head.getKey()
+        && hashes[segment] == head.getHashAsLong()
+            ? shared + shapes[segment]
+            : shared;
   }
 
   /** Whether the newest page is the one that {@code head} names. */

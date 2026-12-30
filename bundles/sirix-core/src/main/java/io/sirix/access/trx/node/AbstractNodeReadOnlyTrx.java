@@ -1113,8 +1113,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private boolean moveBesideRows(final long nodeKey, final int kindId) {
     return switch (kindId) {
       case RowRecord.GONE -> false;
-      case RowRecord.NO_ROW -> bindSlotBesideRows(nodeKey, currentPage,
-          StorageEngineReader.recordPageOffset(nodeKey)) == RECORD_BOUND || leaveRows(nodeKey);
+      case RowRecord.NO_ROW -> switch (bindSlotBesideRows(nodeKey, currentPage,
+          StorageEngineReader.recordPageOffset(nodeKey))) {
+        case RECORD_BOUND -> true;
+        case RECORD_ABSENT -> false;
+        default -> leaveRows(nodeKey);
+      };
       default -> leaveRows(nodeKey);
     };
   }
@@ -1169,13 +1173,20 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   /** A slot that a page of rows has from a fragment in the slotted form. */
   private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final int slotOffset) {
     final KeyValueLeafPage rest = page.slottedRest();
-    if (rest == null || !rest.hasSlot(slotOffset) || rest.isFusedOverflowDescriptor(slotOffset)) {
+    if (rest == null || !rest.hasSlot(slotOffset)) {
+      return page.getPageReference(nodeKey) == null
+          ? RECORD_ABSENT
+          : RECORD_NOT_INLINE;
+    }
+    if (rest.isFusedOverflowDescriptor(slotOffset)) {
       return RECORD_NOT_INLINE;
     }
     final int kindId = rest.getSlotNodeKindId(slotOffset);
     if (kindId == 0) {
-      // Stored without a directory kind, as a removed marker is: the object path parses it.
-      return RECORD_NOT_INLINE;
+      // Stored without a directory kind, as a removed marker is. The object path parses what is none.
+      return rest.isRemovedMarker(slotOffset)
+          ? RECORD_ABSENT
+          : RECORD_NOT_INLINE;
     }
     final NodeKind kind = NodeKind.getKind((byte) kindId);
     final ImmutableNode singleton = getSingletonForKind(kindId, kind);

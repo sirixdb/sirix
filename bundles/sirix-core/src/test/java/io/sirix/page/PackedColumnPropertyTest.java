@@ -9,6 +9,7 @@ import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeEntry;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
@@ -152,9 +153,9 @@ final class PackedColumnPropertyTest {
     }
   }
 
-  /** Who reads one field of all rows asks once what the shape says of it: the table of the shapes is not read again. */
+  /** Who reads one field of all rows asks once what the shape says of it: of the same record in another row only the kind is read. */
   @Test
-  void theSameFieldOfTheNextRowOfAShapeNeedsNothingOfTheShape() {
+  void theSameFieldOfAnotherRowNeedsOnlyItsKindFromTheShape() {
     final String[] texts = {"1000", "2000", "3500", "7000", "7500"};
     final List<RowRecordFixture> records = PackedColumnFixture.rows(PackedColumnFixture.TEXT,
         PackedColumnFixture.texts(texts), PackedColumnFixture.texts("a", "bc", "", "d", "e"));
@@ -170,7 +171,11 @@ final class PackedColumnPropertyTest {
       assertEquals(PackedColumnFixture.TEXT, reader.moveTo(rows, second));
       final long[] entries = table.entries();
       final long[] kept = entries.clone();
-      Arrays.fill(entries, 0);
+      for (int i = 0; i < entries.length; i++) {
+        if (i % ShapeEntry.LONGS != 0) {
+          entries[i] = 0;
+        }
+      }
       try {
         for (final int row : new int[] {3, 4, 0, 1, 2}) {
           assertEquals(PackedColumnFixture.TEXT, reader.moveTo(rows, row * 3 + 1));

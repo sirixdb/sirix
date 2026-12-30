@@ -182,6 +182,24 @@ public final class TimestampText {
     };
   }
 
+  /** How many texts a class has. */
+  static long times(final int timeClass) {
+    return switch (timeClass) {
+      case ValueClass.DATE -> DAYS;
+      case ValueClass.TIME_MILLIS -> DAYS * MILLIS_PER_DAY;
+      default -> DAYS * SECONDS_PER_DAY;
+    };
+  }
+
+  /** The number of a text of a class, counted from 0 in their order. */
+  static long time(final long index, final int timeClass) {
+    return switch (timeClass) {
+      case ValueClass.DATE -> index + FIRST_DAY - EPOCH_DAY;
+      case ValueClass.TIME_MILLIS -> index / MILLIS_PER_DAY + FIRST_DAY << MILLIS_BITS | index % MILLIS_PER_DAY;
+      default -> index + (FIRST_DAY - EPOCH_DAY) * SECONDS_PER_DAY;
+    };
+  }
+
   private static boolean isDay(final long day) {
     return Long.compareUnsigned(day - FIRST_DAY, DAYS) < 0;
   }

@@ -296,7 +296,8 @@ final class RowPageMemoryConformanceTest {
     final RowPage opened = page.rows();
     // One shape, but each of the two bodies has its own values for it.
     assertEquals(1, shapes.table().size());
-    assertEquals(tableBytes(40, 10, 2, 2, 18), opened.tableBytes());
+    // It also says which shape of its body each of them is, two bytes each, in units of 16.
+    assertEquals(tableBytes(40, 10, 2, 2, 18) + 16, opened.tableBytes());
     assertEquals(aligned(opened.bodyBytes(0)) + aligned(opened.bodyBytes(1)) + opened.tableBytes(), opened.usedBytes());
     assertEquals(400, opened.coveredSlots());
     page.close();

@@ -7,6 +7,7 @@ import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
+import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
@@ -93,14 +94,14 @@ final class RowFragmentMergePropertyTest {
     for (final KeyValueLeafPage page : pages) {
       if (page.needsShapes()) {
         // Each fragment is opened with the table of its revision or a longer one.
-        page.openRows(shapes.table());
+        page.openRows(table(random, shapes));
       }
     }
     final boolean expanded = random.nextInt(4) == 0;
     if (expanded) {
       pages.get(random.nextInt(count)).getSlottedPage(); // somebody needed the slots of a cached fragment
     }
-    final KeyValueLeafPage merged = RowLeaf.merge(pages, 77, shapes.table());
+    final KeyValueLeafPage merged = RowLeaf.merge(pages, 77, table(random, shapes));
     for (final KeyValueLeafPage page : pages) {
       if (!expanded && page.holdsRows()) {
         assertNotNull(page.rows(), "the merge made slots of a fragment");
@@ -235,6 +236,21 @@ final class RowFragmentMergePropertyTest {
       assertArrayEquals(expected, merged.getSlotAsByteArray(slot), "slot " + slot);
     }
     assertEquals(model.size(), merged.size());
+  }
+
+  /**
+   * The table of whoever wrote the shapes, or one as each transaction can have it that reads the store: it takes shapes when they are asked
+   * for, so a shape stands at another place in each (FMT-267).
+   */
+  private static ShapeTable table(final Random random, final ShapeAppender shapes) {
+    if (!shapes.hasNewShapes() || random.nextInt(3) == 0) {
+      return shapes.table();
+    }
+    final ShapeTable stored = ShapeFixture.stored(shapes);
+    for (int asked = random.nextInt(4); asked > 0; asked--) {
+      stored.records(random.nextInt(stored.size()));
+    }
+    return stored;
   }
 
   private static KeyValueLeafPage page(final ShapeAppender shapes, final boolean rows, final RowRecordFixture... records) {

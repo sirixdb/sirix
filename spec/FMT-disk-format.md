@@ -2144,7 +2144,7 @@ page. Pin the bytes of a reference with a hash in every body.
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageImage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowPageImage.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`ROW_PAGE`
 - **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowPageStoreRoundTripTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageStoreRoundTripTest.java); [RowFormWritersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWritersConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-273. The encoder, the decoder, the page checks, the reader (FMT-272) and the writer (FMT-265) exist. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md). Explained in plain words in [ROW_FORM_EXPLAINED.md](../docs/ROW_FORM_EXPLAINED.md), which decides nothing.
+- **Gap/note:** Written on 2026-12-28 for the row form of document pages, FMT-260 to FMT-274. The encoder, the decoder, the page checks, the reader (FMT-272), the scans (FMT-274) and the writer (FMT-265) exist. What is built, the choices a maintainer could take differently and their price are in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md). Explained in plain words in [ROW_FORM_EXPLAINED.md](../docs/ROW_FORM_EXPLAINED.md), which decides nothing.
 
 A leaf page of the document index (index type 0) of a JSON resource has one of two forms: the
 *slotted form*, which is the record page of kind 1, or the *row form*, a *row page* of kind `22`.
@@ -2252,7 +2252,7 @@ require that the shape table gets no shape once the list has more than 64 record
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageLayout.java); [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java); [RowPageDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageDirectory.java)
-- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowLaneWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowLaneWorkBudgetTest.java)
+- **Verified by:** [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [RowLaneWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowLaneWorkBudgetTest.java); - **Verified by:** [RowLaneWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowLaneWorkBudgetTest.java); [RowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Offsets in this requirement count from the first byte of the body. The body is made to be read in place (FMT-272): every address follows from the header, the shapes and the descriptors by additions.
 
@@ -2441,7 +2441,7 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPageEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageEncoder.java):`encode`; [ShapeCredits.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeCredits.java); [RowFormChoice.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowFormChoice.java); [DocumentPageForms.java](../bundles/sirix-core/src/main/java/io/sirix/page/DocumentPageForms.java); [RowSizeBound.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowSizeBound.java)
-- **Verified by:** [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormChoiceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceConformanceTest.java); [RowFormWriterPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWriterPropertyTest.java); [RowFormWritersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWritersConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java)
+- **Verified by:** [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormChoiceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceConformanceTest.java); [RowFormWriterPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWriterPropertyTest.java); [RowFormWritersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormWritersConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); - **Verified by:** [RowFormChoiceConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFormChoiceConformanceTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The accounts were added to the rule of the design: with that rule alone 18 of 20,725 ClickBench pages got the row form, with them 20,578 ([ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md)).
 
@@ -2608,8 +2608,8 @@ every file, the page reads and the page writes of the same resource without the 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
-- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormShapeLifeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowFormShapeLifeConformanceTest.java)
+- **Code:** [ShapeTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeTable.java); [ShapeLoader.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/ShapeLoader.java); [ResourceShapes.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/ResourceShapes.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java); [StorageEngineWriterFactory.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/StorageEngineWriterFactory.java)
+- **Verified by:** [ShapeTableStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ShapeTableStoreConformanceTest.java); [ShapeLoadingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeLoadingConformanceTest.java); [ShapeTableHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableHistoryPropertyTest.java); [ShapeTableCrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ShapeTableCrashRecoveryTest.java); [ResourceShapesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ResourceShapesTest.java); [ShapeTableAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeTableAllocationBudgetTest.java); [ShapeAppenderTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ShapeAppenderTest.java); [RowFormShapeLifeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowFormShapeLifeConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** The document pages add their shapes when they are written (FMT-265). Some tests add shapes of their own through the storage-engine writer.
 
@@ -2640,12 +2640,18 @@ between would lose their numbers to others.
 every page that names them, and their numbers are given again. A process MUST then forget the shapes it
 holds in memory, together with its cached pages.
 
-*Readers.* One table in memory serves all transactions of a resource, whatever revision they read. It is
-read on the first need and not when the resource or a transaction is opened. When a revision has more
-shapes than the table in memory, only the segments that it does not have are read. A process
-keeps the table with the most shapes, whatever older ones are read, and up to 64 others; a table that it
-keeps is not read again, also not when several transactions ask for it at the same time. A reader of a loaded table takes no
-lock and allocates nothing.
+*Readers.* One table in memory serves all transactions of a resource, whatever revision they read. Opening a
+resource or a transaction reads nothing of it. The newest page of a table is read when the first page of a
+revision that names a shape is opened, because it says where the other segments are. An older segment is read
+when a page names a shape of it, and never before. In a segment that was read the shapes are taken up to the
+largest number that was asked for; the others stay as they were stored. So what a cold read spends on shapes
+grows with the shapes that its pages name and not with those that the resource has.
+A segment that a table in memory has too is not read again. A process keeps the table with the most shapes,
+whatever older ones are read, and up to 64 others; a page of a table that it keeps is not read again, also not when
+several transactions ask for it at the same time. A reader of shapes that are loaded takes no lock and allocates
+nothing. A read that fails leaves the table as it was, and the next one tries again.
+A writer that adds shapes MUST know all of them, because no two shapes of a table are equal. It loads
+the whole table once.
 A page that names a number that the table of its revision does not have is damaged (FMT-268).
 
 **Acceptance criteria.** For arbitrary histories of commits that add shapes, commits that do not,
@@ -2655,6 +2661,10 @@ sync of the data file and require that the reopened store has the table of the l
 and gives the numbers after it again. Let a reader of an old and one of a new revision read while a
 writer adds shapes. Count locks and allocations of a read: none.
 Count the pages read for the tables of many revisions that are asked for in turn, and by two threads at once.
+Ask tables of several segments for shapes in any order, by several threads too, and compare with the model: each
+segment is read once, and one of which no shape was asked for is not read. Open a page that names the first shape of
+a table of a thousand and bound what is allocated. Merge fragments that were opened with tables of different
+revisions, which loaded their shapes in different orders.
 
 ### FMT-268 — Refusal of a damaged row page or shape table
 
@@ -2699,11 +2709,15 @@ the first to the last.
 images. A page that passes is the one the writer gives for its records and has one form (FMT-404). A
 reader does not need to find out that a writer could have chosen a shorter form.
 
-*Shape table.* A shape-table page is checked by itself when it is read, and against the pages it names
-when the table is made. A reader MUST check every field of FMT-266 before it uses a shape: limits, minimal
+*Shape table.* The fields in front of the shapes are checked when the page is read, and against the page that names it
+when a shape of it is asked for. A reader MUST check every field of a shape before it uses the shape (FMT-267 says when it
+is loaded): limits, minimal
 varints, known kinds, classes that fit the kind, distances that lead to a record of the shape, to
 the slot behind it or at most 64 away, a parent *as the root* only behind the first record, counts within the bounds of
-FMT-261, the order and number of kinds that FMT-266 allows, no two equal shapes, sizes of older segments that agree with their pages, and the exact end.
+FMT-261, and the order and number of kinds that FMT-266 allows. With the last shape of a segment it MUST check the exact end.
+That no two shapes are equal is checked by whoever loads the whole table, thus by every writer that adds a shape. Two equal shapes
+do not make an answer wrong. A page is refused for damage in a shape that it names, or in front of that shape in its segment, and
+not for damage in another segment. A tool that checks a shape-table page MUST check all its shapes.
 
 **Acceptance criteria.** For each rule write an image that breaks only this rule and require the
 refusal with its reason. For pages with every section and for shape-table pages change each byte to
@@ -2816,7 +2830,7 @@ how many pages were encoded in both forms, and the allocated bytes.
 - **Code:** [RowPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPage.java); [RowPageOpener.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageOpener.java); [RowRecord.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java); [RowLeaf.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowLeaf.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java)
 - **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java); [RowPageDetachedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageDetachedRecordConformanceTest.java); [RowRecordWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowRecordWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [LargeRowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LargeRowPageConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The scans of the query module read a row page through its slotted form (rule 11) until they can read rows. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+- **Gap/note:** What the scans read is FMT-274. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
 1. *Same answer.* For each of the 1,024 node keys of a page a reader MUST give from a row page the
    answer that it gives from the slotted form of the same records: the kind, every link, both counts, the
@@ -2839,6 +2853,12 @@ how many pages were encoded in both forms, and the allocated bytes.
    however many records a shape has. Body and table are page memory: they are in one block, are counted in the memory of the page and are released with it.
    Opening leaves nothing on the heap that grows with the page. Every thread MUST be able to read a page that another one
    opened or merged, and to release it, whatever its size.
+
+   The table has room for the place of each value and for the texts of packed columns (FMT-278), but opening a page MUST NOT write these places, nor merging one: a page is often
+   read for a few columns only. They are written when a cursor, or somebody who wants a record by its key, first
+   finds one on the page, all of them and once, by whoever holds the page. A scan that needs one lane asks
+   for the place of that lane alone (rule 9 of FMT-274). When the places are written MUST NOT show in an answer, whichever threads
+   come to the page first and at the same time.
 
 4. *Unknown shape.* A page that names a number that the table of its revision does not have MUST be
    refused when it is opened, with the page key, the number and the size of the table. It is not kept in a
@@ -2876,9 +2896,9 @@ how many pages were encoded in both forms, and the allocated bytes.
    Everything else it MAY read from the page when it is asked, wherever the reader has gone since, as a copy of a slot does. It MUST NOT hold the page for that. If the page was given back by then, the copy MUST
    fail with an error that says so, and MUST NOT answer from memory that may belong to another page. While a copy refers to a page it MUST
    say that it is bound. A copy that was unbound, changed, written or taken a snapshot of while the page was there has everything,
-   MUST NOT refer to the page any more, and answers every accessor after the page was given back.
-   A record that a caller gets from a page that is given back before the record is used MUST have everything, too. This
-   holds for every record of a page of rows, also for one that comes from a fragment in the slotted form (rule 6).
+   MUST NOT refer to the page any more, and answers every accessor after the page was given back. A record that a caller gets from a page that is released before the record is
+   used MUST NOT refer to the page. This holds for every record of a page of rows, also for one that comes from a
+   fragment in the slotted form (rule 6).
 
 9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;
    a text that is stored as a time is written from the table of months (FMT-263), and as a number it is what any
@@ -2887,19 +2907,19 @@ how many pages were encoded in both forms, and the allocated bytes.
 10. *Changing a page.* The first change of a page in a transaction gives it the slotted form, record by
     record, exactly as it was before it was encoded (FMT-260). The page in the cache that readers use does not change for them.
 
-11. *Everything else that reads a loaded page* MUST get the slotted form of the page, or MUST refuse the page
-    with an error that names it. It MUST NOT take a row page for an empty page, nor for one without
+11. *Everything else that reads a loaded page*, but the scans of FMT-274, MUST get the slotted form of the page, or MUST
+    refuse the page with an error that names it. It MUST NOT take a row page for an empty page, nor for one without
     the slot it asks for. The slotted form is made at most once for a page in memory, on the first
     need, and is counted in its memory.
 
 12. *Regions.* A row page has no region table. A reader that asks for regions only MUST get the answer that the page has
-    none, which sends it to the page itself.
+    none, which sends it to the page itself; what a scan then reads there are lanes (FMT-274).
 
 *Work.* A move of the cursor, reading a number, a link, a name or a revision allocates nothing. Reading a
 text allocates the text and nothing else. A copy of a record allocates the node, and the guard of the page when that is not the page
 the reader holds. It reads nothing of the record before it is asked, and then only what it is asked for. A text that repeats on the page is found without reading the
 descriptor of its dictionary. A reader of row pages reads the pages that a reader of the slotted form reads,
-and once for each opened resource the segments of the shape table. Reading a page of the slotted form takes no instruction, no byte and no
+and once for each opened resource the segments of the shape table that have a shape of the page. Reading a page of the slotted form takes no instruction, no byte and no
 page read more than in a build without row pages, but for one test of a field where a page is loaded.
 A cursor that holds a row page reads nothing from it for a move inside the row on which it stands, nor for a move to the
 next row when that has the same shape and the same length. A row is looked up only for a move to any other row, and a link is read only
@@ -2948,6 +2968,95 @@ on of the table at a revert is found by the short run. For a truncation there is
 plant: a table is found by its place and its checksum, and a commit puts its own in the place of an older
 one, so a table that is kept too long costs memory and is never the answer.
 
+### FMT-274 — Scans read rows
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RowLanes.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowLanes.java); [LaneKernels.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/LaneKernels.java); [RowComparison.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowComparison.java); [RowFieldScan.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/RowFieldScan.java); [RowPredicate.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/RowPredicate.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java); [DiffReadPageCandidates.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/DiffReadPageCandidates.java)
+- **Verified by:** [RowLanesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLanesConformanceTest.java); [RowLanesReadSetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLanesReadSetTest.java); [LaneKernelsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/LaneKernelsPropertyTest.java); [RowLanesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/RowLanesPropertyTest.java); [RowPredicateConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPredicateConformanceTest.java); [RowFieldScanConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowFieldScanConformanceTest.java); [RowComparisonConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowComparisonConformanceTest.java); [DiffReadOfRowPagesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/serialize/DiffReadOfRowPagesConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowScanValuesConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowScanValuesConformanceTest.java); [RowScanWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowScanWorkBudgetTest.java); [RowScanAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowScanAllocationBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-29. Before it, every scan read a row page through its slotted form (rule 11 of FMT-272). It holds for the scans that a query reaches; two readers of whole pages that no query uses, and the elements of an array that a predicate asks for, are left. The scans, their counts and the choices are listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
+
+A *scan* is a reader that goes over the pages of a document and asks each page for the records of a
+name or a path, not for one node key.
+
+1. *What a scan takes from the rows.* Of a loaded row page a scan MUST NOT ask for the slotted form for
+   any of these: which slots have a record, and of which kind; the slots of a name; the name, the path,
+   the parent, the children and the child count of a slot; the values of a name or a path as numbers,
+   booleans or texts; the number of values that satisfy a comparison, a conjunction, a disjunction or a
+   negation of comparisons; sum, smallest, largest and average of values; groups and different values;
+   the values from which an index is built; whether a slot has the same record in two revisions.
+   The last holds also where a revision has the page in the slotted form and the other in rows, for the
+   form of a page is chosen each time it is written: the records that did not change MUST NOT be read
+   one by one, but those whose text is compressed or in an overflow page.
+   Rule 11 of FMT-272 stays for what is not named here.
+
+2. *Lanes.* The values that one record of a shape has in all rows of this shape on one body are a *lane*.
+   A lane has a number of rows; the value of row *r*, counted from 0 in the order of the slots, starts at
+   bit *b + r · s* of the body, *s* being the width of the word of FMT-264 that holds the value, and has
+   *w* bits. A lane belongs to one path and one value class, so base and divisor are the same for
+   all of it. A scan finds the lanes of a path from the shapes of the page alone.
+
+3. *Same answer.* For each page a scan MUST give the answer that it gives for the slotted form of the
+   same records, bit for bit and type for type. How the values are read (many at once or one by one) MUST NOT
+   show in the answer, for any width from 0 to 56 and 64, any stride, and any set of live rows.
+
+4. *Numbers.* A comparison with a constant is made on the codes: the bounds are turned into bounds
+   of the codes once for each lane. If the bounds of the codes of a lane, 0 and 2^w - 1, decide it, no
+   value is read. A sum that leaves 64 bits MUST NOT wrap. Classes 1 and 8 are compared as integers and 11 as what
+   its bits say; class 9 is decoded for each value.
+
+5. *Times and texts.* The order of the numbers of a class of times is the order of the texts of this class.
+   A comparison of such a lane with a text MUST be made in numbers: the text is turned into a bound once for
+   each class, also when it is not of the form of the class. A comparison of a lane with a dictionary tests each text of the
+   dictionary at most once for each scan of the page, whatever the comparison is, and then only codes.
+
+6. *A page without the path.* A page of which no shape has the path has no value of it. A scan MUST
+   find that out from the shapes of the page and MUST NOT read its rows or its values.
+
+7. *Fragments.* On a page merged from fragments a value counts when its slot is live in its fragment
+   (rule 6 of FMT-272). What a page has only in an overflow page or in a slotted fragment is read there, record by
+   record, and nothing else of the page is.
+
+8. *Several fields of an object.* A scan for one field takes it from its lane also where its object is in another
+   row, as after a later change of the field. A scan may take fields of one object from lanes only if the
+   row has the object and all of its fields and all of them are live. Any other object is read record by record, and
+   so is one with an array in a field that is compared, for then the elements decide. A scan
+   MUST NOT take a field for missing because it is in another row, on another page or in another fragment.
+
+9. *A page that is read for a few columns.* A scan that comes to a page whose places of values are not written (rule 3 of FMT-272)
+   MUST find the place of a lane from the values of its shape and the descriptors of the columns, and MUST NOT write a place
+   of a value that it does not ask for. What it has found out about the page is gone when it goes to the next one. A scan
+   that comes back to a page after another one was opened in between has all places written, so that no scan after it looks for one.
+
+*Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none. The
+reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). A scan knows from the
+reference that the store has row pages, and does not ask such a page for columns first. For a page and a path,
+with *S* shapes on the page and lanes of *R* rows, it reads at most
+
+| Part | Cache lines of 64 bytes |
+|---|---|
+| shapes of the page | ⌈*S* / 4⌉ + 1 |
+| rows, once for all lanes, when the page has more than one shape or fragment | the codes of the shapes when the page is one body and all of its records are live, else the blocks and runs of the table |
+| each lane | 1 for its descriptor and ⌈*R* · *s* / 512⌉ + 1 for its values |
+| a dictionary that is tested | its offsets and its texts |
+
+once the places of the values are written. The first scan after a page was loaded writes one place for each lane that it reads, reads the
+body again if another page was opened in between, and follows for each lane the values of its shape up to the one that it wants. It
+allocates nothing for a page, a lane or a value; a text that becomes part of the answer is allocated
+once for each entry of a dictionary, not for each row. A page without the path costs the first line of this table.
+A page of the slotted form costs what it cost before this requirement.
+
+**Acceptance criteria.** Rules 2 to 4: for each width and each stride compare every kernel with a plain
+loop over the values, with none, some and all rows live, at both ends of the number range. Rule 5: each class with texts of its
+own form, of another, shorter, longer, and at both ends. Rules 1, 3, 7 and 8: every query of the
+query tests on a store of each form, under all four versioning types, and random histories with stores that
+mix both forms. Rule 9: count the places that are written for a page of many columns by one scan, by scans of two pages in turn, by a second scan
+and by a cursor, for pages of one and of several fragments, and compare what lanes, cursor and copies answer whichever of them comes first
+and with several threads at once. Rule 6 and the table: fill every byte of the page that is not in the table with other values
+and require the same answer. Work: budgets for page reads, expansions and allocated bytes.
+
 ### FMT-278 — Packed text columns
 
 - **Level:** MUST
@@ -2956,7 +3065,7 @@ one, so a table that is kept too long costs memory and is never the answer.
 - **Code:** [PackedColumnEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/PackedColumnEncoder.java); [PackedTexts.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/PackedTexts.java); [PackedLetters.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/PackedLetters.java); [WholeNumberText.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/WholeNumberText.java); [DecimalBytes.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/DecimalBytes.java)
 - **Verified by:** [PackedColumnConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnConformanceTest.java); [PackedColumnPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnPropertyTest.java); [PackedColumnDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnDamageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [PackedColumnAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnAllocationBudgetTest.java); [LargeRowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LargeRowPageConformanceTest.java); [ModelHistoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ModelHistoryConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** What it saves and costs is in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md#packed-text-columns). A held page has the texts of a packed column written out; the file and a scan of numbers have them packed.
+- **Gap/note:** What it saves and costs is in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md#packed-text-columns). A held page writes the texts of a packed column out when a value of it is asked for; the file has them packed.
 
 A column of texts (class 3) or of numbers that are stored as bytes (class 9) can hold numbers, or texts of one
 length made of few letters. Such a column is *packed*. Whatever is asked for comes back byte for byte.
@@ -3040,8 +3149,9 @@ that ends behind the body or has a bit set behind its last value.
 *Refusal when a value is read.* At the latest then: a place that is not below D, a code that the divisor takes above 2^63 - 1, a scale below 0.
 
 *Reading.* To make a text out of the bits of its letters, or out of a number, takes several times the instructions of copying it, so
-the texts of class 3 are not packed in a page that is held: when a page is opened, a reader writes each different text of a packed column
-once behind the body, all of a column at one distance, and frees them with the page. The distance is the length of the
+the texts of class 3 are not packed in a page that is held: a reader writes each different text of a packed column
+once behind the body, all of a column at one distance, and frees them with the page. Opening the page, or merging it, only leaves the room. The texts
+are written with the place of the first value of the column that somebody asks for (rule 3 of FMT-272), those of other columns not. The distance is the length of the
 texts; for numbers it is that of the longest one that the width of their codes allows and one more byte, which says the length. Reading a text of a held page MUST NOT cost more
 than a text of a plain column of the same page, in instructions, cache lines and allocated bytes, on a machine without vector
 instructions too, and allocates the text and nothing else. The numbers of a column of class 9 stay packed: a number is made of its code in place.
@@ -4128,6 +4238,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-271 | See [FMT-271 evidence and remaining gaps](#fmt-271--cost-of-the-row-form-where-it-is-not-used). | partial |
 | FMT-272 | See [FMT-272 evidence and remaining gaps](#fmt-272--row-pages-are-read-in-place). | partial |
 | FMT-273 | See [FMT-273 evidence and remaining gaps](#fmt-273--no-record-is-lost-by-the-row-form). | partial |
+| FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--scans-read-rows). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |
 | FMT-303 | [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned` | partial |

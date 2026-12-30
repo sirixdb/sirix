@@ -5,6 +5,7 @@ import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
+import io.sirix.page.KeyValueLeafPage;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -57,6 +58,9 @@ public final class RowPage {
 
   // A shape: two longs, the first with the entries and the values, the second with the lanes and the body.
   static final int SHAPE_BYTES = 16;
+  /** Says that the shapes of the page are those of its body in the same order, so that no list of them is needed. */
+  private static final int NUMBER_OF_SHAPE = (1 << Byte.SIZE * RowPageLayout.SHAPE_NUMBER_BYTES) - 1;
+  static final int SHAPES_AS_IN_BODY = 0;
 
   // A lane: its base and one long.
   static final int LANE_BYTES = 16;
@@ -80,7 +84,6 @@ public final class RowPage {
   /** Where the texts end that the page has behind the body, or the body if it has none. */
   static final int LANES_TEXTS_END = 104;
 
-
   static final int SIX_BITS = 0x3F;
   static final int SEVEN_BITS = 0x7F;
   static final int BIT_MASK = 0x1F_FFFF;
@@ -102,6 +105,7 @@ public final class RowPage {
   static final int TEXTS_SHIFT = 33;
   static final int OWN_BYTES_SHIFT = 18;
   static final int OWN_START_BACK_SHIFT = 36;
+  static final String TEXT_LEAVES_ITS_ROW = "a text leaves the texts of its row";
 
   /** A reference to a value: value class, body, value record and row in one long. */
   private static final int REFERENCE_VALUE_SHIFT = 10;
@@ -121,6 +125,7 @@ public final class RowPage {
   private final int usedBytes;
   private final int fragments;
   private final int shapes;
+  private final int sourcesAt;
   private final int slots;
   final long firstKey;
   final int blocksAt;
@@ -132,25 +137,32 @@ public final class RowPage {
   final long[] entries;
   private final ShapeTable table;
   private final MemorySegment owned;
+  /** Whether the places of the values are in the table (FMT-272, rule 3). Who sees this sees them. */
+  private volatile boolean valuesWritten;
+  /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
+  private boolean scanned;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
+   * @param entries has the shapes of the page, at the places that the frame says
+   * @param sourcesAt where the frame has for each shape which one of its body it is, or {@link #SHAPES_AS_IN_BODY}
    * @param slots how many slots its runs have
    */
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
-      final int blocksAt, final int blockShift, final int fragments, final int shapesAt, final int shapes,
-      final int slots) {
+      final long[] entries, final int blocksAt, final int blockShift, final int fragments, final int shapesAt,
+      final int shapes, final int sourcesAt, final int slots) {
     this.owned = frame;
     this.frame = RowFrames.toRead(frame);
     this.usedBytes = usedBytes;
     this.firstKey = pageKey << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     this.table = table;
-    this.entries = table.entries();
+    this.entries = entries;
     this.blocksAt = blocksAt;
     this.blockShift = blockShift;
     this.fragments = fragments;
     this.shapesAt = shapesAt;
     this.shapes = shapes;
+    this.sourcesAt = sourcesAt;
     this.slots = slots;
   }
 
@@ -224,7 +236,7 @@ public final class RowPage {
   public int fragmentOf(final int slot) {
     final long run = run(slot);
     return run < 0
-        ? ((int) word(shapeAt(shape(run)) + (long) Long.BYTES) - lanesOf(0)) / LANES_BYTES
+        ? fragmentOfShape(shape(run))
         : -1;
   }
 
@@ -243,6 +255,58 @@ public final class RowPage {
 
   int shapeAt(final int shape) {
     return shapesAt + shape * SHAPE_BYTES;
+  }
+
+  /** The fragment whose body has the rows of a shape. */
+  int fragmentOfShape(final int shape) {
+    return ((int) word(shapeAt(shape) + (long) Long.BYTES) - lanesOf(0)) / LANES_BYTES;
+  }
+
+  /** Which shape of its body a shape of the page is. A merge leaves out those without a live row. */
+  int shapeInBody(final int shape) {
+    return sourcesAt == SHAPES_AS_IN_BODY
+        ? shape
+        : frame.get(LE.CHAR, sourcesAt + (long) shape * Character.BYTES);
+  }
+
+  /** The number of a shape in the shape table. The frame has something behind each body, so four bytes can be read. */
+  int shapeNumber(final int shape) {
+    return frame.get(LE.INT, bodyOfShape(shape) + RowPageLayout.HEADER_BYTES
+        + (long) shapeInBody(shape) * RowPageLayout.SHAPE_NUMBER_BYTES) & NUMBER_OF_SHAPE;
+  }
+
+  /** Where the page has the body with the rows of a shape. */
+  int bodyOfShape(final int shape) {
+    return (int) (word(shapeAt(shape) + (long) Long.BYTES) >>> 32);
+  }
+
+  /** Where the places of the values of a shape are. */
+  int valuesOfShape(final int shape) {
+    return (int) (word(shapeAt(shape)) >>> 32);
+  }
+
+  /** Whether the places of all values are in the table. */
+  boolean hasValues() {
+    return valuesWritten;
+  }
+
+  /** Whoever reads a value by its record calls this once when it comes to the page, which it holds. */
+  void requireValues() {
+    if (!valuesWritten) {
+      RowPageOpener.current().writeValues(this);
+    }
+  }
+
+  void valuesAreWritten() {
+    valuesWritten = true;
+  }
+
+  boolean wasScanned() {
+    return scanned;
+  }
+
+  void scanned() {
+    scanned = true;
   }
 
   /** How many slots a row covers, removed markers included. */
@@ -283,6 +347,32 @@ public final class RowPage {
   /** Where the block of a slot is. The bit of a slot in it is its number modulo 64, in a block of 32 slots, too. */
   long block(final int slot) {
     return blocksAt + (long) (slot >>> blockShift) * BLOCK_BYTES;
+  }
+
+  /**
+   * Copy all runs, in the order of their slots, for a reader that needs each of them once: this takes one pass over the
+   * blocks, where asking {@link #run} for each run finds its block and its place anew.
+   *
+   * @param target with room for {@link RowRecords#SLOTS} runs
+   * @return how many there are
+   */
+  int copyRuns(final long[] target) {
+    int count = 0;
+    final int blocks = RowRecords.SLOTS >>> blockShift;
+    for (int i = 0; i < blocks; i++) {
+      final long block = blocksAt + (long) i * BLOCK_BYTES;
+      final int starts = Long.bitCount(word(block));
+      if (starts != 0) {
+        // The first of the list is the run that reaches into the block from the one in front.
+        final long runs = starts <= RUNS_IN_BLOCK
+            ? block + BLOCK_RUNS
+            : word(block + BLOCK_ELSEWHERE);
+        for (int run = 1; run <= starts; run++) {
+          target[count++] = word(runs + (long) run * Long.BYTES);
+        }
+      }
+    }
+    return count;
   }
 
   /** Whether a row covers a slot, be it one of removed markers. */
@@ -979,7 +1069,7 @@ public final class RowPage {
    * Find a value of a text column: its place in the frame, and in the high 32 bits its length, or
    * {@link PackedTexts#PACKED} for a number that the page has only as a number.
    */
-  private long findText(final long reference) {
+  long findText(final long reference) {
     return findText(valueOf(reference), bodyOf(reference), rankOf(reference));
   }
 
@@ -1012,7 +1102,7 @@ public final class RowPage {
         (int) (where >>> OWN_FRONT_WIDTH_SHIFT) & FIVE_BITS);
     final long end = group + code;
     if (start > end || end > (texts >>> OWN_BYTES_SHIFT & PLACE_MASK)) {
-      throw damage("a text leaves the texts of its row");
+      throw damage(TEXT_LEAVES_ITS_ROW);
     }
     return body + (texts & PLACE_MASK) + start | end - start << 32;
   }
@@ -1138,6 +1228,34 @@ public final class RowPage {
     if (found == PackedTexts.PACKED) {
       return PackedTexts.decimalNumber(frame, body, load(frame, at), load(frame, at + Long.BYTES), rank, pageKey());
     }
+    return numberAt(found);
+  }
+
+  /**
+   * The decimal number of a value for which {@link #findText} answers {@link PackedTexts#PACKED}, without its point.
+   *
+   * @param scale gets the digits behind the point, or {@link KeyValueLeafPage#DECIMAL_SCALE_UNAVAILABLE} as
+   *        {@link KeyValueLeafPage#decimalAt} says it
+   */
+  long packedDecimal(final long reference, final int[] scale) {
+    final long at = valueOf(reference);
+    final long body = bodyOf(reference);
+    final long first = load(frame, at);
+    final long where = load(frame, at + Long.BYTES);
+    final long raw = PackedTexts.raw(frame, body, first, where, rankOf(reference), pageKey());
+    return PackedTexts.decimal(raw, PackedTexts.base(frame, body, first, where), PackedTexts.largestScale(first, where),
+        PackedTexts.scaleBits(first, where), scale, pageKey());
+  }
+
+  /** Write the bytes of such a value, as they were stored, and return how many. */
+  int writePackedNumber(final long reference, final byte[] target) {
+    final long at = valueOf(reference);
+    return PackedTexts.write(frame, bodyOf(reference), load(frame, at), load(frame, at + Long.BYTES), rankOf(reference), true,
+        target, pageKey());
+  }
+
+  /** The number whose tag and bytes are at a place that {@link #findText} gave, which is not {@link PackedTexts#PACKED}. */
+  Number numberAt(final long found) {
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {
       throw damage(RowRecords.NOT_ONE_NUMBER);
