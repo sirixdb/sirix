@@ -327,7 +327,7 @@ public final class TemporalAggregateParts {
       final int beyond = start + Long.BYTES - fixed;
       return beyond <= 0
           ? wordAt(bytes, start)
-          : wordAt(bytes, fixed - Long.BYTES) >>> (beyond << 3);
+          : wordAt(bytes, (long) fixed - Long.BYTES) >>> (beyond << 3);
     }
 
     /** {@link #check(byte[], long)} of a lent chunk. */
@@ -348,7 +348,7 @@ public final class TemporalAggregateParts {
     private int length(final MemorySegment bytes, final long first, final int number) {
       return number < WORD_NUMBERS
           ? (int) (first >>> (number << 2)) & 0xF
-          : octetAt(bytes, lengths + (number >>> 1)) >>> ((number & 1) << 2) & 0xF;
+          : octetAt(bytes, (long) lengths + (number >>> 1)) >>> ((number & 1) << 2) & 0xF;
     }
   }
 
@@ -2557,12 +2557,12 @@ public final class TemporalAggregateParts {
       if (!summed[lane]) {
         continue;
       }
-      final int width = octetAt(bytes, octet + 1);
+      final int width = octetAt(bytes, octet + 1L);
       final int low = form.length(bytes, sizes, number++);
       final int high = form.length(bytes, sizes, number++);
       at += low + high;
       if ((askedSums >>> lane & 1) != 0) {
-        final long baseLow = TemporalAggregatePacking.signed(numberBefore(bytes, at - high, low));
+        final long baseLow = TemporalAggregatePacking.signed(numberBefore(bytes, (long) at - high, low));
         final long sumLow = baseLow + fieldAt(bytes, position, Math.min(width, Long.SIZE));
         long sumHigh = TemporalAggregatePacking.signed(numberBefore(bytes, at, high)) + (baseLow >> 63)
             + (Long.compareUnsigned(sumLow, baseLow) < 0
