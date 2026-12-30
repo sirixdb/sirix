@@ -110,18 +110,25 @@ final class RowScanStores {
   /** The same with the form of each page, or with other bytes than the writer made. */
   static void writeChains(final Path location, final int records, final VersioningType versioning, final int commits,
       final ForcedForms.Choice choice) {
+    try (final ForcedForms _ = ForcedForms.on(choice)) {
+      write(location, document(records), versioning, commits, true);
+    }
+  }
+
+  /** @param summary whether the store knows its paths, so that a scan need not look at the ancestors of a record */
+  static void write(final Path location, final String json, final VersioningType versioning, final int commits,
+      final boolean summary) {
     final Path database = location.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(database));
-    try (final ForcedForms _ = ForcedForms.on(choice);
-        final Database<JsonResourceSession> open = Databases.openJsonDatabase(database)) {
+    try (final Database<JsonResourceSession> open = Databases.openJsonDatabase(database)) {
       open.createResource(ResourceConfiguration.newBuilder("r")
                                                .versioningApproach(versioning)
                                                .maxNumberOfRevisionsToRestore(commits + 2)
-                                               .buildPathSummary(true)
+                                               .buildPathSummary(summary)
                                                .build());
       try (final JsonResourceSession session = open.beginResourceSession("r");
           final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document(records)));
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
         for (int commit = 1; commit <= commits; commit++) {
           change(writer, commit);
           writer.commit();

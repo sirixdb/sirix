@@ -4,12 +4,17 @@
 package io.sirix.query.scan;
 
 import io.brackit.query.Query;
+import io.brackit.query.compiler.optimizer.PredicateNode;
+import io.brackit.query.jdm.Sequence;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -31,7 +36,10 @@ import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -49,6 +57,8 @@ final class RowScanWorkBudgetTest {
   /** The table is one page, as one commit wrote all of its shapes. */
   private static final int READS_OF_THE_SHAPE_TABLE = 1;
   private static final String RECORD = RowScanStores.RECORD;
+  private static final String[] SOURCE = {"[]"};
+  private static final PredicateNode NOBODY = new PredicateNode.NumCmp("id", "gt", 1L << 40);
 
   private static final List<String> SCANS = List.of("count(for $u in " + RECORD + " where $u.id gt 700 return $u)",
       "count(for $u in " + RECORD + " where $u.name eq \"name 3\" and $u.price lt 50.5 return $u)",
@@ -282,6 +292,85 @@ final class RowScanWorkBudgetTest {
       final long wholeBesideRows = wholeSlottedPagesAfter(mixed, query);
       assertTrue(wholeBesideRows <= whole,
           query + " reads " + wholeBesideRows + " slotted pages beside rows whole, and " + whole + " of a store without rows");
+    }
+  }
+
+  /** A kernel of the executor, which a query reaches in a plan of its own only. */
+  @FunctionalInterface
+  private interface Kernel {
+    Sequence run(SirixVectorizedExecutor executor);
+  }
+
+  /**
+   * What a scan takes from lanes. The keys of groups are not made of decimals and times in lanes, and a filter of several fields
+   * looks for the few records it is left with by their names, so none of them is here with all of its work.
+   */
+  private static Map<String, Kernel> kernelsOfOneField() {
+    final PredicateNode number = new PredicateNode.NumCmp("id", "gt", 700L);
+    final Map<String, Kernel> kernels = new LinkedHashMap<>();
+    for (final String field : List.of("id", "name", "own", "on", "at")) {
+      kernels.put("different " + field, executor -> executor.executeCountDistinct(null, SOURCE, field));
+    }
+    for (final String field : List.of("id", "name", "on")) {
+      kernels.put("groups of " + field, executor -> executor.executeGroupByCount(null, SOURCE, field));
+    }
+    for (final String field : List.of("id", "price")) {
+      kernels.put("sum of " + field, executor -> executor.executeAggregate(null, SOURCE, "sum", field));
+    }
+    kernels.put("count of a filter", executor -> executor.executePredicateCount(null, SOURCE, number));
+    kernels.put("groups of the field of a filter", executor -> executor.executeGroupByCountMulti(null, SOURCE,
+        new String[] {"id"}, new String[] {"id"}, "count", number));
+    kernels.put("sum of nobody", executor -> executor.executePredicateAggregate(null, SOURCE, NOBODY, "sum", "id"));
+    return kernels;
+  }
+
+  private static Map<String, Kernel> kernelsOfSeveralFields() {
+    final PredicateNode two =
+        new PredicateNode.And(List.of(new PredicateNode.NumCmp("id", "gt", 700L), new PredicateNode.BoolRef("on")));
+    final Map<String, Kernel> kernels = new LinkedHashMap<>();
+    kernels.put("count of a filter of two fields", executor -> executor.executePredicateCount(null, SOURCE, two));
+    kernels.put("groups of nobody", executor -> executor.executePredicateGroupByCount(null, SOURCE, NOBODY, "name"));
+    kernels.put("two keys of nobody", executor -> executor.executeGroupByCountMulti(null, SOURCE,
+        new String[] {"name", "on"}, new String[] {"name", "on"}, "count", NOBODY));
+    return kernels;
+  }
+
+  private static long pagesInMemory(final Predicate<KeyValueLeafPage> which) {
+    return Databases.getGlobalBufferManager().getRecordPageCache().asMap().values().stream()
+        .filter(page -> page.getIndexType() == IndexType.DOCUMENT && which.test(page))
+        .count();
+  }
+
+  /**
+   * A record whose object starts on the page in front is read by itself, which is one for a page, or two if the filter has two fields.
+   * All others are in lanes, where a scan reads a few words for each at most, and none of them is looked for.
+   */
+  @Test
+  void aKernelReadsNoRecordOfALaneByItself() {
+    final Path rows = directory.resolve("rows");
+    RowScanStores.writeRows(rows, RECORDS);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      final Map<String, Kernel> all = new LinkedHashMap<>(kernelsOfOneField());
+      all.putAll(kernelsOfSeveralFields());
+      all.forEach((what, kernel) -> {
+        Databases.getGlobalBufferManager().clearAllCaches();
+        for (int run = 0; run < 3; run++) {
+          final long lookups = EngineWorkCounters.ROW_LOOKUPS.read();
+          final long words = EngineWorkCounters.ROW_PAGE_LONGS.read();
+          kernel.run(new SirixVectorizedExecutor(session, 1, 1));
+          final long lookedFor = EngineWorkCounters.ROW_LOOKUPS.read() - lookups;
+          final long read = EngineWorkCounters.ROW_PAGE_LONGS.read() - words;
+          final long pages = pagesInMemory(KeyValueLeafPage::holdsRows);
+          assertTrue(pages > 20, pages + " pages of rows for the " + what);
+          assertTrue(lookedFor <= 3 * pages, "the " + what + " looks for " + lookedFor + " records in " + pages + " pages");
+          if (!kernelsOfSeveralFields().containsKey(what)) {
+            assertTrue(read <= 4 * RECORDS, "the " + what + " reads " + read + " words of " + RECORDS + " records");
+            // Which kernel can answer is asked of the first page that has the field.
+            assertTrue(pagesInMemory(ForcedForms::isSearchedByName) <= 1, "the " + what + " looks for the records of a name");
+          }
+        }
+      });
     }
   }
 }

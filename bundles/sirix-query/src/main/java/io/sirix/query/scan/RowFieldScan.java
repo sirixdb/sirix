@@ -212,12 +212,12 @@ final class RowFieldScan {
   /**
    * As {@link #open} and {@link #textsOfPage} for a page of which that is all that a scan needs.
    *
-   * @return how many texts are in {@link #values}; -1 if the page has to be opened
+   * @return how many texts are in {@link #values}, or {@link RowLanes#NOT_KNOWN}
    */
   int textsOfWholePage(final KeyValueLeafPage page) {
     final RowPage rows = page.rows();
     if (rows == null || page.slottedRest() != null) {
-      return -1;
+      return RowLanes.NOT_KNOWN;
     }
     final RowLanes view = lanes == null
         ? makeRoom()

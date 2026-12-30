@@ -910,13 +910,20 @@ What was above the slotted form before, and what repaired it:
 
 The checksums of older fragments (FMT-249) are part of these counts: about 5.7 million instructions for `NUMBERS` Q2 with `INCREMENTAL`, where each page has several.
 
-**What is still above `main`:** allocation in a store that has only a few pages of rows, and nothing else that was counted. The first page of rows that a query meets brings its
-shapes, about 20 kB, once for an opened resource, and a thread that meets one makes its view of it. In `NUMBERS` with `FULL` six pages of 2,404 have rows, so no saving stands against
-it: a cold query allocates 26 to 31 kB more (0.97 instead of 0.94 MB for Q1), a warm one up to 15 kB (1.47 instead of 1.46 MB for Q2). A store in which **every** page is forced to rows, which only the switch of the tests makes, allocates up to
-1.09 times as much for a cold query with `FULL`.
+**What is above `main` in a table, and why it is not the work of a query:**
 
-`NUMBERS` Q1 and Q3 with `FULL` cost 1.04 to 1.06 of `main` in the table. The queries in front of a count are few there, so the code for the six pages of rows still runs in the interpreter. After
-600 queries in front the costs of Q1, Q2 and Q3 are 1.006, 0.998 and 1.005 of `main`, the mean of six runs, which is inside what two runs differ by.
+- *Allocation of `NUMBERS` with `FULL`, cold, 1.02 to 1.05 (26 to 44 kB of 0.93 to 1.62 MB).* Six pages of 2,404 have rows there. The first of them brings the shapes of the store, about 20 kB,
+  once for each opened resource, and no saving on other pages stands against it. The rest is not made by rows: each allocation was recorded, and of the surplus of a warm query, which
+  is 0 or 22 kB from process to process, 23 kB are one small buffer for each slotted page (`BitSet.valueOf`), which the compiler of the JVM keeps in one process and removes in another. 8 kB are
+  the vectors of `LaneKernels.decode`, which are objects until it is compiled.
+- *Allocation of `NUMBERS` with `FULL` when every page is forced to rows, cold, up to 1.14 for the first query.* Only the switch of the tests makes such a store.
+- *Cost of `NUMBERS` Q1 and Q3 with `FULL`, 1.04 to 1.06.* The queries in front of a count are few there, so the code for the six pages of rows still runs in the interpreter. After
+  600 queries in front the costs of Q1, Q2 and Q3 are 1.006, 0.998 and 1.005 of `main`, the mean of six runs, which is inside what two runs differ by.
+- *Queries that cost little, as ClickBench Q0 warm (8.6 to 9.2 million) and SH1 Q7 warm (22 to 24 million), 1.06.* Neither reads a row. One count of the same program differs by as much: over five processes on each side the
+  mean of ClickBench Q0 is 1.00 of `main` and that of SH1 Q7 is 1.02 by the smallest run of each process and 0.97 by the median of its runs.
+
+ClickBench Q5 warm is at 1.00 by the smallest run, which has one of `main` with far fewer last-level misses than its other five, and at 0.87 by the median of six. It has 1.2 times the
+instructions of `main`, 0.87 times the first-level misses and 0.72 times the last-level misses.
 
 **The other tests on row stores.** The tests of `sirix-query` (443 classes) and of `sirix-core` (1,285 classes, 22,400
 tests) ran once each with the switch on for every store. No test got another answer. What failed asserts something of the slotted form
@@ -1129,7 +1136,7 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`6f78d8d45`), the
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`06e6956b2`), the
 joined format with main (`6448b5338`), the storage base (`ae204ec04`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.

@@ -13541,15 +13541,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         final int texts = rowScan == null
             ? -1
             : rowScan.textsOfWholePage(kv);
-        if (texts >= 0) {
-          addHashes(rowScan, texts, local); // each value has given a text, so what was visited and what contributed stay equal
+        if (texts != RowLanes.NOT_KNOWN) {
+          addHashes(rowScan, texts, local);
           continue;
         }
         final boolean fromRows = rowScan != null && rowScan.open(kv);
         if (fromRows) {
-          final int taken = addDistinctTexts(rowScan, local, scratch);
-          visited += taken;
-          contributed += taken;
+          addDistinctTexts(rowScan, local, scratch); // each value has given a text: visited and contributed stay equal
         }
 
         // Fast path: iterate the StringRegion's per-tag dict directly.
@@ -13701,29 +13699,22 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * is no text is left to be read record by record.
    *
    * @param scratch room for a time
-   * @return how many records that was
    */
   // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
   // adds a flag test to every step.
   // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
   // Splitting it changes what the compiler inlines there.
   @SuppressWarnings({"java:S135", "java:S3776"})
-  private static int addDistinctTexts(final RowFieldScan rowScan, final LongOpenHashSet hashes, final byte[] scratch) {
+  private static void addDistinctTexts(final RowFieldScan rowScan, final LongOpenHashSet hashes, final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();
     addHashes(rowScan, rowScan.textsOfPage(), hashes);
-    int taken = 0;
     for (int group = 0; group < rowScan.groups(); group++) {
-      if (rowScan.isCounted(group)) {
-        taken += lanes.liveCount(group);
-        continue;
-      }
-      if (lanes.liveCount(group) == 0) {
+      if (rowScan.isCounted(group) || lanes.liveCount(group) == 0) {
         continue;
       }
       final int valueClass = lanes.lane(group, 0);
       if (valueClass == ValueClass.TEXT && lanes.different() != 0) {
         final int different = rowScan.countTexts(group);
-        taken += lanes.liveCount(group);
         for (int code = 0; code < different; code++) {
           if (rowScan.counts[code] != 0) {
             final long text = lanes.textOfCode(code);
@@ -13732,33 +13723,30 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           }
         }
       } else if (valueClass == ValueClass.TEXT || ValueClass.isTime(valueClass)) {
-        taken += addDistinctTextsOfRows(rowScan, group, valueClass, hashes, scratch);
+        addDistinctTextsOfRows(rowScan, group, valueClass, hashes, scratch);
       } else {
         rowScan.leave(group);
       }
     }
-    return taken;
   }
 
   /**
    * The rows have texts of their own, or times, of which only those that differ from the one in front
    * are written.
    */
-  private static int addDistinctTextsOfRows(final RowFieldScan rowScan, final int group, final int valueClass,
+  private static void addDistinctTextsOfRows(final RowFieldScan rowScan, final int group, final int valueClass,
       final LongOpenHashSet hashes, final byte[] scratch) {
     if (valueClass != ValueClass.TEXT) {
-      final int taken = rowScan.decode(group);
-      for (int i = 0; i < taken; i++) {
+      final int count = rowScan.decode(group);
+      for (int i = 0; i < count; i++) {
         final long time = rowScan.values[i];
         if (i == 0 || time != rowScan.values[i - 1]) {
           hashes.add(TextHash.of(scratch, 0, TimestampText.write(time, valueClass, scratch, 0)));
         }
       }
-      return taken;
+      return;
     }
-    final int taken = rowScan.ownTexts(group);
-    addHashes(rowScan, taken, hashes);
-    return taken;
+    addHashes(rowScan, rowScan.ownTexts(group), hashes);
   }
 
   /** Put the first texts of {@link RowFieldScan#values} into a set of hashes. */
@@ -24720,38 +24708,20 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final IndexLogKey reusableKey = new IndexLogKey(IndexType.DOCUMENT, 0, 0, revision);
       final JsonNodeReadOnlyTrx rtx = workerTrx();
       final var reader = rtx.getStorageEngineReader();
-      final RowFieldScan rowScan = structuralSourceMatcher == null
-          ? RowFieldScan.ofField(fieldKey, -1L)
-          : null;
       long count = 0L;
       for (long pageKey = fromPage; pageKey < toPage; pageKey++) {
         final var result = reader.getRecordPage(reusableKey.setRecordPageKey(pageKey));
         if (result == null || !(result.page() instanceof KeyValueLeafPage page)) {
           continue;
         }
-        final boolean fromRows = rowScan != null && rowScan.open(page);
-        if (fromRows) {
-          final RowLanes lanes = rowScan.lanes();
-          for (int group = 0; group < rowScan.groups(); group++) {
-            if (lanes.liveCount(group) != 0 && countPathScope.matches(lanes.pathNodeKey(group, 0))) {
-              count = Math.addExact(count, lanes.liveCount(group));
-            }
-          }
-        }
-        final int[] matches = fromRows
-            ? rowScan.slots()
-            : page.getObjectKeySlotsForNameKey(fieldKey);
-        final int matchCount = fromRows
-            ? rowScan.slotCount()
-            : matches.length;
+        final int[] matches = page.getObjectKeySlotsForNameKey(fieldKey);
         if (countPathScope.namedPathNodeKey() < 0L && structuralSourceMatcher == null) {
-          count = Math.addExact(count, matchCount);
+          count = Math.addExact(count, matches.length);
           continue;
         }
         final long pageNodeKeyBase = pageKey << Constants.INP_REFERENCE_COUNT_EXPONENT;
         int pageCount = 0;
-        for (int match = 0; match < matchCount; match++) {
-          final int slot = matches[match];
+        for (final int slot : matches) {
           final long nodeKey = pageNodeKeyBase + slot;
           if (countPathScope.matches(page.getObjectKeyPathNodeKeyFromSlot(slot, nodeKey))
               && (structuralSourceMatcher == null || positionOnScopedAnchor(rtx, nodeKey, structuralSourceMatcher))) {
@@ -25101,9 +25071,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Per-worker scratch for the SIMD aggregate kernel — out[0]=sum, out[1]=min, out[2]=max.
       // One allocation per worker, reused across every page.
       final long[] simdAggOut = new long[3];
-      final RowFieldScan rowScan = structuralSourceMatcher == null
-          ? RowFieldScan.ofField(fieldKey, targetPathNodeKey)
-          : null;
       // Reuse one IndexLogKey across all pages for this worker — eliminates the per-page
       // allocation in the hot loop. Safe because getRecordPage() only reads the fields
       // and does not retain a reference to the key object.
@@ -25118,11 +25085,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           continue;
         long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
 
-        final boolean fromRows = rowScan != null && rowScan.open(kv);
-        if (fromRows) {
-          aggregateIntegralLanes(rowScan, acc, flagsOut);
-        }
-
         // PAX fast path: jump straight to the target field's value range via
         // per-tag directory. SIMD aggregate kernel computes sum/min/max in one
         // vector pass — single memory sweep, hardware-pipelined reductions.
@@ -25135,7 +25097,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // to the requested pathNodeKey, so the SIMD kernel cannot over-count).
         // * Path-scope + region is nameKey-tagged — skip the SIMD path, fall
         // through to the slot-walk which filters per-slot by pathNodeKey.
-        if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null && !fromRows) {
+        if (PAX_FAST_PATH_ENABLED && structuralSourceMatcher == null) {
           final NumberRegion.Header hdr = kv.getNumberRegionHeader();
           if (hdr != null) {
             final int simdLookupTag;
@@ -25206,14 +25168,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // writer landed) or the target field isn't in the region's parent-nameKey dictionary.
         // Since legacy OBJECT_NUMBER_VALUE is gone, OBJECT_KEY slots only flag object/array-
         // valued fields and route through rtx; fused records carry the value inline.
-        final int[] matches = fromRows
-            ? rowScan.slots()
-            : kv.getObjectKeySlotsForNameKey(fieldKey);
-        final int matchCount = fromRows
-            ? rowScan.slotCount()
-            : matches.length;
-        for (int match = 0; match < matchCount; match++) {
-          final int slot = matches[match];
+        final int[] matches = kv.getObjectKeySlotsForNameKey(fieldKey);
+        for (final int slot : matches) {
           final long objectKeyNodeKey = base + slot;
           // Path-scope filter: drop matches that share the field name but sit
           // at a different tree depth (e.g. $doc.items[].age vs $doc.age).
@@ -25286,39 +25242,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
     }
     return new long[] {count, sum, min, max, visited};
-  }
-
-  /**
-   * Fold the whole numbers of the lanes of a page; every other record that has the field is left to
-   * be read by itself.
-   */
-  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
-  // adds a flag test to every step.
-  @SuppressWarnings("java:S135")
-  private static void aggregateIntegralLanes(final RowFieldScan rowScan, final long[] acc, final boolean[] flagsOut) {
-    final RowLanes lanes = rowScan.lanes();
-    for (int group = 0; group < rowScan.groups(); group++) {
-      if (lanes.liveCount(group) == 0) {
-        continue;
-      }
-      final int valueClass = lanes.lane(group, 0);
-      if (valueClass != ValueClass.INTEGER && valueClass != ValueClass.LONG) {
-        rowScan.leave(group);
-        continue;
-      }
-      final int count = rowScan.decode(group);
-      acc[0] += count;
-      acc[4] += count;
-      if (rowScan.aggregate(count)) {
-        accumulateChecked(acc, rowScan.sum, flagsOut);
-      } else {
-        for (int i = 0; i < count; i++) {
-          accumulateChecked(acc, rowScan.values[i], flagsOut);
-        }
-      }
-      acc[2] = Math.min(acc[2], rowScan.min);
-      acc[3] = Math.max(acc[3], rowScan.max);
-    }
   }
 
   private static boolean scalarEval(final long v, final int op, final long t) {

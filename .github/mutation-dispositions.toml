@@ -4346,6 +4346,32 @@ path = "bundles/sirix-core/src/main/java/io/sirix/page/row/LaneKernels.java"
 sha256 = "a1ce1ca32a1014610b9cd4b5171913c8f7e68555fee4837368aab30e8e57826e"
 
 [[mutant]]
+class = "io.sirix.query.scan.TextHash"
+method = "of"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [12]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "fcd6f6706ee1e64711cc8ec5219349c45f6224d6"
+justification = """The two differ only for a text of exactly eight bytes. The original takes them as one long, the mutant as two ints of
+which the first is the lower half, in the byte order of the long. The long is the same, one step is made with it in both, no loop
+runs and no object is made. TextHashTest has texts of this length and all of their pairs of bits."""
+
+[[mutant]]
+class = "io.sirix.query.scan.TextHash"
+method = "of"
+descriptor = "([BII)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [12]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "fcd6f6706ee1e64711cc8ec5219349c45f6224d6"
+justification = """The two differ only for a text of exactly eight bytes. The original takes them as one long, the mutant as two ints of
+which the first is the lower half, in the byte order of the long. The long is the same, one step is made with it in both, no loop
+runs and no object is made. TextHashTest has texts of this length and all of their pairs of bits."""
+
+[[mutant]]
 class = "io.sirix.query.scan.RowPredicate"
 method = "compareTimes"
 descriptor = "(III[J)V"
