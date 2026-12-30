@@ -6,7 +6,6 @@ import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongStack;
 import io.brackit.query.atomic.QNm;
 
 import static java.util.Objects.requireNonNull;
@@ -28,7 +27,7 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   private final XmlNodeTrx wtx;
 
   /** Keeps track of visited keys. */
-  private final LongStack parents;
+  private final LongArrayList parents;
 
   /** Determines the import location of a new node. */
   private InsertPosition insertLocation;
@@ -46,20 +45,49 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
 
+  /**
+   * Whether this shredder has inserted a node yet.
+   */
+  protected final boolean hasInserted() {
+    return parents.size() > 1 || parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty();
+  }
+
+  /**
+   * Where the next node goes, relative to the cursor. The first node of the content takes the asked
+   * position, of whatever kind it is (JAPI-315). Every later one stands beside the node inserted
+   * before it, or is the first child of the element just opened.
+   */
+  private InsertPosition nextPosition() {
+    if (parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      return InsertPosition.AS_RIGHT_SIBLING;
+    }
+    final InsertPosition position = insertLocation;
+    if (position != InsertPosition.AS_FIRST_CHILD) {
+      if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
+        throw new IllegalStateException("Subtree can not be inserted as sibling of document root!");
+      }
+      insertLocation = InsertPosition.AS_FIRST_CHILD;
+    }
+    return position;
+  }
+
+  /** Records the node the cursor stands on as the one inserted last. */
+  private void inserted() {
+    parents.popLong();
+    parents.push(wtx.getNodeKey());
+  }
+
   @Override
   public void processComment(final String commentValue) throws SirixException {
     final String value = requireNonNull(commentValue);
     if (!value.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertCommentAsFirstChild(value).getNodeKey();
-      } else {
-        key = wtx.insertCommentAsRightSibling(value).getNodeKey();
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertCommentAsFirstChild(value);
+        case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value);
+        case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value);
+        default -> throw new AssertionError();// Must not happen.
       }
-
-      parents.popLong();
-      parents.push(key);
+      inserted();
     }
   }
 
@@ -69,16 +97,13 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     final String target = requireNonNull(processingTarget);
 
     if (!target.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertPIAsFirstChild(target, content).getNodeKey();
-      } else {
-        key = wtx.insertPIAsRightSibling(target, content).getNodeKey();
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertPIAsFirstChild(target, content);
+        case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content);
+        case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content);
+        default -> throw new AssertionError();// Must not happen.
       }
-
-      parents.popLong();
-      parents.push(key);
+      inserted();
     }
   }
 
@@ -86,50 +111,26 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   public void processText(final String textValue) throws SirixException {
     final String text = requireNonNull(textValue);
     if (!text.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertTextAsFirstChild(text).getNodeKey();
-      } else {
-        key = wtx.insertTextAsRightSibling(text).getNodeKey();
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertTextAsFirstChild(text);
+        case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text);
+        case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text);
+        default -> throw new AssertionError();// Must not happen.
       }
-
-      parents.popLong();
-      parents.push(key);
+      inserted();
     }
   }
 
   @Override
   public void processStartTag(final QNm elementName) throws SirixException {
     final QNm name = requireNonNull(elementName);
-    long key;
-    switch (insertLocation) {
-      case AS_FIRST_CHILD -> {
-        if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-          key = wtx.insertElementAsFirstChild(name).getNodeKey();
-        } else {
-          key = wtx.insertElementAsRightSibling(name).getNodeKey();
-        }
-      }
-      case AS_RIGHT_SIBLING -> {
-        if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
-          throw new IllegalStateException("Subtree can not be inserted as sibling of document root!");
-        }
-        key = wtx.insertElementAsRightSibling(name).getNodeKey();
-        insertLocation = InsertPosition.AS_FIRST_CHILD;
-      }
-      case AS_LEFT_SIBLING -> {
-        if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
-          throw new IllegalStateException("Subtree can not be inserted as sibling of document root!");
-        }
-        key = wtx.insertElementAsLeftSibling(name).getNodeKey();
-        insertLocation = InsertPosition.AS_FIRST_CHILD;
-      }
+    switch (nextPosition()) {
+      case AS_FIRST_CHILD -> wtx.insertElementAsFirstChild(name);
+      case AS_LEFT_SIBLING -> wtx.insertElementAsLeftSibling(name);
+      case AS_RIGHT_SIBLING -> wtx.insertElementAsRightSibling(name);
       default -> throw new AssertionError();// Must not happen.
     }
-
-    parents.popLong();
-    parents.push(key);
+    inserted();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
 

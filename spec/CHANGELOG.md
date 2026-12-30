@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place):
+  the content of an XML import stands at the asked place whatever its first node is. No stored byte
+  changes.
 - Add [JAPI-313](JAPI-java-api.md#japi-313--the-cursor-after-an-xml-removal): the node the cursor is on
   after the removal of an XML node, also when the transaction changed that node before. No stored byte
   changes.

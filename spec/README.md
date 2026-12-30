@@ -40,7 +40,7 @@ Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY
 and broader valid-time semantics remain P1;
 MCP, OPS beyond distribution, and formal models remain later work. Required cross-cutting decisions already
 have stable owners here: HOT rules FMT-301–304, defaults CONF-106, budgets CONV-301,
-JSON replacement JAPI-301–302, exact XML copies JAPI-303, one XML root element JAPI-304, stored DeweyIDs JAPI-305, refused moves JAPI-312, the cursor after an XML removal JAPI-313, applicable JSON diffs JAPI-306 and
+JSON replacement JAPI-301–302, exact XML copies JAPI-303, one XML root element JAPI-304, stored DeweyIDs JAPI-305, refused moves JAPI-312, the cursor after an XML removal JAPI-313, the place of an XML import JAPI-315, applicable JSON diffs JAPI-306 and
 equal JSON numbers JAPI-307, derived backup TXN-613, conditional writes TXN-311 with
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
 JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,

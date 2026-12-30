@@ -568,6 +568,20 @@ constructor or its import fails, the database MUST be gone.
 
 `remove` of a structural node MUST leave the cursor on the former right sibling. Without one, or when it was a text merged into the left sibling, the cursor MUST be on the former left sibling, and without that one on the former parent. The same holds when the transaction changed the name or the value of the node before it removed it. A cursor on another node lets the next insert or replacement edit the wrong place.
 
+### JAPI-315 — The content of an XML import stands at the asked place
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/AbstractShredder.java):`nextPosition`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`insertSubtree`, `storeImportedCounts`; [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java):`append`, `prepend`
+- **Verified by:** [SubtreeImportPositionCountTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SubtreeImportPositionCountTest.java); [XmlDBNodeContentPlaceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeContentPlaceTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane.
+
+`insertSubtreeAs…`, `XmlShredder` and the calls of `XmlDBNode` that take a node or a parser MUST put every node of the content at the place the call names, together and in the order of the content, whatever the kind of the first node is. `insertSubtreeAs…` leaves the cursor on the first element of the content. A call of `XmlDBNode` returns the first node of the content. With a text next to another text, the two become one text, and that text is the first node.
+
+**Known limit.** Content that starts with a text and goes on with other nodes, inserted in front of a text, joins its text to that text, so the other nodes stand behind both.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -618,3 +632,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |
 | JAPI-312 | See [JAPI-312 verification](#japi-312--a-refused-move-changes-nothing). | partial |
 | JAPI-313 | [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java) | partial |
+| JAPI-315 | See [JAPI-315 verification](#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place). | partial |

@@ -810,7 +810,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     if (isWtx) {
       moveRtx();
       try {
-        return append(rtx, parser);
+        return append((XmlNodeTrx) rtx, parser);
       } catch (final DocumentException e) {
         ((XmlNodeTrx) rtx).rollback();
         rtx.close();
@@ -828,21 +828,17 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     }
   }
 
-  private XmlDBNode append(final XmlNodeReadOnlyTrx rtx, final NodeSubtreeParser parser) {
+  private XmlDBNode append(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
     try {
-      if (rtx.hasFirstChild()) {
-        rtx.moveToLastChild();
-      }
-
-      parser.parse(
-          new SubtreeBuilder(collection, (XmlNodeTrx) rtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList()));
-
-      moveRtx();
-      rtx.moveToFirstChild();
+      final SubtreeBuilder builder = new SubtreeBuilder(collection, wtx, wtx.moveToLastChild()
+          ? InsertPosition.AS_RIGHT_SIBLING
+          : InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
+      parser.parse(builder);
+      wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
     }
-    return new XmlDBNode(rtx, collection);
+    return new XmlDBNode(wtx, collection);
   }
 
   @Override
@@ -947,9 +943,10 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
 
   private XmlDBNode prepend(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
     try {
-      parser.parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
-      moveRtx();
-      wtx.moveToFirstChild();
+      final SubtreeBuilder builder =
+          new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
+      parser.parse(builder);
+      wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
     }

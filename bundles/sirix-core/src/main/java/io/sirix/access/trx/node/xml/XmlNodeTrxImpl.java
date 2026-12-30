@@ -75,7 +75,6 @@ import io.sirix.node.Bytes;
 import org.jspecify.annotations.Nullable;
 
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLStreamException;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -985,14 +984,6 @@ final class XmlNodeTrxImpl extends
     requireNonNull(reader);
     assert insertionPosition != null;
 
-    try {
-      if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
-        reader.next();
-      }
-    } catch (XMLStreamException e) {
-      throw new IllegalArgumentException(e);
-    }
-
     if (lock != null) {
       lock.lock();
     }
@@ -1019,31 +1010,19 @@ final class XmlNodeTrxImpl extends
         final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
         // The path nodes the import creates report their count deltas together (TXN-901).
         beginCountedOperation();
+        final long importedElementKey;
         try {
           shredder.call();
+          importedElementKey = getNodeKey();
         } finally {
           endCountedOperation();
         }
         xmlHashing().finishImport();
-        moveTo(nodeKey);
         if (countImported) {
-          storeImportedCounts(insertionPosition, frontier);
           moveTo(nodeKey);
+          storeImportedCounts(insertionPosition, frontier);
         }
-
-        switch (insertionPosition) {
-          case AS_FIRST_CHILD -> {
-            moveToFirstChild();
-            while (getKind() != NodeKind.ELEMENT && moveToRightSibling()) {
-              // Skip the leading non-element records.
-            }
-          }
-          case AS_RIGHT_SIBLING -> moveToRightSibling();
-          case AS_LEFT_SIBLING -> moveToLeftSibling();
-          default -> {
-          }
-          // May not happen.
-        }
+        moveTo(importedElementKey);
 
         nodeHashing.setBulkInsert(false);
 
@@ -1070,25 +1049,19 @@ final class XmlNodeTrxImpl extends
   /**
    * Counts without hashes: counts every top-level record the import added next to the cursor's anchor
    * (keys above {@code frontier}) and reports the sum to their parent's chain once.
-   *
-   * <p>
-   * An import asked for a sibling position lands below the anchor instead of beside it when its text
-   * starts with a comment, a processing instruction or a text: the shredder inserts such a leading
-   * record as the anchor's first child and the root element as that record's right sibling. Counts
-   * follow the records, so a second walk takes the anchor's leading children above {@code frontier}
-   * and reports their sum to the chain that starts at the anchor. Each walk reports only what it
-   * found.
    */
   private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
-    final long anchorKey = getNodeKey();
     final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
-    final boolean beside = leftwards || insertionPosition == InsertPosition.AS_RIGHT_SIBLING;
     boolean found = switch (insertionPosition) {
       case AS_FIRST_CHILD -> moveToFirstChild();
       case AS_RIGHT_SIBLING -> moveToRightSibling();
       case AS_LEFT_SIBLING -> moveToLeftSibling();
       default -> false;
     };
+    // A text at the start of the content joins a text that was there: the rest stands behind it.
+    if (found && !leftwards && getKind() == NodeKind.TEXT && getNodeKey() <= frontier) {
+      found = moveToRightSibling();
+    }
     long parentKey = Fixed.NULL_NODE_KEY.getStandardProperty();
     long counted = 0;
     while (found && getNodeKey() > frontier) {
@@ -1099,17 +1072,6 @@ final class XmlNodeTrxImpl extends
           : moveToRightSibling();
     }
     countMaintenance.add(storageEngineWriter, parentKey, counted);
-    if (!beside) {
-      return;
-    }
-    moveTo(anchorKey);
-    boolean below = moveToFirstChild();
-    long countedBelow = 0;
-    while (below && getNodeKey() > frontier) {
-      countedBelow += storeImportedSubtreeCounts();
-      below = moveToRightSibling();
-    }
-    countMaintenance.add(storageEngineWriter, anchorKey, countedBelow);
   }
 
   @Override
