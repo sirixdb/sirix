@@ -3,7 +3,7 @@
 This is phase 1 of a search with [Specular](https://github.com/specula-org/specula) (version 1.7.1,
 commit `947d7414`; method in the [paper](https://arxiv.org/abs/2607.25333)). Its phase instructions
 were carried out by hand, with its tools (SANY, TLC 1.8.0, trace validation). The later phases are
-in [README.md](README.md). The code analysed is that of the storage base, `97f5938e`.
+in [README.md](README.md). The code analysed is that of the storage base, `97f5938e`, and again after its merge of main, `3352d165`.
 
 A property comes from the specification first
 ([TXN](../../spec/TXN-transactions-durability.md), [MEM](../../spec/MEM-memory-pool.md),
@@ -68,6 +68,10 @@ unchanged code. Known gaps that the specification already names are kept apart.
 | H6 | After a successful `truncateTo` the writer stays `RUNNING` on the revision that was cut away. Its documentation asks the caller to close or roll back; nothing enforces it | `truncate` |
 | H7 | `revertTo` has no failure path: when the new storage writer cannot be created, the old one is closed and the state is still `RUNNING` | `truncate` |
 | H8 | `setLastCommittedUberPage` checks the fence and then publishes | `publication` |
+
+What became of each one is in the [bug report](bug-report.md#hypotheses-of-the-brief-that-are-no-findings).
+The models found four more that reading had not: the commit after an interrupted truncation, the
+truncation with one whole beacon, the records of a failed force, and the late reader whose page is stored.
 
 Known gaps, not reported again: readers of removed revisions are not fenced against a truncation, and
 the cases of `FailedTruncationConformanceTest.OPEN_FAULT_TXN_404` (TXN-404); the second beacon stays
