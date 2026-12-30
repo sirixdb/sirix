@@ -7,11 +7,15 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixUsageException;
+import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
@@ -34,6 +38,7 @@ import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,6 +55,8 @@ final class RowFormShapeLifeConformanceTest {
 
   private static final String RESOURCE = "resource";
   private static final int OBJECTS = 2_500;
+  /** Half of a surrogate pair, which no store can hold. */
+  private static final String HALF = "\uD800";
 
   @TempDir
   Path directory;
@@ -183,6 +190,59 @@ final class RowFormShapeLifeConformanceTest {
       assertEquals(nodes(1) + OBJECTS * 6L + 1, nodes(2));
       reopen();
     }
+  }
+
+  /**
+   * A refused call over a page of rows is no mutation: with an automatic commit after each one it saves nothing of
+   * what came before it, counts nothing, and adds no shape. The changes before it can still be dropped or stored.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("TXN-921")
+  void aRefusedCallOverRowsSavesNothingAndCountsNothing(final VersioningType versioning) throws IOException {
+    session.close();
+    final String resource = "refused-" + versioning;
+    database.createResource(ResourceConfiguration.newBuilder(resource).versioningApproach(versioning).build());
+    session = database.beginResourceSession(resource);
+    insertAndCommit(3);
+    final List<Shape> shapes = shapes(1);
+    assertTrue(hasObject(shapes, 3), "the document is not in rows");
+    final String document = read(1);
+    final List<Consumer<JsonNodeTrx>> refused = List.of(
+        writer -> writer.insertObjectRecordAsLeftSibling(HALF, new NumberValue(1)),
+        writer -> writer.insertObjectRecordAsRightSibling("new", new StringValue(HALF)),
+        writer -> writer.replaceObjectRecordValue(new StringValue(HALF)),
+        writer -> writer.setObjectKeyName(HALF));
+    try (final JsonNodeTrx writer = session.beginNodeTrx(1)) {
+      for (final boolean stored : new boolean[] {false, true}) {
+        writer.moveToDocumentRoot();
+        while (writer.getKind() != NodeKind.OBJECT_NAMED_NUMBER) {
+          assertTrue(writer.moveToFirstChild());
+        }
+        writer.setNumberValue(4_711);
+        final long node = writer.getNodeKey();
+        final long nodes = writer.getMaxNodeKey();
+        final long sequence = writer.getMutationSequence();
+        for (final Consumer<JsonNodeTrx> call : refused) {
+          assertThrows(SirixUsageException.class, () -> call.accept(writer));
+          assertEquals(1, session.getMostRecentRevisionNumber(), "a refusal saved the change before it");
+          assertEquals(sequence, writer.getMutationSequence(), "a refusal is not a mutation");
+          assertEquals(node, writer.getNodeKey(), "the cursor");
+          assertEquals(nodes, writer.getMaxNodeKey(), "records");
+          assertFalse(writer.getStorageEngineWriter().shapeAppender().hasNewShapes(), "a refusal added a shape");
+        }
+        if (stored) {
+          writer.commit();
+        } else {
+          writer.rollback();
+          assertEquals(1, session.getMostRecentRevisionNumber());
+        }
+      }
+    }
+    assertEquals(shapes, shapes(1));
+    assertEquals(document, read(1));
+    assertEquals(document.replaceFirst("\"f0\":0", "\"f0\":4711"), read(2));
+    assertEquals(nodes(1), nodes(2));
   }
 
   /** A commit fails at its first row page, in the middle, and at a late one. */

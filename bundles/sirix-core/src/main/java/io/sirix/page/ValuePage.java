@@ -200,11 +200,14 @@ public final class ValuePage implements IndexRootPage {
    */
   public static void putProjectionValue(final DataRecord value, final StorageEngineWriter writer) {
     final long key = requireKey(value.getNodeKey());
-    // Before the record is stored: the header of a dictionary is rewritten under its key.
-    writer.evictProjectionDictionaryRecord(key);
-    if (key > writer.prepareValuePage().largestKeys[PROJECTION_VALUES]) {
+    writer.assertTransactionWritable();
+    final ValuePage page = writer.getValuePage(writer.getActualRevisionRootPage());
+    if (page == null || key > page.largestKeys[PROJECTION_VALUES]) {
       throw new IllegalArgumentException("Key " + key + " was not given out");
     }
+    writer.prepareValuePage();
+    // Before the record is stored: the header of a dictionary is rewritten under its key.
+    writer.evictProjectionDictionaryRecord(key);
     writer.persistRecord(value, IndexType.VALUE, PROJECTION_VALUES);
   }
 

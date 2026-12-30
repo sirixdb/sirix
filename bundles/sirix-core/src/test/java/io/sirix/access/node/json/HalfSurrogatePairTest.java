@@ -158,11 +158,13 @@ final class HalfSurrogatePairTest {
         final long node = moveTo(writer, cursor);
         for (final Half half : HALVES) {
           final long nodes = writer.getMaxNodeKey();
+          final long sequence = writer.getMutationSequence();
           final String message =
               assertThrows(SirixUsageException.class, () -> call.accept(writer, half.text)).getMessage();
           assertTrue(message.contains("U+" + half.unit + " at index " + half.index), message);
           assertEquals(node, writer.getNodeKey(), "the cursor");
           assertEquals(nodes, writer.getMaxNodeKey(), "records");
+          assertEquals(sequence, writer.getMutationSequence(), "a refusal is not a mutation");
         }
         // The transaction is still usable, and what it stores is what the calls before the refusals gave.
         writer.moveToDocumentRoot();
@@ -172,6 +174,37 @@ final class HalfSurrogatePairTest {
         assertEquals(DOCUMENT.replaceFirst("\\[", "[\"\uD83D\uDE00?\","), print(resource, 2));
         if (pathSummary) {
           assertEquals(pathNodes(resource, 1), pathNodes(resource, 2), "paths");
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("calls")
+  @Verifies("TXN-921")
+  void aRefusedTextDoesNotTriggerAutoCommit(final String name, final String cursor,
+      final BiConsumer<JsonNodeTrx, String> call) {
+    for (final boolean pathSummary : new boolean[] {true, false}) {
+      try (final JsonResourceSession resource = resource("auto-" + pathSummary, pathSummary, false)) {
+        try (final JsonNodeTrx writer = resource.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(DOCUMENT), Commit.NO);
+          writer.commit();
+        }
+        try (final JsonNodeTrx writer = resource.beginNodeTrx(1)) {
+          final int committedRevision = resource.getMostRecentRevisionNumber();
+          moveTo(writer, "string");
+          writer.setStringValue("pending");
+          final long node = moveTo(writer, cursor);
+          final long sequence = writer.getMutationSequence();
+
+          assertThrows(SirixUsageException.class, () -> call.accept(writer, "\uD800"));
+
+          assertEquals(committedRevision, resource.getMostRecentRevisionNumber(),
+              "a refusal must not publish the pending mutation");
+          assertEquals(sequence, writer.getMutationSequence(), "a refusal is not a mutation");
+          assertEquals(node, writer.getNodeKey(), "the cursor");
+          writer.rollback();
+          assertEquals(DOCUMENT, print(resource, resource.getMostRecentRevisionNumber()));
         }
       }
     }

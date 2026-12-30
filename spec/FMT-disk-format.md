@@ -2160,7 +2160,8 @@ reservation for 2 (FMT-225). A page without overflow references has none of thes
 NOT store a page of which only some overflow references have a hash.
 
 A copy of a reference MUST take the checksum along with the key, and a copy of a page that stands for the
-page in memory MUST take its checksum list along. Where the list comes from when a chain is cut, starts
+page in memory MUST take its checksum list along. Resetting a record page for reuse MUST discard its
+previous logical page's checksum list. Where the list comes from when a chain is cut, starts
 again with a full page, is reverted, truncated or copied stands in the
 [table of the design](../docs/FRAGMENT_CHECKSUMS.md#where-the-checksums-come-from).
 
@@ -3081,6 +3082,10 @@ value page. A commit that adds neither MUST NOT write one; its revision root nam
 revision that it is made from. A table or a value MUST NOT make a commit write a name page, and a name or
 an entry of a NAME index MUST NOT make it write a value page. Looking for a table, a value or a name, in a
 write transaction as well, is not a change, and a commit MUST NOT write a page for it.
+
+A projection value write with an unreserved key MUST be refused before preparing a private value
+page. A subsequent commit that adds no table or value MUST retain the previous value page reference
+(including its absence).
 
 *Old revisions.* A symbol table and a value are never changed in place. A revision MUST read each text
 with the table and each cell with the value that it was written with, whatever later revisions add. The

@@ -1807,7 +1807,8 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    names the code unit and its index in the text. It covers string values, member names, commit messages, the name of a revision's author and
    the names in an index definition, on every route that stores them.
 3. A refused call for one node MUST have changed nothing: no record, path, name or index entry, and not
-   the cursor. The transaction stays usable. A load reads its input as a stream, so a refusal inside it
+   the cursor. The refusal MUST NOT count as a mutation or trigger a count-based automatic commit.
+   The transaction stays usable. A load reads its input as a stream, so a refusal inside it
    leaves the transaction rollback-only, as malformed input does; nothing of it MUST be committed by
    that transaction, and it is usable again after `rollback()`.
 4. Two different names MUST stay two names, whatever their hash values are, in documents, the path
