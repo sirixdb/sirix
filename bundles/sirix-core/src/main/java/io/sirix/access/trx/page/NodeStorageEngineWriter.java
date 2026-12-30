@@ -5401,7 +5401,22 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
+  /**
+   * Whether the revision root already names the author and message of an imported commit (FMT-703).
+   */
+  private boolean credentialsAdopted;
+
+  @Override
+  public void adoptCommitCredentials(final @Nullable User author, final @Nullable String message) {
+    newRevisionRootPage.setUser(author);
+    newRevisionRootPage.setCommitMessage(message);
+    credentialsAdopted = true;
+  }
+
   private void setUserIfPresent() {
+    if (credentialsAdopted) {
+      return;
+    }
     final Optional<User> optionalUser = storageEngineReader.resourceSession.getUser();
     optionalUser.ifPresent(newRevisionRootPage::setUser);
   }

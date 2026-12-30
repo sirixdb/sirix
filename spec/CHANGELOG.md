@@ -174,6 +174,13 @@
   output is the same on every platform apart from a closed list of differences, the answers a reader
   has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
   byte changes its form.
+- Add [FMT-701](FMT-disk-format.md#fmt-701--exported-form-of-a-history) to
+  [FMT-705](FMT-disk-format.md#fmt-705--export-and-import-on-the-command-line) and amend
+  [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import): the exported form of a
+  history (JSON lines, a full first revision and the changed nodes of every later one, running
+  SHA-256 checks), what an export covers and refuses, what an import guarantees, what it carries,
+  rebuilds and leaves out, and the commands `export` and `import`. JSON resources are covered; XML
+  resources and the adjustment of tied timestamps stay open in FMT-402.
 
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form

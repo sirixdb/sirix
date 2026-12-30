@@ -7,6 +7,9 @@ The `io.sirix.backup.BackupManager` API automates this safely for a *live* datab
 its owning process. The `backup`/`restore` CLI verbs use the same API.
 Sirix has no streaming or incremental backup tool.
 
+To move a JSON database to an installation with another disk format, or to keep its history as text,
+use [an export](EXPORT_IMPORT.md).
+
 Backup and restore apply the strict [store feature policy](DISK_FORMAT.md#uberpage-store-feature-words)
 before opening resources or creating a target, including hidden derived resources in the preflight.
 Retirement tombstones are not resources and are ignored by that preflight.

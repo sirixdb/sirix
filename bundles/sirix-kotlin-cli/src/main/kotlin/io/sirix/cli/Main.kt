@@ -11,6 +11,8 @@ import io.sirix.cli.parser.CreateSubcommand
 import io.sirix.cli.parser.DropResourceSubCommand
 import io.sirix.cli.parser.DropSubCommand
 import io.sirix.cli.parser.DumpResourceHistorySubCommand
+import io.sirix.cli.parser.ExportSubCommand
+import io.sirix.cli.parser.ImportSubCommand
 import io.sirix.cli.parser.QuerySubCommand
 import io.sirix.cli.parser.RestoreSubCommand
 import io.sirix.cli.parser.UpdateSubCommand
@@ -99,7 +101,9 @@ fun parseArgs(args: Array<String>): CliCommand? {
         QuerySubCommand(),
         UpdateSubCommand(),
         BackupSubCommand(),
-        RestoreSubCommand()
+        RestoreSubCommand(),
+        ExportSubCommand(),
+        ImportSubCommand()
     )
     argParser.subcommands(*subCommandList)
     argParser.parse(args)
