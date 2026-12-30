@@ -6,7 +6,6 @@ package io.sirix.page.row;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.LE;
 import io.sirix.page.FormatReservations;
-import io.sirix.page.pax.HeapBits;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -34,17 +33,20 @@ final class RowPageDirectory {
   private static final int NO_PLACE = -1;
   static final int ALL_PLACES = -1;
 
-  // What a column needs in a group: its width, and two marks.
+  // What is known of each column of an open page: its width, two marks, and where its descriptor is.
   private static final int WORD_WIDTH = 0xFF;
   private static final int WORD_OWN_TEXTS = 1 << 8;
   private static final int WORD_IN_USE = 1 << 9;
+  private static final int WORD_DESCRIPTOR_SHIFT = 10;
   /** A text start, a text end and an offset of a dictionary have at most this many bits. */
   private static final int MAX_POSITION_BITS = Integer.SIZE - 1;
   private static final int REVISION_BITS = Integer.SIZE;
 
   long firstKey;
   private long pageKey;
-  byte[] body = new byte[0];
+  /** The memory of the body, which starts at {@link #bodyAt}. */
+  private MemorySegment memory = MemorySegment.NULL;
+  private long bodyAt;
   private int end;
   private int at;
   private int flags;
@@ -60,7 +62,7 @@ final class RowPageDirectory {
   private final int[] valuesOfShape = new int[MAX_SHAPES];
   private int[] fieldsOfValues = new int[0];
   private int fields;
-  private final boolean[] listedOfShape = new boolean[MAX_SHAPES];
+  private final int[] listedOfShape = new int[MAX_SHAPES];
   private boolean anyListed;
   private final int[] sorted = new int[MAX_SHAPES];
 
@@ -91,11 +93,11 @@ final class RowPageDirectory {
 
   final RowColumns columns = new RowColumns();
   private final int[] wordOfColumn = new int[RowRecords.SLOTS];
-  final int[] widthOfColumn = new int[RowRecords.SLOTS];
+  // Of the number columns, for whoever called readNumbers().
   private final long[] baseOfColumn = new long[RowRecords.SLOTS];
   private final long[] divisorOfColumn = new long[RowRecords.SLOTS];
   private final long[] largestCode = new long[RowRecords.SLOTS];
-  final boolean[] ownTexts = new boolean[RowRecords.SLOTS];
+  // Of the columns with a dictionary.
   private final int[] offsetsAt = new int[RowRecords.SLOTS];
   private final int[] offsetWidth = new int[RowRecords.SLOTS];
   private final int[] different = new int[RowRecords.SLOTS];
@@ -103,7 +105,7 @@ final class RowPageDirectory {
 
   /** Whether a text column is packed, and in which way; 0 for every other. */
   private final int[] packedAs = new int[RowRecords.SLOTS];
-  /** For a packed column the bits of a number or a letter, which {@link #widthOfColumn} does not say. */
+  /** For a packed column the bits of a number or a letter, which the word of the column does not say. */
   private final int[] packedWidth = new int[RowRecords.SLOTS];
   private final int[] baseSize = new int[RowRecords.SLOTS];
   private final int[] largestScale = new int[RowRecords.SLOTS];
@@ -139,20 +141,21 @@ final class RowPageDirectory {
   int textLength;
 
   /**
-   * Open a page.
+   * Open a page. The memory has to stay as long as somebody asks for something of the page.
    *
-   * @param bytes the body, from index 0 on
+   * @param source has the body from byte {@code from} on, and eight bytes behind it, whatever they are
    * @param length the bytes of the body
    * @throws SirixIOException if the body breaks a rule
    */
-  void open(final byte[] bytes, final int length, final long key, final ShapeTable table) {
-    body = bytes;
+  void open(final MemorySegment source, final long from, final int length, final long key, final ShapeTable table) {
+    memory = source;
+    bodyAt = from;
     end = length;
     at = 0;
     pageKey = key;
     firstKey = key << Integer.numberOfTrailingZeros(RowRecords.SLOTS);
     require(length >= RowPageLayout.HEADER_BYTES, "its body ends in the header");
-    final long header = HeapBits.decodeAt(body, 0, Long.SIZE);
+    final long header = bitsAt(0, Long.SIZE);
     at = RowPageLayout.HEADER_BYTES;
     flags = (int) header & 0xFF;
     require((header & RowPageLayout.ZERO_HEADER_BITS) == 0 && (flags & ~RowPageLayout.KNOWN_FLAGS) == 0,
@@ -190,6 +193,23 @@ final class RowPageDirectory {
     checkLinksOfShapes();
   }
 
+  /** The page has its body in other memory from here on. */
+  void moveTo(final MemorySegment target) {
+    memory = target;
+    bodyAt = 0;
+  }
+
+  /** The bits of a value of up to 64 bits that is inside the body. */
+  private long bitsAt(final long bit, final int width) {
+    final long at = bodyAt + (bit >>> 3);
+    final int shift = (int) bit & 7;
+    final long low = memory.get(LE.LONG, at) >>> shift;
+    if (width <= Long.SIZE - shift) {
+      return low & LaneKernels.mask(width);
+    }
+    return (low | (memory.get(ValueLayout.JAVA_BYTE, at + Long.BYTES) & 0xFFL) << Long.SIZE - shift) & LaneKernels.mask(width);
+  }
+
   private boolean has(final int flag) {
     return (flags & flag) != 0;
   }
@@ -224,7 +244,7 @@ final class RowPageDirectory {
   }
 
   private long unsigned(final int from, final int bytes) {
-    return HeapBits.decodeAt(body, (long) from << 3, bytes * Byte.SIZE);
+    return bitsAt((long) from << 3, bytes * Byte.SIZE);
   }
 
   private long signed(final int from, final int bytes) {
@@ -233,14 +253,14 @@ final class RowPageDirectory {
   }
 
   private long value(final int laneAt, final int width, final int index) {
-    return HeapBits.decodeAt(body, ((long) laneAt << 3) + (long) index * width, width);
+    return bitsAt(((long) laneAt << 3) + (long) index * width, width);
   }
 
   /** Take the bytes of a lane; the bits behind its last value are zero. */
   private int takeLane(final int count, final int width, final String field) {
     final int from = take(RowPageLayout.laneBytes(count, width), field);
     final int used = (int) ((long) count * width & 7);
-    if (used != 0 && (body[at - 1] & 0xFF) >>> used != 0) {
+    if (used != 0 && unsigned(at - 1, 1) >>> used != 0) {
       throw damage("a bit behind the last value of its " + field + " is set");
     }
     return from;
@@ -269,8 +289,8 @@ final class RowPageDirectory {
       recordsOfShape[shape] = ShapeStore.recordsOf(found);
       firstValueOfShape[shape] = store.firstValue[number];
       valuesOfShape[shape] = ShapeStore.valuesOf(found);
-      listedOfShape[shape] = ShapeStore.hasListed(found);
-      anyListed |= listedOfShape[shape];
+      listedOfShape[shape] = ShapeStore.listedOf(found);
+      anyListed |= listedOfShape[shape] != 0;
     }
     Arrays.sort(sorted, 0, shapes);
     for (int shape = 1; shape < shapes; shape++) {
@@ -405,10 +425,7 @@ final class RowPageDirectory {
     int next = 0;
     for (int row = 0; row < rows && anyListed; row++) {
       final int shape = shapeOfRow[row];
-      if (!listedOfShape[shape]) {
-        continue;
-      }
-      for (int record = 0; record < recordsOfShape[shape]; record++) {
+      for (int record = 0; record < listedOfShape[shape]; record++) {
         int missing = ShapeEntry.listed(entries, firstLongOfShape[shape] + record * ShapeEntry.LONGS);
         for (; missing != 0; missing &= missing - 1) {
           final int what = Integer.numberOfTrailingZeros(missing);
@@ -445,40 +462,73 @@ final class RowPageDirectory {
     }
     boolean own = false;
     for (int column = 0; column < columns.columns; column++) {
-      ownTexts[column] = false;
-      packedAs[column] = 0;
-      if (ValueClass.isBytes(columns.classOfColumn[column])) {
-        readTextColumn(column);
-        own |= ownTexts[column];
-      } else {
-        readNumberColumn(column);
-      }
-      wordOfColumn[column] = WORD_IN_USE | widthOfColumn[column] | (ownTexts[column]
-          ? WORD_OWN_TEXTS
-          : 0);
+      final int descriptorAt = at << WORD_DESCRIPTOR_SHIFT;
+      final int word = ValueClass.isBytes(columns.classOfColumn[column])
+          ? readTextColumn(column)
+          : readNumberColumn(column);
+      wordOfColumn[column] = WORD_IN_USE | descriptorAt | word;
+      own |= (word & WORD_OWN_TEXTS) != 0;
     }
     require(own == has(RowPageLayout.FLAG_OWN_TEXTS), "its flags and its columns differ on own texts");
   }
 
-  private void readNumberColumn(final int column) {
+  /** Check the descriptor of a number column, and return its width. */
+  private int readNumberColumn(final int column) {
     final int descriptor = readUnsigned(Short.BYTES, "columns");
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     require((descriptor & RowPageLayout.NUMBER_ZERO_BITS) == 0
         && (width <= RowPageLayout.MAX_SHARED_BITS || width == Long.SIZE), "a number column has an unknown form");
-    widthOfColumn[column] = width;
-    baseOfColumn[column] = readSigned(descriptor & RowPageLayout.NUMBER_SIZE_MASK, "columns");
-    divisorOfColumn[column] = 1;
-    largestCode[column] = -1;
+    take(1L << (descriptor & RowPageLayout.NUMBER_SIZE_MASK), "columns");
     if ((descriptor & RowPageLayout.NUMBER_DIVISOR) != 0) {
       final long divisor = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
       require(divisor > 1 && divisor <= RowPageLayout.MAX_DIVISOR
           && columns.classOfColumn[column] != ValueClass.TIME_MILLIS, "a number column has an impossible divisor");
-      divisorOfColumn[column] = divisor;
-      largestCode[column] = Long.MAX_VALUE / divisor;
+    }
+    return width;
+  }
+
+  private int widthOfColumn(final int column) {
+    return wordOfColumn[column] & WORD_WIDTH;
+  }
+
+  private boolean hasOwnTexts(final int column) {
+    return (wordOfColumn[column] & WORD_OWN_TEXTS) != 0;
+  }
+
+  /** The base of a number column. */
+  private long base(final int column) {
+    final int descriptorAt = wordOfColumn[column] >>> WORD_DESCRIPTOR_SHIFT;
+    return signed(descriptorAt + Short.BYTES, 1 << ((int) unsigned(descriptorAt, 1) & RowPageLayout.NUMBER_SIZE_MASK));
+  }
+
+  /** The divisor of a number column, 1 for one without. */
+  private long divisor(final int column) {
+    final int descriptorAt = wordOfColumn[column] >>> WORD_DESCRIPTOR_SHIFT;
+    final int descriptor = (int) unsigned(descriptorAt, Short.BYTES);
+    return (descriptor & RowPageLayout.NUMBER_DIVISOR) == 0
+        ? 1
+        : unsigned(descriptorAt + Short.BYTES + (1 << (descriptor & RowPageLayout.NUMBER_SIZE_MASK)), Integer.BYTES);
+  }
+
+  /**
+   * Get ready for {@link #number}. Who wants the places of a few columns does not need this, and it touches four cache lines for
+   * eight columns.
+   */
+  void readNumbers() {
+    for (int column = 0; column < columns.columns; column++) {
+      if (!ValueClass.isBytes(columns.classOfColumn[column])) {
+        final long divisor = divisor(column);
+        baseOfColumn[column] = base(column);
+        divisorOfColumn[column] = divisor;
+        largestCode[column] = divisor == 1
+            ? -1
+            : Long.MAX_VALUE / divisor;
+      }
     }
   }
 
-  private void readTextColumn(final int column) {
+  /** Check the descriptor of a text column, and return its width, with a mark for own texts. */
+  private int readTextColumn(final int column) {
     final int descriptor = readUnsigned(Short.BYTES, "columns");
     if ((descriptor & RowPageLayout.TEXT_RESERVED_BITS) != 0) {
       throw damage(FormatReservations.refusedTextColumnMessage());
@@ -486,26 +536,25 @@ final class RowPageDirectory {
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     final int form = descriptor & (1 << RowPageLayout.COLUMN_WIDTH_SHIFT) - 1;
     require(descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT == width, "a text column has an unknown form");
+    packedAs[column] = 0;
     if ((form & (RowPageLayout.TEXT_NUMBERS | RowPageLayout.TEXT_LETTERS)) != 0) {
-      readPackedColumn(column, form, width);
-      return;
+      return readPackedColumn(column, form, width);
     }
     require((form & ~RowPageLayout.TEXT_OWN) == 0, "a text column has an unknown form");
-    widthOfColumn[column] = width;
     if ((descriptor & RowPageLayout.TEXT_OWN) != 0) {
       requirePosition(width);
-      ownTexts[column] = true;
-      return;
+      return width | WORD_OWN_TEXTS;
     }
     offsetWidth[column] = readUnsigned(1, "columns");
     requirePosition(offsetWidth[column]);
     different[column] = readUnsigned(Short.BYTES, "columns");
     require(different[column] > 0 && different[column] < columns.valuesOfColumn[column]
         && width == bits(different[column] - 1L), "a dictionary of texts has an impossible size");
+    return width;
   }
 
-  /** Read the descriptor of a packed column. What belongs to its lane is read with it. */
-  private void readPackedColumn(final int column, final int form, final int width) {
+  /** Read the descriptor of a packed column, and return the width of what the values have in their words. */
+  private int readPackedColumn(final int column, final int form, final int width) {
     final boolean numbers = (form & RowPageLayout.TEXT_NUMBERS) != 0;
     final boolean inDictionary = (form & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
     final boolean divided = (form & RowPageLayout.TEXT_DIVISOR) != 0;
@@ -525,21 +574,19 @@ final class RowPageDirectory {
     if (inDictionary) {
       different[column] = readUnsigned(Short.BYTES, "columns");
       require(different[column] > 1 && different[column] < values, "a dictionary of a packed column has an impossible size");
-      widthOfColumn[column] = bits(different[column] - 1L);
-      return;
+      return bits(different[column] - 1L);
     }
     different[column] = values;
-    if (numbers) {
-      widthOfColumn[column] = width;
-      readNumberHead(column, decimals, "columns");
-      if (divided) {
-        divisorOfColumn[column] = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
-        require(divisorOfColumn[column] > 1 && divisorOfColumn[column] <= RowPageLayout.MAX_TEXT_DIVISOR,
-            "a packed column has an impossible divisor");
-      }
-    } else {
-      widthOfColumn[column] = 0;
+    if (!numbers) {
+      return 0;
     }
+    readNumberHead(column, decimals, "columns");
+    if (divided) {
+      divisorOfColumn[column] = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
+      require(divisorOfColumn[column] > 1 && divisorOfColumn[column] <= RowPageLayout.MAX_TEXT_DIVISOR,
+          "a packed column has an impossible divisor");
+    }
+    return width;
   }
 
   private void readNumberHead(final int column, final boolean decimals, final String field) {
@@ -692,7 +739,7 @@ final class RowPageDirectory {
       if (column == RowColumns.NO_COLUMN) {
         continue;
       }
-      if (ownTexts[column]) {
+      if (hasOwnTexts(column)) {
         if (front == NO_PLACE) {
           start = bit;
           bit += startWidth;
@@ -703,13 +750,13 @@ final class RowPageDirectory {
       }
       placeBit[place] = bit;
       placeStride[place] = stride;
-      bit += widthOfColumn[column];
+      bit += widthOfColumn(column);
     }
   }
 
   private void readDictionaries() {
     for (int column = 0; column < columns.columns; column++) {
-      if (!ValueClass.isBytes(columns.classOfColumn[column]) || ownTexts[column]) {
+      if (!ValueClass.isBytes(columns.classOfColumn[column]) || hasOwnTexts(column)) {
         continue;
       }
       if (packedAs[column] != 0) {
@@ -804,7 +851,7 @@ final class RowPageDirectory {
   }
 
   private long laneCode(final int lane, final int row) {
-    return HeapBits.decodeAt(body, laneBit[lane] + (long) row * laneStride[lane], laneWidth[lane]);
+    return bitsAt(laneBit[lane] + (long) row * laneStride[lane], laneWidth[lane]);
   }
 
   private int outlierRow(final int lane, final int index) {
@@ -854,14 +901,13 @@ final class RowPageDirectory {
    * Write the places of the values of a shape as a {@link RowPage} has them, and the texts of its packed columns.
    *
    * @param offset where the first place belongs
-   * @param bodyAt where the target has the body
    */
-  void writeValues(final int shape, final MemorySegment target, final long offset, final long bodyAt) {
+  void writeValues(final int shape, final MemorySegment target, final long offset) {
     placeValues(shape, ALL_PLACES);
     final int first = columns.firstPlace[shape];
     final int last = columns.firstPlace[shape + 1];
     for (int place = first; place < last; place++) {
-      writeTexts(shape, place, target, bodyAt);
+      writeTexts(shape, place);
       writeValue(place, target, offset + (long) (place - first) * RowPage.VALUE_BYTES);
     }
   }
@@ -886,9 +932,10 @@ final class RowPageDirectory {
     if (column != RowColumns.NO_COLUMN) {
       where = field(place);
       if (!ValueClass.isBytes(columns.classOfColumn[column])) {
-        base = baseOfColumn[column];
-        if (divisorOfColumn[column] != 1) {
-          where |= divisorOfColumn[column] << RowPage.VALUE_DIVISOR_SHIFT;
+        base = base(column);
+        final long divisor = divisor(column);
+        if (divisor != 1) {
+          where |= divisor << RowPage.VALUE_DIVISOR_SHIFT;
         }
       } else if (hasTexts(column)) {
         base = firstOfWritten(place, column, where);
@@ -896,14 +943,14 @@ final class RowPageDirectory {
       } else if (packedAs[column] != 0) {
         base = firstOfPacked(place, column);
         where = secondOfPacked(column, where);
-      } else if (ownTexts[column]) {
+      } else if (hasOwnTexts(column)) {
         base = ownAt | (long) ownBytes << RowPage.OWN_BYTES_SHIFT
             | placeBit[place] - startBit[place] << RowPage.OWN_START_BACK_SHIFT;
         where |= (long) startWidth << RowPage.OWN_START_WIDTH_SHIFT;
         final int front = ownInFront[place];
         if (front != NO_PLACE) {
           where |= placeBit[place] - placeBit[front] << RowPage.OWN_FRONT_BACK_SHIFT
-              | (long) widthOfColumn[columns.columnOfPlace[front]] << RowPage.OWN_FRONT_WIDTH_SHIFT;
+              | (long) widthOfColumn(columns.columnOfPlace[front]) << RowPage.OWN_FRONT_WIDTH_SHIFT;
         }
       } else {
         base = RowPage.TEXT_DICTIONARY | offsetsAt[column] | (long) offsetWidth[column] << RowPage.OFFSET_WIDTH_SHIFT
@@ -964,10 +1011,9 @@ final class RowPageDirectory {
    * Write out the texts that the rows of a shape have in a place of a packed column, or all of the column if they stand in a
    * dictionary, which is done once for each page that {@link #open} has read. The place was found before ({@link #placeValues}). Two threads may do this at the same time: both write the same.
    *
-   * @param memory has the body at {@code bodyAt}, and room behind it as {@link #placeTexts} says
    * @throws SirixIOException if a number is none
    */
-  void writeTexts(final int shape, final int place, final MemorySegment memory, final long bodyAt) {
+  void writeTexts(final int shape, final int place) {
     final int column = columns.columnOfPlace[place];
     if (bytesOfPacked == 0 || column == RowColumns.NO_COLUMN || !hasTexts(column)) {
       return;
@@ -998,16 +1044,16 @@ final class RowPageDirectory {
           : baseOfColumn[column]);
       memory.set(LE.LONG, head + Long.BYTES, divisorOfColumn[column]);
       if (inDictionary) {
-        writeNumbers(memory, column, bodyAt + textsAt[column] << 3, packedWidth[column], count, texts);
+        writeNumbers(column, bodyAt + textsAt[column] << 3, packedWidth[column], count, texts);
       } else {
-        writeNumbers(memory, column, (bodyAt << 3) + placeBit[place], placeStride[place], count, texts);
+        writeNumbers(column, (bodyAt << 3) + placeBit[place], placeStride[place], count, texts);
       }
     }
     MemorySegment.copy(texts, 0, memory, ValueLayout.JAVA_BYTE, bodyAt + writtenAt[column] + (long) first * distance, bytes);
     dictionaryWritten[column] = inDictionary; // last, so that a damaged one is refused each time
   }
 
-  private void writeNumbers(final MemorySegment memory, final int column, final long firstBit, final int stride,
+  private void writeNumbers(final int column, final long firstBit, final int stride,
       final int count, final byte[] target) {
     final int width = packedWidth[column];
     final long base = baseOfColumn[column];
@@ -1076,7 +1122,7 @@ final class RowPageDirectory {
 
   private long field(final int place) {
     return placeBit[place] | (long) placeStride[place] << RowPage.VALUE_STRIDE_SHIFT
-        | (long) widthOfColumn[columns.columnOfPlace[place]] << RowPage.VALUE_WIDTH_SHIFT;
+        | (long) widthOfColumn(columns.columnOfPlace[place]) << RowPage.VALUE_WIDTH_SHIFT;
   }
 
   /** Whether the texts of a place are packed, so that {@link #writePacked} gives them. */
@@ -1087,13 +1133,12 @@ final class RowPageDirectory {
   /**
    * Write the bytes of a value of a packed column.
    *
-   * @param memory has the body from its first byte on, and eight bytes behind it
    * @param target gets them from index 0 on
    * @return how many
    */
-  int writePacked(final MemorySegment memory, final int place, final int rank, final byte[] target) {
+  int writePacked(final int place, final int rank, final byte[] target) {
     final int column = columns.columnOfPlace[place];
-    return PackedTexts.write(memory, 0, firstOfPacked(place, column), secondOfPacked(column, field(place)), rank,
+    return PackedTexts.write(memory, bodyAt, firstOfPacked(place, column), secondOfPacked(column, field(place)), rank,
         columns.classOfColumn[column] == ValueClass.NUMBER_BYTES, target, pageKey);
   }
 
@@ -1159,7 +1204,7 @@ final class RowPageDirectory {
   /** A value of a number column. */
   long number(final int place, final int rank) {
     final int column = columns.columnOfPlace[place];
-    final long code = HeapBits.decodeAt(body, placeBit[place] + (long) rank * placeStride[place], widthOfColumn[column]);
+    final long code = bitsAt(placeBit[place] + (long) rank * placeStride[place], widthOfColumn(column));
     if (Long.compareUnsigned(code, largestCode[column]) > 0) {
       throw damage("a number is larger than a number can be");
     }
@@ -1181,8 +1226,8 @@ final class RowPageDirectory {
   void findText(final int place, final int rank) {
     final int column = columns.columnOfPlace[place];
     final long row = (long) rank * placeStride[place];
-    final int code = (int) HeapBits.decodeAt(body, placeBit[place] + row, widthOfColumn[column]);
-    if (!ownTexts[column]) {
+    final int code = (int) bitsAt(placeBit[place] + row, widthOfColumn(column));
+    if (!hasOwnTexts(column)) {
       if (code >= different[column]) {
         throw damage("a value names text " + code + " of " + different[column]);
       }
@@ -1191,12 +1236,12 @@ final class RowPageDirectory {
       textLength = (int) value(offsetsAt[column], offsetWidth[column], code + 1) - start;
       return;
     }
-    final long group = HeapBits.decodeAt(body, startBit[place] + row, startWidth);
+    final long group = bitsAt(startBit[place] + row, startWidth);
     // The text in front in the same group ends where this one starts.
     final int front = ownInFront[place];
     final long start = front == NO_PLACE
         ? group
-        : group + HeapBits.decodeAt(body, placeBit[front] + row, widthOfColumn[columns.columnOfPlace[front]]);
+        : group + bitsAt(placeBit[front] + row, widthOfColumn(columns.columnOfPlace[front]));
     final long textEnd = group + code;
     if (start > textEnd || textEnd > ownBytes) {
       throw damage("a text leaves the texts of its row");

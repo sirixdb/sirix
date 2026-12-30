@@ -19,6 +19,9 @@ import static io.sirix.page.row.RowPageLayout.laneBytes;
  */
 final class RowBodyEncoder {
 
+  /** A group without a text of its own so far. */
+  private static final int NO_START = -1;
+
   /**
    * No body has more bytes beside its texts, whatever its records are. There are at most 1,024 rows,
    * shapes, columns and values, and a lane ends with a part of a byte.
@@ -189,7 +192,7 @@ final class RowBodyEncoder {
       Arrays.fill(perRow, 0, count, 0);
       int width = 0;
       int fields = 0;
-      int start = RowColumns.NO_COLUMN;
+      int start = NO_START;
       int place = from;
       for (; place < end; place++) {
         final int column = columns.columnOfPlace[place];

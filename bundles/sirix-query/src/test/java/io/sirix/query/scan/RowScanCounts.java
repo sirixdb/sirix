@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -55,8 +56,8 @@ import java.util.concurrent.TimeUnit;
  *   RowScanCounts allocation|callgrind WORKLOAD STORE QUERIES|all WARMUP [cold|warm]
  * </pre>
  *
- * The source of {@code NUMBERS} is a versioning type. Its records have 40 fields, and five commits change one number in some of
- * them, so that most pages are read from several fragments.
+ * The source of {@code NUMBERS} is a versioning type. Its records have 40 fields, and five commits
+ * change one number in some of them, so that most pages are read from several fragments.
  *
  * <p>
  * {@code forms} says how many pages of the last revision of a store have which form, so that no
@@ -117,6 +118,8 @@ public final class RowScanCounts {
 
   private static String records() {
     final StringBuilder json = new StringBuilder(NUMBERS_RECORDS * NUMBERS_FIELDS * 12).append('[');
+    // Values without an order: those of a formula shrink so much in the slotted form that no writer takes rows for them.
+    final SplittableRandom random = new SplittableRandom(NUMBERS_RECORDS);
     for (int i = 0; i < NUMBERS_RECORDS; i++) {
       json.append(i == 0
           ? "{"
@@ -126,10 +129,10 @@ public final class RowScanCounts {
             ? "\""
             : ",\"").append('f').append(field).append("\":");
         switch (field % 4) {
-          case 0 -> json.append((i * 7_919L + field * 31L) % 10_007);
-          case 1 -> json.append(1_700_000_000_000L + i * 1_000L + field);
-          case 2 -> json.append("\"word ").append((i + field) % 11).append('"');
-          default -> json.append("\"text ").append(i * 104_729L % 1_000_003).append('"');
+          case 0 -> json.append(random.nextInt(10_007));
+          case 1 -> json.append(1_700_000_000_000L + i * 1_000L + random.nextInt(1_000));
+          case 2 -> json.append("\"word ").append(random.nextInt(11)).append('"');
+          default -> json.append("\"text ").append(random.nextInt(1_000_003)).append('"');
         }
       }
       json.append('}');

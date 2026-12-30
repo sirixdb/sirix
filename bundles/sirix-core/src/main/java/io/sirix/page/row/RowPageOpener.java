@@ -5,7 +5,6 @@ import io.sirix.node.LE;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 import java.util.Arrays;
 import java.util.List;
 
@@ -36,7 +35,6 @@ public final class RowPageOpener {
   public static final int MAX_MERGED_BYTES = RowPage.MAX_FRAME_BYTES >>> 1;
 
   private final RowPageDirectory directory = new RowPageDirectory();
-  private byte[] body = new byte[0];
   /** The page of whose body {@link #directory} knows everything, and which of its bodies that is. */
   private @Nullable RowPage pageOfDirectory;
   private int fragmentOfDirectory;
@@ -84,8 +82,8 @@ public final class RowPageOpener {
   /**
    * Open the body of a stored page.
    *
-   * @param image has the body from its first byte on. The page takes it over, or gives it back to the
-   *        allocator if it is too small for the table; if this method throws, it still belongs to the
+   * @param image has the body from its first byte on, and at least eight bytes more. The page takes it
+   *        over, or gives it back to the allocator if it is too small for the table; if this method throws, it still belongs to the
    *        caller
    * @param bodyBytes the bytes of the body
    * @param pageKey the page key
@@ -94,9 +92,7 @@ public final class RowPageOpener {
    */
   public RowPage open(final MemorySegment image, final int bodyBytes, final long pageKey, final ShapeTable table) {
     pageOfDirectory = null;
-    body = ScratchBytes.withRoom(body, bodyBytes + Long.BYTES);
-    MemorySegment.copy(image, ValueLayout.JAVA_BYTE, 0, body, 0, bodyBytes);
-    directory.open(body, bodyBytes, pageKey, table);
+    directory.open(image, 0, bodyBytes, pageKey, table);
     clear();
     for (int row = 0; row < directory.rows; row++) {
       final int first = directory.slotOfRow[row];
@@ -115,6 +111,7 @@ public final class RowPageOpener {
     if (!fits) {
       MemorySegment.copy(image, 0, frame, 0, bodyBytes);
       RowFrames.release(image);
+      directory.moveTo(frame);
     }
     writeLanes(bodyBytes, textsEnd);
     for (int shape = 0; shape < shapes; shape++) {
@@ -132,17 +129,17 @@ public final class RowPageOpener {
 
   // ==================== THE PLACES OF VALUES ====================
 
-  /** Know everything of a body of a page. It was checked when the page was opened, so this fails only for lost memory. */
+  /**
+   * Know everything of a body of a page. It was checked when the page was opened, so this fails only for lost memory. The
+   * directory reads the frame of the page from then on, so the caller holds the page.
+   */
   private void read(final RowPage page, final int fragment) {
     if (isRead(page, fragment)) {
       return;
     }
     pageOfDirectory = null;
-    final int bytes = page.bodyBytes(fragment);
-    body = ScratchBytes.withRoom(body, bytes + Long.BYTES);
-    page.copyBody(fragment, body);
-    directory.open(body, bytes, page.pageKey(), page.shapes());
-    directory.placeTexts(bytes);
+    directory.open(page.frame(), page.bodyAt(fragment), page.bodyBytes(fragment), page.pageKey(), page.shapes());
+    directory.placeTexts(page.bodyBytes(fragment));
     pageOfDirectory = page;
     fragmentOfDirectory = fragment;
   }
@@ -164,7 +161,7 @@ public final class RowPageOpener {
         fragment = of;
         read(page, fragment);
       }
-      directory.writeValues(page.shapeInBody(shape), page.frame(), page.valuesOfShape(shape), page.bodyOfShape(shape));
+      directory.writeValues(page.shapeInBody(shape), page.frame(), page.valuesOfShape(shape));
     }
     page.valuesAreWritten();
   }
@@ -180,7 +177,7 @@ public final class RowPageOpener {
     final int inBody = page.shapeInBody(shape);
     final int place = directory.columns.firstPlace[inBody] + index;
     directory.placeValues(inBody, place);
-    directory.writeTexts(inBody, place, page.frame(), page.bodyOfShape(shape));
+    directory.writeTexts(inBody, place);
     directory.writeValue(place, page.frame(), page.valuesOfShape(shape) + (long) index * VALUE_BYTES);
   }
 
