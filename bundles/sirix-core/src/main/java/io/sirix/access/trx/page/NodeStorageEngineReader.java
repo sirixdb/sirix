@@ -1547,7 +1547,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return lookupSlotWithGuard(recordKey, indexType, index, true);
   }
 
-  /** When resolveOverflow is false, an overflow slot returns an empty data segment and a guard. */
+  /**
+   * Lookup with the guard ownership contract of {@link #lookupSlotWithGuard(long, IndexType, int)}.
+   * When {@code resolveOverflow} is false, an overflow slot returns {@link MemorySegment#NULL}
+   * without loading its payload; the caller must still close the returned guard.
+   */
   public SlotLocation lookupSlotWithGuard(long recordKey, IndexType indexType, int index, boolean resolveOverflow) {
     requireNonNull(indexType);
     assertNotClosed();
