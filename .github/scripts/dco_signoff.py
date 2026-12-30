@@ -255,8 +255,12 @@ def github_login_resolver(repository, token, opener=None):
                                                     timeout=LOOKUP_TIMEOUT_SECONDS) as response:
                 payload = json.loads(response.read().decode('utf-8'))
         except urllib.error.HTTPError as error:
+            try:
+                code = error.code
+            finally:
+                error.close()
             raise GateError('looking up the GitHub account of commit %s failed: HTTP %d'
-                            % (commit.short, error.code))
+                            % (commit.short, code))
         except (urllib.error.URLError, OSError, ValueError) as error:
             raise GateError('looking up the GitHub account of commit %s failed: %s'
                             % (commit.short, error))

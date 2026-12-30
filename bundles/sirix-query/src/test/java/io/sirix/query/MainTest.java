@@ -7,8 +7,11 @@ import io.brackit.query.ErrorCode;
 import io.brackit.query.Query;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.QNm;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.query.shell.ShellHighlighter;
 import io.sirix.query.shell.ShellPalette;
+import io.sirix.query.shell.ShellPrompt;
 import org.jline.reader.LineReader;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.UserInterruptException;
@@ -20,10 +23,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.Console;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -164,10 +169,11 @@ final class MainTest {
 
   @Test
   void interactiveQueriesRenderRecoverFromErrorsAndCloseTheirTerminal() throws Exception {
+    final String database = databasePath("shell-ci");
     final LineReader reader = mock(LineReader.class);
     when(reader.readLine(anyString()))
-                                      .thenReturn("jn:store('shell-ci','products','[1]')", "", "1+1", "", "1+", "", "3",
-                                          "")
+                                      .thenReturn("jn:store('" + xquery(database) + "','products','[1]')", "", "1+1",
+                                          "", "1+", "", "3", "")
                                       .thenThrow(new EndOfFileException());
     final Terminal terminal = mock(Terminal.class);
     final TerminalBuilder terminals = mock(TerminalBuilder.class, RETURNS_SELF);
@@ -189,7 +195,7 @@ final class MainTest {
           + banner + banner + nl + "Query result" + nl + "3" + nl + nl + banner, output[0]);
       assertTrue(output[1].startsWith("Error: err:XPST0003:"), output[1]);
       assertTrue(diagnostics.list.isEmpty());
-      verify(reader).readLine("sirix shell-ci/products@1> ");
+      verify(reader).readLine("sirix " + promptName(database) + "/products@1> ");
       verify(readers).terminal(terminal);
       verify(terminal).close();
       final LineReader debug = mock(LineReader.class);
@@ -209,11 +215,13 @@ final class MainTest {
 
   @Test
   void interactiveShellReturnsToThePromptAfterAnyQueryFailureWithoutApplyingItsUpdates() throws Exception {
-    final String document = "jn:doc('shell-failure','data')";
+    final String database = databasePath("shell-failure");
+    final String quoted = xquery(database);
+    final String document = "jn:doc('" + quoted + "','data')";
     final LineReader reader = mock(LineReader.class);
-    when(reader.readLine(anyString())).thenReturn("jn:store('shell-failure','data','{\"a\":1}')", "",
+    when(reader.readLine(anyString())).thenReturn("jn:store('" + quoted + "','data','{\"a\":1}')", "",
         // A store failure (not a QueryException) after an update was already queued.
-        "for $n in ('data','missing') return insert json {'x':1} into jn:doc('shell-failure',$n)", "",
+        "for $n in ('data','missing') return insert json {'x':1} into jn:doc('" + quoted + "',$n)", "",
         // A dynamic query error after an update was already queued.
         "for $i in (1,0) return insert json {'y': 1 idiv $i} into " + document, "",
         "insert json {'c':3} into " + document, "", document, "").thenThrow(new EndOfFileException());
@@ -336,16 +344,37 @@ final class MainTest {
     }
   }
 
+  /**
+   * TXN-705: a store function wraps what the engine throws in a query error named after it. The shell
+   * still reports an unknown commit outcome in its own words, with the revision, and keeps the whole
+   * failure as the cause.
+   */
+  @Test
+  void anUnknownCommitOutcomeIsReportedInItsOwnWordsUnderAnyWrapper() {
+    final CommitOutcomeUnknownException unknown = new CommitOutcomeUnknownException("shop", "orders", 7,
+        Instant.parse("2026-12-24T08:00:00.123456Z"), false, new IOException("fsync failed"));
+    final QueryException wrapped = new QueryException(unknown, new QNm("store failed"));
+    for (final RuntimeException failure : new RuntimeException[] {unknown, wrapped,
+        new IllegalStateException("apply failed", wrapped)}) {
+      final QueryException reported = Main.asQueryException(failure);
+      assertEquals(ErrorCode.BIT_DYN_INT_ERROR, reported.getCode());
+      assertEquals("bit:BIDY0300: " + unknown.getMessage(), reported.getMessage());
+      assertTrue(reported.getMessage().contains("revision 7"), reported.getMessage());
+      assertSame(failure, reported.getCause());
+    }
+  }
+
   @Test
   void queryScriptsRunEveryBlankLineSeparatedQueryInOneSessionAndReportFailuresInTheStatus() throws Exception {
     // Initialize logging before stdout is captured, so its one-time status output stays out of it.
     LoggerFactory.getLogger(Main.class);
-    final String document = "jn:doc('script-session','data')";
+    final String quoted = xquery(databasePath("script-session"));
+    final String document = "jn:doc('" + quoted + "','data')";
     final Path script = directory.resolve("session script.xq");
     // CRLF line ends, a multi-line query, repeated and whitespace-only separators, no final blank line.
+    final String store = "jn:store('" + quoted + "','data','{\"a\":1}')";
     Files.writeString(script,
-        String.join("\r\n", "jn:store('script-session','data','{\"a\":1}')", "", "",
-            "for $i in (1,0) return insert json {'y': 1 idiv $i} into " + document, "  ",
+        String.join("\r\n", store, "", "", "for $i in (1,0) return insert json {'y': 1 idiv $i} into " + document, "  ",
             "insert json {'c':3} into " + document, "", "let $d := " + document, "return $d.c"));
     final String[] failed = invoke(-1, "", "-iqf", script.toString(), "--no-color");
     final String nl = System.lineSeparator();
@@ -463,6 +492,33 @@ final class MainTest {
     }
   }
 
+  /**
+   * A database path unique to this test class instance, so a second Gradle run without {@code clean}
+   * does not hit SIRIXDBF0006 under {@code build/sirix-data}. Neighbouring tests already isolate via
+   * {@link TempDir}. Forward slashes; {@link ShellPrompt} unquotes before truncating, so pass this
+   * raw path to {@link #promptName(String)}. Use {@link #xquery(String)} only when embedding the path
+   * in a query.
+   */
+  private String databasePath(final String name) {
+    return directory.resolve(name).toString().replace('\\', '/');
+  }
+
+  private static String xquery(final String value) {
+    return value.replace("'", "''");
+  }
+
+  /** The 80-character database fragment {@link ShellPrompt} puts in a prompt. */
+  private static String promptName(final String database) {
+    final StringBuilder safe = new StringBuilder(Math.min(database.length(), 80));
+    for (int i = 0; i < database.length() && i < 80; i++) {
+      final char c = database.charAt(i);
+      safe.append(Character.isISOControl(c)
+          ? '?'
+          : c);
+    }
+    return safe.toString();
+  }
+
   private static int occurrences(final String text, final String part) {
     int count = 0;
     for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + part.length()))
@@ -537,7 +593,7 @@ final class MainTest {
   void batchQueryErrorExitsTheProcessWithADiagnostic() throws Exception {
     final Path error = directory.resolve("error.txt");
     final Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-        "--enable-preview", "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "-Xmx128m",
+        "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "-Xmx128m",
         "-Dstderr.encoding=UTF-8", "-Duser.home=" + directory, "-cp", System.getProperty("java.class.path"),
         Main.class.getName(), "-q", "1+").redirectOutput(directory.resolve("out.txt").toFile())
                                          .redirectError(error.toFile())
@@ -562,8 +618,8 @@ final class MainTest {
     for (int mode = 0; mode < 3; mode++) {
       final List<String> arguments =
           new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-              "--enable-preview", "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED",
-              "-Xmx128m", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Duser.home=" + directory,
+              "--add-modules=jdk.incubator.vector", "--enable-native-access=ALL-UNNAMED", "-Xmx128m",
+              "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Duser.home=" + directory,
               "-Dlogback.configurationFile=" + logging, "-cp", System.getProperty("java.class.path"),
               Main.class.getName(), "-qf", query.toString()));
       if (mode == 1)

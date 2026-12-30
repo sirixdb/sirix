@@ -43,7 +43,7 @@ Databases.createJsonDatabase/openJsonDatabase and createXmlDatabase/openXmlDatab
 - **Code:** [DatabaseHandle.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseHandle.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`
 - **Verified by:** [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java):`failedDerivedOpenReleasesOwnershipAndRepeatsRefusal`; [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java); [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java) **Planned:** JavaOwnershipConformance: two handles/two sessions, close in either order, use-after-close, dirty close, failed cleanup/retry and callbacks.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Failure-resistant teardown and hook guards now have source-mapped regressions in TXN-502 through TXN-504 and TXN-801 through TXN-804. Complete durability-outcome handling remains designed under TXN-705.
+- **Gap/note:** Failure-resistant teardown and hook guards now have source-mapped regressions in TXN-502 through TXN-504 and TXN-801 through TXN-804. The unknown durability outcome is TXN-705.
 
 Closing a database handle MUST release that handle’s ownership without invalidating another live handle’s independent ownership. Resource sessions and transactions MUST follow TXN teardown and worker-fence requirements; after successful close, operations requiring live state MUST fail clearly. Try-with-resources MUST NOT imply commit of dirty data. A resource open that fails before returning a session MUST release ownership acquired by that attempt, preserve existing ownership, and repeat any outstanding compatibility checks on a retry.
 
@@ -78,12 +78,12 @@ moveTo(key) MUST return false for an absent node and preserve the prior cursor p
 ### JAPI-106 — Errors preserve outcome distinctions
 
 - **Level:** MUST
-- **Status:** designed
+- **Status:** partial
 - **Since:** 1.0
-- **Code:** [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java); [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java); [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java); [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`
-- **Verified by:** [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** JavaCommitOutcomeConformance: verify ordinary failure with rollback/retry, normal revision-N receipt after each cleanup fault, CommitOutcomeUnknownException for uncertain I/O, preserved causes, closed/fenced writer state and explicit recovered result; ensure legacy durable-failure classification is absent.
-- **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
-- **Gap/note:** Current NodeTrx.commit returns the transaction object and lacks the unknown-outcome exception/receipt API. Known durable cleanup failures follow [TXN-307](TXN-transactions-durability.md#txn-307--known-durable-commit-survives-cleanup-failure); remaining uncertainty-handling gaps belong to [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry). Exact result/exception fields and resolved-outcome query signatures must be specified before freezing the compiled manifest; the three outcomes and exception name are decided.
+- **Code:** [SirixUsageException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixUsageException.java); [SirixIOException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixIOException.java); [SirixRevisionPrunedException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixRevisionPrunedException.java); [UnsupportedStoreFeatureException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/UnsupportedStoreFeatureException.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [CommitOutcomeUnknownException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/CommitOutcomeUnknownException.java); [CommitOutcome.java](../bundles/sirix-core/src/main/java/io/sirix/api/CommitOutcome.java); [ResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java):`resolveCommitOutcome`
+- **Verified by:** [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java); [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java) (CommitOutcomeUnknownException for uncertain I/O, preserved cause, fenced writer state and the resolved result after reopen) **Planned:** the normal revision-N receipt after each cleanup fault; ensure legacy durable-failure classification is absent.
+- **Evidence class:** code+test (local execution of the mapped classes for the unknown outcome; source inspection otherwise)
+- **Gap/note:** The unknown outcome has its API: `CommitOutcomeUnknownException` (database, resource, revision, commit timestamp, cause, `isRefusal` for an operation refused because of another transaction's commit, and `findIn` for wrapped failures), the three-valued `CommitOutcome` and `ResourceSession.resolveCommitOutcome`; [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) states their behaviour and the [manifest](JAPI-stable-api-manifest.md) their signatures. Still open: NodeTrx.commit returns the transaction object instead of a revision-N receipt. Known durable cleanup failures follow [TXN-307](TXN-transactions-durability.md#txn-307--known-durable-commit-survives-cleanup-failure).
 
 Java APIs MUST distinguish ordinary known pre-commit-point failures, successful committed revision N and unknown durability outcomes. Known post-durable cleanup failures MUST return N normally, log the failure, flag repair and close the writer under TXN-307; they MUST NOT throw a distinct durable-failure exception. Uncertain durability MUST throw CommitOutcomeUnknownException, preserve its I/O cause, stop resource writes without fsync retry, and expose the recovered N-present/N-absent result after reopen. Other APIs MUST distinguish invalid arguments, lifecycle errors, unsupported features, corrupt I/O and pruned revisions. Reentrant hook lifecycle calls MUST use IllegalStateException.
 
@@ -262,6 +262,85 @@ or changed by that refusal. `ResourceConfiguration` and its builder MUST name th
 the name `hashKind` (CONF-102). When the implementation lands, the stable manifest MUST drop the
 POSTORDER constant before the 1.0 API is frozen.
 
+### JAPI-114 — One JVM option
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [build.gradle](../build.gradle) `compileJava`; [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java)
+- **Verified by:** [PublishedClassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/PublishedClassesTest.java) (class files); [FewestOptionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/FewestOptionsTest.java) (child JVMs).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The option list and the reason for each entry are in the [operations guide](../docs/operations.md#2-jvm-options). The Vector API leaves incubation in no released JDK, and a jar manifest has no entry that adds a module, so the option cannot move into an artifact. Third-party jars are covered by the child JVMs only, not by the class-file check.
+
+A program that uses the published jars MUST need exactly one JVM option on JDK 25, `--add-modules=jdk.incubator.vector`, for every operation of the Java API: create, open, write, commit, read of any revision, import, difference, history, serialization and query, for JSON and for XML, with each versioning type and each storage type.
+
+It MUST NOT need `--enable-preview`, `--add-exports` or `--add-opens`. No class file of `sirix-core` or `sirix-query` may depend on a preview feature of the JDK, or name a type in a package that its module does not export to every module.
+
+Without `--enable-native-access=ALL-UNNAMED` the same operations MUST return the same results. JDK 25 then prints one warning. The option becomes necessary in a JVM that denies native access.
+
+### JAPI-115 — A missing JVM option is named by the first call
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RuntimeRequirements.java](../bundles/sirix-core/src/main/java/io/sirix/access/RuntimeRequirements.java); [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java); [SirixVerticle.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/SirixVerticle.kt); [SirixMcpServer.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/SirixMcpServer.java)
+- **Verified by:** [RuntimeAdmissionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeAdmissionTest.java) and [REST RuntimeAdmissionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RuntimeAdmissionTest.kt) (in-process admission refusals); [RuntimeRequirementsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/RuntimeRequirementsTest.java); [MissingJvmOptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/MissingJvmOptionTest.java) (child JVMs); [RuntimeRequirementsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RuntimeRequirementsAllocationBudgetTest.java); [RestMissingJvmOptionTest.java](../bundles/sirix-rest-api/src/test/java/io/sirix/rest/RestMissingJvmOptionTest.java) and [McpMissingJvmOptionTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/McpMissingJvmOptionTest.java) (child JVMs).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A JDK older than 25 refuses the class files before any check of this library can run; the JVM's own message names both versions.
+
+Creating a database, opening one, and asking for the global buffer manager MUST first check the options of JAPI-114. If the vector module is missing, or the JVM denies native access to this library, the call MUST throw `SirixUsageException` whose message
+
+1. names the one missing option exactly as it has to be typed, and no option that is not missing;
+2. says where to add it for the `java` command, for Maven and for Gradle.
+
+The REST server and the MCP server MUST make the same check before they accept a request, and end with that message on standard error.
+
+The refused call MUST NOT create a file or a directory. Every later call in the same JVM MUST fail in the same way, not with `NoClassDefFoundError`.
+
+The check MUST run once per process. A later call reads one constant and allocates nothing, and nothing on the path of a transaction, a commit, a page read or a query performs it. A native image MUST skip it, because its options are fixed when the image is built.
+
+### JAPI-116 — The console belongs to the program
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [logback.xml](../bundles/sirix-core/src/main/resources/logback.xml); [build.gradle](../bundles/sirix-query/build.gradle)
+- **Verified by:** [FewestOptionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/FewestOptionsTest.java) (output of child JVMs); [PublishedClassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/startup/PublishedClassesTest.java) (one configuration file).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** `sirix-core` still brings Logback and its configuration file. A program with a `logback.xml` of its own gets Logback's report of two files. Whether the libraries should bring no logging backend at all is open for the maintainer; see [the decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer).
+
+A program that stores, reads and queries through `sirix-core` and `sirix-query`, and configures no logging, MUST find nothing on standard output that it did not print itself. Standard error MAY carry warnings of the JVM and log events of level ERROR, and WARN where the shipped configuration says so. The library jars together MUST ship at most one `logback.xml`, and Logback MUST read it without a warning, because one warning makes Logback print its whole start-up report to standard output.
+
+### JAPI-117 — One dependency is enough to compile
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [build.gradle](../bundles/sirix-query/build.gradle)
+- **Verified by:** [first-program.sh](../tests/examples/first-program.sh) in its mode `build`: Maven and Gradle compile and run the documented program against a published `sirix-query` alone.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Checked for `sirix-query` only. Transitive closure of the other modules belongs to JAPI-101.
+
+The public API of `sirix-query` exposes types of `sirix-core`. Its published metadata MUST therefore declare `sirix-core` as a compile dependency, so that a program that names only `io.sirix:sirix-query` compiles in Maven and in Gradle.
+
+### JAPI-118 — A new version in one call
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonNewVersion.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonNewVersion.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java):`importNewVersion`; [Import.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/io/Import.java)
+- **Verified by:** [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java); [JsonNewVersionFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionFailureTest.java); [JsonNewVersionUncertainOutcomeTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionUncertainOutcomeTest.java); [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionOraclePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNewVersionOraclePropertyTest.java); [SirixDeweyIDSiblingOrderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/SirixDeweyIDSiblingOrderPropertyTest.java); [SirixDeweyIDRelationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/SirixDeweyIDRelationsTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Listed as [expert](JAPI-stable-api-manifest.md), so its signature is no 1.x promise yet. JSON only. XML has the same import in `xn:import`, but its difference exists as an XQuery script in `sirix-query` only; which form a Java caller should get is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)). The call reads both documents completely and builds the new one in a temporary database beside the target.
+
+A program that holds the complete new text of a JSON document MUST be able to store it as the next revision and learn what changed with one call and without a query: `JsonNewVersion.store(session, document)`.
+
+1. **One revision.** A successful call MUST commit exactly one revision. That revision holds `document`: the same values, the same member names, the same order. Every earlier revision stays as it was. On resources with Dewey IDs, sibling IDs MUST remain strictly increasing in document order, including after moving or inserting repeated array values. A sibling ID generated between two bounds MUST be strictly greater than the left bound and strictly less than the right bound, including refined bounds. A document equal to the newest revision is committed as well; its difference is empty.
+2. **The answer.** The call MUST return what `BasicJsonDiff.generateDiff` returns for the revision the document was compared with and the revision it became, also when other writers commit before or after it. The answer names both revision numbers.
+3. **Refusal.** Text that is not exactly one JSON value under RFC 8259, or is nested more than 255 levels deep, MUST be refused with `SirixUsageException`. After any failure before the new revision is durable, a failed commit included, there MUST be no new revision, no open write transaction and no file left behind, and the next call MUST work. A commit of the target whose outcome is unknown is the one exception ([TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)): the call MUST throw its `CommitOutcomeUnknownException` for the target, leave no open write transaction and no staged file, and every later call MUST be refused until the database is reopened. The same refusal follows a truncation that left the history in doubt. A failed barrier while the document is staged beside the target concerns no revision of the target, so it is an ordinary failure.
+4. **Ownership.** The call opens and closes its own write transaction. If the session already has one, the call MUST fail as `beginNodeTrx` does. It MUST NOT close the session.
+5. **One algorithm.** `jn:import` MUST store the same revision for the same text.
+
 ### JAPI-201 — Hook API guarantees
 
 - **Level:** MUST
@@ -316,6 +395,32 @@ A source that resolves to the document node of an empty document copies nothing:
 
 A copy is no import. `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling`, `replaceNode(XMLEventReader)` and `XmlShredder` read a document: they trim each run of character data, and drop a run that is then empty and an empty comment. This requirement does not change them, and a copy MUST NOT apply those rules.
 
+### JAPI-305 — Stored DeweyIDs follow the document
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling`, `moveSubtreeToRightSibling`; [XmlDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlDeweyIDManager.java):`computeNewDeweyIDs`; [JsonDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonDeweyIDManager.java):`computeNewDeweyIDs`; [AbstractDeweyIDManager.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractDeweyIDManager.java):`requireStorable`, `requireInsertStorable`; [DeweyIDEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeweyIDEncoder.java):`guaranteedDivisionCount`; [SirixDeweyID.java](../bundles/sirix-core/src/main/java/io/sirix/node/SirixDeweyID.java):`newBetween`
+- **Verified by:** [XmlMoveDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlMoveDeweyIdTest.java); [DeweyIdLengthLimitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/DeweyIdLengthLimitTest.java) for the length limit; [DeweyIdAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/DeweyIdAllocationBudgetTest.java); [XmlDeweyIdHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlDeweyIdHistoryTest.java); [XmlDeweyIdHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlDeweyIdHistoryPropertyTest.java); [JsonMoveDeweyIdTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonMoveDeweyIdTest.java); [SirixDeweyIDRelationsTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/SirixDeweyIDRelationsTest.java); [XmlMoveSelectionHistoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlMoveSelectionHistoryTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane.
+
+On a resource that stores DeweyIDs, every document node MUST have one. In every committed revision, and in a write transaction after each edit that returned normally, the DeweyIDs MUST satisfy:
+
+1. They are distinct.
+2. Ascending DeweyIDs are document order: a node, its namespaces in stored order, its attributes in stored order, then its children in sibling order, each with its subtree. Comparing DeweyIDs and comparing their encoded bytes give the same order.
+3. Every node lies below its parent. The parent of the DeweyID of a child or namespace is the DeweyID of its parent node; the DeweyID of an attribute lies below the attribute root of its element.
+
+`moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST give the moved node and every node below it, namespaces and attributes included, a DeweyID of the new position. An insert, a removal, a copy and a move MUST leave the DeweyID of every other node as it was, and so MUST a move to the position the subtree already has. Each of the three moves MUST return the transaction it was called on, also when the subtree already has the position.
+
+This holds wherever the edit falls in the transaction: before and after an explicit or automatic commit, a rollback and a `revertTo`, and for any number of moves of one subtree within the length limit below. Such a boundary MUST NOT make an edit fail. [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary) says where an automatic commit may fall.
+
+**Length limit.** An encoded DeweyID has at most 1,021 bytes in an XML resource and at most 893 bytes in a JSON resource, where a page keeps the header of an object field beside the DeweyID. Every node whose DeweyID is within the limit MUST commit and read back, whatever its kind and the size of its value. An insert, a copy, an import or a move that needs a longer DeweyID, or one behind the last a division can count, MUST fail in that call with `SirixUsageException`, and MUST NOT return normally and fail at the commit. It leaves the transaction rollback-only ([TXN-308](TXN-transactions-durability.md#txn-308--atomic-operation-guard)). After the rollback the last committed revision is unchanged and the transaction works again.
+
+**Insert work.** An insert MUST count the encoded length of its new DeweyID at most once, including the count its encoder already performs. The length limit MUST introduce no additional per-insert allocation. The guard MUST leave encoding to the node factory whenever the number of divisions alone guarantees that even the largest encodable division values would fit. This includes the largest such count for each resource limit.
+
+A DeweyID grows by at least one byte for each level of the document, and with the default sibling distance, by one byte for about every four nodes that are placed one after the other at the same place between two siblings or before a first child.
+
 ### JAPI-306 — A flat JSON diff applied to the first revision yields the second
 
 - **Level:** MUST
@@ -351,6 +456,25 @@ Two stored JSON numbers are equal exactly when their JSON texts denote the same 
 
 Every comparison of two JSON revisions MUST use this rule: the flat diff in all its sources ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)) and the change entries of a diff-annotated read ([REST-302](REST-api.md#rest-302--change-entries-are-a-function-of-the-two-revisions)). A revision that only spells a number differently therefore holds no change of it. The number itself is stored and served as it was written, and the node hash, which covers the stored encoding ([TXN-909](TXN-transactions-durability.md#txn-909--what-a-nodes-hash-covers)), changes with it. Comparing two integral numbers of at most 64 bits MUST allocate nothing.
 
+### JAPI-308 — A new version keeps the identity of its fields
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TreeMatcher.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeMatcher.java):`matchMembers`
+- **Verified by:** [JsonNewVersionPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/JsonNewVersionPropertyTest.java); [JsonNewVersionOraclePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonNewVersionOraclePropertyTest.java); [JsonNewVersionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Array elements have no name. They are matched by what they contain ([JAPI-309](#japi-309--an-import-keeps-the-identity-of-what-did-not-change)), and this requirement does not promise which element is matched with which beyond rule 4. A key of its own for array elements, such as an `id` member, is open for the maintainer ([decision](../docs/FIRST_HOUR.md#decisions-for-the-maintainer)).
+
+When a complete new JSON document is imported over an old one (`jn:import`, [JAPI-118](#japi-118--a-new-version-in-one-call)), the history of a field MUST NOT end because its value changed. A node is **kept** if it has the same node key in both revisions.
+
+1. The root value MUST be kept if it is an object in both versions or an array in both versions.
+2. If an object is kept, wherever it is, each of its members MUST be kept if the object has a member with the same name in both versions and both values have the same JSON type: object, array, string, number, boolean or null. This MUST hold also if an equal member exists in another object.
+3. A kept member whose string, number or boolean differs MUST appear in the flat diff as one `update`, not as a deletion and an insertion, unless it or an object around it also moved among its siblings: a moved node is a `delete` and an `insert` with the same node key, content included ([JAPI-306](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second)). A member whose value changed its JSON type is a replacement under [JAPI-301](#japi-301--json-type-changing-value-replacement).
+4. An object in an array of which one member changed, while its other members and all other elements are unchanged and at least half of its descendants stay, MUST be kept.
+
+If an object holds a name more than once, rule 2 applies to the first occurrence in each version.
+
 ### JAPI-309 — An import keeps the identity of what did not change
 
 - **Level:** MUST
@@ -368,7 +492,7 @@ The identity of a node is its node key; the history of a node is what its key he
 3. Children of an element, object or array that is kept MUST be matched by content before position: equal ones, first those beside a kept one, then those that begin or end both lists, then others; after them those with the most words in common, those whose name alone changed, and only then as the only child of that name that is left on both sides, or by the place between two neighbours that are kept. An entry that was only renumbered is therefore still the same entry. The first 4,096 words of a node and its descendants, in document order, decide what it is similar to; once they are found, a further descendant MUST NOT be read for it.
 4. The edit script MUST contain nothing for equal documents. If one subtree was inserted or removed, or one value changed and kept its type, every other node MUST keep its key, its parent and its order, also if entries beside it are equal to it or resemble it, and as far as rule 1 does not decide; the script then holds one operation for a changed value or a removed subtree. For one moved subtree among entries with different texts it holds one operation. Of the children that keep their parent, as few as possible move.
 5. The values read, the memory and the allocated bytes MUST grow with the number of nodes and not with the product of the two documents: a value is read at most four times in each document for a list of entries, and in nested parts once more for each level above it that equality does not decide, and the import of such a list over an equal one allocates at most 1,024 bytes for each node of the two documents.
-6. In JSON, a name decides about the members of an object that is kept: if both versions of the object have a member of that name and both values have the same JSON type (object, array, string, number, boolean or null), the member MUST be kept, whatever its value is, and also if an equal member exists in another object. If an object holds a name more than once, this applies to the first occurrence in each version.
+6. In JSON, a name decides about the members of an object that is kept, before their content does: rule 2 of [JAPI-308](#japi-308--a-new-version-keeps-the-identity-of-its-fields).
 
 What is not promised: which one of several equal small texts is which when their context changed too, and the identity of a text of which most words changed. A reader of the history MUST NOT take a kept key as proof that a person changed this very node.
 
@@ -380,7 +504,7 @@ What is not promised: which one of several equal small texts is which when their
 - **Code:** [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java):`apply`, `placeChildren`; [XmlEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlEditScript.java); [JsonEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonEditScript.java); [TreeSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeSnapshot.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [FMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/FMSEImport.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java)
 - **Verified by:** [ImportExactnessPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportExactnessPropertyTest.java); [ImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportConformanceTest.java); [ImportCommitFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ImportCommitFailureTest.java) and [its counterpart for a session that stays open](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportCommitFailureTest.java) (XML); [XmlPrefixRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPrefixRenameTest.java)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import that matched by an id attribute never ended, and an XML import lost or misplaced comments, processing instructions, namespace declarations and prefixes, or failed ([write-up](../docs/postmortems/import-with-id-never-ends.md)). A failed commit of `xn:import` left its writer open ([write-up](../docs/postmortems/import-failure-keeps-writer-open.md)); for `jn:import` rule 5 is not verified here.
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import that matched by an id attribute never ended, and an XML import lost or misplaced comments, processing instructions, namespace declarations and prefixes, or failed ([write-up](../docs/postmortems/import-with-id-never-ends.md)). A failed commit of `xn:import` left its writer open ([write-up](../docs/postmortems/import-failure-keeps-writer-open.md)); for `jn:import` rule 5 is verified by [JsonNewVersionFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionFailureTest.java).
 
 An import takes the head revision of a resource to a new document as one revision: `xn:import`, `jn:import`, `FMSEImport` and `JsonFMSEImport`, by whatever way the query functions are called (Java API, REST, shell, MCP). For any stored document, any new document and any id attribute, present or not, unique or not:
 
@@ -391,6 +515,66 @@ An import takes the head revision of a resource to a new document as one revisio
 5. An import that fails, in its commit too, MUST leave no write transaction open: the next writer of the resource, an import or any other, works without a restart and starts from the last committed revision. If the outcome of the commit is unknown, [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) decides about both rules: the new revision exists completely or not at all, and no write transaction stays open either.
 
 `XmlNodeTrx.setName` MUST store the whole name it is given. A name that differs from the present one in its prefix alone is another name.
+
+### JAPI-311 — A store creates only a database that is not there
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createAndOpenJsonDatabase`, `createAndOpenXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`; [NewDatabase.java](../bundles/sirix-query/src/main/java/io/sirix/query/NewDatabase.java); [CreationRollback.java](../bundles/sirix-query/src/main/java/io/sirix/query/CreationRollback.java); [TakenDatabasePath.java](../bundles/sirix-query/src/main/java/io/sirix/query/TakenDatabasePath.java); [ShredderTarget.java](../bundles/sirix-core/src/main/java/io/sirix/service/ShredderTarget.java); [WikipediaImport.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/WikipediaImport.java)
+- **Verified by:** [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java); [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [UriCreationOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UriCreationOwnershipTest.java); [RefusedCreateThenNewVersionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RefusedCreateThenNewVersionTest.java) (beside [JAPI-118](#japi-118--a-new-version-in-one-call)); [UnknownOutcomeOfACreationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UnknownOutcomeOfACreationTest.java); [UnknownOutcomeOfAnImporterTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/UnknownOutcomeOfAnImporterTest.java) (a commit whose outcome is unknown)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Decided by the maintainer on 2026-12-29. Until then every `create` with content removed an existing database, with all its resources, before it read its input, so unreadable input, a full disk or a crash left neither the old content nor the new. Partial until the tests have passed in a default CI lane. A crash during a creation can leave the unfinished new database under its name. For cleanup, including when settings were not written yet, use `Databases.removeDatabase` ([TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed)); store `drop` requires a database with settings.
+
+Every `create` of the two library stores MUST refuse a name under which a database exists: `create`,
+`createFromPaths`, `createFromUris`, `createFromJsonStrings` and `createParallel` of
+`BasicJsonDBStore`, and every `create` of `BasicXmlDBStore`. There MUST NOT be an option that replaces
+the database instead. The refusal MUST come before the call reads its input, opens a file, a URI or a
+stream, or changes anything in the directory. URI creation MUST claim the target before opening any
+URI, including when the path holds an incomplete database. It MUST open every URI before loading any
+resource; an acquisition failure MUST close all acquired inputs and roll back the claimed database.
+The existing database MUST stay readable and writable,
+also for a caller that has it open. The refusal MUST name the database and the two ways on: drop it
+first, or add a resource to it.
+
+Of several callers that create one name at the same time, in one process or in several, exactly one
+MUST succeed. The others MUST be refused, and nothing of the database that was created may change. The
+creator MUST own the database from its creation until it is filled or a failed creation has been
+removed, so no other process can use it before either completes. Rollback MUST preserve the original
+failure, attach cleanup failures (including errors), and restore an interrupt after cleanup.
+
+When a creation fails after it has begun, for example because its input is not well-formed or the disk
+is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
+resource that another caller put into the database meanwhile MUST stay, and with it the database. When
+that resource has a name the call is about to use, the creation MUST fail and MUST NOT write into it; a
+caller who may not write that resource gets the refusal that
+[REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) asks for. The
+failure of the creation MUST be raised, with a failure of the removal attached to it. Store exception
+translation MUST retain attached cleanup failures as well as the original reason, including when a
+wrapper has no cause. When the outcome of the creation's commit is unknown, the call MUST report an
+ordinary failure if it has removed what it wrote, and the unknown outcome if the removal failed: then
+the name is not free, and the document may be durable
+([TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
+clause 5). A resource this call failed to create MUST NOT be reported as belonging to
+another caller or require write authorization. Its unfinished files belong to this call for rollback;
+a resource present before creation (or before a parallel loader announces its names) does not.
+
+The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
+refuse an existing target database in the same way, before they open the input file, and give the
+database up when the import is complete. A `WikipediaImport` owns the database it has created: when its
+constructor or its import fails, the database MUST be gone.
+
+### JAPI-312 — A refused move changes nothing
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`moveSubtreeToRightSibling`, `moveSubtreeToLeftSibling`, `checkAncestors`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`moveSubtreeToRightSibling`, `moveSubtreeToLeftSibling`, `checkMoveAncestors`
+- **Verified by:** [RefusedMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RefusedMoveTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. The exception types differ between the reasons and are not promised here.
+
+`moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST throw when the node to move does not exist, is the current node, is an ancestor of the current node, or cannot stand at the place asked for. The document root has no siblings, so a move beside it is refused in XML and JSON alike. A refused move MUST leave the document, its indexes and its path summary as they were, MUST leave the cursor on the node it was on, and MUST leave the transaction able to edit and to commit.
 
 ## Replacement rationale (informative)
 
@@ -404,7 +588,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 
 - Complete the compiled signature artifact and transitive support-type entries under the decided three-tier boundary; see
   [candidate manifest](JAPI-stable-api-manifest.md).
-- Revision-N success receipt, CommitOutcomeUnknownException fields and recovered-outcome API signatures; the exception name and three outcome behaviors are decided.
+- Revision-N success receipt of a commit; the unknown-outcome exception and the resolved-outcome API exist (JAPI-106, TXN-705).
 - Dispatcher registration/removal/resume signatures and timeout/queue configuration keys/ranges; view ownership, replay, exception/no-retry policy and 5-second/10,000 defaults are decided.
 - Pin externally exposed query-library signatures and complete the expert support/deprecation window. Low-level page/storage/index/cursor internals are decided internal; no JPMS export lockdown is planned for 1.0.
 
@@ -417,7 +601,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-103 | [DatabaseOwnershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseOwnershipTest.java); [JsonDatabaseLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonDatabaseLifecycleTest.java) **Planned:** JavaOwnershipConformance: two handles/two sessions, close in either order, use-after-close, dirty close, failed cleanup/retry and callbacks. | partial |
 | JAPI-104 | [JsonConcurrentAccessTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonConcurrentAccessTest.java); [AutoCommitRevisionReadStressTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AutoCommitRevisionReadStressTest.java) **Planned:** TransactionThreadingConformance: independent snapshots concurrent with writer, timer races with writer-visible index serving under runLocked. | partial |
 | JAPI-105 | [JsonNodeTrxMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/JsonNodeTrxMoveTest.java) **Planned:** CursorMovementConformance: JSON/XML absent/deleted/negative keys from root and non-root, retained historical keys, assert position unchanged. | partial |
-| JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java) **Planned:** JavaCommitOutcomeConformance: verify ordinary failure with rollback/retry, normal revision-N receipt after each cleanup fault, CommitOutcomeUnknownException for uncertain I/O, preserved causes, closed/fenced writer state and explicit recovered result; ensure legacy durable-failure classification is absent. | designed |
+| JAPI-106 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [StoreFeaturesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoreFeaturesTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java); [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java) (CommitOutcomeUnknownException for uncertain I/O, preserved cause, fenced writer state and the resolved result after reopen) **Planned:** the normal revision-N receipt after each cleanup fault; ensure legacy durable-failure classification is absent. | partial |
 | JAPI-107 | [MultipleCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/MultipleCommitTest.java); [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/NodeStorageEngineWriterTruncateToRevisionIntegrationTest.java) **Planned:** JavaTransactionStateConformance: compare writer/session/read-only revision numbers before/after all control operations. | partial |
 | JAPI-108 | [TransactionImplTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionImplTest.java); [TransactionFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/TransactionFailureConformanceTest.java); [PostDurableCleanupFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PostDurableCleanupFailureTest.java); [TransactionCompensationPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/TransactionCompensationPropertyTest.java) **Planned:** MultiResourceBoundaryConformance: invoke beginTransaction and assert explicit unsupported failure with unchanged resource heads. | partial |
 | JAPI-109 | No existing test mapped. **Planned:** JavaApiTierConformance: verify exact member-tier coverage and inherited exclusions; assert storage/index/controller/cache/record access stays internal even on stable session/transaction types, and expert callbacks are visibly labelled. | designed |
@@ -425,11 +609,20 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-111 | [JsonConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonConditionalWriteConformanceTest.java); [XmlConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlConditionalWriteConformanceTest.java); [ConditionalWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/ConditionalWritePropertyTest.java) **Planned:** JavaConditionalWriteConformance remainder, see the requirement. | partial |
 | JAPI-112 | See [JAPI-112 verification](#japi-112--descendant-count-option-and-honest-refusal). | partial |
 | JAPI-113 | See [JAPI-113 verification](#japi-113--hash-kind-api-domain). | [See requirement](#japi-113--hash-kind-api-domain) |
+| JAPI-114 | See [JAPI-114 verification](#japi-114--one-jvm-option). | partial |
+| JAPI-115 | See [JAPI-115 verification](#japi-115--a-missing-jvm-option-is-named-by-the-first-call). | partial |
+| JAPI-116 | See [JAPI-116 verification](#japi-116--the-console-belongs-to-the-program). | partial |
+| JAPI-117 | See [JAPI-117 verification](#japi-117--one-dependency-is-enough-to-compile). | partial |
+| JAPI-118 | See [JAPI-118 verification](#japi-118--a-new-version-in-one-call). | partial |
 | JAPI-201 | See [requirement mapping](#japi-201--hook-api-guarantees). | partial |
 | JAPI-301 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue` **Planned:** JsonReplaceIdentityConformance: every scalar same-kind pair and every different JSON-kind pair, object field and array item, fused/overflow, rollback/reopen, assert node keys, REPLACEDOLD/REPLACEDNEW and exact patch result. | partial |
 | JAPI-302 | [JsonIdentityCopyIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonIdentityCopyIntegrationTest.java) **Planned:** JsonReplacementCopyConformance: replace with a source object/array, compare keys and values, mutate source independently and verify replacement snapshot. | partial |
 | JAPI-303 | [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java) | partial |
+| JAPI-305 | See [JAPI-305 verification](#japi-305--stored-deweyids-follow-the-document). | partial |
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
+| JAPI-308 | See [JAPI-308 verification](#japi-308--a-new-version-keeps-the-identity-of-its-fields). | partial |
 | JAPI-309 | See [JAPI-309 verification](#japi-309--an-import-keeps-the-identity-of-what-did-not-change). | partial |
 | JAPI-310 | See [JAPI-310 verification](#japi-310--an-import-ends-and-holds-exactly-the-imported-document). | partial |
+| JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |
+| JAPI-312 | See [JAPI-312 verification](#japi-312--a-refused-move-changes-nothing). | partial |

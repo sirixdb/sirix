@@ -9,8 +9,8 @@ conformance or frozen release artifact is claimed by this documentation change.
 
 | Chapter | Contract | Status |
 |---|---|---|
-| [CONV](CONV-conventions.md) | normative language, IDs, evidence, the traceability tool with its waivers and rollout, official work budgets, timed acceptance verdict, results ledger, nightly trend tier and the measurement of every exact-zero allocation budget | P0 draft |
-| [FMT](FMT-disk-format.md) | persisted bytes, feature negotiation, strict readers, compatibility | P0 draft |
+| [CONV](CONV-conventions.md) | normative language, IDs, evidence, how documents cite code and link each other, the documented optimizer pipeline, the traceability tool with its waivers and rollout, which CI jobs a pull request runs and how their results are told apart, official work budgets, timed acceptance verdict, results ledger, nightly trend tier and the measurement of every exact-zero allocation budget | P0 draft |
+| [FMT](FMT-disk-format.md) / [corpus inventory](FMT-corpus-inventory.md) | persisted bytes, feature negotiation, strict readers, compatibility | P0 draft |
 | [TXN](TXN-transactions-durability.md) | isolation, durability, recovery, async commits, hooks and backup consistency | P0 draft |
 | [VER](VER-versioning-bitemporal.md) | revisions, timestamps, retention representation, versioning equivalence | P0 core draft |
 | [CONF](CONF-configuration.md) | persisted database/resource settings and format-affecting defaults | P0 persisted-settings draft |
@@ -40,7 +40,7 @@ Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY
 and broader valid-time semantics remain P1;
 MCP, OPS beyond distribution, and formal models remain later work. Required cross-cutting decisions already
 have stable owners here: HOT rules FMT-301–304, defaults CONF-106, budgets CONV-301,
-JSON replacement JAPI-301–302, exact XML copies JAPI-303, applicable JSON diffs JAPI-306 and
+JSON replacement JAPI-301–302, exact XML copies JAPI-303, stored DeweyIDs JAPI-305, refused moves JAPI-312, applicable JSON diffs JAPI-306 and
 equal JSON numbers JAPI-307, derived backup TXN-613, conditional writes TXN-311 with
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
 JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,

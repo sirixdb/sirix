@@ -235,6 +235,13 @@ public final class FaultInjectingWriter implements Writer {
     return this;
   }
 
+  @Override
+  public void recoverTo(final int revision) {
+    maybeFire(Point.BEFORE_TRUNCATE_TO);
+    delegate.recoverTo(revision);
+    maybeFire(Point.AFTER_TRUNCATE_TO);
+  }
+
   /**
    * Forwarded, not defaulted. {@link Writer#supportsTruncateTo()} defaults to {@code true}, so a
    * decorator that stays silent CLAIMS a capability on behalf of a delegate that may not have it —

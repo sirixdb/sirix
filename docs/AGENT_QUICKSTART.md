@@ -53,6 +53,9 @@ If the target was pruned, select an available target explicitly.
 A timeout does not prove the commit failed. Inspect history before retrying;
 revert is not idempotent. Retry with the original `expectedHead` to avoid
 silently appending a second restoration after a successful first request.
+If history carries `commitOutcome`, follow the
+[OpenAPI outcome-resolution contract](../bundles/sirix-rest-api/src/main/resources/openapi.yaml)
+before retrying.
 
 For a cold reopen, close the server normally and start it again with the same
 configuration and persistent data directory. Repeat the explicit revision 2 and
@@ -61,9 +64,9 @@ home/data directory opens different storage.
 
 ## JVM: explicit transaction ownership
 
-Use JDK 25 with the preview/native-access flags described in the
-[REST quickstart](QUICKSTART.md), and the `sirix-core` dependency for the following
-Java program. It creates a fresh local JSON database, writes two revisions,
+Use JDK 25 with the option `--add-modules=jdk.incubator.vector`
+([where to add it](operations.md#2-jvm-options)) and the `sirix-core` dependency for the following
+Java program. [Your first program](FIRST_PROGRAM.md) is a ready project with both. It creates a fresh local JSON database, writes two revisions,
 resolves an as-of timestamp, computes a diff and reverts under the writer lock.
 The example owns and closes every handle. Use a fresh path when running again.
 

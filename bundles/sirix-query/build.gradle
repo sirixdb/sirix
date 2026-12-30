@@ -5,7 +5,9 @@ plugins {
 apply plugin: 'org.graalvm.buildtools.native'
 
 dependencies {
-    implementation project(':sirix-core')
+    // Types of sirix-core are part of this module's public API: whoever compiles against
+    // sirix-query needs them, so the published POM lists them in scope compile.
+    api project(':sirix-core')
     implementation implLibraries.vertxAuthOauth2
     implementation implLibraries.fastUtil
     implementation implLibraries.jline
@@ -44,9 +46,14 @@ run{
 
 tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += [
-        "--enable-preview",
         "--add-modules=jdk.incubator.vector"
     ]
+}
+
+// XmlPendingUpdatePublicationTest forks a StructuredTaskScope, a preview API, because its children
+// inherit scoped values. Tests only: the published classes must not need the option (JAPI-114).
+tasks.named('compileTestJava', JavaCompile) {
+    options.compilerArgs += ['--enable-preview']
 }
 
 description = 'Sirix/Brackit binding.'
@@ -217,6 +224,9 @@ test { queryTest ->
     doFirst {
         systemProperty 'sirix.qry.testClasspath', sourceSets.test.runtimeClasspath.asPath
     }
+    // OptimizerStageInventoryTest (CONV-108) compares it with the pipeline; an edit reruns the suite.
+    inputs.file(rootProject.file('docs/cost-based-optimizer-design.md'))
+            .withPropertyName('optimizerDocument').withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty 'sirix.projection.segmentDiag', System.getProperty('sirix.projection.segmentDiag', 'true')
     useJUnitPlatform()
     systemProperty "io.brackit.query.debug", System.getProperty("io.brackit.query.debug")
@@ -284,9 +294,7 @@ test { queryTest ->
     
     def baseArgs = [
         "-Duser.home=${layout.buildDirectory.get()}",
-        '--enable-preview',
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
+        '--enable-preview', // StructuredTaskScope in a test, see compileTestJava
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED',
         '-XX:+UnlockDiagnosticVMOptions',
@@ -337,27 +345,32 @@ tasks.named('test', Test).configure {
     dependsOn bitemporalLoaderAllocationTest
 }
 
-// CONV-306, the no-top-tier lane: the stored date-time budgets require exactly zero allocated
-// bytes, so they are measured in a clean JVM without a top compilation tier.
+// CONV-306: measure allocation in a clean JVM without a top compilation tier. The named XML
+// revision cache budget also pins the object layout for its one existing lookup key.
 def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) {
     group = 'verification'
-    description = 'Checks exact-zero allocation budgets in a clean JVM without a top-tier compiler.'
+    description = 'Checks allocation budgets in a clean JVM without a top-tier compiler.'
     reports.html.outputLocation = layout.buildDirectory.dir('reports/tests/test/zero-allocation')
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
-    filter { includeTestsMatching 'io.sirix.query.budget.StoredDateTimeAllocationBudgetTest' }
+    filter {
+        includeTestsMatching 'io.sirix.query.budget.StoredDateTimeAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.query.budget.XmlKeptDocumentAllocationBudgetTest'
+    }
 }
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
     zeroAllocationBudgetTest.configure { isolatedTest ->
         standardTest.copyTo(isolatedTest)
         isolatedTest.jvmArgs = standardTest.jvmArgs
-        isolatedTest.jvmArgs '-XX:TieredStopAtLevel=1'
+        isolatedTest.jvmArgs '-XX:TieredStopAtLevel=1', '-XX:+UseCompressedOops',
+            '-XX:+UseCompressedClassPointers', '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
     }
 }
 tasks.named('test', Test).configure {
     exclude 'io/sirix/query/budget/StoredDateTimeAllocationBudgetTest.class'
+    exclude 'io/sirix/query/budget/XmlKeptDocumentAllocationBudgetTest.class'
     dependsOn zeroAllocationBudgetTest
 }
 
@@ -914,9 +927,7 @@ tasks.register('nativeImageSmokeTest', Test) {
         includeTags 'native-image'
     }
     jvmArgs = [
-        '--enable-preview',
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
+        '--enable-preview', // the test classes carry the preview mark, see compileTestJava
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]

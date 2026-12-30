@@ -168,14 +168,14 @@ is below, with each limitation stated rather than counted as equivalent or kille
   already included in the preceding full report. Exact targets and local-only
   resource/scope options are in `final-targets.txt` and `pit-bounded.init.gradle`
   under the same evidence directory. These options do not change repository CI.
-- The five final survivors are the equivalent cases above: `boundPrefix:131`
+- The five final survivors are the equivalent cases above: `boundPrefix`
   (instruction 6), `observe:47` (123), `unquote:168` (20), `unquote:169` (26), and
   `highlight:58` (111). No undocumented survivor remains in the focused report.
 - The abnormal mutation outcomes are explicit, not counted as assertion kills:
-  returning zero from `commentEnd:111` or `stringEnd:126` repeatedly emits tokens
+  returning zero from `commentEnd` or `stringEnd` (3rd place) repeatedly emits tokens
   without advancing and exhausts the minion heap; decrementing the cursor in
-  `stringEnd:118` / `stringEnd:121` prevents forward progress and times out.
-  Negating the null-prompt condition in `Main.executeQuery:220` terminates the
+  `stringEnd` (1st place) / `stringEnd` (2nd place) prevents forward progress and times out.
+  Negating the null-prompt condition in `Main.executeQuery` terminates the
   minion through the real CLI error/exit boundary. The unmutated baseline passes.
 
 The later disposition of this historical audit's coverage limitations and equivalent

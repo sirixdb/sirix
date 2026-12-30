@@ -169,8 +169,12 @@ With buffered beacons, issuing SECONDARY first does not guarantee it becomes dur
 the final force covers both. With ordered O_DSYNC beacons, SECONDARY is already durable when
 PRIMARY is issued. Neither profile permits a visible beacon to reference an unforced tail.
 
-Recovery truncation repairs both slots to the recovered revision, so a stale-forward
-secondary cannot later resurrect a discarded revision; see
+Before shortening either file, the first recovery in an open database instance rewrites
+both beacon slots to the accepted revision, forcing each copy separately and preserving
+the validated source until the other copy is durable. Even matching slots can hold bytes
+only in the operating system's cache after a failed force. The recovery contract is
+[TXN-705, clause 5](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry).
+Repair also prevents a stale-forward secondary from resurrecting a discarded revision; see
 [`CrashRecoveryTest.staleForwardSecondaryBeacon_isRepairedOnRecovery`](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java).
 A recovery without a marker truncates nothing, so on the preallocated profile a writer that
 derives its frontier from the beacons rather than from a predecessor's handoff repairs the slots
@@ -902,6 +906,11 @@ unchanged; the store with beacons that carry an unknown optional entry and setti
 `extensions` object; and the store with one unknown bit in each feature word in turn. The beacons
 are written by hand from the layouts in §1 and under
 [UberPage store feature words](#uberpage-store-feature-words).
+
+**The frozen corpus.** What a later release has to be able to read is recorded as stores, not only as
+rules: the [inventory](../spec/FMT-corpus-inventory.md) names a store for every form of the 1.0
+format, and [Frozen format corpus](VERIFICATION.md#frozen-format-corpus) says how they are written,
+checked and frozen.
 
 
 ## JSON revision-diff sidecars

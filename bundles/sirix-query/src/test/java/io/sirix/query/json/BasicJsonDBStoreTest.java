@@ -1,6 +1,7 @@
 package io.sirix.query.json;
 
 import com.google.gson.stream.JsonReader;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.node.stream.ArrayStream;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
@@ -34,6 +35,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -142,6 +144,23 @@ class BasicJsonDBStoreTest {
   }
 
   @Test
+  void aCreationReturnsTheCollectionThatALookupFinds() {
+    final BasicJsonDBStore store = builder.build();
+    this.store = store;
+
+    final JsonDBCollection empty = store.create("empty");
+    final JsonDBCollection emptyResource = store.create("emptyResource", "resource", (String) null);
+    final JsonDBCollection strings =
+        store.createFromJsonStrings("strings", new ArrayStream<>(new Str[] {new Str("[1]"), new Str("[2]")}));
+
+    assertSame(store.lookup("empty"), empty);
+    assertEquals("empty", empty.getName());
+    assertSame(store.lookup("emptyResource"), emptyResource);
+    assertSame(store.lookup("strings"), strings);
+    assertEquals(List.of("[1]", "[2]"), List.of(serialize(strings, "resource1"), serialize(strings, "resource2")));
+  }
+
+  @Test
   @DisplayName("create(Set) shards each reader into its own resource1..N with correct content")
   void createWithMultipleReadersShardsIntoResources() {
     final BasicJsonDBStore store = builder.build();
@@ -203,6 +222,7 @@ class BasicJsonDBStoreTest {
     assertTrue(store.hasOnlyStockCollections());
     store.addDatabase(custom, reopened.getDatabase());
     assertFalse(store.hasOnlyStockCollections());
+    store.drop("first");
     store.create("first", "rows", "{\"value\":1}");
     assertTrue(store.hasOnlyStockCollections());
     final JsonDBCollection replacement = store.lookup("first");

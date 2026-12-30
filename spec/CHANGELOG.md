@@ -6,6 +6,21 @@
   The message, author and timestamp of a revision describe the commit that published it. A commit
   without a message has none, also after a revert, a truncate, an automatic commit or a failed
   attempt. No stored byte changes its form.
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
+  a complete new JSON document as the next revision and returns the difference. In an import, a field
+  that keeps its name and its JSON type keeps its node key, so its history goes on when the value
+  changes. This changes the difference and the node keys after `jn:import`, not its document, and no
+  stored byte changes its form.
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
+- Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
+  returns normally has taken effect, however large the value and however full the page, and a commit
+  stores what the transaction read. A change that cannot be stored is refused with an exception that
+  names the limit. Where a record is stored is not observable. No stored byte changes its form.
 - Add [FMT-309](FMT-disk-format.md#fmt-309--a-hot-index-takes-every-value-a-leaf-page-can-hold).
   A HOT index takes every value of at most 65,532 bytes, under a new key and in place of a smaller
   or larger one, whatever else it holds, and stays valid. The requirement states four rules which
@@ -54,9 +69,58 @@
   positions it cannot count.
 - Amend [TXN-202](TXN-transactions-durability.md#txn-202--private-uncommitted-changes). A write
   transaction reads every node of its revision as it is, in whichever form the page stores the record.
+- Add [CONV-501](CONV-conventions.md#conv-501--the-jobs-a-pull-request-runs) to
+  [CONV-504](CONV-conventions.md#conv-504--what-each-platform-runs): one rule decides which CI jobs a
+  pull request runs, a job that was left out is told apart from one that passed or was not judged, a
+  new push ends the older runs of its pull request and of nothing else, and each platform's tests are
+  named. Linux x86 divides the core tests over four lanes. The build checks that each compiled
+  class belongs to exactly one lane in each platform partition.
+- Add [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs): a mutation
+  analysis of more than 400 changed lines is divided over jobs and judged once.
+  [CONV-204](CONV-conventions.md#conv-204--lane-test-associations) and
+  [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) count coverage once per part.
+- Amend [CONV-301](CONV-conventions.md#conv-301--official-work-budgets): the
+  *Work budgets* block names the work-bound classes outside the budget packages, two more than the
+  chapter listed, and a test keeps it complete.
+- Amend [CONV-403](CONV-conventions.md#conv-403--lane-classification-of-a-mapped-test): a matrix list
+  computed at run time adds no lane.
+- Add [FMT-405](FMT-disk-format.md#fmt-405--inventory-of-the-frozen-corpus) to
+  [FMT-408](FMT-disk-format.md#fmt-408--the-freeze-and-the-frozen-files) and amend
+  [FMT-208](FMT-disk-format.md#fmt-208--composite-formats-and-codecs): the
+  [inventory](FMT-corpus-inventory.md) of what the frozen corpus has to contain, a generator whose
+  output is the same on every platform apart from a closed list of differences, the answers a reader
+  has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
+  byte changes its form.
+
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.
+- Add [CONV-106](CONV-conventions.md#conv-106--documents-cite-code-by-symbol),
+  [CONV-107](CONV-conventions.md#conv-107--links-between-documents-lead-somewhere) and
+  [CONV-108](CONV-conventions.md#conv-108--the-documented-optimizer-pipeline-is-the-one-that-is-built):
+  a document cites code by a symbol that exists and never by line, its links lead somewhere, and the
+  optimizer document lists exactly the stages that are built. All three are checked on every pull
+  request and block.
+- Correct the status of [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary)
+  and [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary) from
+  `implemented`, which is no status, to `partial`. The requirements are unchanged.
+
+- Add [JAPI-305](JAPI-java-api.md#japi-305--stored-deweyids-follow-the-document): on a resource that
+  stores DeweyIDs they are distinct, rise in document order and lie below their parent's, in every
+  revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
+  falls between commits, rollbacks and reverts. An edit whose DeweyID is longer than a page holds
+  fails in that call, not at the commit.
+- Add [JAPI-312](JAPI-java-api.md#japi-312--a-refused-move-changes-nothing): a move that is refused,
+  such as one below the moved node or beside the document root, leaves the document, the cursor and
+  the transaction as they were.
+- Amend [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary): an automatic
+  commit does not split a removal that merges two texts either.
+- Amend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): the transaction reads
+  what it wrote last, whatever form a record has on its page.
+- Add [QRY-805](QRY-query-execution.md#qry-805--a-document-a-collection-keeps-is-the-one-its-selection-names-now).
+  An XML collection answers a selection by revision or instant with the document that exists when
+  the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
+  is not answered again, and an instant is resolved for every selection.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
@@ -76,6 +140,15 @@
   a failed open of a read transaction, a path summary or a storage reader releases everything it
   acquired and leaves the session usable, also after an interrupted read closed a shared file
   channel or a grown file could not be mapped.
+- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
+  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
+  of a removed database or resource is free when the removal returns.
+- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
+  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
+  with its path and cause, and a store no longer removes a database because of one.
+- Add [TXN-618](TXN-transactions-durability.md#txn-618--a-close-gives-up-only-on-a-worker-that-has-not-ended).
+  Closing a database fails for the sake of its derived-index worker only if that worker has not
+  ended within 30 seconds or the closing thread is interrupted, and can then be repeated.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one
@@ -93,11 +166,47 @@
   reference count is the number of records naming the class, and the summary equals the one a fresh
   import of the same document builds. A rename that splits or merges path classes re-attributes the
   whole renamed subtree.
+- Add [TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision):
+  what is true after each write, short write, file extension and force of a commit fails, in the
+  order of the writes; what the next commit does in the same and in a new process; that an open goes
+  back to the newest complete revision, says so in the log and refuses a store whose intact beacons
+  name an unreadable revision; that a commit without its diff file returns and a later diff is
+  computed; that closing a finished writer releases it; and that a failure in a derived resource does
+  not keep the database from closing.
+- Specify [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
+  in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
+  barrier in any phase, or any failure between the start of hardening and the commit point), the
+  fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
+  further force until the open database closes, which revision a session opened during the fence
+  shows, what close does, how a reopen ends the fence, the
+  resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
+  query store report. The first recovery after a reopen writes both beacons of the accepted frontier
+  again, so that the resolved outcome survives a power failure; a truncation whose barrier failed
+  leaves the history in doubt and refuses every write until the reopen; a timed commit is reported by the next
+  operation or the close; and an operation refused because of another transaction's commit is told
+  apart from that commit. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
+  moves from designed to partial; a failure inside hardening leaves
+  [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure).
+  [JAPI-106](JAPI-java-api.md#japi-106--errors-preserve-outcome-distinctions) gains the three
+  declarations in the stable manifest, and
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) the response of an unknown
+  outcome.
+- Amend [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) with one
+  exception to "an uncovered mutant is never dispositioned": a mutant that removes a call which ends
+  the JVM (`System.exit`, `Runtime.exit`, `Runtime.halt`) may have a `killed-out-of-lane` entry,
+  whose named test runs the program in its own process. The reporter decides it from the reported
+  mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
+  and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
+  other uncovered mutant stays refused.
 - Add [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary) and
   [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary). The first writes
   down what a column's string dictionary promises in every revision. The second bounds what a
   transaction writes for it: the values added count, the number of flushes does not. No stored byte
   changes its form.
+- Add [FMT-310](FMT-disk-format.md#fmt-310--order-labels-of-projection-rows): the rows of a projection
+  are in document order in every revision, and its maintenance does not fail however many commits
+  insert or move records, however many each of them holds and wherever they are placed. States the
+  label length, amortized relabelling budget and scratch space reuse. The stored form is unchanged.
 
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
@@ -118,6 +227,9 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
+  Every `create` of the library stores refuses the name of an existing database, before it reads its
+  input. It used to remove that database first. A creation that fails leaves its name free.
 - Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
   [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
   [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML

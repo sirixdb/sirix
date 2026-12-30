@@ -24,20 +24,20 @@ Categories used:
 
 | Test | Category | Notes |
 |---|---|---|
-| `service/xml/xpath/FunctionsTest.java:217-450` (19× `@Ignore`) | legacy | Tests for *not-yet-implemented* XPath 1.0 functions in sirix-core's own legacy XPath axis. XQuery is now dispatched through Brackit; this legacy axis is no longer the canonical query path. Safe to delete on a cleanup pass — they document feature gaps of a deprecated component, not active bugs. |
-| `service/json/shredder/JsonShredderTest.java:74,154,209,272` | bench/manual | Four Chicago-dataset shredder benchmarks (3.6 GB JSON corpus, not in CI). Use `removeAnnotation` locally + ≥ 16 GB RAM. |
-| `service/json/shredder/JsonShredderTest.java:573` | known-gap | "Duplicate keys" — JSON spec allows duplicate object keys; Sirix's shredder de-duplicates. Test documents the behavior gap; no current customer ask. |
-| `service/json/shredder/JacksonJsonShredderTest.java:417` | known-gap | Same "Duplicate keys" gap as above (Jackson variant). |
-| `service/json/shredder/JacksonJsonShredderTest.java:562,597,608` | bench/manual | Manual large-file shredding benchmarks. |
-| `access/node/json/JsonNodeTrxInsertTest.java:45,89` | bench/manual | 650 000-document insertion benchmarks with `println` instrumentation — pure scratch tests. Should be tagged `@Tag("benchmark")`. |
-| ~~`index/IndexIntegrationTest.java:1339`~~ | re-enabled | NAME-with-HOT variable-length key serialization issue — verified to pass against the current HOT strict-Binna conformance work (see `docs/HOT_PAPER_IMPOSSIBILITY.md`). Test re-enabled this session. |
-| ~~`index/hot/HOTFormalVerificationTest.java:3123`~~ | re-enabled | Was "SirixIOException: leaf page capacity exhaustion at high-dup counts". Root cause found while fixing the projection grow-rebuild bug: stale swizzled `PageReference` copies kept reading `HOTLeafPage` instances the TIL had closed after a CoW overwrite (use-after-close on recycled 64 KiB frames → garbage keys → runaway splits / spurious capacity exhaustion). `PageReference.getPage()` now treats a closed HOT leaf as a cache miss and callers re-resolve via `logKey`. Test re-enabled and green (≈72 s). |
-| ~~`index/hot/HOTFormalVerificationTest.java:3198`~~ | re-enabled | Was "FrameSlotAllocator size-class-4 exhaustion at 100K random" — same stale-swizzle use-after-close root cause as :3123 (the runaway splits exhausted the 64 KiB frame class). Re-enabled and green (≈3 s). |
+| `service/xml/xpath/FunctionsTest.java#testPosition` through `#testElementAttributeInReturn` (19× `@Ignore`) | legacy | Tests for *not-yet-implemented* XPath 1.0 functions in sirix-core's own legacy XPath axis. XQuery is now dispatched through Brackit; this legacy axis is no longer the canonical query path. Safe to delete on a cleanup pass — they document feature gaps of a deprecated component, not active bugs. |
+| `service/json/shredder/JsonShredderTest.java#testChicagoDescendantAxisParallel`, `#testChicagoDescendantAxis`, `#testShredderAndTraverseChicago`, `#testParseChicago` | bench/manual | Four Chicago-dataset shredder benchmarks (3.6 GB JSON corpus, not in CI). Use `removeAnnotation` locally + ≥ 16 GB RAM. |
+| `service/json/shredder/JsonShredderTest.java#testBusinessServiceProviders` | known-gap | "Duplicate keys" — JSON spec allows duplicate object keys; Sirix's shredder de-duplicates. Test documents the behavior gap; no current customer ask. |
+| `service/json/shredder/JacksonJsonShredderTest.java#testHistoricalEventsEnglish` | known-gap | Same "Duplicate keys" gap as above (Jackson variant). |
+| `service/json/shredder/JacksonJsonShredderTest.java#testPerformanceComparison`, `#testShredderAndTraverseChicago`, `#testShredderAndTraverseChicagoAsyncAutoCommit` | bench/manual | Manual large-file shredding benchmarks. |
+| `access/node/json/JsonNodeTrxInsertTest.java#testInsertingTopLevelDocuments`, `#testSerializeTopLevelDocuments` | bench/manual | 650 000-document insertion benchmarks with `println` instrumentation — pure scratch tests. Should be tagged `@Tag("benchmark")`. |
+| ~~`index/IndexIntegrationTest.java#testHOTNameIndexAllKeys`~~ | re-enabled | NAME-with-HOT variable-length key serialization issue — verified to pass against the current HOT strict-Binna conformance work (see `docs/HOT_PAPER_IMPOSSIBILITY.md`). Test re-enabled this session. |
+| ~~`index/hot/HOTFormalVerificationTest.java#comprehensiveBimodal5KPlus5K`~~ | re-enabled | Was "SirixIOException: leaf page capacity exhaustion at high-dup counts". Root cause found while fixing the projection grow-rebuild bug: stale swizzled `PageReference` copies kept reading `HOTLeafPage` instances the TIL had closed after a CoW overwrite (use-after-close on recycled 64 KiB frames → garbage keys → runaway splits / spurious capacity exhaustion). `PageReference.getPage()` now treats a closed HOT leaf as a cache miss and callers re-resolve via `logKey`. Test re-enabled and green (≈72 s). |
+| ~~`index/hot/HOTFormalVerificationTest.java#scaleAscending200K`~~ | re-enabled | Was "FrameSlotAllocator size-class-4 exhaustion at 100K random" — same stale-swizzle use-after-close root cause as :3123 (the runaway splits exhausted the 64 KiB frame class). Re-enabled and green (≈3 s). |
 | `index/hot/HOTMicrobenchmark.java` (class-level) | bench/manual | HOT microbenchmark suite. Designed to pollute the regular suite — enable manually. |
-| `index/hot/HOTIndexIntegrationTest.java:685` | (not actually disabled) | The `@Disabled` here is in a comment, not on a test. False positive in `grep`. |
-| `page/SirixLZ77DumpEncodedTest.java:22` | manual-utility | Utility that dumps a canonical encoded frame for the standalone C bench. Not a test. |
-| ~~`io/ChecksumVerificationTest.java:295`~~ | re-enabled | 4 `SirixCorruptionException` constructor tests — re-enabled this session; all pass. |
-| ~~`access/AsyncAutoCommitTest.java:asyncAutoCommit_underDocumentedConstraints_works`~~ | re-enabled | Surfaced the `KeyedTrieWriter.prepareIndirectPage:176` ClassCastException under `KEEP_OPEN_ASYNC_FLUSH` — root cause was a cross-generation `logKey` collision in `TransactionIntentLog.put`. Fixed this session by adding an `activeTilGeneration == currentGeneration` guard before reusing `existingKey`. Test now passes. |
+| `index/hot/HOTIndexIntegrationTest.java#testHOTPathIndexMultiRevisionVersioning` | (not actually disabled) | The `@Disabled` here is in a comment, not on a test. False positive in `grep`. |
+| `page/SirixLZ77DumpEncodedTest.java#dumpEncodedFrameForNativeBench` | manual-utility | Utility that dumps a canonical encoded frame for the standalone C bench. Not a test. |
+| ~~`io/ChecksumVerificationTest.java#CorruptionExceptionTests`~~ | re-enabled | 4 `SirixCorruptionException` constructor tests — re-enabled this session; all pass. |
+| ~~`access/AsyncAutoCommitTest.java:asyncAutoCommit_underDocumentedConstraints_works`~~ | re-enabled | Surfaced the `KeyedTrieWriter.prepareIndirectPage` ClassCastException under `KEEP_OPEN_ASYNC_FLUSH` — root cause was a cross-generation `logKey` collision in `TransactionIntentLog.put`. Fixed this session by adding an `activeTilGeneration == currentGeneration` guard before reusing `existingKey`. Test now passes. |
 
 ### Async pre-flush (`KEEP_OPEN_ASYNC_FLUSH`) caveats
 
@@ -60,6 +60,22 @@ Categories used:
   re-bootstraps a damaged bootstrap-only resource fails while any mapping may still be live.
   Use the default `FILE_CHANNEL` backend on Windows (recovery is fully covered there); the
   corresponding `InterruptedFirstCommitRecoveryTest` cases are skipped on Windows.
+- **Windows + MEMORY_MAPPED storage: recovery after a commit with an unknown outcome cannot
+  truncate.** For the same reason the first writer after the reopen fails with "Recovery ...
+  failed during truncation" when the candidate revision left bytes to remove
+  ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)).
+  Use `FILE_CHANNEL` on Windows; the `MEMORY_MAPPED` cases of
+  `UnknownCommitOutcomeConformanceTest` and `UnknownCommitOutcomePropertyTest` that fail a commit
+  barrier are skipped on Windows.
+- **Pipelined commit (`KEEP_OPEN_ASYNC_COMMIT`): a running mutation can report a read error
+  before the unknown outcome.** While the background hardening of an intermediate commit fails,
+  a mutation that is already running does not wait for it. If the failed barrier lost bytes the
+  mutation reads back, it fails with "Corrupt page reference"; the rollback or the close of
+  that writer then reports the `CommitOutcomeUnknownException`, and every later write is
+  refused with it
+  ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
+  clause 2). After a failed mutation in this mode, roll back or close the writer before judging
+  the failure.
 
 ## Disabled-but-by-design
 
@@ -307,7 +323,7 @@ and the absent-first-key guard.
 
 ## Cleanup actions queued
 
-1. Delete the 19 legacy XPath `@Ignore` tests (`FunctionsTest.java:217-450`)
+1. Delete the 19 legacy XPath `@Ignore` tests (`FunctionsTest.java#testPosition` through `#testElementAttributeInReturn`)
    — they're 14+ years stale and refer to a non-canonical code path.
 2. ~~Re-enable or remove `ChecksumVerificationTest.CorruptionExceptionTests`~~
    **Done this session.**

@@ -32,7 +32,8 @@ version fails while a published module has one
 
 ### Requirements
 
-- Java 25+ (with `--enable-preview`)
+- Java 25+ ([published-library JVM requirements](spec/JAPI-java-api.md#japi-114--one-jvm-option);
+  query tests use a preview API as configured in `bundles/sirix-query/build.gradle`)
 - Gradle 9.1+ (or use the included wrapper)
 - For optional native image builds, use the
   [native toolchain and builder-JDK setup](docs/NATIVE_IMAGE.md#toolchain).
@@ -49,6 +50,7 @@ With [`just`](https://github.com/casey/just) installed, `just --list` shows them
 | `just build` | `./gradlew build -x test` |
 | `just test` | `./gradlew test` |
 | `just format` | `./gradlew spotlessApply` |
+| `just doc-references` | `python3 .github/scripts/doc_references.py check` — documents cite code by symbol and link to something |
 | `just bench <Class>` | `./gradlew :sirix-benchmarks:jmh -Pjmh.includes=<Class>` |
 | `just scale "<args>"` | `./gradlew :sirix-benchmarks:runScale -Pscale.args="<args>"` |
 

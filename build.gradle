@@ -14,7 +14,7 @@ buildscript {
     }
     dependencies {
         classpath "gradle.plugin.org.kt3k.gradle.plugin:coveralls-gradle-plugin:2.12.2"
-        classpath 'net.researchgate:gradle-release:3.2.0'
+        classpath 'net.researchgate:gradle-release:4.0.0'
         classpath "com.github.ben-manes:gradle-versions-plugin:0.54.0"
         classpath "com.gradleup.shadow:shadow-gradle-plugin:9.6.1"
         classpath "com.diffplug.spotless:spotless-plugin-gradle:8.12.0"
@@ -190,29 +190,18 @@ subprojects {
         failOnError = false
         options {
             addStringOption('-release', '25')
-            addBooleanOption('-enable-preview', true)
+            addStringOption('-add-modules', 'jdk.incubator.vector')
         }
     }
 
+    // One option, the same one a user needs (JAPI-114). No preview feature and no internal JDK
+    // package: the compiler refuses them, so neither can become a requirement by accident.
     compileJava {
-        options.compilerArgs += ["--enable-preview",
-                                 "--add-modules=jdk.incubator.vector",
-                                 "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
-                                 "--add-exports=java.base/sun.nio.ch=ALL-UNNAMED",
-                                 "--add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED",
-                                 "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-                                 "--add-exports=java.base/java.lang.reflect=ALL-UNNAMED"
-        ]
+        options.compilerArgs += ["--add-modules=jdk.incubator.vector"]
     }
 
     compileTestJava {
-        options.compilerArgs += ["--enable-preview",
-                                 "--add-modules=jdk.incubator.vector",
-                                 "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
-                                 "--add-exports=java.base/sun.nio.ch=ALL-UNNAMED",
-                                 "--add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED",
-                                 "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-                                 "--add-exports=java.base/java.lang.reflect=ALL-UNNAMED"]
+        options.compilerArgs += ["--add-modules=jdk.incubator.vector"]
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -321,6 +310,17 @@ subprojects {
         useGpgCmd()
     }
 
+    // Maven Central takes signed artifacts only. A local repository asks for no signature, so
+    // `publishToMavenLocal` works without a GPG key for whoever wants to try a build of this tree.
+    // The release rehearsal publishes locally and must sign like a release: -PsignLocalPublication=true.
+    final boolean signLocalPublication =
+        providers.gradleProperty('signLocalPublication').getOrElse('false').toBoolean()
+    tasks.withType(Sign).configureEach {
+        onlyIf('a remote repository is published to, or -PsignLocalPublication=true') {
+            signLocalPublication || gradle.taskGraph.allTasks.any { it instanceof PublishToMavenRepository }
+        }
+    }
+
     configurations {
         testArtifacts.extendsFrom testImplementation
     }
@@ -389,18 +389,7 @@ subprojects {
         // the flag buys a JVM warning and nothing else.
         final boolean largePages = System.getProperty("os.name").toLowerCase().contains("linux")
 
-        final List<String> testJvmArgs = ["--enable-preview",
-                 "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
-                 "--add-exports=java.base/sun.nio.ch=ALL-UNNAMED",
-                 "--add-exports=jdk.unsupported/sun.misc=ALL-UNNAMED",
-                 "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
-                 "--add-opens=jdk.compiler/com.sun.tools.javac=ALL-UNNAMED",
-                 "--add-opens=java.base/java.lang=ALL-UNNAMED",
-                 "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
-                 "--add-opens=java.base/java.io=ALL-UNNAMED",
-                 "--add-opens=java.base/java.util=ALL-UNNAMED",
-                 "--add-opens=java.base/java.lang.reflect=ALL-UNNAMED",
-                "--enable-native-access=ALL-UNNAMED",
+        final List<String> testJvmArgs = ["--enable-native-access=ALL-UNNAMED",
                  "-XX:+UnlockDiagnosticVMOptions",
                  "-XX:+DebugNonSafepoints",
                  //"-XX:+UseShenandoahGC",

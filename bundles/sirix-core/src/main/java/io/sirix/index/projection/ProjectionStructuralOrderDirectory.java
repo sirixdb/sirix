@@ -3,6 +3,7 @@
  */
 package io.sirix.index.projection;
 
+import io.sirix.node.DeweyIDEncoder;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -28,18 +29,18 @@ import java.util.function.LongFunction;
  * read or a write.
  *
  * <h2>Laziness</h2> Nothing is written when a node changes. A label is minted the first time
- * {@link Accessor#fullLabel} needs it, which is exactly once per record, at the point where that
- * record's row is emitted. Minting places the new label strictly between the nearest LABELLED left
- * and right siblings, which makes the result independent of the order records are minted in: an
- * unlabelled sibling is always filled in later, strictly inside its own (correct) bounds.
+ * {@link Accessor#fullLabel} or {@link Accessor#fullLabelBytes} needs it. A record's first lookup
+ * also labels its consecutive unlabelled siblings. Minting places the new label strictly between
+ * the nearest LABELLED left and right siblings, which makes the result independent of the order
+ * records are minted in: an unlabelled sibling is always filled in later, strictly inside its own
+ * (correct) bounds.
  *
- * <h2>Bounded labels</h2> ORDPATH's {@link SirixDeweyID#newBetween} grows a label by one division
- * every few insert-as-first-child operations at the same position, without bound. Once a minted
- * label passes {@link #REBALANCE_DIVISIONS} divisions a BOUNDED rebalance re-spreads a fixed-size
- * window of sibling records — never the whole sibling list, never the whole index — over the gap
- * between the window's outer neighbours, restoring short labels and fresh slack. Relabelled records
- * are reported to the {@link RelabelSink} so their persisted row-group order labels are rewritten
- * with them.
+ * <h2>Bounded labels</h2> Siblings that arrive at one place, singly or in batches, take labels a
+ * fixed step apart, so the usual patterns never lengthen a label. A place that is split again and
+ * again does: once a minted label passes {@link #MAX_LOCAL_DIVISIONS} divisions the
+ * {@link RelabelSink} is told, and {@link Accessor#relabelCluster} gives the siblings around it,
+ * which were all placed there since the shared part of their labels came into use, short labels
+ * again. Minting itself never changes another node's label (FMT-310).
  */
 final class ProjectionStructuralOrderDirectory {
   static final long BASE = 1L << 50;
@@ -53,56 +54,62 @@ final class ProjectionStructuralOrderDirectory {
   private static final int MAX_ANCESTORS = 1 << 15;
   private static final int MAX_FULL_LABEL_DIVISIONS = 1 << 16;
 
-  /** Divisions a freshly minted local label may reach before the bounded rebalance takes over. */
-  private static final int REBALANCE_DIVISIONS = 8;
-  /** Sibling windows the rebalance may try, in order. Every entry is a hard bound on its work. */
-  private static final int[] REBALANCE_WINDOWS = {32, 128, 512};
-  /** Odd-value slack a spread reserves per item when its interval is open-ended. */
-  private static final int SPREAD_SLACK = 1 << 12;
-  /** Hard bound on how many divisions one spread may descend through before it fits. */
-  private static final int MAX_SPREAD_DESCENTS = 8;
+  /** Divisions a local label may keep; a longer one is relabelled with its cluster (FMT-310). */
+  static final int MAX_LOCAL_DIVISIONS = 8;
+  /**
+   * Rows the narrowest cluster may hold; each wider one may hold 2^{@link #CLUSTER_GROWTH_BITS} times
+   * more.
+   */
+  private static final long CLUSTER_ROWS = 32L;
+  private static final int CLUSTER_GROWTH_BITS = 3;
+  /** Distance of two siblings that are placed next to an open end. */
+  private static final int OPEN_END_GAP = 256;
+  /** Values of a division that the label encoding stores in at most four bytes. */
+  private static final long FOUR_BYTE_VALUES = 1L << 28;
+  /** Where a run starts in a division no sibling uses yet: with room on both sides. */
+  private static final long FRESH_START = FOUR_BYTE_VALUES >> 1;
+  /** Every value a division has, below {@code Integer.MAX_VALUE}. */
+  private static final long DIVISION_VALUES = Integer.MAX_VALUE - 1L;
   /** Odd division a carried append sequence restarts at, keeping the label's odd division LAST. */
   private static final int APPEND_CARRY_DIVISION = 17;
   /** Division the very first label under a parent takes, leaving slack on BOTH sides. */
-  private static final int FIRST_LOCAL_DIVISION = (SPREAD_SLACK << 1) + 1;
+  private static final int FIRST_LOCAL_DIVISION = (1 << 13) + 1;
 
   private ProjectionStructuralOrderDirectory() {}
 
   /**
-   * Receives the records a bounded rebalance re-labelled, and decides which labelled siblings may
-   * take part in one at all. Every mint takes one — there is no way to pass "no sink" and silently
-   * leave the rebalance unarmed; a caller that genuinely cannot rewrite persisted rows names that
-   * fact by passing {@link #SEALED}.
+   * What happens to labels that grew too long. Every mint takes one — there is no way to pass "no
+   * sink" and silently leave long labels behind; a caller that cannot rewrite persisted rows names
+   * that fact by passing {@link #SEALED}.
    */
   interface RelabelSink {
     /**
      * For callers whose rows are not rewritable: a full build and a bulk load emit their rows in
-     * document order into storage they have already sealed, so no sibling of theirs may be re-spread.
-     * Those paths also cannot GROW a label — a run is spread over its interval in one pass and an
-     * append extends the previous label — so declining here costs them nothing.
+     * document order into storage they have already sealed. Rows already emitted cannot follow a later
+     * relabel; these callers retain their append labels without cluster shortening.
      */
     RelabelSink SEALED = new RelabelSink() {
       @Override
-      public boolean canRelabel(final long nodeKey) {
-        return false;
-      }
+      public void crowded(final long nodeKey) {}
 
       @Override
-      public void relabelled(final long nodeKey, final SirixDeweyID localLabel) {
+      public long relabelled(final long nodeKey) {
         throw new IllegalStateException("a sealed projection order sink cannot re-label node " + nodeKey);
       }
     };
 
     /**
-     * Whether this labelled sibling is a projected record whose persisted order label the caller can
-     * rewrite. A labelled node that is NOT a record (a record-set container) must never be re-labelled:
-     * its label is a shared prefix of every record beneath it, so moving it would invalidate an
-     * unbounded number of rows.
+     * The node just got a label of more than {@link #MAX_LOCAL_DIVISIONS} divisions. The label is
+     * valid; the caller passes the node to {@link Accessor#relabelCluster} once its pass is complete.
      */
-    boolean canRelabel(long nodeKey);
+    void crowded(long nodeKey);
 
-    /** The record now carries {@code localLabel}; its persisted row-group label must follow. */
-    void relabelled(long nodeKey, SirixDeweyID localLabel);
+    /**
+     * The node gets another label, so the persisted labels of the rows at or below it must follow.
+     *
+     * @return the number of those rows, at least 1
+     */
+    long relabelled(long nodeKey);
   }
 
   /**
@@ -211,6 +218,20 @@ final class ProjectionStructuralOrderDirectory {
   static final class Accessor {
     private final SlotStore store;
 
+    // Writer-confined scratch. The encoder takes exact-length arrays. Keep separate lanes for
+    // values that can be live together and never retain an unbounded set of exceptional lengths.
+    private final DivisionBuffers current = new DivisionBuffers();
+    private final DivisionBuffers lowerBound = new DivisionBuffers();
+    private final DivisionBuffers upperBound = new DivisionBuffers();
+    private final DivisionBuffers full = new DivisionBuffers();
+    private final Spread spread = new Spread();
+    private long[] ancestry = new long[16];
+    private int[] divisions = new int[16];
+    private int[] decoded = new int[32];
+    private byte[] canonical = new byte[64];
+    private final LongArrayList before = new LongArrayList();
+    private final LongArrayList after = new LongArrayList();
+
     /**
      * Epoch-lived prefix cache for {@link #fullLabelForInOrderAppend}: the document root's and the
      * record-set container's local suffixes are shared by every record of an in-order load, so they are
@@ -242,7 +263,7 @@ final class ProjectionStructuralOrderDirectory {
      * Byte-equivalent to {@link #fullLabel} for exactly this arrival, by the following argument. The
      * ancestry {@code fullLabel} would walk is [record, container, document root] — the caller names it
      * instead of reading it, which is what removes the node lookups. The record's local label is the
-     * {@code appendRun} step ({@link #firstLocalLabel()} for the first record, else
+     * {@code append} step ({@link #firstLocalLabel()} for the first record, else
      * {@link #nextAppendLabel} of the PREVIOUS record's local): {@code mintRun} assigns exactly that
      * sequence whatever run batching a drain produced, because an append run's labels depend only on
      * the run's lower bound and every record's lower bound here is its predecessor. The container is
@@ -251,12 +272,9 @@ final class ProjectionStructuralOrderDirectory {
      * importer's record set is the document root's only child).
      *
      * <p>
-     * The one behaviour {@code fullLabel} has that this lane refuses instead of reproducing is the
-     * bounded rebalance: it fires only when a minted label exceeds {@link #REBALANCE_DIVISIONS}
-     * divisions, which an append-only sequence reaches after several {@code nextAppendLabel} carries —
-     * beyond 10^9 records per container — and under the {@link RelabelSink#SEALED} sink a build uses
-     * the rebalance collects no siblings and keeps the minted label anyway. Refusing loudly is strictly
-     * safer than silently diverging there.
+     * This lane refuses a label of more than {@link #MAX_LOCAL_DIVISIONS} divisions, which an
+     * append-only sequence reaches only after several {@code nextAppendLabel} carries, beyond 10^9
+     * records per container.
      *
      * @param previousRecordLocal the LOCAL label the previous record of this load received, or
      *        {@code null} for the load's first record; the caller carries it across accessor lifetimes
@@ -287,9 +305,9 @@ final class ProjectionStructuralOrderDirectory {
       final SirixDeweyID recordLocal = previousRecordLocal == null
           ? firstLocalLabel()
           : nextAppendLabel(previousRecordLocal);
-      if (recordLocal.getDivisionValues().length > REBALANCE_DIVISIONS) {
+      if (isCrowded(recordLocal)) {
         throw new IllegalStateException("in-order projection append label for record " + recordKey + " crossed the "
-            + "rebalance threshold of " + REBALANCE_DIVISIONS + " divisions — unreachable for an append-only "
+            + "limit of " + MAX_LOCAL_DIVISIONS + " divisions — unreachable for an append-only "
             + "sequence below ~10^9 records per container, and the sealed drain lane would keep the label anyway");
       }
       putLocalLabel(recordKey, recordLocal);
@@ -306,7 +324,7 @@ final class ProjectionStructuralOrderDirectory {
         throw new IllegalStateException(
             "projection structural label exceeds " + MAX_FULL_LABEL_DIVISIONS + " divisions");
       }
-      final int[] divisions = new int[divisionCount];
+      final int[] divisions = full.ofLength(divisionCount);
       divisions[0] = 1;
       int at = 1;
       System.arraycopy(documentRootSuffix, 1, divisions, at, documentRootSuffixLength);
@@ -341,30 +359,61 @@ final class ProjectionStructuralOrderDirectory {
       validateNodeKey(nodeKey, "node");
       Objects.requireNonNull(nodeLookup);
       Objects.requireNonNull(sink);
-      final SirixDeweyID existing = localLabel(nodeKey);
+      final int[] existing = readLocal(nodeKey, current);
       if (existing == null) {
         return;
       }
-      final SirixDeweyID left = neighbourLabel(nodeKey, true, nodeLookup);
-      final SirixDeweyID right = neighbourLabel(nodeKey, false, nodeLookup);
-      if ((left == null || left.compareTo(existing) < 0) && (right == null || existing.compareTo(right) < 0)) {
+      final long leftKey = labelledSibling(nodeKey, true, nodeLookup);
+      final long rightKey = labelledSibling(nodeKey, false, nodeLookup);
+      final int[] left = optionalLocalLabel(leftKey, lowerBound);
+      final int[] right = optionalLocalLabel(rightKey, upperBound);
+      if ((left == null || Arrays.compare(left, existing) < 0)
+          && (right == null || Arrays.compare(existing, right) < 0)) {
         return;
       }
-      mint(nodeKey, left, right, nodeLookup, sink);
+      mint(nodeKey, left, right, 0L, 1L, sink);
     }
 
     /**
      * The record's document-order label: its own local label prefixed by every ancestor's, minted on
-     * demand. {@code sink} governs the bounded rebalance for the node ITSELF only — a container's label
-     * is a shared prefix of every record beneath it, so it is always minted {@link RelabelSink#SEALED}
-     * and never re-spread.
+     * demand.
      */
     SirixDeweyID fullLabel(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
+      final int count = assemble(nodeKey, nodeLookup, Objects.requireNonNull(sink));
+      final SirixDeweyID label = new SirixDeweyID(count, divisions);
+      checkLength(label.toBytes());
+      return label;
+    }
+
+    /** Maintenance retains only bytes, so it need not materialise a Dewey ID per row. */
+    byte[] fullLabelBytes(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
+      final int count = assemble(nodeKey, nodeLookup, Objects.requireNonNull(sink));
+      final int[] row = full.ofLength(count);
+      System.arraycopy(divisions, 0, row, 0, count);
+      final byte[] bytes = DeweyIDEncoder.encode(row);
+      checkLength(bytes);
+      return bytes;
+    }
+
+    /** Write an already installed label, or return the negated space needed without touching dst. */
+    int writeFullLabel(final long nodeKey, final LongFunction<ImmutableNode> lookup, final byte[] dst,
+        final int offset) {
+      final int count = assemble(nodeKey, lookup, null);
+      final int[] row = full.ofLength(count);
+      System.arraycopy(divisions, 0, row, 0, count);
+      final int length = (DeweyIDEncoder.calculateTotalBits(row) + 7) >>> 3;
+      if (length > dst.length - offset) {
+        return -length;
+      }
+      Arrays.fill(dst, offset, offset + length, (byte) 0);
+      return DeweyIDEncoder.encodeToBuffer(row, dst, offset);
+    }
+
+    private int assemble(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup,
+        final @Nullable RelabelSink sink) {
       validateNodeKey(nodeKey, "node");
       Objects.requireNonNull(nodeLookup);
-      Objects.requireNonNull(sink);
 
-      long[] ancestry = new long[Math.min(16, MAX_ANCESTORS)];
       int depth = 1;
       ancestry[0] = nodeKey;
       long tortoise = nodeKey;
@@ -392,15 +441,16 @@ final class ProjectionStructuralOrderDirectory {
       }
 
       int divisionCount = 1;
-      int initialCapacity = Math.max(16, Math.min(MAX_FULL_LABEL_DIVISIONS, Math.addExact(1, depth * 2)));
-      int[] divisions = new int[initialCapacity];
       divisions[0] = 1;
       for (int ancestryIndex = depth - 1; ancestryIndex >= 0; ancestryIndex--) {
         final long ancestorKey = ancestry[ancestryIndex];
-        final SirixDeweyID localLabel = ancestryIndex == 0
-            ? ensureLocalLabel(ancestorKey, nodeLookup, sink, false)
-            : ensureLocalLabel(ancestorKey, nodeLookup, RelabelSink.SEALED, true);
-        final int[] localDivisions = localLabel.getDivisionValues();
+        // The shortening pass must never mint missing ancestors while staging a leaf.
+        final int[] localDivisions = sink == null
+            ? readLocal(ancestorKey, current)
+            : ensureLocalLabel(ancestorKey, nodeLookup, sink, ancestryIndex != 0);
+        if (localDivisions == null) {
+          throw new IllegalStateException("missing projection structural label for " + ancestorKey);
+        }
         final int suffixLength = localDivisions.length - 1;
         final int required = Math.addExact(divisionCount, suffixLength);
         if (required > MAX_FULL_LABEL_DIVISIONS) {
@@ -418,51 +468,60 @@ final class ProjectionStructuralOrderDirectory {
         divisionCount = required;
       }
 
-      final SirixDeweyID fullLabel = new SirixDeweyID(divisionCount, divisions);
-      if (fullLabel.toBytes().length > ProjectionIndexRowGroupPage.MAX_ORDER_LABEL_BYTES) {
+      return divisionCount;
+    }
+
+    private static void checkLength(final byte[] bytes) {
+      if (bytes.length > ProjectionIndexRowGroupPage.MAX_ORDER_LABEL_BYTES) {
         throw new IllegalStateException("projection structural label exceeds the bounded order-label lane");
       }
-      return fullLabel;
     }
 
     /**
-     * Label {@code nodeKey}, and with it the whole maximal RUN of consecutive unlabelled siblings it
-     * belongs to.
+     * Label {@code nodeKey}. A record lookup labels its whole maximal run of consecutive unlabelled
+     * siblings; a container is labelled alone, reserving room for its unlabelled siblings.
      *
      * <p>
      * Minting one node at a time by probing outwards for a labelled bound is quadratic: every member of
      * an N-long unlabelled run would walk the rest of the run to find its bound, so a build over an
      * existing array — where no record is labelled yet — costs N²/2 document reads. The bounding pair
      * is therefore resolved ONCE for the run and the whole run is assigned in a single pass: three
-     * sibling steps per record, whatever the run's length, and no cap that could refuse a long but
-     * perfectly valid array.
+     * sibling steps per record. The supported run size is specified by FMT-310.
      */
-    private SirixDeweyID ensureLocalLabel(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup,
+    private int[] ensureLocalLabel(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup,
         final RelabelSink sink, final boolean container) {
-      final SirixDeweyID existing = localLabel(nodeKey);
+      final int[] existing = readLocal(nodeKey, current);
       if (existing != null) {
         return existing;
       }
       if (container) {
         // A container is labelled ALONE. Run minting exists to amortise a run of projected records
-        // over one bound resolution; a container has no run — the siblings beside it are ordinary
-        // document nodes that no record's root path crosses. Handing them slots would make them
-        // rebalance-ineligible neighbours of a container, and a container's label is a shared prefix
-        // of every record beneath it, so it can never be re-spread away from them: a repeatedly
-        // moved container would then grow its label with nothing able to reclaim it.
-        return mint(nodeKey, neighbourLabel(nodeKey, true, nodeLookup), neighbourLabel(nodeKey, false, nodeLookup),
-            nodeLookup, sink);
+        // over one bound resolution; the siblings beside a container may be ordinary document nodes
+        // that no record's root path crosses, and those take no slot. The place it takes among them
+        // still leaves room for the ones that become containers later in the same pass.
+        long lower = siblingKey(nodeKey, true, nodeLookup);
+        long before = 0L;
+        while (lower != NULL_NODE_KEY && !hasSlot(lower)) {
+          lower = siblingKey(lower, true, nodeLookup);
+          before++;
+        }
+        long upper = siblingKey(nodeKey, false, nodeLookup);
+        long after = 0L;
+        while (upper != NULL_NODE_KEY && !hasSlot(upper)) {
+          upper = siblingKey(upper, false, nodeLookup);
+          after++;
+        }
+        return mint(nodeKey, optionalLocalLabel(lower, lowerBound), optionalLocalLabel(upper, upperBound), before,
+            before + 1L + after, sink);
       }
       mintRun(nodeKey, nodeLookup, sink);
-      return requireLocalLabel(nodeKey, "freshly minted");
+      return requireDivisions(nodeKey, current);
     }
 
     private void mintRun(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
       final long headKey = runHead(nodeKey, nodeLookup);
       final long lowerKey = siblingKey(headKey, true, nodeLookup);
-      final SirixDeweyID lower = lowerKey == NULL_NODE_KEY
-          ? null
-          : requireLocalLabel(lowerKey, "left sibling");
+      final int[] lower = optionalLocalLabel(lowerKey, lowerBound);
 
       long tailKey = headKey;
       long upperKey = NULL_NODE_KEY;
@@ -472,7 +531,7 @@ final class ProjectionStructuralOrderDirectory {
         if (next == NULL_NODE_KEY) {
           break;
         }
-        if (localLabel(next) != null) {
+        if (hasSlot(next)) {
           upperKey = next;
           break;
         }
@@ -480,76 +539,31 @@ final class ProjectionStructuralOrderDirectory {
         count = Math.incrementExact(count);
         guardSiblingChain(count);
       }
-      final SirixDeweyID upper = upperKey == NULL_NODE_KEY
-          ? null
-          : requireLocalLabel(upperKey, "right sibling");
-      if (lower != null && upper != null && lower.compareTo(upper) >= 0) {
+      final int[] upper = optionalLocalLabel(upperKey, upperBound);
+      if (lower != null && upper != null && Arrays.compare(lower, upper) >= 0) {
         throw new IllegalStateException("structural sibling labels are not strictly ordered");
       }
 
-      final SirixDeweyID assigned = upper == null
-          ? appendRun(headKey, count, lower, nodeLookup)
-          : spreadRun(headKey, count, lower, upper, nodeKey, nodeLookup);
-      if (assigned.getDivisionValues().length > REBALANCE_DIVISIONS) {
-        // The interval this run had to fit into was tight enough to need extra divisions. Every
-        // member is labelled now, so the bounded rebalance can widen the neighbourhood.
-        rebalance(nodeKey, nodeLookup, sink);
+      // A spread has one depth throughout. An append can carry partway through the run, so only
+      // the tail is guaranteed to have the maximum depth, regardless of which node requested it.
+      if (upper != null) {
+        spread.between(lower, upper, count);
       }
-    }
-
-    /**
-     * Nothing labelled follows the run, so each member simply extends the previous label — the same
-     * constant-division step an append has always taken, and no interval arithmetic to get wrong.
-     *
-     * @return the label the run's LAST member received
-     */
-    private SirixDeweyID appendRun(final long headKey, final long count, final @Nullable SirixDeweyID lower,
-        final LongFunction<ImmutableNode> nodeLookup) {
-      SirixDeweyID previous = lower;
       long cursor = headKey;
-      SirixDeweyID assigned = null;
-      for (long index = 0L; index < count; index++) {
-        final SirixDeweyID label = previous == null
-            ? firstLocalLabel()
-            : nextAppendLabel(previous);
-        putLocalLabel(cursor, label);
-        previous = label;
-        assigned = label;
-        if (index + 1L < count) {
-          cursor = requireSibling(cursor, false, nodeLookup);
+      int[] label = lower;
+      for (long index = 0L;; index++) {
+        label = upper == null
+            ? append(label)
+            : spread.at(index);
+        writeLocal(cursor, label);
+        if (index + 1L == count) {
+          if (label.length > MAX_LOCAL_DIVISIONS) {
+            sink.crowded(tailKey);
+          }
+          return;
         }
+        cursor = requireSibling(cursor, false, nodeLookup);
       }
-      return assigned;
-    }
-
-    /**
-     * The run is bounded above, so its members are spread evenly over the open interval. The spread is
-     * generated lazily — a run may be arbitrarily long, and materialising one label array per member
-     * would be a humongous allocation.
-     *
-     * @return the label {@code requestedKey} received
-     */
-    private SirixDeweyID spreadRun(final long headKey, final long count, final @Nullable SirixDeweyID lower,
-        final SirixDeweyID upper, final long requestedKey, final LongFunction<ImmutableNode> nodeLookup) {
-      final Spread spread = Spread.between(lower == null
-          ? null
-          : lower.getDivisionValues(), upper.getDivisionValues(), count);
-      long cursor = headKey;
-      SirixDeweyID assigned = null;
-      for (long index = 0L; index < count; index++) {
-        final SirixDeweyID label = new SirixDeweyID(spread.at(index));
-        putLocalLabel(cursor, label);
-        if (cursor == requestedKey) {
-          assigned = label;
-        }
-        if (index + 1L < count) {
-          cursor = requireSibling(cursor, false, nodeLookup);
-        }
-      }
-      if (assigned == null) {
-        throw new IllegalStateException("projection structural-order run did not cover node " + requestedKey);
-      }
-      return assigned;
     }
 
     /** The leftmost node of the maximal run of consecutive UNLABELLED siblings containing this one. */
@@ -558,7 +572,7 @@ final class ProjectionStructuralOrderDirectory {
       long steps = 0L;
       for (;;) {
         final long previous = siblingKey(head, true, nodeLookup);
-        if (previous == NULL_NODE_KEY || localLabel(previous) != null) {
+        if (previous == NULL_NODE_KEY || hasSlot(previous)) {
           return head;
         }
         head = previous;
@@ -575,113 +589,108 @@ final class ProjectionStructuralOrderDirectory {
       return sibling;
     }
 
-    private SirixDeweyID mint(final long nodeKey, final @Nullable SirixDeweyID left, final @Nullable SirixDeweyID right,
-        final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
-      if (left != null && right != null && left.compareTo(right) >= 0) {
+    /**
+     * Label one node as member {@code index} of {@code count} siblings that share the interval between
+     * the two labels.
+     */
+    private int[] mint(final long nodeKey, final int @Nullable [] left, final int @Nullable [] right, final long index,
+        final long count, final RelabelSink sink) {
+      if (left != null && right != null && Arrays.compare(left, right) >= 0) {
         throw new IllegalStateException("structural sibling labels are not strictly ordered");
       }
-      final SirixDeweyID minted = left == null && right == null
-          ? firstLocalLabel()
-          : SirixDeweyID.newBetween(left, right);
-      if (minted.getDivisionValues().length > REBALANCE_DIVISIONS) {
-        putLocalLabel(nodeKey, minted);
-        final SirixDeweyID rebalanced = rebalance(nodeKey, nodeLookup, sink);
-        return rebalanced != null
-            ? rebalanced
-            : minted;
+      final int[] minted = right == null
+          ? append(left)
+          : spread.between(left, right, count).at(index);
+      writeLocal(nodeKey, minted);
+      if (minted.length > MAX_LOCAL_DIVISIONS) {
+        sink.crowded(nodeKey);
       }
-      putLocalLabel(nodeKey, minted);
       return minted;
     }
 
-    /**
-     * Re-spread a BOUNDED window of sibling records over the gap between the window's outer neighbours.
-     * Work is capped by {@link #REBALANCE_WINDOWS}: at most that many sibling slots and that many
-     * persisted rows are touched, never the sibling list, the bitmaps, the trie or the projection as a
-     * whole.
-     *
-     * @return the label the node itself received, or {@code null} when no sibling could take part and
-     *         the caller must keep its own minted label
-     */
-    private @Nullable SirixDeweyID rebalance(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup,
-        final RelabelSink sink) {
-      for (int attempt = 0; attempt < REBALANCE_WINDOWS.length; attempt++) {
-        final int window = REBALANCE_WINDOWS[attempt];
-        final LongArrayList before = new LongArrayList(window);
-        final long lowerBoundKey = collectWindow(nodeKey, true, window, sink, nodeLookup, before);
-        final LongArrayList after = new LongArrayList(window);
-        final long upperBoundKey = collectWindow(nodeKey, false, window, sink, nodeLookup, after);
-        if (before.isEmpty() && after.isEmpty()) {
-          return null;
-        }
-
-        final long[] items = new long[before.size() + 1 + after.size()];
-        int at = 0;
-        for (int index = before.size() - 1; index >= 0; index--) {
-          items[at++] = before.getLong(index);
-        }
-        final int selfIndex = at;
-        items[at++] = nodeKey;
-        for (int index = 0; index < after.size(); index++) {
-          items[at++] = after.getLong(index);
-        }
-
-        final int[] lower = lowerBoundKey == NULL_NODE_KEY
-            ? null
-            : requireLocalLabel(lowerBoundKey, "rebalance lower bound").getDivisionValues();
-        final int[] upper = upperBoundKey == NULL_NODE_KEY
-            ? null
-            : requireLocalLabel(upperBoundKey, "rebalance upper bound").getDivisionValues();
-        final int[][] spread = spreadLocalLabels(lower, upper, items.length);
-        if (spread[selfIndex].length > REBALANCE_DIVISIONS && attempt < REBALANCE_WINDOWS.length - 1) {
-          // The neighbourhood is denser than this window can relieve: widen it ONCE more, still
-          // within a fixed cap, rather than leaving an unbounded label behind.
-          continue;
-        }
-
-        SirixDeweyID assigned = null;
-        for (int index = 0; index < items.length; index++) {
-          final SirixDeweyID label = new SirixDeweyID(spread[index]);
-          putLocalLabel(items[index], label);
-          if (items[index] == nodeKey) {
-            assigned = label;
-          } else {
-            sink.relabelled(items[index], label);
-          }
-        }
-        return assigned;
+    private int[] append(final int @Nullable [] previous) {
+      if (previous != null) {
+        return advance(previous);
       }
-      return null;
+      final int[] first = current.ofLength(2);
+      first[0] = 1;
+      first[1] = FIRST_LOCAL_DIVISION;
+      return first;
     }
 
     /**
-     * Walk up to {@code window} labelled, rebalanceable siblings in one direction.
-     *
-     * @return the first labelled sibling BEYOND the window (its label bounds the spread), or
-     *         {@link #NULL_NODE_KEY} when the labelled sibling run ends first
+     * Shorten the label of a crowded node together with its cluster: the siblings whose labels share
+     * its first {@code shared} divisions, so that all of them were placed there since that prefix came
+     * into use. The longest prefix whose cluster is small enough for its length is taken. A wider
+     * cluster therefore pays only after proportionally more rows were placed, which bounds the
+     * relabelled rows per placed row (FMT-310 clause 4).
      */
-    private long collectWindow(final long from, final boolean leftward, final int window, final RelabelSink sink,
-        final LongFunction<ImmutableNode> nodeLookup, final LongArrayList collected) {
-      long cursor = from;
-      for (int index = 0; index < window; index++) {
-        final long sibling = labelledSibling(cursor, leftward, nodeLookup);
-        if (sibling == NULL_NODE_KEY || !sink.canRelabel(sibling)) {
-          return sibling;
-        }
-        collected.add(sibling);
-        cursor = sibling;
+    void relabelCluster(final long nodeKey, final LongFunction<ImmutableNode> nodeLookup, final RelabelSink sink) {
+      final int[] crowded = readLocal(nodeKey, current);
+      if (crowded == null || crowded.length <= MAX_LOCAL_DIVISIONS) {
+        return;
       }
-      return labelledSibling(cursor, leftward, nodeLookup);
+      before.clear();
+      after.clear();
+      long lower = labelledSibling(nodeKey, true, nodeLookup);
+      long upper = labelledSibling(nodeKey, false, nodeLookup);
+      int sharedWithLower = sharedDivisions(lower, crowded);
+      int sharedWithUpper = sharedDivisions(upper, crowded);
+      long rows = sink.relabelled(nodeKey);
+      int shared = MAX_LOCAL_DIVISIONS - 1;
+      for (;;) {
+        if (rows > clusterBound(shared)) {
+          shared--;
+        } else if (sharedWithLower >= shared) {
+          before.add(lower);
+          rows += sink.relabelled(lower);
+          lower = labelledSibling(lower, true, nodeLookup);
+          sharedWithLower = sharedDivisions(lower, crowded);
+        } else if (sharedWithUpper >= shared) {
+          after.add(upper);
+          rows += sink.relabelled(upper);
+          upper = labelledSibling(upper, false, nodeLookup);
+          sharedWithUpper = sharedDivisions(upper, crowded);
+        } else {
+          break;
+        }
+      }
+
+      // This place is split again and again, so its siblings get as much room as the division has.
+      spread.fresh(crowded, shared, before.size() + 1L + after.size(), Integer.MAX_VALUE);
+      long item = 0L;
+      for (int index = before.size() - 1; index >= 0; index--) {
+        writeLocal(before.getLong(index), spread.at(item++));
+      }
+      writeLocal(nodeKey, spread.at(item++));
+      for (int index = 0; index < after.size(); index++) {
+        writeLocal(after.getLong(index), spread.at(item++));
+      }
     }
 
-    private @Nullable SirixDeweyID neighbourLabel(final long nodeKey, final boolean leftward,
-        final LongFunction<ImmutableNode> nodeLookup) {
-      final long sibling = labelledSibling(nodeKey, leftward, nodeLookup);
-      return sibling == NULL_NODE_KEY
+    /** Rows a cluster of siblings that share so many divisions may hold. */
+    private static long clusterBound(final int shared) {
+      return shared == 2
+          ? Long.MAX_VALUE
+          : CLUSTER_ROWS << CLUSTER_GROWTH_BITS * (MAX_LOCAL_DIVISIONS - 1 - shared);
+    }
+
+    /** How many divisions a sibling's label has in common with these; none without a sibling. */
+    private int sharedDivisions(final long siblingKey, final int[] divisions) {
+      return siblingKey == NULL_NODE_KEY
+          ? 0
+          : Arrays.mismatch(requireDivisions(siblingKey, lowerBound), divisions);
+    }
+
+    /** Whether a local label is too long to stay as it is (FMT-310 clause 3). */
+    private static boolean isCrowded(final SirixDeweyID label) {
+      return label.getDivisionValues().length > MAX_LOCAL_DIVISIONS;
+    }
+
+    private int @Nullable [] optionalLocalLabel(final long nodeKey, final DivisionBuffers buffer) {
+      return nodeKey == NULL_NODE_KEY
           ? null
-          : requireLocalLabel(sibling, leftward
-              ? "left sibling"
-              : "right sibling");
+          : requireDivisions(nodeKey, buffer);
     }
 
     /**
@@ -702,7 +711,7 @@ final class ProjectionStructuralOrderDirectory {
         if (sibling == NULL_NODE_KEY) {
           return NULL_NODE_KEY;
         }
-        if (localLabel(sibling) != null) {
+        if (hasSlot(sibling)) {
           return sibling;
         }
         cursor = sibling;
@@ -762,43 +771,75 @@ final class ProjectionStructuralOrderDirectory {
 
     @Nullable
     SirixDeweyID localLabel(final long nodeKey) {
+      final int[] local = readLocal(nodeKey, current);
+      return local == null
+          ? null
+          : new SirixDeweyID(local);
+    }
+
+    // Only probe membership while walking. The consumer validates the bound once, in readLocal.
+    private boolean hasSlot(final long nodeKey) {
+      return readSlot(nodeKey) != null;
+    }
+
+    private byte @Nullable [] readSlot(final long nodeKey) {
       ReplayWorkDiagnostics.projectionOrderSlotRead();
-      final byte[] encoded = store.get(slotKey(nodeKey));
+      return store.get(slotKey(nodeKey));
+    }
+
+    private int[] requireDivisions(final long nodeKey, final DivisionBuffers buffer) {
+      final int[] local = readLocal(nodeKey, buffer);
+      if (local == null) {
+        throw new IllegalStateException("missing projection structural-order label for node " + nodeKey);
+      }
+      return local;
+    }
+
+    private int @Nullable [] readLocal(final long nodeKey, final DivisionBuffers buffer) {
+      final byte[] encoded = readSlot(nodeKey);
       if (encoded == null) {
         return null;
       }
-      if (encoded.length <= FORMAT_HEADER_BYTES || encoded[0] != FORMAT_VERSION
-          || encoded.length - FORMAT_HEADER_BYTES > MAX_LOCAL_LABEL_BYTES) {
+      final int length = encoded.length - FORMAT_HEADER_BYTES;
+      if (encoded.length == 0 || encoded[0] != FORMAT_VERSION || length > MAX_LOCAL_LABEL_BYTES) {
         throw new IllegalStateException("invalid projection structural-order encoding for node " + nodeKey);
       }
-
-      final SirixDeweyID localLabel;
-      try {
-        localLabel = new SirixDeweyID(encoded, FORMAT_HEADER_BYTES, encoded.length - FORMAT_HEADER_BYTES);
-      } catch (final RuntimeException exception) {
-        throw new IllegalStateException("invalid projection structural-order label for node " + nodeKey, exception);
+      if (decoded.length < encoded.length) {
+        decoded = new int[encoded.length];
       }
-      final int[] divisions = localLabel.getDivisionValues();
-      final byte[] canonical = localLabel.toBytes();
-      if (divisions.length < 2 || divisions.length > MAX_FULL_LABEL_DIVISIONS || divisions[0] != 1
-          || localLabel.getLevel() != 1 || containsInvalidLocalDivision(divisions)
-          || !Arrays.equals(canonical, 0, canonical.length, encoded, FORMAT_HEADER_BYTES, encoded.length)) {
+      final int count = SirixDeweyID.decodeDivisions(encoded, FORMAT_HEADER_BYTES, length, decoded);
+      final int[] local = buffer.ofLength(count);
+      System.arraycopy(decoded, 0, local, 0, count);
+      // The unaligned encoder ORs bits into the destination, including a partial final byte.
+      if (canonical.length < length) {
+        canonical = new byte[length];
+      } else {
+        Arrays.fill(canonical, 0, length, (byte) 0);
+      }
+      if (count < 2 || containsInvalidLocalDivision(local)
+          || DeweyIDEncoder.encodeToBuffer(local, canonical, 0) != length
+          || !Arrays.equals(canonical, 0, length, encoded, FORMAT_HEADER_BYTES, encoded.length)) {
         throw new IllegalStateException("invalid projection structural-order label for node " + nodeKey);
       }
-      return localLabel;
+      return local;
     }
 
     private void putLocalLabel(final long nodeKey, final SirixDeweyID localLabel) {
-      final int[] divisions = localLabel.getDivisionValues();
-      final byte[] payload = localLabel.toBytes();
-      if (divisions.length < 2 || divisions.length > MAX_FULL_LABEL_DIVISIONS || divisions[0] != 1
-          || localLabel.getLevel() != 1 || containsInvalidLocalDivision(divisions) || payload.length == 0
-          || payload.length > MAX_LOCAL_LABEL_BYTES) {
+      final int[] local = localLabel.getDivisionValues();
+      if (local.length < 2 || local[0] != 1 || localLabel.getLevel() != 1 || containsInvalidLocalDivision(local)) {
+        throw new IllegalStateException("invalid projection structural-order local label");
+      }
+      writeLocal(nodeKey, local);
+    }
+
+    private void writeLocal(final long nodeKey, final int[] local) {
+      final int length = (DeweyIDEncoder.calculateTotalBits(local) + 7) >>> 3;
+      if (length > MAX_LOCAL_LABEL_BYTES) {
         throw new IllegalStateException("projection structural-order label exceeds its bounded local encoding");
       }
-      final byte[] encoded = new byte[Math.addExact(FORMAT_HEADER_BYTES, payload.length)];
+      final byte[] encoded = new byte[FORMAT_HEADER_BYTES + length];
       encoded[0] = FORMAT_VERSION;
-      System.arraycopy(payload, 0, encoded, FORMAT_HEADER_BYTES, payload.length);
+      DeweyIDEncoder.encodeToBuffer(local, encoded, FORMAT_HEADER_BYTES);
       store.put(slotKey(nodeKey), encoded);
     }
 
@@ -825,18 +866,27 @@ final class ProjectionStructuralOrderDirectory {
      * division. That is strictly greater (the replaced division alone decides the comparison) and it
      * preserves the shape the rest of this class depends on: exactly one odd division after the leading
      * 1, and it is the LAST. Keeping only the odd COUNT is not enough — {@code Spread} descends through
-     * interior divisions via {@link #requireSeparatorDivision}, which requires them even, and
-     * {@link #fullLabel} concatenates suffixes that are prefix-free only under odd-last. The fresh odd
-     * division also restores the full range for the next append run.
+     * interior divisions when a gap is exhausted, which requires them even, and {@link #fullLabel}
+     * concatenates suffixes that are prefix-free only under odd-last. The fresh odd division also
+     * restores the full range for the next append run.
      */
     static SirixDeweyID nextAppendLabel(final SirixDeweyID previous) {
-      final int[] divisions = previous.getDivisionValues();
+      // Advance the result's private copy before publishing it. The even step preserves its level.
+      final SirixDeweyID next = new SirixDeweyID(previous.getDivisionValues());
+      final int[] divisions = next.getDivisionValues();
+      final int[] advanced = advance(divisions);
+      return advanced == divisions
+          ? next
+          : new SirixDeweyID(advanced);
+    }
+
+    /** Mutates only a private copy or a run's borrowed lower bound. */
+    private static int[] advance(final int[] divisions) {
       final int lastDivision = divisions[divisions.length - 1];
-      final SirixDeweyID candidate = SirixDeweyID.newBetween(previous, null);
-      final int[] candidateDivisions = candidate.getDivisionValues();
-      if (candidateDivisions.length == divisions.length
-          && candidateDivisions[candidateDivisions.length - 1] > lastDivision) {
-        return candidate;
+      final long candidate = (long) lastDivision + SirixDeweyID.getDistanceToSibling();
+      if (candidate < Integer.MAX_VALUE) {
+        divisions[divisions.length - 1] = (int) candidate;
+        return divisions;
       }
       if (divisions.length + 1 > MAX_FULL_LABEL_DIVISIONS) {
         throw new IllegalStateException("projection structural-order append sequence exhausted its division budget");
@@ -850,7 +900,7 @@ final class ProjectionStructuralOrderDirectory {
       final int[] carried = Arrays.copyOf(divisions, divisions.length + 1);
       carried[divisions.length - 1] = separator;
       carried[divisions.length] = APPEND_CARRY_DIVISION;
-      return new SirixDeweyID(carried, previous.getLevel() + 1);
+      return carried;
     }
 
     private static SirixDeweyID firstLocalLabel() {
@@ -859,7 +909,7 @@ final class ProjectionStructuralOrderDirectory {
 
     private static boolean containsInvalidLocalDivision(final int[] divisions) {
       for (int index = 1; index < divisions.length; index++) {
-        if (divisions[index] < 2) {
+        if (divisions[index] < 2 || ((divisions[index] & 1) != 0) != (index == divisions.length - 1)) {
           return true;
         }
       }
@@ -867,10 +917,34 @@ final class ProjectionStructuralOrderDirectory {
     }
   }
 
+  private static final class DivisionBuffers {
+    private final int[][] buffers = new int[17][];
+    private int @Nullable [] large;
+
+    int[] ofLength(final int count) {
+      if (count >= buffers.length) {
+        if (large == null || large.length != count) {
+          large = new int[count];
+        }
+        return large;
+      }
+      int[] buffer = buffers[count];
+      if (buffer == null) {
+        buffer = new int[count];
+        buffers[count] = buffer;
+      }
+      return buffer;
+    }
+  }
+
   /**
-   * {@code count} strictly increasing level-1 labels, evenly spread strictly between {@code left} and
-   * {@code right} (either may be {@code null} for an open end), with a reserved gap left at BOTH ends
-   * so the next few insertions at either edge stay short.
+   * {@code count} strictly increasing level-1 labels strictly between {@code left} and {@code right}
+   * (the lower bound may be absent).
+   *
+   * <p>
+   * Between two labels of the same division the run is spread evenly. Next to only one label it takes
+   * a fixed step from that label and leaves the rest of the division to the runs that follow, so runs
+   * placed one after the other at the same end do not divide what is left between them.
    *
    * <p>
    * The interval arithmetic is resolved ONCE, in {@link #between}, and each label is generated on
@@ -882,117 +956,92 @@ final class ProjectionStructuralOrderDirectory {
    * The spread stays at the shortest division count that fits: only when the interval at the current
    * division is too tight does it descend one division — through an EVEN separator, which keeps the
    * "exactly one odd division after the leading 1" shape that makes concatenated ancestor suffixes
-   * prefix-free — and re-spread there against an open end.
+   * prefix-free. Every descent either follows a division of a given label or opens a fresh division,
+   * so there are at most as many as the labels have divisions, and one more.
    */
-  private record Spread(int[] prefix, long firstOdd, long available, long count) {
+  private static final class Spread {
+    private final DivisionBuffers buffers = new DivisionBuffers();
+    private int[] divisions = new int[0];
+    private long low;
+    private long span;
+    private long count;
 
-    static Spread between(final int @Nullable [] left, final int @Nullable [] right, final long count) {
+    private Spread set(final int[] prefix, final int shared, final long low, final long span, final long count) {
+      if (span < 2L * (count + 1L)) {
+        throw new IllegalStateException("a projection structural-order run of " + count + " siblings is too long");
+      }
+      divisions = buffers.ofLength(shared + 1);
+      System.arraycopy(prefix, 0, divisions, 0, shared);
+      this.low = low;
+      this.span = span;
+      this.count = count;
+      return this;
+    }
+
+    /**
+     * A run in a division under {@code prefix} that no sibling uses yet, its members at most
+     * {@code widestGap} apart.
+     */
+    void fresh(final int[] prefix, final int shared, final long count, final int widestGap) {
+      final long room = Math.max(FOUR_BYTE_VALUES, Math.min(DIVISION_VALUES, 2L * (count + 1L)));
+      final long span = Math.min(room, widestGap * (count + 1L));
+      set(prefix, shared, Math.min(FRESH_START, room - span), span, count);
+    }
+
+    /** A run between two labels in order, of which one may be {@code null} for an open end. */
+    Spread between(final int @Nullable [] left, final int[] right, final long count) {
       if (count <= 0L) {
         throw new IllegalArgumentException("a structural-order spread needs at least one label");
       }
-      int[] prefix = {1};
+      int[] prefix = right;
       int[] lower = left;
       int[] upper = right;
       int index = 1;
-      for (int descent = 0; descent <= MAX_SPREAD_DESCENTS; descent++) {
-        while (lower != null && upper != null && index < lower.length && index < upper.length
-            && lower[index] == upper[index]) {
-          prefix = appendDivision(prefix, requireSeparatorDivision(lower[index]));
+      for (;;) {
+        while (lower != null && upper != null && lower[index] == upper[index]) {
           index++;
         }
-        if (upper != null && upper.length == index) {
-          throw new IllegalStateException("projection structural-order bounds are not strictly ordered");
-        }
-        final long low = lower != null && lower.length > index
-            ? lower[index]
-            : 1L;
-        final long high = upper != null && upper.length > index
-            ? upper[index]
-            : -1L;
-        if (high >= 0L && high <= low) {
-          throw new IllegalStateException("projection structural-order bounds are not strictly ordered");
+        final long low = lower == null
+            ? 1L
+            : lower[index];
+        final long high = upper == null
+            ? Integer.MAX_VALUE
+            : upper[index];
+        // Next to an open end a run takes no more than it needs, so the next one finds as much room.
+        final long span = lower == null || upper == null
+            ? Math.min(high - low, OPEN_END_GAP * (count + 1L))
+            : high - low;
+        if (span >= 2L * (count + 1L)) {
+          return set(prefix, index, lower == null
+              ? high - span
+              : low, span, count);
         }
 
-        long firstOdd = low + 1L;
-        if ((firstOdd & 1L) == 0L) {
-          firstOdd++;
+        final long separator = (low + 2L) & ~1L;
+        if (separator < high) {
+          fresh(prefix, index + 1, count, OPEN_END_GAP);
+          divisions[index] = (int) separator;
+          return this;
         }
-        long lastOdd = high < 0L
-            ? Math.min(Integer.MAX_VALUE - 1L, firstOdd + 2L * SPREAD_SLACK * (count + 2L))
-            : high - 1L;
-        if ((lastOdd & 1L) == 0L) {
-          lastOdd--;
-        }
-        final long available = lastOdd >= firstOdd
-            ? (lastOdd - firstOdd) / 2L + 1L
-            : 0L;
-        if (available >= count + 2L) {
-          return new Spread(prefix, firstOdd, available, count);
-        }
-
-        long separator = low + 1L;
-        if ((separator & 1L) == 1L) {
-          separator++;
-        }
-        if (separator >= 2L && (high < 0L || separator < high)) {
-          prefix = appendDivision(prefix, (int) separator);
-          index = prefix.length;
-          lower = null;
+        // The two values are neighbours: one of them is even, and its label goes on below it.
+        if ((low & 1L) == 0L) {
+          prefix = lower;
           upper = null;
-          continue;
-        }
-        if (lower != null && lower.length > index + 1) {
-          prefix = appendDivision(prefix, requireSeparatorDivision(lower[index]));
-          index++;
-          upper = null;
-          continue;
-        }
-        if (upper != null && upper.length > index + 1) {
-          prefix = appendDivision(prefix, requireSeparatorDivision(upper[index]));
-          index++;
+        } else {
+          prefix = upper;
           lower = null;
-          continue;
         }
-        throw new IllegalStateException("projection structural-order interval admits no bounded label");
+        index++;
       }
-      throw new IllegalStateException(
-          "projection structural-order spread exceeded " + MAX_SPREAD_DESCENTS + " descents");
     }
 
     int[] at(final long item) {
       if (item < 0L || item >= count) {
         throw new IndexOutOfBoundsException("structural-order spread item " + item + " of " + count);
       }
-      final long slot = (item + 1L) * (available - 1L) / (count + 1L);
-      return appendDivision(prefix, (int) (firstOdd + 2L * slot));
+      // Borrowed until the next call. The slot encoder copies it before advancing.
+      divisions[divisions.length - 1] = (int) (low + (item + 1L) * span / (count + 1L)) | 1;
+      return divisions;
     }
-  }
-
-  private static int[][] spreadLocalLabels(final int @Nullable [] left, final int @Nullable [] right, final int count) {
-    final Spread spread = Spread.between(left, right, count);
-    final int[][] labels = new int[count][];
-    for (int item = 0; item < count; item++) {
-      labels[item] = spread.at(item);
-    }
-    return labels;
-  }
-
-  /**
-   * A division a label may be extended through. ORDPATH reserves EVEN divisions for exactly that —
-   * only the final, odd division names a node — which is what keeps the concatenated ancestor
-   * suffixes prefix-free.
-   */
-  private static int requireSeparatorDivision(final int division) {
-    if (division < 2 || (division & 1) != 0) {
-      throw new IllegalStateException(
-          "projection structural-order label cannot be extended through division " + division);
-    }
-    return division;
-  }
-
-  private static int[] appendDivision(final int[] divisions, final int division) {
-    final int[] extended = Arrays.copyOf(divisions, divisions.length + 1);
-    extended[divisions.length] = division;
-    return extended;
   }
 }

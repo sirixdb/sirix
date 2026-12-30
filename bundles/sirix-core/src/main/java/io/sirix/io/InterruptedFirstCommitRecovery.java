@@ -2,6 +2,7 @@ package io.sirix.io;
 
 import io.sirix.io.ResourceFormatCompatibility.Proof;
 
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.UnsupportedFormatVersionException;
 import org.jspecify.annotations.Nullable;
 import com.github.benmanes.caffeine.cache.AsyncCache;
@@ -115,6 +116,15 @@ public final class InterruptedFirstCommitRecovery {
     } catch (final RuntimeException openFailure) {
       final Path dataFile = dataFilePath(resourceConfig);
       final Path revisionsFile = revisionsFilePath(resourceConfig);
+      if (DurabilityFence.keepsPublishedRoot(dataFile.getParent())) {
+        // spec: TXN-705 clause 3 -- the files of a fenced resource are neither truncated nor forced.
+        final CommitOutcomeUnknownException unknown = DurabilityFence.of(dataFile.getParent()).unknownOutcome(true);
+        if (unknown != null) {
+          unknown.addSuppressed(openFailure);
+          throw unknown;
+        }
+        throw openFailure;
+      }
       if (!provesAtMostEmptyBootstrapCommitted(resourceConfig, dataFile, revisionsFile)) {
         // Not provable — keep the existing actionable failure untouched.
         throw openFailure;

@@ -8,13 +8,16 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionIndexHolder;
+import io.sirix.io.StorageChannels;
 import io.sirix.io.StorageType;
 import io.sirix.io.Writer;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.PageReference;
 import io.sirix.page.UberPage;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -23,22 +26,30 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Integration tests for the {@link FileChannelStorage} backend.
  *
- * <p>Covers the full write-read-verify cycle at both the low-level I/O layer and the high-level
- * JSON document layer to ensure data integrity and durability through the FileChannel backend.</p>
+ * <p>
+ * Covers the full write-read-verify cycle at both the low-level I/O layer and the high-level JSON
+ * document layer to ensure data integrity and durability through the FileChannel backend.
+ * </p>
  */
+@Isolated
 class FileChannelStorageTest {
 
   private Path tempDir;
@@ -72,6 +83,53 @@ class FileChannelStorageTest {
     file.delete();
   }
 
+  /**
+   * A stream of commits opens the files once ({@code spec: TXN-705} clause 1). A channel that an
+   * interrupt closed under its writer is not handed to the next one, which gets channels of its own.
+   */
+  @Test
+  void writersInARowShareChannelsUntilOneIsClosedUnderThem() throws IOException {
+    Files.createDirectories(tempDir.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()));
+    final ResourceConfiguration configuration =
+        ResourceConfiguration.newBuilder("resource").storageType(StorageType.FILE_CHANNEL).build();
+    configuration.resourcePath = tempDir;
+    final List<FileChannel> opened = new ArrayList<>();
+    final List<Boolean> writeThroughOfRevisions = new ArrayList<>();
+    StorageChannels.decorateWriterChannels((file, channel, writeThrough) -> {
+      opened.add(channel);
+      if (file.getFileName().toString().equals("sirix.revisions")) {
+        writeThroughOfRevisions.add(writeThrough);
+      }
+      return channel;
+    });
+    final IOStorage storage =
+        new FileChannelStorage(configuration, Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder());
+    try {
+      storage.createWriter().close();
+      storage.createWriter().close();
+      assertEquals(3, opened.size(), "the second writer opens nothing");
+      assertEquals(List.of(!IOStorage.lazyRevisionRecordsEnabled()), writeThroughOfRevisions,
+          "a buffered revisions file is not taken for a write-through one");
+
+      try (final FileChannelWriter interrupted = (FileChannelWriter) storage.createWriter();
+          final MemorySegmentBytesOut page = new MemorySegmentBytesOut(32)) {
+        page.write(new byte[] {3, 1, 4});
+        Thread.currentThread().interrupt();
+        assertThrows(SirixIOException.class, () -> interrupted.flushBufferedWrites(page));
+      } finally {
+        assertTrue(Thread.interrupted(), "the interrupt is left to the caller");
+      }
+      assertFalse(opened.stream().allMatch(FileChannel::isOpen), "the interrupt closed a channel");
+
+      storage.createWriter().close();
+      assertEquals(6, opened.size(), "the next writer opens channels of its own");
+      assertTrue(opened.subList(3, 6).stream().allMatch(FileChannel::isOpen));
+    } finally {
+      storage.close();
+      StorageChannels.decorateWriterChannels(null);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Low-level I/O tests
   // ---------------------------------------------------------------------------
@@ -88,9 +146,7 @@ class FileChannelStorageTest {
       // FileChannelStorage resolves: resourcePath / data / sirix.data
       final Path dataDir = tempDir.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath());
       Files.createDirectories(dataDir);
-      resourceConfig = ResourceConfiguration.newBuilder("shredded")
-          .storageType(StorageType.FILE_CHANNEL)
-          .build();
+      resourceConfig = ResourceConfiguration.newBuilder("shredded").storageType(StorageType.FILE_CHANNEL).build();
       resourceConfig.resourcePath = tempDir;
     }
 
@@ -240,8 +296,7 @@ class FileChannelStorageTest {
     }
 
     private IOStorage createStorage() {
-      return new FileChannelStorage(resourceConfig, Caffeine.newBuilder().buildAsync(),
-          new RevisionIndexHolder());
+      return new FileChannelStorage(resourceConfig, Caffeine.newBuilder().buildAsync(), new RevisionIndexHolder());
     }
   }
 
@@ -261,15 +316,13 @@ class FileChannelStorageTest {
       Databases.createJsonDatabase(new DatabaseConfiguration(tempDir));
 
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(tempDir)) {
-        db.createResource(ResourceConfiguration.newBuilder(RESOURCE_NAME)
-            .storageType(StorageType.FILE_CHANNEL)
-            .build());
+        db.createResource(
+            ResourceConfiguration.newBuilder(RESOURCE_NAME).storageType(StorageType.FILE_CHANNEL).build());
 
         // Write
         try (final JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
             final JsonNodeTrx wtx = session.beginNodeTrx()) {
-          wtx.insertSubtreeAsFirstChild(
-              JsonShredder.createStringReader("{\"name\":\"sirix\",\"version\":1}"),
+          wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"name\":\"sirix\",\"version\":1}"),
               JsonNodeTrx.Commit.NO);
           wtx.commit();
         }
@@ -290,29 +343,25 @@ class FileChannelStorageTest {
       Databases.createJsonDatabase(new DatabaseConfiguration(tempDir));
 
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(tempDir)) {
-        db.createResource(ResourceConfiguration.newBuilder(RESOURCE_NAME)
-            .storageType(StorageType.FILE_CHANNEL)
-            .build());
+        db.createResource(
+            ResourceConfiguration.newBuilder(RESOURCE_NAME).storageType(StorageType.FILE_CHANNEL).build());
 
         try (final JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME)) {
           // Commit 1
           try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-            wtx.insertSubtreeAsFirstChild(
-                JsonShredder.createStringReader("{\"rev\":1}"), JsonNodeTrx.Commit.NO);
+            wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"rev\":1}"), JsonNodeTrx.Commit.NO);
             wtx.commit();
           }
 
           // Commit 2
           try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-            wtx.insertSubtreeAsFirstChild(
-                JsonShredder.createStringReader("{\"rev\":2}"), JsonNodeTrx.Commit.NO);
+            wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"rev\":2}"), JsonNodeTrx.Commit.NO);
             wtx.commit();
           }
 
           // Commit 3
           try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
-            wtx.insertSubtreeAsFirstChild(
-                JsonShredder.createStringReader("{\"rev\":3}"), JsonNodeTrx.Commit.NO);
+            wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"rev\":3}"), JsonNodeTrx.Commit.NO);
             wtx.commit();
           }
 
@@ -337,14 +386,13 @@ class FileChannelStorageTest {
 
       // Phase 1: write and close
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(tempDir)) {
-        db.createResource(ResourceConfiguration.newBuilder(RESOURCE_NAME)
-            .storageType(StorageType.FILE_CHANNEL)
-            .build());
+        db.createResource(
+            ResourceConfiguration.newBuilder(RESOURCE_NAME).storageType(StorageType.FILE_CHANNEL).build());
 
         try (final JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
             final JsonNodeTrx wtx = session.beginNodeTrx()) {
-          wtx.insertSubtreeAsFirstChild(
-              JsonShredder.createStringReader("{\"persistent\":true}"), JsonNodeTrx.Commit.NO);
+          wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"persistent\":true}"),
+              JsonNodeTrx.Commit.NO);
           wtx.commit();
         }
       }
@@ -353,8 +401,7 @@ class FileChannelStorageTest {
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(tempDir)) {
         try (final JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME);
             final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
-          assertEquals(1, rtx.getRevisionNumber(),
-              "After reopen the revision number must still be 1");
+          assertEquals(1, rtx.getRevisionNumber(), "After reopen the revision number must still be 1");
           assertTrue(rtx.moveToDocumentRoot(), "Must navigate to document root after reopen");
           assertTrue(rtx.moveToFirstChild(), "Object child must exist after reopen");
         }
@@ -367,9 +414,8 @@ class FileChannelStorageTest {
       Databases.createJsonDatabase(new DatabaseConfiguration(tempDir));
 
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(tempDir)) {
-        final ResourceConfiguration config = ResourceConfiguration.newBuilder(RESOURCE_NAME)
-            .storageType(StorageType.FILE_CHANNEL)
-            .build();
+        final ResourceConfiguration config =
+            ResourceConfiguration.newBuilder(RESOURCE_NAME).storageType(StorageType.FILE_CHANNEL).build();
         db.createResource(config);
 
         try (final JsonResourceSession session = db.beginResourceSession(RESOURCE_NAME)) {

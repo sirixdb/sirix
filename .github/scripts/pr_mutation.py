@@ -130,6 +130,14 @@ DAEMON_JVM_ARGS = '-Xmx3g'
 WINDOW_DAYS = 7
 # Job-summary bounds; GitHub drops a summary above 1 MiB and the artifact retains every entry.
 SUMMARY_MUTANT_LIMIT = 100
+# CONV-207: how much one analysis judges before the lane divides the change, and into how many
+# parts at most. The measurements behind both numbers are in the requirement.
+PART_LINES = 400
+PART_LIMIT = 10
+PART_FILE = 'part.json'
+# The mutation jobs, by artifact name, and the modules each analyses (CONV-204).
+LANES = {'pr-mutation': {'skip': ('sirix-rest-api',)},
+         'pr-mutation-rest': {'only': ('sirix-rest-api',)}}
 ADVISORY_CLASS_LIMIT = 10
 # A unified-diff hunk header: the new-side start line and, when present, its line count.
 HUNK = re.compile(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@')
@@ -810,6 +818,12 @@ FIELD_TYPE = r'(?:[BCDFIJSZ]|L[^;.\[\]<>\s*?{}|\\]+;)'
 METHOD_DESCRIPTOR = re.compile(rf'\((?:\[*{FIELD_TYPE})*\)(?:V|\[*{FIELD_TYPE})')
 TEST_NAME = re.compile(rf'({IDENTIFIER}(?:\.{IDENTIFIER})*)#({IDENTIFIER})')
 SHA256 = re.compile(r'[0-9a-f]{64}')
+# CONV-202's one exception to "NO_COVERAGE is never dispositioned": a removed call that ends the
+# JVM, as the exact mutator and description PIT reports (`removed call to <owner>::<name>`).
+# Kotlin's inline `exitProcess` compiles to `System.exit`. Never read from an entry's justification.
+VOID_CALL_MUTATOR = 'org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator'
+PROCESS_ENDING_CALLS = frozenset('removed call to ' + call for call in (
+    'java/lang/System::exit', 'java/lang/Runtime::exit', 'java/lang/Runtime::halt'))
 # Entry states that fail the run (CONV-202); every other state is reported only.
 FAILING_STATES = ('stale', 'contradicted', 'superseded', 'needs re-confirmation', 'unconfirmed')
 SUMMARY_JUSTIFICATION_LIMIT = 300
@@ -1195,6 +1209,15 @@ def static_staleness(compiled, entry, tests):
     return None
 
 
+def dispositionable(mutant, kind):
+    """Whether an entry of `kind` may dispose of this undetected mutant (CONV-202)."""
+    if mutant['status'] == 'SURVIVED':
+        return True
+    return (mutant['status'] == 'NO_COVERAGE' and kind == 'killed-out-of-lane'
+            and mutant['identity'][3] == VOID_CALL_MUTATOR
+            and mutant['identity'][5] in PROCESS_ENDING_CALLS)
+
+
 def judge_entry(entry, context):
     """(state, action) of one valid entry under CONV-202's rules, first matching rule wins."""
     identity = identity_of(entry)
@@ -1232,7 +1255,7 @@ def judge_entry_scope(entry, context, mutant, added):
             + ('' if mutant or censused or not complete
                else '; no reported mutant matches it any more, so ' + REMAP_HINT))
     if mutant:
-        return judge_matched_mutant(mutant, added)
+        return judge_matched_mutant(mutant, added, entry['kind'])
     if censused:
         if evidence is not None and not complete:
             return 'not judged', evidence.action
@@ -1245,20 +1268,22 @@ def judge_entry_scope(entry, context, mutant, added):
     return judge_unmatched_entry(entry, context, added)
 
 
-def judge_matched_mutant(mutant, added):
+def judge_matched_mutant(mutant, added, kind):
     if mutant['detected']:
         return 'detected-other', f"matches a {mutant['status']} mutant; reported, not failed"
-    if mutant['status'] == 'SURVIVED':
+    if dispositionable(mutant, kind):
         evidence = mutant['evidence']
         if not evidence.permits('rule_1_status') or not evidence.permits('acceptance'):
-            return 'not judged', 'matches a preserved SURVIVED status; ' + evidence.action
+            return 'not judged', (f"matches a preserved {mutant['status']} status; "
+                                  + evidence.action)
         if added:
             return 'accepted', ('on a changed line' if mutant['changed']
                                 else 'on an unchanged line of a changed file')
         return 'advisory', 'disposes of an unchanged-line survivor; advisory only'
     if added:
         return 'unconfirmed', (f"matches a {mutant['status']} mutant; only SURVIVED mutants "
-                               f'can be dispositioned (NO_COVERAGE: see CONV-202)')
+                               f'can be dispositioned, and NO_COVERAGE only for a removed call '
+                               f'that ends the JVM, by a killed-out-of-lane entry (CONV-202)')
     return 'inactive', f"matches a {mutant['status']} mutant of an unchanged method"
 
 
@@ -1336,7 +1361,7 @@ def apply_dispositions(result, accepted, judged):
         entry = accepted.get(mutant['identity'])
         judgement = ('dispositioned_equivalent' if entry and entry['kind'] == 'equivalent'
                      else 'dispositioned_out_of_lane')
-        if (mutant['status'] == 'SURVIVED' and entry
+        if (entry and dispositionable(mutant, entry['kind'])
                 and mutant['evidence'].permits('rule_1_status')
                 and mutant['evidence'].permits(judgement)):
             target = equivalent if entry['kind'] == 'equivalent' else out_of_lane
@@ -1348,7 +1373,8 @@ def apply_dispositions(result, accepted, judged):
         if mutant['status'] == 'NO_COVERAGE':
             reason = ('NO_COVERAGE is never dispositioned: test the specified behaviour that '
                       'needs this code, remove code with no specified behaviour, or associate '
-                      'the existing tests that cover it (CONV-202, CONV-204)')
+                      'the existing tests that cover it (CONV-202, CONV-204); only a removed '
+                      'call that ends the JVM may have a killed-out-of-lane entry instead')
         elif mutant['status'] != 'SURVIVED':
             reason = f"{mutant['status']} is not a dispositionable status"
         elif matched:
@@ -1618,7 +1644,7 @@ def format_full_scope(window, results, stale, associations, not_built=()):
 
 
 def format_summary(results, dispositions=None, associations=None, partition=None,
-                   artifact='pr-mutation', comment_only=None, not_built=()):
+                   artifact='pr-mutation', comment_only=None, not_built=(), division=None):
     lines = ['# Changed-source mutation testing', '',
              'Blocking criterion: undetected mutants on the lines this pull request changed, '
              'unless a reviewed disposition accepts them (CONV-202). '
@@ -1633,13 +1659,18 @@ def format_summary(results, dispositions=None, associations=None, partition=None
                          if partition['unlocated'] else '')
                       + '. The other modules are analysed, and their entries judged, by the lane\'s '
                       'other mutation job; the pull request needs both verdicts (CONV-204).', ''])
+    if division is not None:
+        lines.extend([f"The analysis was divided into {division['parts']} parts of at most "
+                      f"{division['lines']} changed lines (CONV-207); a module can appear once per "
+                      f"part, and this verdict covers all of them.", ''])
     lines.extend(format_dispositions(dispositions, associations))
     lines.extend(format_comment_only(comment_only or {}))
     lines.extend(format_not_built(not_built))
     if not results:
         return '\n'.join(lines + ['No changed main Java/Kotlin code to mutate; PIT skipped.', ''])
     for result in results:
-        lines.extend([f"## {escape(result['module'])}: {escape(result['state'])}", ''])
+        part = f" (part {escape(result['part'])})" if 'part' in result else ''
+        lines.extend([f"## {escape(result['module'])}{part}: {escape(result['state'])}", ''])
         if 'error' in result:
             lines.extend([escape(result['error']), ''])
         if result['state'] == 'unmapped':
@@ -1720,6 +1751,19 @@ def write_changed_lines(path, index):
     return path
 
 
+def analysis_scope(root, module, sources, associations, restrict):
+    module_root = root / 'bundles' / DIRECTORIES[module]
+    targets, missing = resolve_targets(module_root, sources)
+    if missing:
+        raise ValueError('No compiled classes for changed sources: ' + ', '.join(missing))
+    if not targets:
+        raise ValueError('Empty target selection; refusing whole-module mutation')
+    tests, unmapped, mapping = test_scope(module_root, sources, associations)
+    return dict(targets=targets, tests=tests, unmapped=unmapped, resolution=mapping,
+                  mutants_per_class=None, restricted=restrict, excluded_tags=list(EXCLUDED_TAGS),
+                  services=list(SERVICES.get(module, ())))
+
+
 def prepare_analysis(root, directory, module, sources, result, associations=None, index=None,
                      restrict=False):
     """The PIT command for one module.
@@ -1728,18 +1772,8 @@ def prepare_analysis(root, directory, module, sources, result, associations=None
     census of what was removed (CONV-205). It is never implied, so a caller that wants the
     restriction states it and supplies the map.
     """
-    module_root = root / 'bundles' / DIRECTORIES[module]
-    targets, missing = resolve_targets(module_root, sources)
-    if missing:
-        raise ValueError('No compiled classes for changed sources: ' + ', '.join(missing))
-    if not targets:
-        raise ValueError('Empty target selection; refusing whole-module mutation')
-    tests, unmapped, mapping = test_scope(module_root, sources, associations)
-    # No per-class sample (CONV-205): every mutant the lane generates on a changed line is
-    # analysed, so a changed-line count is a complete measurement rather than a sample.
-    result.update(targets=targets, tests=tests, unmapped=unmapped, resolution=mapping,
-                  mutants_per_class=None, restricted=restrict, excluded_tags=list(EXCLUDED_TAGS),
-                  services=list(SERVICES.get(module, ())))
+    result.update(analysis_scope(root, module, sources, associations, restrict))
+    targets, tests = result['targets'], result['tests']
     if not tests:
         raise Unmapped('No test maps to any changed source; PIT has no baseline to collect')
     target_file = directory / 'targets.txt'
@@ -1981,10 +2015,18 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
         result.update(state='unmapped', error=str(error))
     except (OSError, ValueError, IndexError, struct.error) as error:
         result.update(state='error', error=str(error))
-    empty_report = attach_report(result, report, index, stream)
+    result['executed'] = executed
+    return attach_evidence(result, directory, index, restrict)
+
+
+def attach_evidence(result, directory, index, restrict):
+    """Read what one PIT run left in `directory` into its result: statuses, censuses, completion."""
+    executed = result['executed']
+    empty_report = attach_report(result, directory / 'report/mutations.xml', index,
+                                 directory / 'report' / STREAM_FILE)
     if restrict:
-        attach_census(result, census, index)
-    attach_generated(result, generated)
+        attach_census(result, directory / CENSUS_FILE, index)
+    attach_generated(result, directory / GENERATED_CENSUS_FILE)
     value = ModuleEvidence(directory, result, result.get('targets', []), executed,
                            report_supplied=True,
                            report_valid=(result.pop('_report_valid', False)
@@ -2005,17 +2047,19 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
 
 
 def write_results(output, results, dispositions=None, associations=None, partition=None,
-                  comment_only=None, not_built=()):
+                  comment_only=None, not_built=(), division=None):
     modules = [{key: value for key, value in result.items() if not key.startswith('_')}
                for result in results]
     document = {'modules': modules, 'dispositions': dispositions, 'associations': associations,
                 'partition': partition, 'comment_only': comment_only or {},
                 'not_built': list(not_built)}
+    if division is not None:
+        document['division'] = division
     (output / 'results.json').write_text(json.dumps(document, indent=2) + '\n')
     # CI uploads the output directory as the job's artifact under the directory's own name.
     (output / 'summary.md').write_text(format_summary(results, dispositions, associations,
                                                       partition, output.name, comment_only,
-                                                      not_built))
+                                                      not_built, division))
 
 
 def merge_base_commit(root, base):
@@ -2165,11 +2209,7 @@ def partition_of(only, skip):
 
 def run(root, output, seconds, blocking, only=(), skip=()):
     partition = partition_of(only, skip)
-    selected, changed, base_text, not_built = read_selection(output)
-    comment_only = comment_only_counts(selected, changed, partition)
-    if partition is not None:
-        selected = {module: sources for module, sources in selected.items()
-                    if module in partition['modules']}
+    selected, changed, base_text, not_built, comment_only = lane_selection(output, partition)
     associations, association_errors = load_associations(root)
     association_verdict = {'file': ASSOCIATIONS_FILE, 'errors': association_errors,
                            'count': len(associations)}
@@ -2182,6 +2222,218 @@ def run(root, output, seconds, blocking, only=(), skip=()):
     dispositions = judge_run(root, results, changed, base_text, partition)
     write_results(output, results, dispositions, association_verdict, partition, comment_only,
                   not_built)
+    clean = is_clean(results) and dispositions['clean'] and not association_errors
+    return int(blocking and not clean)
+
+
+def divide(selected, changed, size=PART_LINES, limit=PART_LIMIT):
+    """The parts of one mutation job: [{module: {source: lines}}] and the lines a part may hold.
+
+    CONV-207: a module above `size` lines is dealt out over parts of its own, smaller modules are
+    packed whole, and `size` grows only as far as `limit` parts require. A pure function of the
+    selection, because every job of the lane computes it for itself.
+    """
+    if size < 1 or limit < 1:
+        raise ValueError('A part needs at least one line, and a job at least one part')
+    lines = {module: [(source, number) for source in sorted(selected[module])
+                      for number in sorted(changed[module][source])] for module in sorted(selected)}
+    size = max(size, -(-sum(map(len, lines.values())) // limit))
+    while True:
+        divided, packed = [], []
+        for module, numbers in lines.items():
+            if len(numbers) > size:
+                count = -(-len(numbers) // size)
+                divided.extend({module: numbers[part::count]} for part in range(count))
+                continue
+            for part in packed:
+                if sum(map(len, part.values())) + len(numbers) <= size:
+                    part[module] = numbers
+                    break
+            else:
+                packed.append({module: numbers})
+        if len(divided) + len(packed) <= limit:
+            break
+        size += 1
+    # Every source of the module stays in the part's map, with no line when another part has them
+    # all: its mutants are then attributed as they are in an undivided run.
+    return [{module: {source: [number for name, number in numbers if name == source]
+                      for source in sorted(selected[module])}
+             for module, numbers in part.items()} for part in divided + packed], size
+
+
+def lane_selection(output, partition):
+    """`read_selection` for one job of the lane: the modules it analyses and what it lists."""
+    selected, changed, base_text, not_built = read_selection(output)
+    comment_only = comment_only_counts(selected, changed, partition)
+    if partition is not None:
+        selected = {module: sources for module, sources in selected.items()
+                    if module in partition['modules']}
+    return selected, changed, base_text, not_built, comment_only
+
+
+def part_identity(root, selected, changed, part, count):
+    """What the reports of a part must have been made for: a revision, a selection, a division."""
+    selection = json.dumps([selected, {module: changed[module] for module in selected}],
+                           sort_keys=True)
+    return {'part': part, 'of': count, 'revision': current_commit(root),
+            'selection': hashlib.sha256(selection.encode()).hexdigest()}
+
+
+def parse_part(text):
+    match = re.fullmatch(r'([1-9][0-9]*)/([1-9][0-9]*)', text)
+    if not match or int(match[1]) > int(match[2]):
+        raise argparse.ArgumentTypeError(f'a part is written K/N with K at most N, not {text!r}')
+    return int(match[1]), int(match[2])
+
+
+def list_parts(output):
+    """One entry per part of every mutation job that has more than one: the workflow's matrix."""
+    entries = []
+    for artifact, modules in LANES.items():
+        partition = partition_of(modules.get('only', ()), modules.get('skip', ()))
+        selected, changed, *_ = lane_selection(output, partition)
+        parts, _ = divide(selected, changed)
+        if len(parts) > 1:
+            entries.extend({'lane': artifact, 'part': f'{number}/{len(parts)}',
+                            'artifact': f'{artifact}-part-{number}'}
+                           for number in range(1, len(parts) + 1))
+    return entries
+
+
+def run_part(root, output, seconds, blocking, part, only=(), skip=()):
+    """Analyse one part and leave its evidence for `judge`; no verdict is given here (CONV-207)."""
+    number, count = part
+    selected, changed, *_ = lane_selection(output, partition_of(only, skip))
+    parts, _ = divide(selected, changed)
+    if len(parts) != count:
+        raise ValueError(f'This change has {len(parts)} part(s), not {count}')
+    associations, association_errors = load_associations(root)
+    associations = add_requirement_tests(associations, output)
+    results = analyze_modules(root, output, {module: selected[module] for module in parts[number - 1]},
+                              parts[number - 1], seconds, associations, restrict=True,
+                              progress=lambda interim: write_results(output, interim))
+    write_results(output, results)
+    (output / PART_FILE).write_text(
+        json.dumps(part_identity(root, selected, changed, number, count), indent=2) + '\n')
+    complete = all(result['state'] == 'complete' for result in results)
+    return int(blocking and not (complete and not association_errors))
+
+
+ANALYSIS_FIELDS = ('state', 'error', 'executed', 'targets', 'tests', 'unmapped', 'resolution',
+                   'mutants_per_class', 'restricted', 'excluded_tags', 'services')
+
+
+def read_part(root, directory, expected, part, selected, scopes):
+    """The results of one part, read again from the reports and censuses it left (CONV-207).
+
+    Raises when the directory does not hold the evidence of exactly this part.
+    """
+    try:
+        found = json.loads((directory / PART_FILE).read_text())
+        recorded = json.loads((directory / 'results.json').read_text())['modules']
+        if found != expected:
+            raise ValueError(f'its evidence was made for {found}, not for {expected}')
+        if [result['module'] for result in recorded] != list(part):
+            raise ValueError('it does not report exactly its modules')
+        results = []
+        for module, record in zip(part, recorded):
+            if any(field not in record or record[field] != value for field, value in scopes[module].items()):
+                raise ValueError(f'{module}: effective analysis scope disagrees with the expected scope')
+            result = {'module': module, 'sources': selected[module],
+                      **{name: record[name] for name in ANALYSIS_FIELDS if name in record}}
+            index = changed_line_index(root / 'bundles' / DIRECTORIES[module], part[module])
+            result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
+            result['_part_lines'] = index
+            results.append(attach_evidence(result, directory / module, index, restrict=True))
+        return results
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f'the evidence of the part is unusable: {reason(error)}') from error
+
+
+def empty_part_violation(owner, parts):
+    """A missing report and a part with only filtered equivalents look alike. Fail both
+    when another part saw a mutant on a line assigned to the empty part (CONV-207).
+    """
+    if owner['_mutants'] or owner['_generated']:
+        return None
+    for other in parts:
+        if other is owner:
+            continue
+        for identity, record in other['_census'].items():
+            key = identity[0].rpartition('.')[0], record['source']
+            if record['line'] in owner['_part_lines'].get(key, ()):
+                return (f"part {owner['part']} reported nothing for its lines "
+                        f"({identity[0]}:{record['line']})")
+    return None
+
+
+def unmeasured_mutants(root, results, changed):
+    """Lost reports and changed-line mutants removed by every part (CONV-205, CONV-207).
+
+    Only a complete division can say so; an incomplete one fails without it.
+    """
+    if any(result['state'] != 'complete' for result in results):
+        return
+    by_module = {}
+    for result in results:
+        by_module.setdefault(result['module'], []).append(result)
+    for module, parts in by_module.items():
+        # PIT can filter equivalents after line selection. Only a removal recorded by every
+        # part of this module proves that the restriction itself left the mutant out.
+        removed = set(parts[0]['_census'])
+        for part in parts[1:]:
+            removed.intersection_update(part['_census'])
+        for part in parts:
+            violation = empty_part_violation(part, parts)
+            if violation:
+                yield part, violation
+            removed.difference_update(mutant['identity'] for mutant in part['_mutants'])
+            removed.difference_update(part['_generated'])
+        index = changed_line_index(root / 'bundles' / DIRECTORIES[module], changed[module])
+        for part in parts:
+            for identity, record in part['_census'].items():
+                if identity not in removed:
+                    continue
+                package = identity[0].rpartition('.')[0]
+                if record['line'] in index.get((package, record['source']), ()):
+                    removed.remove(identity)
+                    yield part, (f"{identity[0]}:{record['line']} ({identity[3]}) is on a changed "
+                                 'line and no part measured it')
+
+
+def judge(root, output, evidence, blocking, only=(), skip=()):
+    """The one verdict over the parts of a divided job, as `run` gives it for an undivided one."""
+    partition = partition_of(only, skip)
+    selected, changed, base_text, not_built, comment_only = lane_selection(output, partition)
+    parts, size = divide(selected, changed)
+    associations, association_errors = load_associations(root)
+    associations = add_requirement_tests(associations, output)
+    scopes = {module: analysis_scope(root, module, sources, associations, True)
+              for module, sources in selected.items()}
+    directories = {path.name: path for path in evidence.iterdir()} if evidence.is_dir() else {}
+    results, unusable = [], CompletionEvidence({'unfinished': COMPLETION_FACTS['unfinished']})
+    for number, part in enumerate(parts, start=1):
+        expected = part_identity(root, selected, changed, number, len(parts))
+        name = f'{output.name}-part-{number}'
+        try:
+            if name not in directories:
+                raise ValueError('it left no evidence')
+            found = read_part(root, directories.pop(name), expected, part, selected, scopes)
+        except ValueError as error:
+            found = [{'module': module, 'sources': selected[module], 'state': 'error',
+                      'error': str(error), '_evidence': unusable} for module in part]
+        for result in found:
+            result['part'] = f'{number} of {len(parts)}'
+        results.extend(found)
+    if directories:
+        raise ValueError('Evidence of no part of this change: ' + ', '.join(sorted(directories)))
+    for result, violation in unmeasured_mutants(root, results, changed):
+        result['census']['violations'].append(violation)
+    dispositions = judge_run(root, results, changed, base_text, partition)
+    association_verdict = {'file': ASSOCIATIONS_FILE, 'errors': association_errors,
+                           'count': len(associations)}
+    write_results(output, results, dispositions, association_verdict, partition, comment_only,
+                  not_built, division={'parts': len(parts), 'lines': size})
     clean = is_clean(results) and dispositions['clean'] and not association_errors
     return int(blocking and not clean)
 
@@ -2645,11 +2897,20 @@ def build_parser():
     select.add_argument('--base')
     select.add_argument('--head')
     analysis.add_argument('--seconds', type=int, default=2400)
-    analysis.add_argument('--blocking', action='store_true')
-    analysis.add_argument('--only', action='append', default=[], metavar='MODULE',
-                          help='analyse only this module, in a job of its own; repeatable')
-    analysis.add_argument('--skip', action='append', default=[], metavar='MODULE',
-                          help='leave this module to another job; repeatable')
+    analysis.add_argument('--part', type=parse_part, metavar='K/N',
+                          help='analyse part K of N only and give no verdict (CONV-207)')
+    listing = commands.add_parser('parts', help='print the parts of a divided change (CI, CONV-207)')
+    judging = commands.add_parser('judge', help='judge the parts of a divided change (CI, CONV-207)')
+    judging.add_argument('--parts', type=Path, required=True,
+                         help='the directory with one evidence directory per part')
+    for command in (listing, judging):
+        command.add_argument('--output', type=Path, required=True)
+    for command in (analysis, judging):
+        command.add_argument('--blocking', action='store_true')
+        command.add_argument('--only', action='append', default=[], metavar='MODULE',
+                             help='analyse only this module, in a job of its own; repeatable')
+        command.add_argument('--skip', action='append', default=[], metavar='MODULE',
+                             help='leave this module to another job; repeatable')
     full.add_argument('--seconds', type=int, default=5400,
                       help="the report's own budget; never the PR lane's")
     full.add_argument('--window-days', type=int, default=WINDOW_DAYS,
@@ -2673,7 +2934,7 @@ def build_parser():
                           help='unified diff injecting exactly the mutant')
     evidence.add_argument('test_command', nargs=argparse.REMAINDER,
                           help='after `--`: the command that runs the test in its own process')
-    for command in (select, analysis, full, dispositions, evidence):
+    for command in (select, analysis, listing, judging, full, dispositions, evidence):
         command.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[2])
     return parser
 
@@ -2718,7 +2979,10 @@ def main():
         (output / 'selection.json').write_text(json.dumps(manifest, indent=2) + '\n')
         print(json.dumps(manifest, indent=2))
         return 0
-    if args.seconds <= 0:
+    if args.command == 'parts':
+        print(json.dumps(list_parts(output)))
+        return 0
+    if args.command != 'judge' and args.seconds <= 0:
         parser.error('--seconds must be positive')
     if args.command == 'full-scope':
         if args.window_days <= 0:
@@ -2728,6 +2992,10 @@ def main():
         partition_of(args.only, args.skip)
     except ValueError as error:
         parser.error(str(error))
+    if args.command == 'judge':
+        return judge(root, output, args.parts.resolve(), args.blocking, args.only, args.skip)
+    if args.part is not None:
+        return run_part(root, output, args.seconds, args.blocking, args.part, args.only, args.skip)
     return run(root, output, args.seconds, args.blocking, args.only, args.skip)
 
 

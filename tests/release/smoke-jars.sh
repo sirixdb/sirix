@@ -143,7 +143,8 @@ mcp_read_revisions() {
 
 smoke_jars() { # version
   local module
-  # Two of the jars carry a logback.xml; without this logback reports the duplicate on stdout.
+  # Up to 1.0.0-beta7 two of the jars carry a logback.xml; without this logback reports the
+  # duplicate on stdout.
   jvm+=(-Dlogback.statusListenerClass=ch.qos.logback.core.status.NopStatusListener)
   resolve_jars "$1"
   compile_program sirix-core LinkCheck

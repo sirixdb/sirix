@@ -21,6 +21,7 @@
 
 package io.sirix.service.xml.shredder;
 
+import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
@@ -42,9 +43,11 @@ import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.events.XMLEvent;
 import java.io.FileInputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
+import java.util.stream.Stream;
 
 public class XmlShredderTest {
 
@@ -104,6 +107,35 @@ public class XmlShredderTest {
     manager.close();
     database2.close();
     expectedTrx.close();
+  }
+
+  /**
+   * The tool's third argument asks for comments and processing instructions; without it they are left
+   * out.
+   */
+  @Test
+  public void testCommentsAndProcessingInstructionsAreStoredOnRequest() throws Exception {
+    final Path input =
+        Files.writeString(PATHS.PATH3.getFile().resolveSibling("comments.xml"), "<a><!--c--><?p x?><b/></a>");
+    final Path target = PATHS.PATH2.getFile();
+    try {
+      for (final String[] options : new String[][] {{}, {"false"}, {"true"}}) {
+        final String[] arguments =
+            Stream.concat(Stream.of(input.toString(), target.toString()), Stream.of(options)).toArray(String[]::new);
+        XmlShredder.main(arguments);
+        try (var database = Databases.openXmlDatabase(target);
+            var session = database.beginResourceSession("shredded");
+            var rtx = session.beginNodeReadOnlyTrx()) {
+          rtx.moveToFirstChild();
+          Assert.assertEquals(String.join(" ", options), options.length == 1 && options[0].equals("true")
+              ? 3
+              : 1, rtx.getChildCount());
+        }
+        Databases.removeDatabase(target);
+      }
+    } finally {
+      Files.deleteIfExists(input);
+    }
   }
 
   @SuppressWarnings("ResultOfMethodCallIgnored")
