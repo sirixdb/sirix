@@ -341,6 +341,12 @@ be clean when a part is missing, was made for another selection, revision or div
 or did not complete. A disposition entry MUST be judged once, against all parts together. A mutant
 that a part's census removed because its line belongs to another part is judged where it was
 measured; a mutant on a changed line that every part removed MUST fail the run (CONV-205).
+Compare identities within each module. PIT may filter an equivalent mutant after the restriction,
+so its presence in only the other parts' censuses does not establish that every part removed it.
+If a part reports neither a measured mutant nor a compiler-generated one for the module and another
+part's census names a mutant on one of its assigned lines, the judge MUST fail the run and name
+the empty part. This includes a part whose only mutants PIT filtered as equivalent, since the
+evidence cannot distinguish it from a lost report.
 The judge compares each part with the effective analysis scope derived from its own selection:
 targets, tests, unmapped sources and their resolution, restriction flag, excluded tags, services
 and mutants per class. A difference makes the evidence unusable.

@@ -661,6 +661,17 @@ public final class ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long
     }
   }
 
+  /** Publish a preflighted label-only replacement under the single writer's transaction. */
+  void putOrderLabels(final int slot, final byte[] keys, final byte[] descriptor) {
+    try {
+      putColumnSegmentSlot(segmentSlotKey(slot, ProjectionIndexColumnSegmentCodec.keysColumnSegmentId()), keys);
+      putBlob(descriptorSlotKey(slot), descriptor);
+    } catch (final RuntimeException | Error failure) {
+      poisonMutation(failure);
+      throw failure;
+    }
+  }
+
   private int writePatchedColumnSegmentSlots(final long rowGroupId, final byte[] priorDescriptor, final byte[] next,
       final ProjectionIndexColumnSegmentCodec.EncodedColumn[] encodedColumns, final int encodedColumnCount) {
     int written = 0;

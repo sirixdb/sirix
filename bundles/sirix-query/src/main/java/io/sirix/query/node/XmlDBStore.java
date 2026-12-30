@@ -27,6 +27,7 @@
  */
 package io.sirix.query.node;
 
+import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.node.NodeStore;
 import io.brackit.query.node.parser.NodeSubtreeParser;
@@ -60,6 +61,19 @@ public interface XmlDBStore extends NodeStore, AutoCloseable {
   @Override
   XmlDBCollection lookup(String name);
 
+  /**
+   * Create an empty database.
+   *
+   * <p>
+   * Every {@code create} of a store creates a new database. It refuses a name that is taken, before
+   * it reads its input, and a creation that fails leaves the name free (JAPI-311). To replace a
+   * database, {@link #drop(String)} it first; to add a resource, {@link #lookup(String)} it and add
+   * to it.
+   *
+   * @param name the name of the new database
+   * @return the created collection
+   * @throws DocumentException if the name is taken, or the filesystem refuses the creation
+   */
   @Override
   XmlDBCollection create(String name);
 
