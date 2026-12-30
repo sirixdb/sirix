@@ -256,7 +256,7 @@ It does so only if writing the number back gives exactly the same text. A date l
 
 ### Texts
 
-If texts repeat on a page and the different ones take at most 80 % of the space, the page keeps each text once in a dictionary. Otherwise each row keeps its own texts, one after the other, and its word on the page says where they end.
+If texts repeat on a page and it takes less space that way, the page keeps each text once in a dictionary. Otherwise each row keeps its own texts, one after the other, and its word on the page says where they end.
 
 This dictionary is not the names index. The names index holds field names such as "customer", once for the whole resource. The dictionary on the page holds values such as "Meyer", only for this page. So a page can be read without looking anywhere else for its values, and its numbers stay tiny: one bit is enough for two customers.
 

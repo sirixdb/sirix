@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
@@ -20,6 +21,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.function.LongSupplier;
@@ -241,6 +243,31 @@ final class RowLanesReadSetTest {
     assertTrue(lines(read) <= bound, "a sum depends on " + lines(read) + " lines, and may read " + bound);
     assertTrue(lines(read) < memory.byteSize() / LINE / 2,
         "a sum depends on " + lines(read) + " lines of " + memory.byteSize() / LINE);
+  }
+
+  /** Rule 5: when a path has a dictionary, which texts it has depends on that dictionary and on no row. */
+  @Test
+  void theTextsOfAPathWithADictionaryDoNotDependOnTheRows() {
+    new RowRecord().moveToRow(rows, 0); // the places of the values are written
+    final RowLanes texts = RowLanes.ofField(TEXT, TEXT);
+    final long[] found = new long[1_024];
+    final long[] taken = new long[16];
+    final int[] count = new int[1];
+    final BitSet read = bytesOf(() -> {
+      Arrays.fill(taken, 0);
+      long sum = texts.open(rows);
+      count[0] = texts.textsOfPage(found, taken);
+      for (int i = 0; i < count[0]; i++) {
+        for (int at = 0; at < found[i] >>> 32; at++) {
+          sum = 31 * sum + texts.memory().get(ValueLayout.JAVA_BYTE, (found[i] & 0xFFFF_FFFFL) + at);
+        }
+      }
+      return 31 * sum + taken[0];
+    });
+    assertEquals(4, count[0]);
+    assertEquals(0b11, taken[0]);
+    // Four texts of six letters and five offsets of five bits, on two lines each at most, and the two longs of one value.
+    assertTrue(lines(read) <= LINES_OF_SHAPES + 2 + 2 + 2 + 1, () -> "the texts depend on " + lines(read) + " lines");
   }
 
   @Test

@@ -136,9 +136,8 @@ public final class RowSizeBound {
    * @param longest the bytes of the longest
    */
   public void addTexts(final int values, final long all, final int different, final long bytes, final int longest) {
-    bits += leastBits(values, different, true, RowColumnEncoder.keepsTextsInRows(values, different, all, bytes)
-        ? all * Byte.SIZE + ownBits(values, longest)
-        : bytes * Byte.SIZE + dictionaryBits(values, different, bytes));
+    bits += leastBits(values, different, true, Math.min(all * Byte.SIZE + ownBits(values, longest),
+        bytes * Byte.SIZE + dictionaryBits(values, different, bytes)));
   }
 
   /** Take some different texts of a path, each of which stands once or more often on the page. */

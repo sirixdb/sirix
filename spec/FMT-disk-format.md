@@ -2326,9 +2326,8 @@ column with bit 1 or bit 6 is *packed*, any other is *plain*. Bits 8–14: the w
 packed column and are zero in a plain one. Bit 15 is zero, bit 0 reserved for coded texts (FMT-269).
 In a plain column without own texts, which has a page dictionary, two more fields follow: the width of
 the offsets, one byte, and the number D of different texts, 1 to 1,023, as a u16. Its code is the place
-of the text in the dictionary, in the order of first use, and its width bits(D - 1). A plain column has a page
-dictionary when some text repeats and the different texts take at most 80 % of the bytes of all texts;
-otherwise its rows keep their own texts. FMT-278 says what a packed column is and which columns are packed.
+of the text in the dictionary, in the order of first use, and its width bits(D - 1). FMT-278 says which plain columns have
+a page dictionary, what a packed column is and which columns are packed.
 
 *Dictionaries.* Of a plain column: a lane of D + 1 offsets of the width in the descriptor, which is that of the last offset
 but at least 1; offset 0 is 0, offset i the number of bytes of the first i texts. Then the bytes.
@@ -3012,7 +3011,8 @@ name or a path, not for one node key.
    each class, also when it is not of the form of the class. A comparison of a lane with a dictionary tests each text of the
    dictionary at most once for each scan of the page, whatever the comparison is, and then only codes.
    Who wants to know which texts a path has takes them in one pass over the shapes of a page: every text of a dictionary
-   that a row has once, and those of rows with texts of their own.
+   that a row has once, and those of rows with texts of their own. If the page is one body, all of its rows are live and the column
+   of the path has a dictionary, that has exactly these texts, and no row is read.
 
 6. *A page without the path.* A page of which no shape has the path has no value of it. A scan MUST
    find that out from the shapes of the page and MUST NOT read its rows or its values.
@@ -3125,19 +3125,22 @@ first all letters of the smallest gap between two letters, the lowest among equa
 behind the largest up to 127; then those in front of the smallest. When some are still left over, or the alphabet needs more than
 four steps, the column cannot hold letters.
 
-*Choice.* The writer MUST take the form with the fewest bits by the table below, and of equal ones the first in the order plain,
-numbers, numbers in a dictionary, letters, letters in a dictionary. A column of numbers is not asked for letters. n is the number of values, D that of the different ones,
-B the bytes of all texts, B_D those of the different ones, l the longest, W the width of the codes with, and W' without a divisor, h
+*Choice.* The writer MUST take the form with the fewest bits by the table below, and of equal ones the first in the order plain with a
+page dictionary, plain with own texts, numbers, numbers in a dictionary, letters, letters in a dictionary. A column of numbers is not asked for letters. n is the number of values, D that of the different ones,
+B the bytes of all texts, B_D those of the different ones, m the bytes of all texts of the classes 3 and 9 on the page divided by its rows and rounded down, W the width of the codes with, and W' without a divisor, h
 the bytes of the head, bytes(k, w) = ceil(k·w / 8). There is a dictionary only when D < n.
 
 | Form | Bits |
 |---|---|
-| plain, own texts | 8·(2 + B) + n·max(1, bits(l)) |
+| plain, own texts | 8·(2 + B) + n·max(1, bits(m)) |
 | plain, page dictionary | 8·(5 + B_D + bytes(D + 1, max(1, bits(B_D)))) + n·bits(D - 1) |
 | numbers | 8·(2 + h) + n·W |
 | numbers in a dictionary | 8·(4 + h + bytes(D, W')) + n·bits(D - 1) |
 | letters | 8·(2 + h + bytes(n, (L - A - C)·w)) |
 | letters in a dictionary | 8·(4 + h + bytes(D, (L - A - C)·w)) + n·bits(D - 1) |
+
+The first line is an estimate, for the word of an own text counts from the start of its row and so has a width that depends on the texts
+in front of it. It MUST be taken as it stands.
 
 The divisor is the greatest common divisor of all differences to the base. The writer MUST use it when it is 2 to 2^26 - 1, the
 largest difference is below 2^63 and the narrower width saves more than 40 bits over all values.

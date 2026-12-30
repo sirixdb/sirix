@@ -1057,7 +1057,9 @@ These were open or came up on the way:
 | A filter over several fields takes an object from the lanes if the object and the fields are in one row, and reads any other by itself | Joining lanes of different rows: a table from object to row for each page. After many changes of single fields a store has more such objects; how many a store of a user has is not known |
 | An object with an array in a compared field, other than the first, is read by itself | Lanes of elements: a list for each row. No query of the three workloads needs it |
 | `array contains` is evaluated record by record | The same lists |
-| A text without a dictionary on its page is hashed or compared for each row | A dictionary made by the reader, for each page and query. ClickBench Q5 pays for this, see [Scans](#scans) |
+| A text without a dictionary on its page is hashed or compared for each row | A dictionary made by the reader, for each page and query |
+| A plain column has a dictionary when that takes fewer bits (FMT-278), where own texts count with the mean bytes of texts for each row | *Only when the different texts take at most 80 % of all*, as before: ClickBench is 1.7 % larger, and Q5 reads more rows. *The exact width of the ends of own texts*: it depends on what the other columns take, so all choices would have to be tried together |
+| The texts of a path are taken from its dictionary, without a row, when the page is one body with all rows live | Reading the codes of all rows: the same answer, and needed for a page with removed records |
 | A store with a shape table is not asked for columns without the page | Asking: a read of the page for nothing, for each page |
 | No columns of a row page are read without the page | A read of single parts of a row page would need their places in the reference. A cold scan of one field over a slotted store loads less of each page |
 | The difference of two revisions compares two records field by field, also a row with a slotted record; only compressed texts and overflow values are read | Comparing images of records, as before: a page of rows would make its slotted form for it |

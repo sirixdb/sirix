@@ -849,6 +849,12 @@ public final class RowLanes {
     if (!allLive || !page.hasValues()) {
       return 0;
     }
+    if (paths[0] > 0) {
+      final int count = dictionaryOfPath(page, target, taken);
+      if (count != 0) {
+        return count;
+      }
+    }
     final MemorySegment frame = page.frame();
     long dictionary = 0;
     long whereOfDictionary = 0;
@@ -887,6 +893,38 @@ public final class RowLanes {
       taken[group >>> 6] |= 1L << group;
     }
     return addTextsInUse(bodyOfDictionary, dictionary, whereOfDictionary, target, count);
+  }
+
+  /**
+   * The texts of a path are one column of the page (FMT-262), and a path has one name. When the column has a dictionary, all
+   * texts of the field are in it and each one has a row, so no row is read.
+   *
+   * @return how many there are; 0 for a page whose rows have texts of their own, or without a text of the path
+   */
+  private int dictionaryOfPath(final RowPage page, final long[] target, final long[] taken) {
+    int different = 0;
+    for (int group = 0; group < groups; group++) {
+      final long head = templateHeads[template[group] + 2];
+      if (ShapeEntry.valueClass(head) != ValueClass.TEXT) {
+        continue;
+      }
+      if (different == 0) {
+        final long shape = page.shapeAt(shapes[group]);
+        final long value = (page.word(shape) >>> 32) + (long) ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
+        texts = page.word(value);
+        where = page.word(value + Long.BYTES);
+        body = page.word(shape + Long.BYTES) >>> 32;
+        different = different();
+        if (different == 0) {
+          return 0;
+        }
+      }
+      taken[group >>> 6] |= 1L << group;
+    }
+    for (int code = 0; code < different; code++) {
+      target[code] = textOfCode(code);
+    }
+    return different;
   }
 
   /** Mark the texts of the dictionary of the lane that its rows have. Fields of several names can share one (FMT-262). */

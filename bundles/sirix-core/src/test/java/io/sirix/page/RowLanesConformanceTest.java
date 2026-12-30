@@ -183,6 +183,9 @@ final class RowLanesConformanceTest {
       checkValues(random, lanes, group, 0, slots, live, records);
     }
     assertEquals(expected, seen, () -> "name " + name + ", path " + path + ", " + records.get(expected.first()));
+    if (path > 0 && records.values().stream().anyMatch(record -> record.path() == path && record.name() != name)) {
+      return; // no store has a path with two names, and the texts of a path are asked for without looking at the name
+    }
     checkTextsOfPage(lanes, groups, records);
   }
 
