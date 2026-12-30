@@ -366,7 +366,8 @@ dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-in
 | a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
 | a plain text of 40 to 79 letters | 1,087 / 5.78 | **1,145** / 3.83 | 2,083 / 17.89 | 1,796 / 15.74 |
 
-Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Every packed form takes fewer instructions and fewer lines than main in
+Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. With the scans
+merged (`cc15a295`) the instructions are the same within five and the random order touches up to 0.7 lines more than here. Every packed form takes fewer instructions and fewer lines than main in
 both orders: 2 % to 19 % fewer instructions in order and 18 % to 26 % in random order, 2.0 to 3.8 fewer lines. With the first reader of rows the random order was a tie.
 
 A **plain** text costs 58 instructions (5 %) more than on main when one record follows the other, and touches two lines less. This is the row form and not packed columns. A quiet machine has to say what it is in time.
@@ -1212,8 +1213,9 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | 1 to 17 | 2,584 | 22,991 | 74,034 | 575,273 | 277,692 · 145,615 |
 | 18 to 20, after the last change of the encoder | 456 | 4,093 | 13,894 | 105,891 | 40,658 · 41,414 |
 | 1 to 12, with a symbol table as well | 2,304 | 20,682 | 73,486 | 548,542 | 434,611 · 291,107 |
+| 21 to 26, with a symbol table as well, with the reader of rows at `de4fd803` | 1,152 | 10,214 | 36,776 | 275,470 | 217,737 · 157,300 |
 
-*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 7,759 of the row pages
+*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 11,870 of the row pages
 above have such a table. Without the repair of `RowRecords.readNumber` each of these settings fails at the first seed.
 
 The first two lines packed 161,925 with letters, 79,208 with letters in a dictionary, 85,284 with numbers, 80,200 with numbers in a dictionary, 167,041 with decimals; the third 108,262, 55,870, 54,150, 56,539 and 111,736.
