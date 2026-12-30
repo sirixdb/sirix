@@ -278,11 +278,19 @@ chains with up to 8 pages, and does this to each:
 
 A read that needs the page ends with the corruption error; none gave an answer. In the default suite the same tests run with fewer damages.
 
-**One unexplained error.** In the final build one of the 128 histories with power losses (JSON, DIFFERENTIAL, window 1, seed 600)
-ended when it was closed with "Derived maintainer did not stop", at once and not after the 30 seconds that the code waits. All answers up to there were
-right. A page of that store has no older fragments, so no checksum list was involved, and the class that threw is unchanged. The same 32 histories of
-seed 600 then ran again and ended without it, 526,000 stops of a thread in the same way outside of the database too, and the clocks of
-the machine agree. The cause is not known.
+**One error on close.** In the final build one of the 128 histories with power losses (JSON, DIFFERENTIAL, window 1, seed 600)
+ended when it was closed with "Derived maintainer did not stop", at once and not after the 30 seconds that the code waits. All answers up to
+there were right, and the same 32 histories of seed 600 ran again without it. The base branch has since met the same error on other machines,
+explained it and repaired it (its commit `4def09dc`): a thread that ends has the state "terminated" a moment before the JVM forgets
+it, and the close asked for the second. That fits an error that comes at once. The runs here were made without the repair.
+
+### Mutation of the changed lines
+
+174 mutants of the changed lines. A first run killed 150. Behaviour tests were added for 21 of the others: the refusal of the writer to
+store a page without its list (at the commit, ahead of it, and from the spill file), heads that are read as whole pages, the prepared
+column reader, a page that was written ahead and changed again, a leaf in the slot of a merged away one, the size of the side map of a copy,
+and each width of the routing index. Each of the 21 was put into the code by hand and fails one of them. Three are equivalent and recorded in
+`.github/mutation-dispositions.toml`: two bounds that no input reaches, and one comparison of numbers that always differ there.
 
 ## What must be timed on a quiet machine
 
@@ -313,8 +321,9 @@ A maintainer could decide each of these differently.
 
 ## What a branch that joins this must know
 
-State of 2026-12-29. Tried with `git merge-tree` against `claude/row-form-writer-3rk4ar` (`4b4aaee0`) and
-`claude/sirixdb-valuepage-refactor-ma8sq2` (`5894f723`). `claude/sirixdb-format-main-integration-eze5x5` is the base and has no conflict.
+State of 2026-12-30. Tried with `git merge-tree` against `claude/row-form-writer-3rk4ar` (`cc15a295`),
+`claude/sirixdb-valuepage-refactor-ma8sq2` (`58454cdd`) and the base, `claude/sirixdb-format-main-integration-eze5x5`, which went on
+from `143e8279` to `8c9db4a3`. The base conflicts only in `.github/mutation-test-associations.toml`: keep the tests of both sides.
 
 **For every branch**
 
