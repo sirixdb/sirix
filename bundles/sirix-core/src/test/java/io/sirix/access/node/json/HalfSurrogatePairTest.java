@@ -19,7 +19,10 @@ import io.sirix.access.User;
 import io.sirix.access.trx.node.json.BulkJsonTreeAssembler;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
+import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
+import io.sirix.access.trx.node.json.objectvalue.NullValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
@@ -234,6 +237,41 @@ final class HalfSurrogatePairTest {
       assertEquals(committedRevision + 1, session.getMostRecentRevisionNumber());
       assertEquals(DOCUMENT.replace("text", "pending"), print(session, committedRevision + 1),
           "the pending mutation without the one that follows it");
+      writer.rollback();
+    }
+  }
+
+  static Stream<Arguments> valuesOfTheSameKind() {
+    return Stream.of(Arguments.of("\"old\"", new StringValue("new")), Arguments.of("1", new NumberValue(2)),
+        Arguments.of("true", new BooleanValue(false)), Arguments.of("null", new NullValue()));
+  }
+
+  /**
+   * A replacement by a value of the same kind is a mutation as well, whether the value differs or
+   * not.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("valuesOfTheSameKind")
+  @Verifies("TXN-309")
+  void aReplacementOfTheSameKindPublishesThePendingMutation(final String old, final ObjectRecordValue<?> value) {
+    final String document = "{\"name\":" + old + ",\"last\":1}";
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), Commit.NO);
+      writer.commit();
+    }
+    try (final JsonNodeTrx writer = session.beginNodeTrx(1)) {
+      final int committedRevision = session.getMostRecentRevisionNumber();
+      writer.moveToFirstChild();
+      writer.moveToLastChild();
+      writer.setNumberValue(2);
+      writer.moveToLeftSibling();
+      final long node = writer.getNodeKey();
+
+      writer.replaceObjectRecordValue(value);
+
+      assertEquals(committedRevision + 1, session.getMostRecentRevisionNumber());
+      assertEquals(document.replace("\"last\":1", "\"last\":2"), print(session, committedRevision + 1));
+      assertEquals(node, writer.getNodeKey(), "the member stays the same node");
       writer.rollback();
     }
   }
