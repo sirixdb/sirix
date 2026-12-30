@@ -21,7 +21,16 @@
   while all 12 legal-merge controls passed. The cases cover all four versioning strategies,
   prefix shrink, the exact aggregate limit, the two change-log limits, and eight further publications
   checked against every stored slot.
+- Allocation-budget follow-up: the corrected aggregate limit kept more leaves in the opaque-put
+  fixture of `HotWriterLeafRetentionAllocationBudgetTest`. Its no-top-tier JVM then allocated
+  88,408 bytes across 257 unchanged puts, in two identical runs. JFR allocation events identified
+  `SparsePartialKeys.searchBytes` loading a software `Byte256Vector`, a path used when a node has
+  more than eight children. The fixture was written to measure the shared writer's decision, with
+  full pages and short routing. It now uses the existing full-page test factory in both phases,
+  asserts the committed routing shape, and retains the same allocation bound and copy control.
+  The production byte-limit regression still uses real capped leaves and all four versioning types.
 - Lesson: carry a writer's leaf-capacity policy through every path that creates a replacement leaf.
   Evaluate the resulting prefix and live ordinary-slot bytes before constructing its frame, and exercise
-  maintenance separately from insertion with the real writer's configured policy.
+  maintenance separately from insertion with the real writer's configured policy. Pin the geometry
+  of an allocation fixture when routing has a different compiler-tier contract.
   See [LESSONS.md](../LESSONS.md).

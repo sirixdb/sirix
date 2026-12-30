@@ -325,6 +325,11 @@ With `w = 1` every changed leaf stores all its live entries. A leaf that did not
 
 **Decide before copying.** An operation MUST find the place of its key on the pages as they are and copy into the transaction only the pages it changes. The search holds the leaf it decides on by the guard protocol of FMT-304, so eviction cannot take the page between the decision and the copy, and no concurrent reader loses a page to it. An operation that changes nothing MUST leave the transaction's pages, the page cache and every reference as they were. The decision MUST NOT read a page that the operation did not read before, MUST NOT search the trie or the leaf a second time where the key goes into the leaf the search ended at, neither to decide nor to change the leaf or its copy, MUST NOT write out a merged value that the change writes again, and MUST NOT allocate per operation. Copying a node on the way to one leaf MUST NOT visit the references to its other children beyond the copy itself, unless the writer has loaded a page that is not on that way; then the copy MUST know the nodes already resolved below it, so that none is read again.
 
+The no-top-tier opaque-put budget exercises the shared writer with full pages and a shallow trie of
+at most eight children. This keeps the routing kernel allocation-free in that compiler tier
+(CONV-310), while retaining the same churn, stored-value comparison and positive copy control.
+FMT-604 separately verifies the aggregate writer's production leaf byte limit, including consolidation.
+
 **Check.** A leaf about to be stored without a changed entry, which is not new, for which the versioning type did not ask for all entries and whose segment reference map did not change, is a defect of the writer. While Java assertions are on for the serializer, serialization MUST stop with an error that names the leaf, before a byte of it is written. With assertions off, which is how a user's JVM runs, the leaf MUST be stored as an image of all its entries, exactly as a leaf for which the versioning type asks for all entries: no commit fails because a page is written for nothing. The check MUST cost no more than constant work per stored leaf.
 
 
