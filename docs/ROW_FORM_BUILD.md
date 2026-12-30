@@ -1253,9 +1253,10 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | 1 to 12, with a symbol table as well | 2,304 | 20,682 | 73,486 | 548,542 | 434,611 · 291,107 |
 | 21 to 26, with a symbol table as well, with the reader of rows at `de4fd803` | 1,152 | 10,214 | 36,776 | 275,470 | 217,737 · 157,300 |
 | 27 to 29, with a symbol table as well, with the scans merged (`cc15a295`) | 576 | 5,691 | 18,936 | 144,292 | 103,359 · 78,135 |
-| 30 to 32, with a symbol table as well, on the last state (`ef473eb8`) | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
+| 30 to 32, with a symbol table as well, at `ef473eb8` | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
+| 33 to 35, with a symbol table as well, on the last state (`ba085878`) | 576 | 5,351 | 18,276 | 137,143 | 114,293 · 65,323 |
 
-*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 16,023 of the row pages
+*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 18,001 of the row pages
 above have such a table. Without the repair of `RowRecords.readNumber` each of these settings fails at the first seed.
 
 The first two lines packed 161,925 with letters, 79,208 with letters in a dictionary, 85,284 with numbers, 80,200 with numbers in a dictionary, 167,041 with decimals; the third 108,262, 55,870, 54,150, 56,539 and 111,736.
@@ -1300,7 +1301,8 @@ the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). Wha
 - `ForeignColumnPageReleaseTest` mocked the read of columns that a scan called before; it answers the one that is called now, and the refusal and the release that it checks are in order.
 - `MainTest` (3) needs a directory `build/sirix-data` without the databases of a run before. It fails in the second run after a build that is not clean, on main too, and passes without them.
 
-@@INDEX@@
+The packages of `io.sirix.index` (356 classes) ran at `ba085878` without `io.sirix.index.hot`, whose long property tests touch no row page. At the same state the packages page and `access.trx.page`, the scans of
+the query module and `MainTest` ran once more; nothing failed.
 
 ## Mutation testing
 
@@ -1339,6 +1341,11 @@ After the merge with the new reader and the repair for FSST, the lines of both g
   record. The third was the size of an array that is taken once; the code asks whether it is there.
 - Two were loads that no budget counted: the code of a dictionary and the smallest number of a column. `RowRecordWorkBudgetTest` has them. While it was written it showed that a decimal read both longs of its value twice.
 - Two, in `RowPage.findText`, change nothing that can be observed and have their entries.
+
+A last run at `ef473eb8`, over the lines that the merges with the reader changed again, found one more: only a time is read at once from the memory with the texts, and no test had one where that memory grows. The test of
+the first page of a thread has times now, and fails without the call.
+After it 33 of 36 were found at `ba085878`: two are the entries of `RowPage.findText`, and the third was in the read of a single decimal by its slot. `RowLeafConformanceTest`, which asks a page of rows everything that a slotted
+page answers, had no packed columns; it has them now, and fails with this mutant in place (tried by hand).
 
 Since then `findText` was split and reads a text of a row with one load, and the choice of a dictionary goes by its bits. The changed methods gave 174 mutants. 171 are found; the three others are the two of `findText` and the
 direction in which the encoder searches its table, which change nothing that can be observed and had their entries before.
