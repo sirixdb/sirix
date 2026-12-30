@@ -3,11 +3,15 @@
  */
 package io.sirix.page.pax;
 
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
+import java.util.Random;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -45,6 +49,29 @@ final class ObjectKeyNameKeyRegionTest {
     final int[] out = new int[SLOTS.length];
     assertEquals(SLOTS.length, ObjectKeyNameKeyRegion.decodeSlotsInto(seg, out));
     assertArrayEquals(SLOTS, out);
+  }
+
+  /** Any number of fields of any number of names, also of more than fit into one vector and of a name on every slot. */
+  @Property(tries = 3_000)
+  void theSlotsOfANameAreThoseThatHaveIt(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final int names = 1 + random.nextInt(random.nextBoolean()
+        ? 4
+        : 60);
+    final int sparse = 1 + random.nextInt(5);
+    final int[] slots = IntStream.range(0, 1_024).filter(_ -> random.nextInt(sparse) == 0).toArray();
+    final int[] nameKeys = Arrays.stream(slots).map(_ -> random.nextInt(names) * 7 - 9).toArray();
+    final byte[] wire = ObjectKeyNameKeyRegion.encode(nameKeys, slots, slots.length);
+    assertNotNull(wire);
+    final MemorySegment payload = PaxTestSegments.of(wire);
+    final int[] found = new int[slots.length];
+    for (int name = 0; name <= names; name++) {
+      final int nameKey = name * 7 - 9;
+      final int[] expected =
+          IntStream.range(0, slots.length).filter(i -> nameKeys[i] == nameKey).map(i -> slots[i]).toArray();
+      assertEquals(expected.length, ObjectKeyNameKeyRegion.findMatchingSlots(payload, nameKey, found));
+      assertArrayEquals(expected, Arrays.copyOf(found, expected.length));
+    }
   }
 
   @Test

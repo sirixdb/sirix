@@ -38,6 +38,8 @@ public final class RowPageOpener {
   /** The page of whose body {@link #directory} knows everything, and which of its bodies that is. */
   private @Nullable RowPage pageOfDirectory;
   private int fragmentOfDirectory;
+  /** The page without blocks whose runs are here. */
+  private @Nullable RowPage pageOfRuns;
 
   // The runs of the page that is being made, by their first slot.
   private final long[] starts = new long[WORDS];
@@ -91,16 +93,28 @@ public final class RowPageOpener {
    * @throws io.sirix.exception.SirixIOException if the page is damaged, with what is wrong
    */
   public RowPage open(final MemorySegment image, final int bodyBytes, final long pageKey, final ShapeTable table) {
+    return open(image, bodyBytes, pageKey, table, false);
+  }
+
+  /**
+   * As {@link #open(MemorySegment, int, long, ShapeTable)} for a page that one scan reads through {@link RowLanes} and nobody else sees.
+   * It gets no blocks, which are for the record of a slot and half of the work on a page of few rows. Such a page answers
+   * {@link RowPage#copyRuns} and {@link RowPage#addCoveredTo} from this scratch, and nothing that asks for one slot.
+   */
+  public RowPage openForScan(final MemorySegment image, final int bodyBytes, final long pageKey,
+      final ShapeTable table) {
+    return open(image, bodyBytes, pageKey, table, true);
+  }
+
+  private RowPage open(final MemorySegment image, final int bodyBytes, final long pageKey, final ShapeTable table,
+      final boolean forScan) {
     pageOfDirectory = null;
     directory.open(image, 0, bodyBytes, pageKey, table);
     clear();
-    final boolean hasOverflow = directory.columns.hasOverflow;
-    for (int row = 0; row < directory.rows; row++) {
-      final int first = directory.slotOfRow[row];
-      final int shape = directory.shapeOfRow[row];
-      addRun(run(first, first, first + directory.recordsOfShape[shape] - 1, shape, directory.rankOfRow[row], row));
-      if (hasOverflow) {
-        overflowValues += directory.overflowValues(shape);
+    addRunsOfRows();
+    if (directory.columns.hasOverflow) {
+      for (int row = 0; row < directory.rows; row++) {
+        overflowValues += directory.overflowValues(directory.shapeOfRow[row]);
       }
     }
     shapes = directory.shapes;
@@ -123,11 +137,62 @@ public final class RowPageOpener {
     }
     // A merge reads how many values a shape has from the shape behind it.
     writeShape(shapes, 0, valuesAt + directory.columns.places * VALUE_BYTES, lanesAt, 0);
-    writeBlocks();
+    // Whoever finds out that a value has no overflow page asks for single slots.
+    final boolean withBlocks = !forScan || overflowValues != 0;
+    if (withBlocks) {
+      writeBlocks();
+    }
     final RowPage opened = page(used, pageKey, table, directory.entries, 1);
+    if (!withBlocks) {
+      opened.leaveOutBlocks();
+      pageOfRuns = opened;
+    }
     pageOfDirectory = opened;
     fragmentOfDirectory = 0;
     return opened;
+  }
+
+  private void addRunsOfRows() {
+    for (int row = 0; row < directory.rows; row++) {
+      final int first = directory.slotOfRow[row];
+      final int shape = directory.shapeOfRow[row];
+      addRun(run(first, first, first + directory.recordsOfShape[shape] - 1, shape, directory.rankOfRow[row], row));
+    }
+  }
+
+  // ==================== THE RUNS OF A PAGE WITHOUT BLOCKS ====================
+
+  /** Have the runs of a page that was opened for a scan. Those of the one that was opened last are here already. */
+  private void takeRuns(final RowPage page) {
+    if (page != pageOfRuns) {
+      read(page, 0);
+      clear();
+      addRunsOfRows();
+      pageOfRuns = page;
+    }
+  }
+
+  /** {@link RowPage#copyRuns} of a page without blocks. */
+  int copyRuns(final RowPage page, final long[] target) {
+    takeRuns(page);
+    int count = 0;
+    for (int word = 0; word < WORDS; word++) {
+      for (long rest = starts[word]; rest != 0; rest &= rest - 1) {
+        target[count++] = runAt[(word << 6) + Long.numberOfTrailingZeros(rest)];
+      }
+    }
+    return count;
+  }
+
+  /** {@link RowPage#addCoveredTo} of a page without blocks. */
+  void addCoveredTo(final RowPage page, final long[] bitmap) {
+    takeRuns(page);
+    for (int word = 0; word < WORDS; word++) {
+      for (long rest = starts[word]; rest != 0; rest &= rest - 1) {
+        final long run = runAt[(word << 6) + Long.numberOfTrailingZeros(rest)];
+        RowPage.addRange(bitmap, RowPage.first(run), RowPage.last(run));
+      }
+    }
   }
 
   // ==================== THE PLACES OF VALUES ====================
@@ -248,6 +313,7 @@ public final class RowPageOpener {
   }
 
   private void clear() {
+    pageOfRuns = null;
     Arrays.fill(starts, 0);
     runs = 0;
     slots = 0;

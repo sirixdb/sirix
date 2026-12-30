@@ -5086,12 +5086,21 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @throws SirixIOException if the page is damaged. It is closed then
    */
   public void openRows(final ShapeTable shapes) {
+    openRows(shapes, false);
+  }
+
+  /** As {@link #openRows(ShapeTable)} for one scan, which reads the lanes and asks for no slot. */
+  void openRowsForScan(final ShapeTable shapes) {
+    openRows(shapes, true);
+  }
+
+  private void openRows(final ShapeTable shapes, final boolean forScan) {
     final RowLeaf leaf = rowLeaf;
     if (leaf == null) {
       throw new IllegalStateException("Page " + recordPageKey + " has no rows");
     }
     try {
-      leaf.open(recordPageKey, shapes, references);
+      leaf.open(recordPageKey, shapes, references, forScan);
       readableRows = leaf.openRows();
     } catch (final RuntimeException | Error failure) {
       close();

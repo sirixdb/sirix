@@ -3164,7 +3164,7 @@ with *S* shapes on the page and lanes of *R* rows, it reads at most
 | Part | Cache lines of 64 bytes |
 |---|---|
 | shapes of the page | ⌈*S* / 4⌉ + 1 |
-| rows, once for all lanes, when the page has more than one shape or fragment | the codes of the shapes when the page is one body and all of its records are live, else the blocks and runs of the table |
+| rows, once for all lanes, when the page has more than one shape or fragment | the codes of the shapes when the page is one body and all of its records are live, else the blocks and runs of the table. A fragment that is opened for one scan gets no blocks |
 | each lane | 1 for its descriptor and ⌈*R* · *s* / 512⌉ + 1 for its values |
 | a dictionary that is tested | its offsets and its texts |
 

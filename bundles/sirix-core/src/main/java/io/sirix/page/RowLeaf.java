@@ -88,14 +88,21 @@ final class RowLeaf {
     return rest;
   }
 
-  /** Check the page and make it readable. */
-  void open(final long pageKey, final ShapeTable shapes, final Map<Long, PageReference> references) {
+  /**
+   * Check the page and make it readable.
+   *
+   * @param forScan whether one scan reads it through its lanes and nobody asks for a slot
+   */
+  void open(final long pageKey, final ShapeTable shapes, final Map<Long, PageReference> references,
+      final boolean forScan) {
     final MemorySegment body = image;
     if (body == null) {
       return;
     }
     final RowPageOpener opener = RowPageOpener.current();
-    final RowPage opened = opener.open(body, bodyBytes, pageKey, shapes);
+    final RowPage opened = forScan && references.isEmpty()
+        ? opener.openForScan(body, bodyBytes, pageKey, shapes)
+        : opener.open(body, bodyBytes, pageKey, shapes);
     image = null;
     rows = opened;
     // Each reference is that of an overflow value or of a slot without a row, and no value lacks one.

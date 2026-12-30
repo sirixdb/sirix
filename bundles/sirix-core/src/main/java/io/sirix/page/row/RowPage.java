@@ -142,6 +142,7 @@ public final class RowPage {
   private volatile boolean valuesWritten;
   /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
   private boolean scanned;
+  private boolean hasNoBlocks;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
@@ -165,6 +166,11 @@ public final class RowPage {
     this.shapes = shapes;
     this.sourcesAt = sourcesAt;
     this.slots = slots;
+  }
+
+  /** The page is for one scan and never has the blocks of a slot, see {@link RowPageOpener#openForScan}. */
+  void leaveOutBlocks() {
+    hasNoBlocks = true;
   }
 
   /** The bytes of page memory that this page holds. */
@@ -362,6 +368,9 @@ public final class RowPage {
    * @return how many there are
    */
   int copyRuns(final long[] target) {
+    if (hasNoBlocks) {
+      return RowPageOpener.current().copyRuns(this, target);
+    }
     int count = 0;
     final int blocks = RowRecords.SLOTS >>> blockShift;
     for (int i = 0; i < blocks; i++) {
@@ -429,6 +438,10 @@ public final class RowPage {
       Arrays.fill(bitmap, 0, RowRecords.SLOTS >>> 6, -1L);
       return;
     }
+    if (hasNoBlocks) {
+      RowPageOpener.current().addCoveredTo(this, bitmap);
+      return;
+    }
     // One pass over the blocks, as in copyRuns: a merge asks this of every fragment.
     for (int i = 0; i < RowRecords.SLOTS >>> blockShift; i++) {
       final long block = blocksAt + (long) i * BLOCK_BYTES;
@@ -445,7 +458,7 @@ public final class RowPage {
     }
   }
 
-  private static void addRange(final long[] bitmap, final int first, final int last) {
+  static void addRange(final long[] bitmap, final int first, final int last) {
     final int lastWord = last >>> 6;
     long from = -1L << first;
     for (int word = first >>> 6; word < lastWord; word++, from = -1L) {
