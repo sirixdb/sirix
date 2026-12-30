@@ -93,6 +93,22 @@
   and [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary) from
   `implemented`, which is no status, to `partial`. The requirements are unchanged.
 
+- Add [JAPI-305](JAPI-java-api.md#japi-305--stored-deweyids-follow-the-document): on a resource that
+  stores DeweyIDs they are distinct, rise in document order and lie below their parent's, in every
+  revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
+  falls between commits, rollbacks and reverts. An edit whose DeweyID is longer than a page holds
+  fails in that call, not at the commit.
+- Add [JAPI-312](JAPI-java-api.md#japi-312--a-refused-move-changes-nothing): a move that is refused,
+  such as one below the moved node or beside the document root, leaves the document, the cursor and
+  the transaction as they were.
+- Amend [TXN-309](TXN-transactions-durability.md#txn-309--compound-mutation-boundary): an automatic
+  commit does not split a removal that merges two texts either.
+- Amend [TXN-701](TXN-transactions-durability.md#txn-701--async-flush-semantics): the transaction reads
+  what it wrote last, whatever form a record has on its page.
+- Add [QRY-805](QRY-query-execution.md#qry-805--a-document-a-collection-keeps-is-the-one-its-selection-names-now).
+  An XML collection answers a selection by revision or instant with the document that exists when
+  the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
+  is not answered again, and an instant is resolved for every selection.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

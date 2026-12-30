@@ -345,27 +345,32 @@ tasks.named('test', Test).configure {
     dependsOn bitemporalLoaderAllocationTest
 }
 
-// CONV-306, the no-top-tier lane: the stored date-time budgets require exactly zero allocated
-// bytes, so they are measured in a clean JVM without a top compilation tier.
+// CONV-306: measure allocation in a clean JVM without a top compilation tier. The named XML
+// revision cache budget also pins the object layout for its one existing lookup key.
 def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) {
     group = 'verification'
-    description = 'Checks exact-zero allocation budgets in a clean JVM without a top-tier compiler.'
+    description = 'Checks allocation budgets in a clean JVM without a top-tier compiler.'
     reports.html.outputLocation = layout.buildDirectory.dir('reports/tests/test/zero-allocation')
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
     useJUnitPlatform()
-    filter { includeTestsMatching 'io.sirix.query.budget.StoredDateTimeAllocationBudgetTest' }
+    filter {
+        includeTestsMatching 'io.sirix.query.budget.StoredDateTimeAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.query.budget.XmlKeptDocumentAllocationBudgetTest'
+    }
 }
 gradle.projectsEvaluated {
     def standardTest = tasks.named('test', Test).get()
     zeroAllocationBudgetTest.configure { isolatedTest ->
         standardTest.copyTo(isolatedTest)
         isolatedTest.jvmArgs = standardTest.jvmArgs
-        isolatedTest.jvmArgs '-XX:TieredStopAtLevel=1'
+        isolatedTest.jvmArgs '-XX:TieredStopAtLevel=1', '-XX:+UseCompressedOops',
+            '-XX:+UseCompressedClassPointers', '-XX:-UseCompactObjectHeaders', '-XX:ObjectAlignmentInBytes=8'
     }
 }
 tasks.named('test', Test).configure {
     exclude 'io/sirix/query/budget/StoredDateTimeAllocationBudgetTest.class'
+    exclude 'io/sirix/query/budget/XmlKeptDocumentAllocationBudgetTest.class'
     dependsOn zeroAllocationBudgetTest
 }
 
