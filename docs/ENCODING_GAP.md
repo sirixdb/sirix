@@ -541,17 +541,17 @@ Three things came out differently from the proposal:
 
 | Text | One record after the other, main | build | Random order, main | build |
 |---|---|---|---|---|
-| 8 letters | 1,042 / 4.09 | 849 / 2.05 | 2,038 / 16.42 | 1,501 / 13.38 |
-| 24 letters | 1,056 / 4.60 | 957 / 2.54 | 2,052 / 16.81 | 1,608 / 13.67 |
-| 59 letters | 1,082 / 5.76 | 1,059 / 3.73 | 2,078 / 17.85 | 1,710 / 14.82 |
-| 128 letters | 1,076 / 7.89 | 891 / 5.78 | 2,072 / 20.39 | 1,542 / 16.63 |
-| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
+| 8 letters | 1,042 / 4.09 | 849 / 2.07 | 2,038 / 16.42 | 1,497 / 12.97 |
+| 24 letters | 1,056 / 4.60 | 956 / 2.53 | 2,052 / 16.81 | 1,604 / 13.84 |
+| 59 letters | 1,082 / 5.76 | 909 / 3.69 | 2,078 / 17.85 | 1,557 / 14.84 |
+| 128 letters | 1,076 / 7.89 | 890 / 5.78 | 2,072 / 20.39 | 1,538 / 16.59 |
+| a whole number | 1,060 / 4.53 | 966 / 2.52 | 2,056 / 16.84 | 1,614 / 13.57 |
+| a plain text of 40 to 79 letters, not packed | 1,087 / 5.78 | 999 / 3.81 | 2,083 / 17.89 | 1,649 / 15.66 |
 
-The build is `1356e807`, which has the new reader of rows from the writer's branch; with the scans merged too the instructions are the same within five and the random order touches up to 0.7 lines more. Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less.
-**Every packed form takes fewer instructions and fewer lines than main in both orders.** With the first reader of rows the random order was a tie.
+The build is `ef473eb8`, which has the readers of rows and scans from the writer's branch. Each number is the mean of three runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less.
+**Every form takes fewer instructions and fewer lines than main in both orders**, plain texts in rows too, which were 58 instructions dearer in order until the writer's branch repaired their read. With the first reader of rows the random order was a tie.
 
-A read allocates at least 40 bytes less than on main. Equality and the read as a string are below main for each form, too. Texts that are **not** packed are not covered by this: with the
-same harness a plain text in a row costs 1,145 / 3.83 where main has 1,087 / 5.78, one record after the other, **which is 58 instructions more**, and 1,796 / 15.74 against 2,083 / 17.89 in random order.
+A read allocates at least 40 bytes less than on main. Equality and the read as a string are below main for each form, too.
 
 *Opening and commit of the same pages with packed columns*, by the real writers, are in `docs/ROW_FORM_BUILD.md` of that branch: of main's instructions the opening takes 7 % and 12 % for a loaded page, 13 % and 16 % for a merge and 35 % and 16 % for a page of a small commit (JSONBench and ClickBench, with the readers for scans merged), and a commit 41 % to 51 %; always with fewer lines.
 
@@ -559,13 +559,13 @@ same harness a plain text in a row costs 1,145 / 3.83 where main has 1,087 / 5.7
 
 | Store | Main | Rows without packed columns | Rows with them | Against main |
 |---|---:|---:|---:|---:|
-| GSOD, 90,000 rows | 27,782,043 | 13,848,531 | **9,425,947** | -66 % |
-| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,090,970** | -36 % |
-| JSONBench, 500,000 posts | 203,770,147 | 195,033,674 | **116,431,682** | -43 % |
-| GitHub, 60,000 events | 167,886,083 | 162,912,603 | **162,906,963** | -3 % |
-| ClickBench, 400 small commits | 35,711,907 | 26,707,107 | **26,169,963** | -27 % |
-| JSONBench, 400 small commits | 22,737,443 | 18,852,026 | **13,209,336** | -42 % |
-| GitHub, 400 small commits | 56,403,163 | 52,133,308 | **52,086,844** | -8 % |
+| GSOD, 90,000 rows | 27,782,043 | 13,848,531 | **9,424,555** | -66 % |
+| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,072,474** | -36 % |
+| JSONBench, 500,000 posts | 203,770,147 | 195,033,674 | **116,423,746** | -43 % |
+| GitHub, 60,000 events | 167,886,083 | 162,912,603 | **162,906,315** | -3 % |
+| ClickBench, 400 small commits | 35,711,907 | 26,707,107 | **26,154,251** | -27 % |
+| JSONBench, 400 small commits | 22,737,443 | 18,852,026 | **13,209,096** | -42 % |
+| GitHub, 400 small commits | 56,403,163 | 52,133,308 | **52,081,996** | -8 % |
 
 These stores have other settings than those of section 1, so compare within a line. SH1, the law and the XML data were not written again: by section 5 the forms save 0.1 % of SH1 and nothing of the other two.
 
