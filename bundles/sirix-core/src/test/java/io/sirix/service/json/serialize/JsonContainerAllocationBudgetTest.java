@@ -20,12 +20,15 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** VER-206 / REST-224: what the brackets of a member's object or array cost for each node written. */
+/**
+ * VER-206 / REST-224: what the brackets of a member's object or array cost for each node written.
+ */
 @Isolated
 final class JsonContainerAllocationBudgetTest {
   /**
    * What the limiting serializer allocates for one member that holds an empty object or array: the
-   * strings of its name. The brackets add nothing. Counted without a top tier, which could remove some.
+   * strings of its name. The brackets add nothing. Counted without a top tier, which could remove
+   * some.
    */
   private static final long LIMITED_READ_BYTES_PER_MEMBER = 72;
 
@@ -35,7 +38,8 @@ final class JsonContainerAllocationBudgetTest {
   @ParameterizedTest(name = "pretty={0}")
   @ValueSource(booleans = {false, true})
   void containersOfAMemberAreOpenedAndClosedWithoutAllocation(final boolean pretty) throws Exception {
-    try (var database = store("db", "{\"a\":{},\"b\":[],\"c\":{\"d\":1}}"); var session = database.beginResourceSession("r");
+    try (var database = store("db", "{\"a\":{},\"b\":[],\"c\":{\"d\":1}}");
+        var session = database.beginResourceSession("r");
         var reader = session.beginNodeReadOnlyTrx()) {
       final var target = new Count();
       final var builder = JsonSerializer.newBuilder(session, target);
@@ -66,14 +70,18 @@ final class JsonContainerAllocationBudgetTest {
     }
   }
 
-  /** The serializer that applies {@code numberOfNodes} is private to its walk, so whole reads are compared. */
+  /**
+   * The serializer that applies {@code numberOfNodes} is private to its walk, so whole reads are
+   * compared.
+   */
   @ParameterizedTest(name = "pretty={0}")
   @ValueSource(booleans = {false, true})
   void aLimitedReadAllocatesTheSameForEachMemberContainer(final boolean pretty) {
     final int members = 512;
     final long less = limitedRead("less", members, pretty);
     final long more = limitedRead("more", 2 * members, pretty);
-    // A read allocates a few buffers that depend on the size of the resource, less than a byte a member.
+    // A read allocates a few buffers that depend on the size of the resource, less than a byte a
+    // member.
     assertEquals(LIMITED_READ_BYTES_PER_MEMBER, (more - less) / members,
         (more - less) + " bytes for " + members + " more members");
   }
@@ -81,7 +89,12 @@ final class JsonContainerAllocationBudgetTest {
   private long limitedRead(final String name, final int members, final boolean pretty) {
     final var document = new StringBuilder("{\"m0\":{}");
     for (int i = 1; i < members; i++) {
-      document.append(",\"m").append(1000 + i).append("\":").append((i & 1) == 0 ? "{}" : "[]");
+      document.append(",\"m")
+              .append(1000 + i)
+              .append("\":")
+              .append((i & 1) == 0
+                  ? "{}"
+                  : "[]");
     }
     try (var database = store(name, document.append('}').toString());
         var session = database.beginResourceSession("r")) {
