@@ -5,13 +5,18 @@ package io.sirix.metrics;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.Databases;
+import io.sirix.access.TimeoutThreadDumpExtension;
 import io.sirix.api.json.JsonResourceSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.Timeout.ThreadMode;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -35,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * (most-recent-page shortcut, TIL bypass during writes, etc.) and would couple a metrics test to
  * the cache implementation.
  */
+@ExtendWith(TimeoutThreadDumpExtension.class)
+@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = ThreadMode.SEPARATE_THREAD)
 final class CacheSizeMetricsIntegrationTest {
 
   @BeforeEach
