@@ -67,10 +67,10 @@ class = "io.sirix.access.trx.node.xml.XmlDeweyIDManager"
 method = "persistUpdatedRecord"
 descriptor = "(Lio/sirix/node/interfaces/DataRecord;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [27]
+indexes = [28]
 description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
 kind = "equivalent"
-checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
 justification = """The record comes from prepareRecordForModification. When it is not bound to the bytes of its page
 (those return before the call), that method took it from the record table of the modified page or put it there,
 so the call stores the same object in the same slot. XmlMovedSubtreeDeweyIDsTest reaches the call with a text

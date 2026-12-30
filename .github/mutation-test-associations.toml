@@ -262,6 +262,11 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
 class = "io.sirix.query.function.xml.XMLFun"
 tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
 
+# Which bounds of a search have to be checked against the stored values is the contract of truncates().
+[[association]]
+class = "io.sirix.index.hot.CASKeySerializer"
+tests = ["io.sirix.index.hot.CASKeySerializerEdgeCaseTest"]
+
 # FMT-305: the level split, the NAME key bound and the exact re-check are behaviour-tested from the
 # names and the geometry that reach them, so none of these tests carries the name of the class it
 # exercises.
