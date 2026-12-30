@@ -225,6 +225,8 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.PATHSUMMARYPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.PROJECTIONPAGE` | `json-temporal-aggregate` |
 | `PageKind.REVISIONROOTPAGE` | `json-temporal-aggregate`, `xml-incremental` |
+| `PageKind.ROW_PAGE` | open: no writer makes row pages yet; the change that brings the writer adds the member |
+| `PageKind.SHAPE_TABLE_PAGE` | open: no writer makes row pages yet; the change that brings the writer adds the member |
 | `PageKind.TEMPORAL_AGGREGATEPAGE` | `json-temporal-aggregate` |
 | `PageKind.UBERPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.VALIDTIMEPAGE` | `json-valid-time-index` |
@@ -335,6 +337,19 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `string-lane:dictionary-of-the-page` | `json-temporal-aggregate` |
 | `string-lane:plain` | `json-temporal-aggregate` |
 | `string-lane:temporal` | `json-profile-optional-lanes` |
+
+## Row pages
+
+The second form of a document page (FMT-260).
+
+| Form | Status |
+|---|---|
+| `RowPageImage.FLAG_OVERFLOW` | open: no writer makes row pages yet; the change that brings the writer adds the member |
+| `RowPageImage.FLAG_SALT` | open: no writer makes row pages yet; the change that brings the writer adds the member |
+| `RowPageLayout.FLAG_GAP_LANE` | open: no writer makes row pages yet; the change that brings the writer adds the member |
+| `RowPageLayout.FLAG_GAP_LIST` | open: no writer makes row pages yet; the change that brings the writer adds the member |
+| `RowPageLayout.FLAG_LISTED` | open: no writer makes row pages yet; the change that brings the writer adds the member |
+| `RowPageLayout.FLAG_OWN_TEXTS` | open: no writer makes row pages yet; the change that brings the writer adds the member |
 
 ## Record kinds
 

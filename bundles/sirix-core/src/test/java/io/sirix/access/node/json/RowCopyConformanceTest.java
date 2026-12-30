@@ -104,6 +104,7 @@ final class RowCopyConformanceTest {
   private JsonResourceSession rowSession;
   private JsonNodeReadOnlyTrx slotted;
   private JsonNodeReadOnlyTrx rows;
+  private final DataRecord[] lastCopies = new DataRecord[2];
 
   @BeforeEach
   void open() {
@@ -517,16 +518,77 @@ final class RowCopyConformanceTest {
     }
   }
 
+  /**
+   * A longer text in an array. Whether it is the one that is looked for can be said without taking it out of the page. It is
+   * read eight bytes at a time, and the page can go in the middle of it.
+   */
+  @Test
+  void aLongerTextIsComparedWhereItStandsAndNotReadFromAPageThatIsGone() {
+    final Path store = directory.resolve("texts");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r")) {
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(
+              JsonShredder.createStringReader("[0" + ",\"a text with more than eight bytes\"".repeat(3_000) + ']'));
+        }
+        Databases.clearGlobalCaches();
+        final byte[] text = "a text with more than eight bytes".getBytes(StandardCharsets.UTF_8);
+        try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+          long least = Long.MAX_VALUE;
+          for (int round = 0; round < 10; round++) {
+            final StringNode copy = (StringNode) record(cursor, 100 + round);
+            assertTrue(copy.isBound());
+            final long before = threads.getCurrentThreadAllocatedBytes();
+            final boolean same = copy.rawValueEquals(text);
+            least = Math.min(least, threads.getCurrentThreadAllocatedBytes() - before);
+            assertTrue(same);
+          }
+          assertEquals(0, least, "bytes for a comparison");
+          int read = 0;
+          final int[] left = new int[1];
+          do {
+            final StringNode copy = (StringNode) record(cursor, 100);
+            record(cursor, KEYS + 5);
+            left[0] = ++read;
+            RowFormDiagnostics.atPageRead(() -> {
+              if (--left[0] == 0) {
+                Databases.clearGlobalCaches();
+              }
+            });
+            try {
+              copy.unbind();
+              assertTrue(left[0] > 0, "the page was given back at read " + read);
+              assertArrayEquals(text, copy.getRawValue());
+            } catch (final IllegalStateException gone) {
+              assertTrue(left[0] <= 0 && gone.getMessage().contains("was given back"), gone.getMessage());
+            } finally {
+              RowFormDiagnostics.atPageRead(null);
+            }
+          } while (left[0] <= 0);
+          assertTrue(read > text.length / Long.BYTES, "the text was not read in parts");
+        }
+      }
+    }
+  }
+
   /** A record of another page that is in memory costs one small object more than one of the same page: the hold on the page. */
   @Test
   void aChangeOfThePageAllocatesNothingButTheHold() {
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
     final long[] keys = {5, KEYS + 5};
+    while (record(rows, keys[1]).getKind() != record(rows, keys[0]).getKind()) {
+      keys[1]++;
+    }
+    assertNotEquals(keys[0] >> 10, keys[1] >> 10);
     for (int round = 0; round < 40; round++) {
       final long before = threads.getCurrentThreadAllocatedBytes();
       for (int i = 0; i < 1_000; i++) {
-        record(rows, keys[i & round & 1]);
+        lastCopies[i & 1] = record(rows, keys[i & round & 1]); // kept, or the compiler leaves the object out
       }
       least[round & 1] = Math.min(least[round & 1], threads.getCurrentThreadAllocatedBytes() - before);
     }
