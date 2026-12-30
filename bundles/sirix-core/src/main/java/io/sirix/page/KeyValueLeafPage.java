@@ -5269,7 +5269,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       for (final Map.Entry<Long, PageReference> entry : source.references.entrySet()) {
         final int slot = StorageEngineReader.recordPageOffset(entry.getKey());
         if ((wanted[slot >>> 6] >>> slot & 1) != 0 && rows.hasOverflowValue(slot)) {
-          references.put(entry.getKey(), entry.getValue());
+          setPageReference(entry.getKey(), entry.getValue());
         }
       }
     }
@@ -5606,7 +5606,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     for (long left = slots; left != 0; left &= left - 1) {
       final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
       removeSideSlot(slot);
-      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
     }
   }
 
