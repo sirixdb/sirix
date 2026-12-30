@@ -157,6 +157,7 @@ class Checkout:
         self.commit()
         self.mutants, self.commands, self.failing_parts = [], [], ()
         self.target_files = []
+        self.empty_log = '>> Generated 0 mutations Killed 0 (100%)\n'
         self.evidence = root / 'evidence'
 
     def commit(self):
@@ -186,6 +187,8 @@ class Checkout:
         report = path.parent / 'report/mutations.xml'
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text('<mutations>' + ''.join(reported) + '</mutations>')
+        if self.empty_log and not reported:
+            log.write_text(self.empty_log)
         (path.parent / mutation.CENSUS_FILE).write_text(''.join(line + '\n' for line in removed))
         return int(len(self.commands) in self.failing_parts)
 
@@ -587,18 +590,45 @@ class JudgePartsTest(unittest.TestCase):
         for lose in (lambda work: (work.evidence / report).write_text('<mutations></mutations>'),
                      lambda work: (work.evidence / report).unlink()):
             code, results, summary = self.spoiled(lose)
-            self.assertEqual({module['state'] for module in results['modules']}, {'complete'})
+            self.assertEqual(results['modules'][1]['state'], 'error')
             self.assertEqual(code, 1)
-            self.assertIn('a.Foo:12', summary)
-            self.assertIn('part 2 of 3 reported nothing for its lines', summary)
+            self.assertIn('sirix-core (part 2 of 3)', summary)
+            self.assertIn('report count differs from the completed part', summary)
 
-    def test_a_part_with_only_filtered_equivalents_looks_like_a_lost_report(self):
+    def test_a_part_with_only_filtered_equivalents_is_a_completed_measurement(self):
         with checkout() as work:
             work.mutants = [('KILLED', 10, 'Foo', 1), ('KILLED', 11, 'Foo', 2),
                             (None, 12, 'Foo', 3), ('KILLED', 21, 'Other', 4)]
             whole, divided = self.both(work)
-            self.assertEqual((whole[0], divided[0]), (0, 1))
-            self.assertIn('part 2 of 3 reported nothing for its lines', divided[2])
+            self.assertEqual(verdict(divided), verdict(whole))
+            self.assertEqual(divided[0], 0)
+
+    def test_a_zero_mutant_part_needs_positive_completion_evidence(self):
+        prescan = ('12:00 PIT >> INFO : Created 0 mutation test units in pre scan\n'
+                   '12:00 PIT >> INFO : Skipping coverage and analysis as no mutations found\n')
+        statistic = '>> Generated 0 mutations Killed 0 (100%)\n'
+        cases = [(statistic, True), (prescan, True), ('', False),
+                 (prescan.splitlines()[0] + '\n', False),
+                 (statistic + '>> Generated 3 mutations Killed 3 (100%)\n', False)]
+        for log, proven in cases:
+            with self.subTest(log=log), checkout() as work:
+                work.empty_log = log
+                work.mutants = [('KILLED', 10, 'Foo', 1), ('KILLED', 12, 'Foo', 2)]
+                work.analyse({SOURCE: [10, 11], OTHER: [20, 21]})
+                code, results, _ = work.judge({SOURCE: [10, 11], OTHER: [20, 21]})
+                self.assertEqual(code, int(not proven))
+                self.assertEqual(results['modules'][1]['state'], 'complete' if proven else 'error')
+
+    def test_the_judge_requires_the_completed_empty_parts_log(self):
+        with checkout() as work:
+            work.mutants = [('KILLED', 10, 'Foo', 1), (None, 12, 'Foo', 2),
+                            ('KILLED', 21, 'Other', 3)]
+            work.analyse(CHANGED)
+            log = work.evidence / 'pr-mutation-part-2/sirix-core/pitest.log'
+            log.unlink()
+            code, _, summary = work.judge(CHANGED)
+            self.assertEqual(code, 1)
+            self.assertIn('part 2 of 3 reported nothing for its lines', summary)
 
     def test_a_mutant_filtered_by_pit_after_line_selection_is_clean(self):
         with checkout() as work:
