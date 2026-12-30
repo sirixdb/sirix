@@ -78,14 +78,12 @@ final class ImportCommitFailureTest {
   void anImportWithAnUnknownOutcomeReportsItAndLeavesNoWriter(final Point point) throws IOException {
     withStoredDocument(session -> {
       FaultInjectingStorage.failInNextWriterOf(TARGET, point, 1);
-      final var unknown =
-          assertThrows(CommitOutcomeUnknownException.class, () -> importDocument(session, SECOND));
+      final var unknown = assertThrows(CommitOutcomeUnknownException.class, () -> importDocument(session, SECOND));
       assertFalse(unknown.isRefusal());
       assertEquals(2, unknown.getRevision());
       checkNothingIsLeftBehind(session);
 
-      final var refused =
-          assertThrows(CommitOutcomeUnknownException.class, () -> importDocument(session, SECOND));
+      final var refused = assertThrows(CommitOutcomeUnknownException.class, () -> importDocument(session, SECOND));
       assertTrue(refused.isRefusal());
       checkNothingIsLeftBehind(session);
     });
@@ -132,7 +130,10 @@ final class ImportCommitFailureTest {
     });
   }
 
-  /** The staged document is closed after the commit of the target; that failure is no failure of the import. */
+  /**
+   * The staged document is closed after the commit of the target; that failure is no failure of the
+   * import.
+   */
   @Test
   @Verifies("TXN-307")
   void aStagedDocumentThatCannotBeClosedDoesNotHideTheStoredRevision() throws IOException {

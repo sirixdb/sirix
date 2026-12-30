@@ -47,8 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class ImportCommitFailureTest {
 
   /** Operations without which there is no revision. */
-  private static final Set<Point> WRITES =
-      EnumSet.of(Point.BEFORE_WRITE, Point.AFTER_WRITE);
+  private static final Set<Point> WRITES = EnumSet.of(Point.BEFORE_WRITE, Point.AFTER_WRITE);
 
   private static final String STORED = "<l><p>alpha</p><p>beta</p></l>";
   private static final String LOST = "<l><p>gamma</p><p>alpha</p><p>beta</p></l>";
@@ -111,7 +110,9 @@ final class ImportCommitFailureTest {
     return fault;
   }
 
-  /** TXN-705: the write that makes the revision the newest one fails, before or after it took effect. */
+  /**
+   * TXN-705: the write that makes the revision the newest one fails, before or after it took effect.
+   */
   @ParameterizedTest
   @EnumSource(value = Point.class, names = {"BEFORE_UBER_PAGE_REFERENCE_WRITE", "AFTER_UBER_PAGE_REFERENCE_WRITE"})
   void anUnknownOutcomeIsAWholeRevisionOrNoneAndLeavesNoWriter(final Point point) throws IOException {
