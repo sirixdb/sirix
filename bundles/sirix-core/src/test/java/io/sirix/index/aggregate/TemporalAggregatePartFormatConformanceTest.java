@@ -248,9 +248,29 @@ final class TemporalAggregatePartFormatConformanceTest {
   static void assertAnswer(final TemporalAggregateParts parts, final byte[][] stored, final List<Change> live,
       final List<Lane> lanes, final long point) {
     assertAnswer(point(parts, point, stored), live, lanes, point);
+    // The same totals asked without extrema: a part of one chunk then gives them without being opened.
+    final long[] ids = new long[stored.length];
+    Arrays.setAll(ids, index -> index + 1L);
+    assertTotals(parts.point(store(stored), ids, point, null, TemporalAggregateParts.ALL_LANES,
+        TemporalAggregateParts.ALL_LANES, 0), live, lanes, point);
   }
 
   static void assertAnswer(final AggregateSummary answer, final List<Change> live, final List<Lane> lanes,
+      final long point) {
+    assertTotals(answer, live, lanes, point);
+    final List<Change> hit = live.stream().filter(change -> change.from() <= point && point < change.to()).toList();
+    for (int lane = 0; lane < lanes.size(); lane++) {
+      final int at = lane;
+      final List<Long> values = hit.stream().map(change -> change.values().get(at)).filter(Objects::nonNull).toList();
+      if (lanes.get(lane).extrema()) {
+        assertEquals(values.stream().min(Long::compare).orElse(Long.MAX_VALUE), answer.min(lane));
+        assertEquals(values.stream().max(Long::compare).orElse(Long.MIN_VALUE), answer.max(lane));
+      }
+    }
+  }
+
+  /** Record count, present values and sums of an answer, whatever was asked of the extrema. */
+  static void assertTotals(final AggregateSummary answer, final List<Change> live, final List<Lane> lanes,
       final long point) {
     final List<Change> hit = live.stream().filter(change -> change.from() <= point && point < change.to()).toList();
     assertEquals(hit.size(), answer.count());
@@ -261,10 +281,6 @@ final class TemporalAggregatePartFormatConformanceTest {
       if (lanes.get(lane).sum()) {
         assertEquals(values.stream().map(BigInteger::valueOf).reduce(BigInteger.ZERO, BigInteger::add),
             answer.sum(lane));
-      }
-      if (lanes.get(lane).extrema()) {
-        assertEquals(values.stream().min(Long::compare).orElse(Long.MAX_VALUE), answer.min(lane));
-        assertEquals(values.stream().max(Long::compare).orElse(Long.MIN_VALUE), answer.max(lane));
       }
     }
   }
@@ -910,6 +926,19 @@ final class TemporalAggregatePartFormatConformanceTest {
     assertThrows(IllegalStateException.class, () -> point(parts, point, stored));
   }
 
+  /** Refused by a read of every lane and by a read of totals only. */
+  private static void refusedHeader(final byte[] stored) {
+    refused(stored);
+    refusedByTotals(stored);
+  }
+
+  /** Refused by a read that asks for totals only, which takes them without opening the part. */
+  private static void refusedByTotals(final byte[] stored) {
+    final TemporalAggregateParts parts = parts(8, List.of(ALL));
+    final var storeValue = store(stored);
+    assertThrows(IllegalStateException.class, () -> parts.point(storeValue, new long[] {1}, 15, null, 1, 1, 0));
+  }
+
   private static void refusedByFold(final byte[] stored) {
     final TemporalAggregateParts.Builder folded = parts(8, List.of(ALL)).builder();
     final var storeValue = store(stored);
@@ -928,15 +957,15 @@ final class TemporalAggregatePartFormatConformanceTest {
   void headersThatDoNotFitTheDeclarationAreRefused() {
     for (final byte[] stored : List.of(treeImage().encode(), candidateImage().encode())) {
       for (final int kind : new int[] {0, 3, 0x54, 255}) {
-        refused(changed(stored, bytes -> bytes[0] = (byte) kind));
+        refusedHeader(changed(stored, bytes -> bytes[0] = (byte) kind));
       }
-      refused(changed(stored, bytes -> bytes[1] = 9));
-      refused(changed(stored, bytes -> bytes[2] = 2));
-      refused(changed(stored, bytes -> bytes[2] = 0));
+      refusedHeader(changed(stored, bytes -> bytes[1] = 9));
+      refusedHeader(changed(stored, bytes -> bytes[2] = 2));
+      refusedHeader(changed(stored, bytes -> bytes[2] = 0));
     }
     // The first bytes of the eight-byte form: the magic TAP1 or TAD1, then the height.
-    refused(hex("54415031 00000008" + "00".repeat(56)));
-    refused(hex("54414431 00000008" + "00".repeat(56)));
+    refusedHeader(hex("54415031 00000008" + "00".repeat(56)));
+    refusedHeader(hex("54414431 00000008" + "00".repeat(56)));
   }
 
   @Test
@@ -944,9 +973,9 @@ final class TemporalAggregatePartFormatConformanceTest {
   void everyTruncationAndExtensionIsRefused() {
     for (final byte[] stored : List.of(treeImage().encode(), candidateImage().encode())) {
       for (int length = 0; length < stored.length; length++) {
-        refused(Arrays.copyOf(stored, length));
+        refusedHeader(Arrays.copyOf(stored, length));
       }
-      refused(Arrays.copyOf(stored, stored.length + 1));
+      refusedHeader(Arrays.copyOf(stored, stored.length + 1));
     }
   }
 
@@ -980,20 +1009,23 @@ final class TemporalAggregatePartFormatConformanceTest {
     final TemporalAggregateParts parts = parts(8, List.of(ALL));
     // 2^31 - 1 endpoints or nodes of no bit each, which a few bytes can say, and one more.
     assertEquals(1, point(parts, 15, counted(Integer.MAX_VALUE, 0, 0)).count());
-    refused(counted(Integer.MAX_VALUE + 1L, 0, 0));
-    refused(counted(1L << 40, 0, 0));
-    refused(counted(-1, 0, 0));
+    refusedHeader(counted(Integer.MAX_VALUE + 1L, 0, 0));
+    refusedHeader(counted(1L << 40, 0, 0));
+    refusedHeader(counted(-1, 0, 0));
     final long vectorBits = (long) Integer.MAX_VALUE * 8;
-    refused(counted(1, Integer.MAX_VALUE + 1L, 0));
-    refused(counted(1, 1, vectorBits + 1));
-    refused(counted(1, 1, -1));
+    refusedHeader(counted(1, Integer.MAX_VALUE + 1L, 0));
+    refusedHeader(counted(1, 1, vectorBits + 1));
+    refusedHeader(counted(1, 1, -1));
     // The bases of coordinates and identities are below 2^63.
     final byte[] coordinates =
         TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, Long.MIN_VALUE, 2, 2, 0, 0, 0, 0, 0));
     refused(coordinates, 255);
+    refusedByTotals(coordinates);
     final byte[] identities =
         TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(0, 1, 0, 0, 0, 0, 0, 0, Long.MIN_VALUE, 0, 0));
     refused(zeros(identities, 2));
+    // A read of totals does not read the base of the identities.
+    assertEquals(0, parts.point(store(zeros(identities, 2)), new long[] {1}, 15, null, 1, 1, 0).count());
     assertEquals(0, point(parts, 15, zeros(counted(0, 1, 0), 2)).count());
   }
 
@@ -1019,7 +1051,7 @@ final class TemporalAggregatePartFormatConformanceTest {
               : 2 + above;
           final byte[] damaged =
               zeros(TemporalAggregatePartImage.header(1, 8, 1, octets(octet, above), numbers), needed);
-          refused(damaged);
+          refusedHeader(damaged);
           refusedByFold(damaged);
         }
       }
@@ -1032,9 +1064,9 @@ final class TemporalAggregatePartFormatConformanceTest {
           final List<Integer> octets = new ArrayList<>(Collections.nCopies(7, 0));
           octets.set(octet, above);
           final byte[] damaged = TemporalAggregatePartImage.header(2, 8, 1, octets, numbers(2, 0, 0, 0, 0, 0, 0));
-          refused(damaged);
-          refused(zeros(damaged, 2L * above));
-          refused(zeros(damaged, 3L * above));
+          refusedHeader(damaged);
+          refusedHeader(zeros(damaged, 2L * above));
+          refusedHeader(zeros(damaged, 3L * above));
         }
       }
     }
@@ -1042,6 +1074,13 @@ final class TemporalAggregatePartFormatConformanceTest {
 
   /** What a part of every kind has before its numbers, and where the lengths lie in it. */
   private record Fixed(byte[] stored, int lengths, int numbers) {
+    /** The numbers that a read of totals reads: all but the bases of nodes, vectors and candidates. */
+    private int totals() {
+      return stored[0] == 1
+          ? 8
+          : 6;
+    }
+
     private int end() {
       return lengths + (numbers + 1) / 2;
     }
@@ -1089,7 +1128,7 @@ final class TemporalAggregatePartFormatConformanceTest {
         if (bit < 3 * 8 || bit >= fixed.lengths() * 8) {
           final int at = bit;
           final byte[] damaged = changed(fixed.stored(), bytes -> bytes[at / 8] ^= (byte) (1 << at % 8));
-          refused(damaged);
+          refusedHeader(damaged);
           refusedByFold(damaged);
         }
       }
@@ -1103,19 +1142,26 @@ final class TemporalAggregatePartFormatConformanceTest {
       // Both fixtures have an odd count of numbers, so the last high half belongs to none.
       for (int half = 1; half < 16; half++) {
         final int value = half << 4;
-        refused(changed(fixed.stored(), bytes -> bytes[fixed.end() - 1] |= (byte) value));
+        refusedHeader(changed(fixed.stored(), bytes -> bytes[fixed.end() - 1] |= (byte) value));
       }
       for (int number = 0; number < fixed.numbers(); number++) {
         for (int length = 9; length < 16; length++) {
           final int at = fixed.lengths() + number / 2;
           final int shift = 4 * (number % 2);
           final int value = length;
-          refused(changed(fixed.stored(), bytes -> bytes[at] = (byte) (bytes[at] & ~(15 << shift) | value << shift)));
+          refusedHeader(
+              changed(fixed.stored(), bytes -> bytes[at] = (byte) (bytes[at] & ~(15 << shift) | value << shift)));
         }
         // A number of one byte more, which is zero, is the same number in a second form.
         final byte[] longer = fixed.longer(number);
         refused(longer);
         refusedByFold(longer);
+        // A read of totals reads the numbers up to the bases of the sums, and no base of the extrema.
+        if (number < fixed.totals()) {
+          refusedByTotals(longer);
+        } else {
+          assertEquals(2, parts(8, List.of(ALL)).point(store(longer), new long[] {1}, 15, null, 1, 1, 0).count());
+        }
       }
     }
   }
@@ -1142,6 +1188,7 @@ final class TemporalAggregatePartFormatConformanceTest {
           try {
             for (final long point : new long[] {0, 10, 15, 30, 255}) {
               point(parts, point, damaged);
+              parts.point(store(damaged), new long[] {1}, point, null, 1, 1, 0);
             }
             final TemporalAggregateParts.Builder folded = parts.builder();
             folded.merge(store(damaged), 1);
