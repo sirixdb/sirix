@@ -228,7 +228,8 @@ final class ImportIdentityConformanceTest {
     final String unique = "<l><s id=\"y\">" + contents + "</s></l>";
     final Identity identity = ImportFixture.xmlWithId(directory, reverse
         ? unique
-        : repeated, reverse
+        : repeated,
+        reverse
             ? repeated
             : unique);
 
@@ -241,9 +242,9 @@ final class ImportIdentityConformanceTest {
 
   @Test
   void aUniqueNestedIdKeepsItsElementWhenItsTextAndAncestorIdChange() {
-    final Identity identity = ImportFixture.xmlWithId(directory,
-        "<l><s id=\"a\"><p id=\"x\">original words</p></s></l>",
-        "<l><s id=\"b\"><p id=\"x\">entirely different content</p></s></l>");
+    final Identity identity =
+        ImportFixture.xmlWithId(directory, "<l><s id=\"a\"><p id=\"x\">original words</p></s></l>",
+            "<l><s id=\"b\"><p id=\"x\">entirely different content</p></s></l>");
 
     assertEquals(requireNonNull(identity.before().get("original words")).parent(),
         requireNonNull(identity.after().get("entirely different content")).parent());
@@ -253,8 +254,7 @@ final class ImportIdentityConformanceTest {
   void nestedIdOwnershipSurvivesSnapshotGrowth() {
     final String paragraph = "<p id=\"x\">unique unchanged text</p>";
     final String siblings = "<q/>".repeat(80);
-    final Identity identity = ImportFixture.xmlWithId(directory,
-        "<l><s id=\"x\">" + paragraph + siblings + "</s></l>",
+    final Identity identity = ImportFixture.xmlWithId(directory, "<l><s id=\"x\">" + paragraph + siblings + "</s></l>",
         "<l><s id=\"y\">" + paragraph + siblings + "</s></l>");
 
     final Place before = requireNonNull(identity.before().get("unique unchanged text"));
@@ -294,8 +294,9 @@ final class ImportIdentityConformanceTest {
     final String stored = "court ".repeat(80) + "fee";
     final String imported = "court ".repeat(79) + "duty";
     final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT,
-        list(format, List.of("court person duty", "court person duty", "court person duty", "court person duty",
-            stored)), list(format, List.of(imported)));
+        list(format,
+            List.of("court person duty", "court person duty", "court person duty", "court person duty", stored)),
+        list(format, List.of(imported)));
 
     assertSame(identity, stored, imported);
   }
@@ -327,8 +328,8 @@ final class ImportIdentityConformanceTest {
   @ParameterizedTest
   @EnumSource(Format.class)
   void aUniqueSmallSubtreeKeepsItsKeyBeforePositionIsUsed(final Format format) {
-    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT,
-        list(format, List.of("alpha", "beta")), format == Format.XML
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT, list(format, List.of("alpha", "beta")),
+        format == Format.XML
             ? "<l><q><p>alpha</p></q><p>gamma</p><p>beta</p></l>"
             : "[[\"alpha\"],\"gamma\",\"beta\"]");
 
@@ -347,7 +348,8 @@ final class ImportIdentityConformanceTest {
   void aSingleChangedValueKeepsItsContextWhenAnEqualSmallValueExistsElsewhere(final Format format) {
     final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT, format == Format.XML
         ? "<l><s><p>alpha</p></s><q><p>beta</p></q></l>"
-        : "[[\"alpha\"],[\"beta\"]]", format == Format.XML
+        : "[[\"alpha\"],[\"beta\"]]",
+        format == Format.XML
             ? "<l><s><p>beta</p></s><q><p>beta</p></q></l>"
             : "[[\"beta\"],[\"beta\"]]");
 

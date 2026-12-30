@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.function.UnaryOperator;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -136,8 +137,8 @@ final class ImportIdentityPropertyTest {
   }
 
   @Property(tries = 40)
-  void uniquePartsOfAnySizeKeepTheirKeysAcrossNewWrappers(@ForAll final long seed,
-      @ForAll final boolean xml, @ForAll @IntRange(min = 2, max = 20) final int count) throws IOException {
+  void uniquePartsOfAnySizeKeepTheirKeysAcrossNewWrappers(@ForAll final long seed, @ForAll final boolean xml,
+      @ForAll @IntRange(min = 2, max = 20) final int count) throws IOException {
     final Random random = new Random(seed);
     final List<String> texts = new ArrayList<>();
     final List<String> stored = new ArrayList<>();
@@ -166,14 +167,16 @@ final class ImportIdentityPropertyTest {
     final Path directory = Files.createTempDirectory("unique-small-import");
     try {
       final ImportFixture.Identity identity = xml
-          ? ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, before, after,
-              UnaryOperator.identity(), UnaryOperator.identity())
-          : ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, before, after,
-              UnaryOperator.identity(), UnaryOperator.identity());
+          ? ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, before, after, UnaryOperator.identity(),
+              UnaryOperator.identity())
+          : ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, before, after, UnaryOperator.identity(),
+              UnaryOperator.identity());
       for (final String text : texts) {
-        assertEquals(identity.before().get(text).key(), identity.after().get(text).key(), text);
+        assertEquals(requireNonNull(identity.before().get(text)).key(),
+            requireNonNull(identity.after().get(text)).key(), text);
         if (xml) {
-          assertEquals(identity.before().get(text).parent(), identity.after().get(text).parent(), text);
+          assertEquals(requireNonNull(identity.before().get(text)).parent(),
+              requireNonNull(identity.after().get(text)).parent(), text);
         }
       }
     } finally {

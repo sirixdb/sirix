@@ -317,8 +317,7 @@ final class SimilarPairsPropertyTest {
       }
     }
     candidates.sort((left, right) -> {
-      final int similarity = Long.compare((long) right.common() * left.total(),
-          (long) left.common() * right.total());
+      final int similarity = Long.compare((long) right.common() * left.total(), (long) left.common() * right.total());
       if (similarity != 0) {
         return similarity;
       }
