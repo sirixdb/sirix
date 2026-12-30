@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -376,6 +377,61 @@ final class RowScanWorkBudgetTest {
           }
         }
       });
+    }
+  }
+
+  /** Few texts for all records, texts that hardly repeat, and times in runs. */
+  private static String texts(final int records) {
+    final StringBuilder json = new StringBuilder(records * 80);
+    for (int i = 0; i < records; i++) {
+      json.append(i == 0
+          ? '['
+          : ',').append("{\"name\":\"name ").append(i % 3).append("\",\"own\":\"");
+      if (i % 50 != 0) {
+        json.append("text ").append(i * 7_919L % 100_003);
+      }
+      json.append("\",\"at\":\"2024-03-").append(10 + i / 7 % 20).append("\"}");
+    }
+    return json.append(']').toString();
+  }
+
+  /**
+   * A kernel that counts the texts of a field has all records when it is through, if each of them has a text. It MUST know that, for
+   * who does not trust its answer reads the store again.
+   */
+  @Test
+  void groupsOfTextsGoThroughEachPageOnce() {
+    final int records = 3_000;
+    try (final ForcedForms _ = ForcedForms.on((_, _) -> true)) {
+      RowScanStores.write(directory, texts(records), VersioningType.FULL, 0, true);
+    }
+    clearCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      for (final String field : List.of("name", "own", "at")) {
+        for (int run = 0; run < 3; run++) { // the places of the values are written on the way
+          final long lookups = EngineWorkCounters.ROW_LOOKUPS.read();
+          final long words = EngineWorkCounters.ROW_PAGE_LONGS.read();
+          final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 1, 1);
+          try {
+            assertNotNull(executor.executeGroupByCount(null, SOURCE, field));
+          } finally {
+            executor.close();
+          }
+          final long lookedFor = EngineWorkCounters.ROW_LOOKUPS.read() - lookups;
+          final long read = EngineWorkCounters.ROW_PAGE_LONGS.read() - words;
+          final long pages = pagesInMemory(KeyValueLeafPage::holdsRows);
+          assertTrue(pages > 10, pages + " pages of rows");
+          assertTrue(lookedFor <= pages, "groups of " + field + " look for " + lookedFor + " records in " + pages + " pages");
+          if (run > 0) {
+            // For a page its head, the shape and the codes of a lane; a text of its own is one word more.
+            final long most = 40 * pages + ("own".equals(field)
+                ? records
+                : 0);
+            assertTrue(read <= most, "groups of " + field + " read " + read + " words and not " + most);
+          }
+        }
+      }
     }
   }
 }

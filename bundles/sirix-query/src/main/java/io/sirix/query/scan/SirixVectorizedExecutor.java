@@ -5755,21 +5755,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
               continue;
             final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-            final RowFieldScan fromRows = matchingRows(rowPredicate, kv);
-            final int[] matches = fromRows != null
-                ? fromRows.slots()
-                : kv.getObjectKeySlotsForNameKey(anchorNameKey);
-            final int matchCount = fromRows != null
-                ? fromRows.slotCount()
-                : matches.length;
-            if (fromRows != null
-                ? !fromRows.hasName()
-                : matchCount == 0)
+            final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
+            if (matches.length == 0)
               continue;
             if (recordBuf != null)
               recordBuf.add((int) pk);
-            for (int match = 0; match < matchCount; match++) {
-              final int slot = matches[match];
+            for (final int slot : matches) {
               final long anchorObjectKey = base + slot;
               // Path-scope filter: reject anchor slots whose pathNodeKey is not
               // the one the query targets. Cheap (one varint decode off the page)
@@ -10509,26 +10500,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (res == null || !(res.page() instanceof KeyValueLeafPage kv))
               continue;
             final long base = pk << Constants.INP_REFERENCE_COUNT_EXPONENT;
-            final RowFieldScan fromRows = rowPredicate != null && rowPredicate.open(kv)
-                ? rowPredicate.scan()
-                : null;
-            if (fromRows != null) {
-              localCount += rowPredicate.count();
-            }
-            final int[] matches = fromRows != null
-                ? fromRows.slots()
-                : kv.getObjectKeySlotsForNameKey(anchorNameKey);
-            final int matchCount = fromRows != null
-                ? fromRows.slotCount()
-                : matches.length;
-            if (fromRows != null
-                ? !fromRows.hasName()
-                : matchCount == 0)
+            final int[] matches = kv.getObjectKeySlotsForNameKey(anchorNameKey);
+            if (matches.length == 0)
               continue;
             if (recordBuf != null)
               recordBuf.add((int) pk);
-            for (int match = 0; match < matchCount; match++) {
-              final int slot = matches[match];
+            for (final int slot : matches) {
               final long anchorObjectKey = base + slot;
               if (anchorPathNodeKey != -1L
                   && kv.getObjectKeyPathNodeKeyFromSlot(slot, anchorObjectKey) != anchorPathNodeKey) {

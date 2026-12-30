@@ -19,7 +19,9 @@ import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -28,17 +30,22 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.Predicate;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -412,6 +419,76 @@ final class RowScanKernelsConformanceTest {
     }
     requireNumber(numbers.stream().min(BigDecimal::compareTo).orElseThrow(), aggregate.of("min"), "min of " + what);
     requireNumber(numbers.stream().max(BigDecimal::compareTo).orElseThrow(), aggregate.of("max"), "max of " + what);
+  }
+
+  /**
+   * A text in an overflow page is in no lane. A page of several fragments with one of them cannot be counted fragment by fragment, and the
+   * records beside it MUST NOT be lost for that.
+   */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = "FULL", mode = EnumSource.Mode.EXCLUDE)
+  void aTextOnAnOverflowPageHidesNoRecordOfItsPage(final VersioningType versioning) {
+    final String large = "large ".repeat(3_000);
+    final StringBuilder json = new StringBuilder(RECORDS * 40);
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
+          ? '['
+          : ',').append("{\"id\":").append(recordIndex).append(",\"text\":\"").append(recordIndex % 200 == 77
+              ? large
+              : "name " + recordIndex % 4).append("\"}");
+    }
+    try (final ForcedForms _ = ForcedForms.on((_, _) -> true)) {
+      RowScanStores.write(directory, json.append(']').toString(), versioning, 0, true);
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+          final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        for (int recordIndex = 0; recordIndex < RECORDS; recordIndex += 50) { // each page gets a second fragment
+          assertTrue(writer.moveTo(3L + 3L * recordIndex) && writer.getKind() == NodeKind.OBJECT_NAMED_NUMBER);
+          writer.setNumberValue(-recordIndex);
+        }
+        writer.commit();
+      }
+    }
+    RowScanStores.clearCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      final int names = (int) IntStream.range(0, RECORDS).filter(i -> i % 200 != 77 && i % 4 == 1).count();
+      assertEquals(Integer.toString(names), text(run(session, 2, "count of a name",
+          executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.StrEq("text", "name 1")))));
+      assertEquals(Integer.toString(RECORDS / 200 + 1), text(run(session, 2, "count of the large text",
+          executor -> executor.executePredicateCount(null, SOURCE, new PredicateNode.StrEq("text", large)))));
+    }
+  }
+
+  /** The first day of the count is stored as 0. A value of the page in front that stands where the last one of this page is written is none. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aTimeThatComesOnceIsCounted(final boolean rows) {
+    for (final int last : new int[] {1, 2, 300}) {
+      final List<Map<String, Object>> records = new ArrayList<>();
+      final StringBuilder json = new StringBuilder("[");
+      for (int recordIndex = 0; recordIndex < last; recordIndex++) {
+        final String day = recordIndex == last - 1
+            ? "\"1970-01-01\""
+            : "\"" + LocalDate.ofEpochDay(20_000 + recordIndex) + '"';
+        records.add(Map.of("day", parse(day)));
+        json.append(recordIndex == 0
+            ? ""
+            : ",").append("{\"day\":").append(day).append('}');
+      }
+      final Path location = directory.resolve("last" + last);
+      try (final ForcedForms _ = ForcedForms.on((_, _) -> rows)) {
+        RowScanStores.write(location, json.append(']').toString(), VersioningType.FULL, 0, true);
+      }
+      RowScanStores.clearCaches();
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(location.resolve("db"));
+          final JsonResourceSession session = database.beginResourceSession("r")) {
+        assertEquals(Integer.toString(last), text(
+            run(session, 1, "different days", executor -> executor.executeCountDistinct(null, SOURCE, "day"))));
+        assertEquals(groups(records, "day"),
+            items(run(session, 1, "groups of days", executor -> executor.executeGroupByCount(null, SOURCE, "day"))));
+      }
+    }
   }
 
   @Test
