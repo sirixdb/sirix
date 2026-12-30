@@ -151,7 +151,8 @@ configure(mutationProject) {
             // alongside the 2 GiB Gradle daemon and two bounded minions on the Linux runner.
             mainProcessJvmArgs = rootProject.project(':sirix-pit-changed-lines').tasks.named('jar')
                     .flatMap { it.archiveFile }.map { agent ->
-                        ['--enable-preview', '-Xmx4g', '-XX:+ExitOnOutOfMemoryError', "-javaagent:${agent.asFile.absolutePath}".toString()]
+                        ['--enable-preview', '-Xmx4g', '-XX:+ExitOnOutOfMemoryError',
+                         "-javaagent:${agent.asFile.absolutePath}".toString()]
                     }
         }
     }

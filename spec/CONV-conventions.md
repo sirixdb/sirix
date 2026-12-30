@@ -315,14 +315,14 @@ The scheduled run MUST NOT read the dispositions file for a verdict. It MAY repo
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [pr_mutation.py](../.github/scripts/pr_mutation.py) `divide`, `run_part`, `read_part`, `judge`; [gradle.yml](../.github/workflows/gradle.yml) (`Build`, `MutationParts`, `MutationTesting`, `MutationTestingRest`)
-- **Verified by:** [test_pr_mutation_parts.py](../.github/scripts/tests/test_pr_mutation_parts.py) `DivisionTest`, `DivisionPropertyTest` (against a plain model: every line in exactly one part, sizes, determinism), `PartRunTest`, `JudgePartsTest` (the divided verdict equals the undivided one; a missing, doubled, foreign or incomplete part is never clean)
+- **Code:** [pr_mutation.py](../.github/scripts/pr_mutation.py) `divide`, `run_part`, `read_part`, `judge`; [gradle.yml](../.github/workflows/gradle.yml) (`Build`, `MutationParts`, `MutationTesting`, `MutationTestingRest`); [pr-mutation.gradle](../gradle/pr-mutation.gradle)
+- **Verified by:** [test_pr_mutation_parts.py](../.github/scripts/tests/test_pr_mutation_parts.py) `DivisionTest`, `DivisionPropertyTest` (against a plain model: every line in exactly one part, sizes, determinism), `PartRunTest`, `JudgePartsTest` (the divided verdict equals the undivided one; a missing, doubled, foreign or incomplete part is never clean); [pr_mutation_build_contract.py](../.github/scripts/tests/pr_mutation_build_contract.py) `PitMemoryContractTest`
 - **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
-- **Gap/note:** Issue 1411. A PR lane job has 40 minutes for PIT. Over 184 measured runs the slowest core analyses took 36 minutes for 570 changed lines and used the whole budget for 842, while others judged 1,490 lines in 22 minutes: the cost of a line varies by a factor of about five. 400 lines per part keep the slowest measured rate at about 26 minutes. Coverage is collected again in every part; that is the price of the division, and a change of 400 lines or fewer does not pay it. A change above 25,600 lines gets larger parts and may run out of its budget; it is then reported incomplete. The 64-part ceiling per lane permits both lanes to share a single matrix of at most 128 jobs.
+- **Gap/note:** Issue 1411. A PR lane job has 40 minutes for PIT. Over 184 measured runs the slowest core analyses took 36 minutes for 570 changed lines and used the whole budget for 842, while others judged 1,490 lines in 22 minutes: the cost of a line varies by a factor of about five. 400 lines per part keep the slowest measured rate at about 26 minutes. Coverage is collected again in every part; that is the price of the division, and a change of 400 lines or fewer does not pay it. A single-module change above 25,600 lines, or a mixture of modules requiring more than 64 parts, gets larger parts and may run out of its budget; it is then reported incomplete. The 64-part ceiling per lane permits both lanes to share a single matrix of at most 128 jobs.
 
-The lane MUST judge a change of up to 25,600 changed lines without giving any one analysis more than
-400 of them. For each mutation job (CONV-204) the lane divides the changed lines that job analyses
-into **parts**:
+The lane MUST use at most 400 changed lines per analysis whenever the module-aware division fits
+64 parts. For a single module this accommodates up to 25,600 changed lines. For each mutation job
+(CONV-204) the lane divides the changed lines that job analyses into **parts**:
 
 1. A job with at most 400 lines has one part and runs it itself; no further job starts.
 2. Otherwise the number of parts is at least the number of lines divided by 400, rounded up. A module with more than
