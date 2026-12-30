@@ -9,6 +9,7 @@ import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.RowRecord;
@@ -25,6 +26,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -149,6 +152,64 @@ final class RowPageMemoryConformanceTest {
     final int used = bytesWithTexts(List.of(column), _ -> {});
     assertTrue(bytesWithTexts(List.of(column, column, column), _ -> {}) > used + texts.length);
     assertEquals(used, bytesWithTexts(List.of(column), _ -> {}));
+  }
+
+  /**
+   * FMT-278: a page that is read for its numbers leaves the room for the texts of a packed column as it is, and one that is
+   * read for one column of texts leaves that of the other.
+   */
+  @Test
+  void theTextsOfAPackedColumnAreWrittenForWhoeverReadsThem() {
+    final int rows = 128;
+    final String[] letters = new String[rows];
+    final String[] others = new String[rows];
+    final List<byte @Nullable []> numbers = new ArrayList<>();
+    for (int i = 0; i < rows; i++) {
+      letters[i] = "id-" + Integer.toHexString(0x1000_0000 + i * 0x35_7913);
+      others[i] = Integer.toString(100_000 + i * 37);
+      numbers.add(RowRecordFixture.number(2, i * 11L));
+    }
+    final List<RowRecordFixture> records = PackedColumnFixture.rows(
+        new int[] {PackedColumnFixture.TEXT, PackedColumnFixture.NUMBER, PackedColumnFixture.TEXT},
+        List.of(PackedColumnFixture.texts(letters), numbers, PackedColumnFixture.texts(others)));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(0, records, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    try (page) {
+      final RowPage opened = page.rows();
+      final RowLanes lanes = RowLanes.ofField(2, -1);
+      assertEquals(1, lanes.open(opened));
+      final MemorySegment room =
+          lanes.memory().asSlice(opened.bodyBytes(0), opened.usedBytes() - opened.tableBytes() - opened.bodyBytes(0));
+      assertTrue(room.byteSize() >= rows * (letters[0].length() + others[0].length()));
+      room.fill((byte) 0x5A);
+      final long[] found = new long[rows];
+      lanes.lane(0, 0);
+      lanes.numbers(0, found);
+      assertEquals((rows - 1) * 11L, found[rows - 1]);
+      assertEquals(0, written(room));
+
+      final RowLanes ofLetters = RowLanes.ofField(1, -1);
+      assertEquals(1, ofLetters.open(opened));
+      ofLetters.lane(0, 0);
+      ofLetters.ownTexts(0, found);
+      for (int row = 0; row < rows; row++) {
+        assertEquals(letters[row], new String(ofLetters.memory()
+            .asSlice(found[row] & 0xFFFF_FFFFL, found[row] >>> 32)
+            .toArray(ValueLayout.JAVA_BYTE), StandardCharsets.US_ASCII));
+      }
+      assertEquals(rows * letters[0].length(), written(room));
+    }
+  }
+
+  private static int written(final MemorySegment room) {
+    int written = 0;
+    for (final byte one : room.toArray(ValueLayout.JAVA_BYTE)) {
+      written += one == 0x5A
+          ? 0
+          : 1;
+    }
+    return written;
   }
 
   /** The place where the body is read to has room for half the body, the lanes and a byte for each slot. */
