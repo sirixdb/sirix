@@ -75,7 +75,7 @@ final class ChangeLogSlabPropertyTest {
     bytes[random.nextInt(bytes.length)] ^= (byte) (1 << random.nextInt(8));
     try {
       ChangeLogSlab.decode(bytes).encode();
-    } catch (final IllegalStateException refused) {
+    } catch (final IllegalStateException _) {
       return; // Any other exception fails the property.
     }
   }

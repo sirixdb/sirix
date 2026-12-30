@@ -105,8 +105,7 @@ final class TemporalAggregateGroupTypesTest {
     Databases.clearGlobalCaches();
   }
 
-  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String query)
-      throws Exception {
+  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String query) {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8)) {
       new Query(chain, query).serialize(context, printer);

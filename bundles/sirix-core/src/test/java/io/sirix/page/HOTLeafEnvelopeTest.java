@@ -152,8 +152,8 @@ final class HOTLeafEnvelopeTest {
   void theSideReferenceCountHasAMaximum(@TempDir final Path directory) throws IOException {
     final int maximum = 512 * 65_536;
     assertEquals(maximum, sideReferenceCount(directory.resolve("maximum"), "80808010", maximum));
-    assertThrows(IllegalStateException.class,
-        () -> sideReferenceCount(directory.resolve("over"), "81808010", maximum + 1L));
+    final var resolveValue = directory.resolve("over");
+    assertThrows(IllegalStateException.class, () -> sideReferenceCount(resolveValue, "81808010", maximum + 1L));
   }
 
   /** Read the count of a trailer that holds the bytes of {@code pairs} pairs. */
@@ -230,7 +230,7 @@ final class HOTLeafEnvelopeTest {
       assertTrue(leaf.validateStamp(leaf.readStampBinding(), stamp));
     }
     final byte[] trailing = Arrays.copyOf(PROJECTION, PROJECTION.length + 1);
-    assertThrows(IllegalStateException.class, () -> Reader.HEAP.read(trailing).close());
+    assertThrows(IllegalStateException.class, () -> Reader.HEAP.read(trailing));
     assertEquals(2, allocator.allocateCount(frameClass) - priorAllocations);
     assertEquals(2, allocator.releaseCount(frameClass) - priorReleases);
 
@@ -238,8 +238,10 @@ final class HOTLeafEnvelopeTest {
     final MemorySegment segment = MemorySegment.ofArray(trailing);
     final ByteHandler.DecompressionResult frame =
         new ByteHandler.DecompressionResult(segment, segment, releases::incrementAndGet, new AtomicBoolean());
-    assertThrows(IllegalStateException.class, () -> new PagePersister().deserializePage(HOTLeafFrames.FULL,
-        new MemorySegmentBytesIn(segment), SerializationType.DATA, frame));
+    final var pagePersister = new PagePersister();
+    final var memorySegmentBytesIn = new MemorySegmentBytesIn(segment);
+    assertThrows(IllegalStateException.class,
+        () -> pagePersister.deserializePage(HOTLeafFrames.FULL, memorySegmentBytesIn, SerializationType.DATA, frame));
     assertTrue(frame.ownershipTransferred().get());
     assertEquals(1, releases.get());
     frame.close();

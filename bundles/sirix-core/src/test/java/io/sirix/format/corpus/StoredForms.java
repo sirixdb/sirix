@@ -253,6 +253,7 @@ final class StoredForms {
     }
     switch (kind) {
       case KEYVALUELEAFPAGE, NODE_HISTORY_PAGE, OVERFLOWPAGE -> {
+        // These kinds hold no child references.
       }
       default -> {
         final List<PageReference> references = decode(image).getReferences();
@@ -412,8 +413,8 @@ final class StoredForms {
   /** The records of a page that lie on pages of their own. */
   private void recordsOutside(final KeyValueLeafPage page) throws IOException {
     for (final PageReference overflow : page.getReferencesMap().values()) {
-      final OverflowPage record = (OverflowPage) decode(image(overflow.getKey()));
-      final String kind = NodeKind.getKind(record.getDataBytes()[0]).name();
+      final OverflowPage overflowRecord = (OverflowPage) decode(image(overflow.getKey()));
+      final String kind = NodeKind.getKind(overflowRecord.getDataBytes()[0]).name();
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
       reference(overflow);
@@ -851,9 +852,9 @@ final class StoredForms {
       add("hot-leaf:no-entry");
       return;
     }
-    final int forms = in.readByte();
-    add(declared.named("HOTLeafBody.KEY_", forms & 0xf));
-    add(declared.named("HOTLeafBody.VALUE_", forms >>> 4 & 0xf));
+    final int formByte = in.readByte();
+    add(declared.named("HOTLeafBody.KEY_", formByte & 0xf));
+    add(declared.named("HOTLeafBody.VALUE_", formByte >>> 4 & 0xf));
   }
 
   private void posting(final byte[] value) {

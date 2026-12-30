@@ -1618,6 +1618,9 @@ public enum VersioningType {
    * including a tombstone: carrying that tombstone into the result is what prevents a still-older
    * live value from being resurrected on the next fragment.
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static HOTLeafPage mergeHOTFragmentsByKey(final List<HOTLeafPage> pages) {
     if (pages.size() == 1) {
       // THE DEFAULT READ PATH. Gated so it folds to nothing when diagnostics are off.
@@ -2014,6 +2017,9 @@ public enum VersioningType {
    * @param modifiedLeaf the writer's copy of the combined leaf; carried entries are marked dirty here
    *        so the sparse emit includes them
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static void carryForwardAgingHOTEntries(final List<HOTLeafPage> fragmentsNewestFirst,
       final HOTLeafPage modifiedLeaf) {
     final int fragmentCount = fragmentsNewestFirst.size();

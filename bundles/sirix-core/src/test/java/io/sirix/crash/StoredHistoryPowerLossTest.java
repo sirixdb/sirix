@@ -195,7 +195,7 @@ final class StoredHistoryPowerLossTest {
             files.put(name, Arrays.equals(bytes, known)
                 ? known
                 : bytes);
-          } catch (final NoSuchFileException e) {
+          } catch (final NoSuchFileException _) {
             // Replaced by the other resource's thread while this one looked.
           }
         }

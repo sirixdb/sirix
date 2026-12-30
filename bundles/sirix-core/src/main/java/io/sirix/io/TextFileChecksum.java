@@ -78,6 +78,8 @@ public final class TextFileChecksum {
   }
 
   /** What stands around the digits. */
+  // Sonar S6218: a private carrier that is never compared, hashed or printed.
+  @SuppressWarnings("java:S6218")
   private record Frame(byte[] before, byte[] after, String description) {
 
     Frame(final String before, final String after, final String description) {

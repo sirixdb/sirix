@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -41,7 +40,6 @@ import static io.sirix.page.NodeHistoryPageFixture.assertHeader;
 import static io.sirix.page.NodeHistoryPageFixture.assertSays;
 import static io.sirix.page.NodeHistoryPageFixture.read;
 import static io.sirix.page.NodeHistoryPageFixture.readFromArray;
-import static io.sirix.page.NodeHistoryPageFixture.record;
 import static io.sirix.page.NodeHistoryPageFixture.workingPage;
 import static io.sirix.page.NodeHistoryPageFixture.write;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -329,7 +327,7 @@ final class NodeHistoryPageConformanceTest {
   }
 
   @Test
-  void theChecksumsOfOverflowPagesAreWrittenBehindTheirKeys() throws IOException {
+  void theChecksumsOfOverflowPagesAreWrittenBehindTheirKeys() {
     final int[] tooLarge = wide(402);
     final Object[] entries = entriesOf(tooLarge);
     entries[901] = tooLarge;
@@ -445,7 +443,8 @@ final class NodeHistoryPageConformanceTest {
     entries[8] = list(2);
     final KeyValueLeafPage read = read(UNSALTED, NodeHistoryImage.of(0, 2, 0, entries, NO_OVERFLOW).bytes());
     try {
-      assertThrows(IllegalStateException.class, () -> read.setRecord(NodeHistoryPageFixture.record(9, list(2))));
+      final var recordValue = NodeHistoryPageFixture.record(9, list(2));
+      assertThrows(IllegalStateException.class, () -> read.setRecord(recordValue));
       assertSays(entries, read);
       assertNull(read.getRecord(9));
     } finally {
@@ -504,7 +503,7 @@ final class NodeHistoryPageConformanceTest {
   }
 
   @Test
-  void anEncodingIsKeptOnceEveryOverflowPageHasItsKey() throws IOException {
+  void anEncodingIsKeptOnceEveryOverflowPageHasItsKey() {
     final ResourceConfiguration salted = ResourceConfiguration.newBuilder("salted").saltRecordPages(true).build();
     final int[] tooLarge = wide(402);
     final Object[] entries = entriesOf(tooLarge);
@@ -530,7 +529,7 @@ final class NodeHistoryPageConformanceTest {
   }
 
   @Test
-  void bothPageKindsOfARecordPageWriteNodeHistoryAsRuns() throws IOException {
+  void bothPageKindsOfARecordPageWriteNodeHistoryAsRuns() {
     final Object[] entries = entriesOf(list(1, 2));
     final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
     try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
@@ -721,9 +720,10 @@ final class NodeHistoryPageConformanceTest {
     final KeyValueLeafPage working = workingPage(UNSALTED, 5, 7, entries, false);
     final KeyValueLeafPage encoded = written(UNSALTED, 5, 7, entries);
     try {
-      assertThrows(IllegalArgumentException.class, () -> KeyValueLeafPage.mergeNodeHistory(List.of(working), 9));
-      assertThrows(IllegalArgumentException.class,
-          () -> KeyValueLeafPage.mergeNodeHistory(List.of(encoded, working), 9));
+      final var listValue = List.of(working);
+      assertThrows(IllegalArgumentException.class, () -> KeyValueLeafPage.mergeNodeHistory(listValue, 9));
+      final var listValueValue = List.of(encoded, working);
+      assertThrows(IllegalArgumentException.class, () -> KeyValueLeafPage.mergeNodeHistory(listValueValue, 9));
     } finally {
       working.close();
       encoded.close();
@@ -969,7 +969,7 @@ final class NodeHistoryPageConformanceTest {
     assertEquals(IndexType.PATH_SUMMARY.getID(), summary[indexTypeAt], "fixture");
     read(UNSALTED, summary).close();
     summary[indexTypeAt] = IndexType.RECORD_TO_REVISIONS.getID();
-    assertThrows(SirixIOException.class, () -> read(UNSALTED, summary).close());
+    assertThrows(SirixIOException.class, () -> read(UNSALTED, summary));
   }
 
   private static byte[] slottedImage(final IndexType indexType) {

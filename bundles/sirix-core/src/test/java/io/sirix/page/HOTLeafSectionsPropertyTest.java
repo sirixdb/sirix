@@ -4,6 +4,7 @@ import static io.sirix.page.HOTLeafLayoutConformanceTest.bytes;
 import static io.sirix.page.HOTLeafLayoutConformanceTest.posting;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -421,7 +422,8 @@ final class HOTLeafSectionsPropertyTest {
         assertThrows(IllegalStateException.class, leaf::copyForRead);
       }
     }
-    assertThrows(IllegalStateException.class, () -> HOTLeafFrames.select(image, bytes(2), 0, true));
+    final var bytesValue = bytes(2);
+    assertThrows(IllegalStateException.class, () -> HOTLeafFrames.select(image, bytesValue, 0, true));
 
     // One entry of 65 ordinals, and an ordinal of 65,536 behind base 65,535.
     final byte[] single = HOTLeafReferenceCodec.encode(IndexType.CAS, 7, 3, 0,
@@ -440,9 +442,12 @@ final class HOTLeafSectionsPropertyTest {
     for (final Reader reader : Reader.values()) {
       try (HOTLeafPage leaf = reader.read(single)) {
         assertEquals(0xffff, leaf.refLongBEAt(leaf.valueRef(0), 2));
-        assertThrows(IllegalStateException.class, () -> leaf.refLongBEAt(leaf.valueRef(0), 10));
+        final var valueRefValue = leaf.valueRef(0);
+        assertThrows(IllegalStateException.class, () -> leaf.refLongBEAt(valueRefValue, 10));
         assertThrows(IllegalStateException.class, () -> leaf.copyStoredValue(0));
-        assertThrows(IllegalStateException.class, () -> new ChunkAccumulator().addChunk(leaf, leaf.valueRef(0), 0));
+        final var chunkAccumulator = new ChunkAccumulator();
+        final var valueRefValue2 = leaf.valueRef(0);
+        assertThrows(IllegalStateException.class, () -> chunkAccumulator.addChunk(leaf, valueRefValue2, 0));
         try (HOTLeafPage newer = new HOTLeafPage(7, 4, IndexType.CAS)) {
           assertThrows(IllegalStateException.class, () -> newer.fillPostingEntry(leaf, 0), "a posting of two");
         }
@@ -817,8 +822,9 @@ final class HOTLeafSectionsPropertyTest {
       for (final Reader reader : Reader.values()) {
         try (HOTLeafPage leaf = reader.read(image)) {
           final ChunkAccumulator accumulator = new ChunkAccumulator();
+          final var valueRefValue = leaf.valueRef(0);
           final IllegalArgumentException refusal =
-              assertThrows(IllegalArgumentException.class, () -> accumulator.addChunk(leaf, leaf.valueRef(0), 0));
+              assertThrows(IllegalArgumentException.class, () -> accumulator.addChunk(leaf, valueRefValue, 0));
           assertTrue(refusal.getMessage().endsWith(" at " + damage[1]), refusal.getMessage());
           accumulator.reset();
           accumulator.addChunk(leaf, leaf.valueRef(1), 1L << 16);
@@ -849,7 +855,7 @@ final class HOTLeafSectionsPropertyTest {
           leaf.copyStoredValue(i);
         }
         leaf.copyForRead().close();
-      } catch (final IllegalStateException | IndexOutOfBoundsException | IllegalArgumentException refused) {
+      } catch (final IllegalStateException | IndexOutOfBoundsException | IllegalArgumentException _) {
         // Refused. Its message is not checked: the JIT leaves it out of an exception thrown often.
         continue;
       }
@@ -858,7 +864,7 @@ final class HOTLeafSectionsPropertyTest {
 
   private static void refuseOnLoad(final byte[] image, final int at, final int value, final String label) {
     final byte[] damaged = image.clone();
-    assertTrue(damaged[at] != (byte) value, label);
+    assertNotEquals((byte) value, damaged[at], label);
     damaged[at] = (byte) value;
     for (final Reader reader : Reader.values()) {
       HOTLeafLayoutConformanceTest.assertRefused(reader, damaged, label);

@@ -294,6 +294,9 @@ public final class ProjectionColumnSegmentFoldScan {
    *         {@link ProjectionColumnStore#columnBytes(int)}) — callers decline through the established
    *         fail-soft flow
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static boolean eligible(final ProjectionColumnStore store, final ColumnPredicate[] predicates,
       final int aggColOrNegative, final ColumnSegmentFetcher fetcher) {
     for (final ColumnPredicate p : predicates) {
@@ -446,6 +449,9 @@ public final class ProjectionColumnSegmentFoldScan {
   }
 
   /** Ranged variant for chunked parallel dispatch, folding only {@code aggMask}'s slots. */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   public static void conjunctiveAggregateNumeric(final ProjectionColumnStore store, final ColumnPredicate[] predicates,
       final int numericColumn, final long[] acc, final int fromRowGroup, final int toRowGroup,
       final ColumnSegmentFetcher fetcher, final int aggMask) {
@@ -616,6 +622,9 @@ public final class ProjectionColumnSegmentFoldScan {
   }
 
   /** A lane without codes holds its base in every row, so counting the surviving rows is enough. */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   private static void foldConstantBlock(final long[] maskWords, final Stream aggStream, final int words,
       final int wordBase, final int presWords, final int rowCount, final long[] acc, final int aggMask) {
     long count = 0L;
@@ -1178,6 +1187,9 @@ public final class ProjectionColumnSegmentFoldScan {
    * Apply every predicate to the block's mask. Returns {@code false} when the mask emptied (callers
    * skip the fold/count for this block).
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static boolean evaluateBlock(final Stream[] streams, final ColumnPredicate[] predicates,
       final boolean[] predNumeric, final Scratch s, final int blockStart, final int rows, final int words,
       final int wordBase, final int presWords, final int rowCount) {

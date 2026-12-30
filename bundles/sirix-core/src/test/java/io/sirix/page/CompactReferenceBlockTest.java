@@ -176,8 +176,10 @@ final class CompactReferenceBlockTest {
     assertSameReferences(List.of(child), readBitmapBody(Constants.INP_REFERENCE_COUNT, image));
 
     fragment(child, 1, 0);
+    final var listValue = List.of(child);
+    final var slotsValue = slots(0);
     final IllegalStateException refusal =
-        assertThrows(IllegalStateException.class, () -> bitmapBody(List.of(child), slots(0)));
+        assertThrows(IllegalStateException.class, () -> bitmapBody(listValue, slotsValue));
     assertTrue(refusal.getMessage().contains("256"), refusal.getMessage());
   }
 

@@ -26,6 +26,8 @@ final class SlottedCommonLists {
    * @param image the bytes of the list and {@link RevisionListCodec#SLACK} more
    * @param length how many bytes the list has
    */
+  // Sonar S6218: a private carrier that is never compared, hashed or printed.
+  @SuppressWarnings("java:S6218")
   private record Kept(MemorySegment image, int length, int[] revisions) {
   }
 
@@ -48,6 +50,9 @@ final class SlottedCommonLists {
    *
    * @return {@code null} when it is not kept
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   int @Nullable [] get(final MemorySegment page, final long from, final int length) {
     final byte last = page.get(ValueLayout.JAVA_BYTE, from + length - 1);
     for (final Kept list : lists) {

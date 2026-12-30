@@ -180,8 +180,8 @@ final class HistoryAfterRevertQueryTest {
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(prunedStore);
         final SirixCompileChain compiler = SirixCompileChain.createWithJsonStore(prunedStore)) {
       assertEquals("5", query(compiler, context, "sdb:revision(jn:last-existing(" + item(A, 1) + "))"));
-      assertThrows(SirixRevisionPrunedException.class,
-          () -> query(compiler, context, "count(sdb:item-history(" + item(A, 1) + "))"),
+      final var value = "count(sdb:item-history(" + item(A, 1) + "))";
+      assertThrows(SirixRevisionPrunedException.class, () -> query(compiler, context, value),
           "fixture: the history needs the pruned revision");
     }
   }

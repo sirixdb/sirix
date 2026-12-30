@@ -56,7 +56,7 @@ final class ReferenceCountLimitTest {
       try (final JsonResourceSession session = db.beginResourceSession("counts");
           final JsonNodeTrx writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"n\":1}]"), JsonNodeTrx.Commit.NO);
-        final long record = moveToFirstMember(writer);
+        final long recordKey = moveToFirstMember(writer);
         final long path = writer.getPathNodeKey();
         final int name = writer.getNameKey();
         final StorageEngineWriter storage = writer.getStorageEngineWriter();
@@ -64,7 +64,7 @@ final class ReferenceCountLimitTest {
         node.setReferenceCount(I32_LIMIT);
         storage.addNameCount(name, I32_LIMIT - 1, NodeKind.OBJECT_NAMED_NUMBER);
         writer.commit();
-        assertTrue(writer.moveTo(record));
+        assertTrue(writer.moveTo(recordKey));
       }
     }
     final long added;

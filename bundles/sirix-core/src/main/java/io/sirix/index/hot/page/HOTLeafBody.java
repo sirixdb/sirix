@@ -84,6 +84,8 @@ public final class HOTLeafBody {
   private static final ValueLayout.OfLong SEGMENT_LONG_BE =
       ValueLayout.JAVA_LONG_UNALIGNED.withOrder(ByteOrder.BIG_ENDIAN);
 
+  /** Begins the message about an ordinal that no leaf may store. */
+  private static final String ORDINAL = "ordinal ";
   // Borrowed selectors keep only a synchronous, thread-confined view. They clear the backing
   // before returning the copied result, so a query retains neither its bytes nor its allocator frame.
   @SuppressWarnings("java:S5164") // Backing references are cleared in selectBorrowed's finally block.
@@ -277,6 +279,11 @@ public final class HOTLeafBody {
     return keyPool + keyTotal;
   }
 
+  // Sonar S127: the loop moves its own position by what it consumed. A second variable would add a
+  // store to every step.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S127", "java:S3776"})
   private int readBitColumns() {
     leastKey = unsignedByte(0);
     longestKey = unsignedByte(1);
@@ -896,6 +903,9 @@ public final class HOTLeafBody {
   }
 
   /** Compare an entry whose first code has the highest bits of the probe's. */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   private int compareEqualTop(final int index, final int behind, final int column, final long code, final byte[] key,
       final int from, final int wanted, final int tie) {
     if (behind != 0) {
@@ -912,6 +922,9 @@ public final class HOTLeafBody {
   }
 
   /** Compare an entry whose first code equals the probe's: its other codes, then its length. */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private int compareRest(final int index, final byte[] key, final int from, final int wanted) {
     final int own = Math.min(wanted, longestKey);
     int tie = 0;
@@ -997,7 +1010,7 @@ public final class HOTLeafBody {
         ? 0
         : smallAt(valuePool, ordinalWidth, ((int) (ref >>> Integer.SIZE) & REF_START_MASK) + position));
     if (ordinal > MAX_ORDINAL) {
-      throw malformed("ordinal " + ordinal);
+      throw malformed(ORDINAL + ordinal);
     }
     return ordinal;
   }
@@ -1028,7 +1041,7 @@ public final class HOTLeafBody {
       }
     }
     if (previous > MAX_ORDINAL) {
-      throw malformed("ordinal " + previous);
+      throw malformed(ORDINAL + previous);
     }
     return ordinals;
   }
@@ -1106,7 +1119,7 @@ public final class HOTLeafBody {
       }
       final int ordinal = ordinalBase + ((int) word & mask);
       if (ordinal > MAX_ORDINAL) {
-        throw malformed("ordinal " + ordinal);
+        throw malformed(ORDINAL + ordinal);
       }
       destination.set(SEGMENT_LONG_BE, at + POSTING_HEADER_BYTES + (long) i * Long.BYTES, ordinal);
       word >>>= width;
@@ -1128,6 +1141,9 @@ public final class HOTLeafBody {
    *
    * @return the bytes written to {@code slots}, whose rest stays as it is; -1 if they do not fit
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   int writeOrdinarySlots(final byte[] sections, final long[] ordinals, final byte[] slots, final char[] offsets) {
     if (size > HOTLeafBodyWriter.MAX_SECTION_BYTES || postings && valueTotal > ordinals.length) {
       return -1;
@@ -1274,7 +1290,7 @@ public final class HOTLeafBody {
       largest = Math.max(largest, ordinal);
     }
     if (largest > MAX_ORDINAL) {
-      throw malformed("ordinal " + largest);
+      throw malformed(ORDINAL + largest);
     }
   }
 

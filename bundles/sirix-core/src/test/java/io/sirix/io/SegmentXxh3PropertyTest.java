@@ -72,6 +72,7 @@ final class SegmentXxh3PropertyTest {
   void theStripedFormRefusesAShortInput() {
     final MemorySegment shortest = MemorySegment.ofArray(new byte[SegmentXxh3.SHORT_INPUT + 1]);
     assertEquals(MODEL.hashBytes(new byte[SegmentXxh3.SHORT_INPUT + 1]), SegmentXxh3.hash(shortest));
-    assertThrows(IllegalArgumentException.class, () -> SegmentXxh3.hash(shortest.asSlice(1)));
+    final var asSliceValue = shortest.asSlice(1);
+    assertThrows(IllegalArgumentException.class, () -> SegmentXxh3.hash(asSliceValue));
   }
 }

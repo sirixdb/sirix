@@ -541,14 +541,14 @@ final class RevertReplayModelPropertyTest {
       }
     }
     final List<Integer> visited = new ArrayList<>();
-    session.scanRecordHistory(key, (revision, record) -> visited.add(revision));
+    session.scanRecordHistory(key, (revision, dataRecord) -> visited.add(revision));
     final List<Integer> expected = new ArrayList<>(holding);
     if (storesHistory) {
       expected.retainAll(history);
     }
     assertEquals(expected, visited, what + ": history scan");
     final List<Integer> covered = new ArrayList<>();
-    session.scanValueRuns(key, (from, to, record) -> {
+    session.scanValueRuns(key, (from, to, dataRecord) -> {
       for (int revision = from; revision <= to; revision++) {
         covered.add(revision);
         assertEquals(requireNonNull(model.at(from, key)).written(), requireNonNull(model.at(revision, key)).written(),

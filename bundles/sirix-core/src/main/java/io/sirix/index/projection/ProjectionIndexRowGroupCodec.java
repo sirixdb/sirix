@@ -1287,7 +1287,9 @@ final class ProjectionIndexRowGroupCodec {
 
   /** Segment twin of {@link #unpackInto(byte[], int, int, int, long, long[], int, int)}. */
   // Sonar S3776: the loops belong into one compiled unit of their own.
-  @SuppressWarnings("java:S3776")
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings({"java:S3776", "java:S107"})
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final MemorySegment out, final long outBase, final int narrowestNotLoaded) {
     if (width == 0) {
@@ -1742,7 +1744,9 @@ final class ProjectionIndexRowGroupCodec {
    * than {@value #MAX_PAIRED_WIDTH} and narrower than {@code narrowestNotLoaded} bits.
    */
   // Sonar S3776: the loops belong into one compiled unit of their own.
-  @SuppressWarnings("java:S3776")
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings({"java:S3776", "java:S107"})
   static int unpackInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final long[] out, final int outOff, final int narrowestNotLoaded) {
     if (width == 0) {
@@ -1856,6 +1860,11 @@ final class ProjectionIndexRowGroupCodec {
    * {@link #sumPacked(byte[], int, int, int)} with a load for each code wider than
    * {@value #WIDEST_IN_BLOCKS} and narrower than {@code narrowestNotLoaded} bits.
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S2184", "java:S3776"})
   static long sumPacked(final byte[] src, final int pos, final int count, final int width,
       final int narrowestNotLoaded) {
     if (width == 0 || count <= 0) {
@@ -2050,6 +2059,9 @@ final class ProjectionIndexRowGroupCodec {
    *
    * @return the byte position behind the run
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final long scale, final long[] out, final int outOff) {
     final long mask = (1L << width) - 1L;
@@ -2076,6 +2088,9 @@ final class ProjectionIndexRowGroupCodec {
    * {@link #unpackScaledInto(byte[], int, int, int, long, long, long[], int)} into a segment, eight
    * bytes per value from {@code outBase} on.
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   static int unpackScaledInto(final byte[] src, final int pos, final int count, final int width, final long base,
       final long scale, final MemorySegment out, final long outBase) {
     final long mask = (1L << width) - 1L;

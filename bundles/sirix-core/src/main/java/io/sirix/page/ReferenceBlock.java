@@ -229,6 +229,9 @@ final class ReferenceBlock {
    * @param form the result of {@link #readHashForm}
    * @return bits for {@link #finish}; combine those of all children with {@code |}
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   static int readReference(final BytesIn<?> in, final long base, final int form, final PageReference reference) {
     final long first = readUnsigned(in);
     int seen = 0;
@@ -284,6 +287,9 @@ final class ReferenceBlock {
     }
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static void readFragments(final BytesIn<?> in, final long headKey, final PageReference reference) {
     final long header = readUnsigned(in);
     final long count = header >>> 1;

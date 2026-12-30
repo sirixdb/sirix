@@ -561,8 +561,9 @@ public final class FormatDamageFuzz {
         damages.add(new Damage(region, random.nextInt(bound), 1 << random.nextInt(Byte.SIZE)));
       }
       if (stratum.getFirst().name().endsWith("records")) {
-        for (int record = 1; record < REVISIONS; record++) {
-          damages.add(new Damage(stratum.getFirst(), record * REVISION_RECORD_BYTES, Damage.EXCHANGE_WITH_NEXT_RECORD));
+        for (int recordIndex = 1; recordIndex < REVISIONS; recordIndex++) {
+          damages.add(
+              new Damage(stratum.getFirst(), recordIndex * REVISION_RECORD_BYTES, Damage.EXCHANGE_WITH_NEXT_RECORD));
         }
       }
     }
@@ -591,9 +592,9 @@ public final class FormatDamageFuzz {
     final byte[] bytes = Files.readAllBytes(file);
     final int at = damage.region().start() + damage.offset();
     if (damage.mask() == Damage.EXCHANGE_WITH_NEXT_RECORD) {
-      final byte[] record = Arrays.copyOfRange(bytes, at, at + REVISION_RECORD_BYTES);
+      final byte[] recordBytes = Arrays.copyOfRange(bytes, at, at + REVISION_RECORD_BYTES);
       System.arraycopy(bytes, at + REVISION_RECORD_BYTES, bytes, at, REVISION_RECORD_BYTES);
-      System.arraycopy(record, 0, bytes, at + REVISION_RECORD_BYTES, REVISION_RECORD_BYTES);
+      System.arraycopy(recordBytes, 0, bytes, at + REVISION_RECORD_BYTES, REVISION_RECORD_BYTES);
     } else {
       bytes[at] ^= (byte) damage.mask();
     }
@@ -821,7 +822,7 @@ public final class FormatDamageFuzz {
               line = next.get(first
                   ? 3 * TIME_LIMIT_SECONDS
                   : TIME_LIMIT_SECONDS, TimeUnit.SECONDS);
-            } catch (final TimeoutException late) {
+            } catch (final TimeoutException _) {
               child.destroyForcibly();
               line = report.size() + "\t" + Outcome.NO_END + "\t\tno answer in " + TIME_LIMIT_SECONDS + " s";
             }

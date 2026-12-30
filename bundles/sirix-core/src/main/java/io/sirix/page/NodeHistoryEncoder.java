@@ -28,6 +28,9 @@ import org.jspecify.annotations.Nullable;
  */
 final class NodeHistoryEncoder {
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<NodeHistoryEncoder> SCRATCH = ThreadLocal.withInitial(NodeHistoryEncoder::new);
 
   /** What a slot says, when it is not the number of a list. */
@@ -173,8 +176,8 @@ final class NodeHistoryEncoder {
     int from = 0;
     int code = 0;
     for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
-      for (long starts = NodeHistoryFrame.startWord(frame, word); starts != 0; starts &= starts - 1) {
-        final int slot = (word << 6) + Long.numberOfTrailingZeros(starts);
+      for (long startBits = NodeHistoryFrame.startWord(frame, word); startBits != 0; startBits &= startBits - 1) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(startBits);
         addRun(frame, shape, from, slot, code, allLists, listsBefore);
         from = slot;
         code = NodeHistoryFrame.code(frame, shape, run++);
@@ -411,6 +414,9 @@ final class NodeHistoryEncoder {
   }
 
   /** Where the search for the list of these integers starts in the table. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   static int placeOf(final int[] integers, final int from, final int to) {
     long hash = to - from;
     for (int i = from; i < to; i++) {
@@ -563,6 +569,9 @@ final class NodeHistoryEncoder {
   // -------------------------------------------------------------------------------------------
 
   /** Write the page image; {@code references} holds the overflow page of every slot that has one. */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   void write(final BytesOut<?> sink, final long pageKey, final int revision, final long salt,
       final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums) {
     encodeShape();
@@ -652,6 +661,9 @@ final class NodeHistoryEncoder {
   }
 
   /** Find the runs, number the lists in the order of their first use, and take their widths. */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void encodeShape() {
     Arrays.fill(lanes.runCounts, 0);
     Arrays.fill(numberOf, 0, lists + 1, 0);

@@ -77,7 +77,7 @@ final class ProjectionAfterTruncateTest {
     }
   }
 
-  private String sums() throws Exception {
+  private String sums() {
     final long served = ProjectionIndexCatalog.servedCount();
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();

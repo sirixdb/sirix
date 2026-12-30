@@ -246,11 +246,15 @@ final class ProjectionIntegerFormsScanTest {
     final long[] nothing = {0, 0, Long.MAX_VALUE, Long.MIN_VALUE};
     ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), beyond, 0, nothing, store.fetcher());
     assertArrayEquals(new long[] {0, 0, Long.MAX_VALUE, Long.MIN_VALUE}, nothing);
+    final var columnsValue = store.columns();
+    final var fetcherValue = store.fetcher();
     assertThrows(IllegalStateException.class,
-        () -> ProjectionColumnSegmentFoldScan.conjunctiveCount(store.columns(), within, store.fetcher()));
+        () -> ProjectionColumnSegmentFoldScan.conjunctiveCount(columnsValue, within, fetcherValue));
+    final var columnsValue2 = store.columns();
+    final var fetcherValue2 = store.fetcher();
     assertThrows(IllegalStateException.class,
-        () -> ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(store.columns(), new ColumnPredicate[0], 0,
-            nothing, store.fetcher()));
+        () -> ProjectionColumnSegmentFoldScan.conjunctiveAggregateNumeric(columnsValue2, new ColumnPredicate[0], 0,
+            nothing, fetcherValue2));
   }
 
   /** What each bound promises: comparing codes with it is comparing cells with the literal. */

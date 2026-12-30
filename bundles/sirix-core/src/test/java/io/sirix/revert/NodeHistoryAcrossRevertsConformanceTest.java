@@ -400,13 +400,13 @@ final class NodeHistoryAcrossRevertsConformanceTest {
         assertNull(RecordRevisionsLookup.revisionsFor(head, RevertScript.XML_Z));
       }
       final List<Integer> visited = new ArrayList<>();
-      session.scanRecordHistory(RevertScript.XML_Z, (revision, record) -> visited.add(revision));
+      session.scanRecordHistory(RevertScript.XML_Z, (revision, dataRecord) -> visited.add(revision));
       assertEquals(list(RevertScript.Z_REVISIONS), visited);
       final List<String> runs = new ArrayList<>();
-      session.scanValueRuns(RevertScript.XML_Z, (from, to, record) -> runs.add(from + "-" + to));
+      session.scanValueRuns(RevertScript.XML_Z, (from, to, dataRecord) -> runs.add(from + "-" + to));
       assertEquals(List.of("1-1", "3-3", "4-4", "7-7", "10-10", "14-14"), runs);
       final List<Integer> root = new ArrayList<>();
-      session.scanRecordHistory(RevertScript.XML_ROOT, (revision, record) -> root.add(revision));
+      session.scanRecordHistory(RevertScript.XML_ROOT, (revision, dataRecord) -> root.add(revision));
       assertEquals(RevertScript.HEAD, root.size(), "the root element is in every revision");
     }
   }
@@ -430,8 +430,8 @@ final class NodeHistoryAcrossRevertsConformanceTest {
 
   private static List<Integer> visited(final JsonResourceSession session, final long key) {
     final List<Integer> visited = new ArrayList<>();
-    session.scanRecordHistory(key, (revision, record) -> {
-      assertEquals(key, record.getNodeKey());
+    session.scanRecordHistory(key, (revision, dataRecord) -> {
+      assertEquals(key, dataRecord.getNodeKey());
       visited.add(revision);
     });
     return visited;
@@ -439,7 +439,7 @@ final class NodeHistoryAcrossRevertsConformanceTest {
 
   private static List<String> runs(final JsonResourceSession session, final long key) {
     final List<String> runs = new ArrayList<>();
-    session.scanValueRuns(key, (from, to, record) -> runs.add(from + "-" + to));
+    session.scanValueRuns(key, (from, to, dataRecord) -> runs.add(from + "-" + to));
     return runs;
   }
 

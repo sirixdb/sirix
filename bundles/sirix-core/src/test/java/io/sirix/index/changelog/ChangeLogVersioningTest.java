@@ -106,7 +106,7 @@ final class ChangeLogVersioningTest {
               ? 1
               : 200;
       for (int i = 0; i < changes; i++) {
-        final long record = random.nextInt(RECORDS) * 3L;
+        final long recordKey = random.nextInt(RECORDS) * 3L;
         final Row row = random.nextInt(4) == 0
             ? null
             : new Row(random.nextInt(5) != 0, COLUMNS);
@@ -117,9 +117,9 @@ final class ChangeLogVersioningTest {
                 : ChangeLogSlab.PRESENT);
           }
         }
-        log.provenance(record, row);
+        log.provenance(recordKey, row);
         if (row == null || !row.exceptional()) {
-          model.remove(record);
+          model.remove(recordKey);
         } else {
           final byte[] expected = new byte[COLUMNS + 1];
           expected[0] = (byte) (row.object
@@ -128,7 +128,7 @@ final class ChangeLogVersioningTest {
           for (int column = 0; column < COLUMNS; column++) {
             expected[column + 1] = (byte) (row.flags[column] & ~ChangeLogSlab.PRESENT);
           }
-          model.put(record, expected);
+          model.put(recordKey, expected);
         }
       }
       if (revision == 6) {
@@ -153,8 +153,9 @@ final class ChangeLogVersioningTest {
         writer.revertTo(revision);
         final TreeMap<Long, byte[]> model = flags.get(revision);
         try (ChangeLogStorage log = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-          for (long record = 0; record < RECORDS * 3L; record++) {
-            assertArrayEquals(model.get(record), log.provenance(record), "record " + record + " of " + revision);
+          for (long recordKey = 0; recordKey < RECORDS * 3L; recordKey++) {
+            assertArrayEquals(model.get(recordKey), log.provenance(recordKey),
+                "record " + recordKey + " of " + revision);
           }
         }
         writer.rollback();

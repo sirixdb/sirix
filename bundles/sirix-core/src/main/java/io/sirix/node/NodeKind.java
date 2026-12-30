@@ -1535,6 +1535,9 @@ public enum NodeKind implements DeweyIdSerializer {
     }
 
     /** A joined list as a slot of a page under modification holds it (FMT-244). */
+    // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+    // block, far below the range of an int, so the int result is exact.
+    @SuppressWarnings("java:S2184")
     private static int[] readJoined(final BytesIn<?> source, final long nodeKey, final int length) {
       final int ownBytes = source.readShort();
       final byte[] both = new byte[length + RevisionListCodec.SLACK];

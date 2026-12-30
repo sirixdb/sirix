@@ -279,7 +279,6 @@ final class ChangeLogSlabTest {
     }
   }
 
-  /** The removed form of FMT-404: an empty slab of format 4 as the last version wrote it. */
   /** The kinds of eight columns fill three bytes to the last bit; nothing behind them is read. */
   @Test
   void everyTruncationOfEightColumnsIsRefused() {
@@ -485,7 +484,8 @@ final class ChangeLogSlabTest {
     final ChangeLogSlabEncoder.Output full = new ChangeLogSlabEncoder.Output(4, 100);
     assertEquals(0, full.zeros(100));
     assertThrows(IllegalStateException.class, () -> full.zeros(1));
-    assertThrows(IllegalStateException.class, () -> new ChangeLogSlabEncoder.Output(4, 100).zeros(1L << 32));
+    final var outputValue = new ChangeLogSlabEncoder.Output(4, 100);
+    assertThrows(IllegalStateException.class, () -> outputValue.zeros(1L << 32));
   }
 
   private static int members(final String image) {
