@@ -1,14 +1,24 @@
 # Pull request text: the 1.0 on-disk format
 
-The text for the pull request of this branch, in the order of the template. How the parts were joined, all counts and the
-ways to take a part out are in [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md).
+The text for the pull request of this branch, in the order of the template. How the parts were joined, every count
+and the ways to take a part out are in [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md).
 
 ## What does this PR do?
 
-It joins seven parts of the 1.0 on-disk format and the repairs of the [format audit](FORMAT_FREEZE_AUDIT.md) on current
-main. A store takes about half of the bytes (SH1 with 100,000 contracts 465.3 → 255.6 MB, 100,000 orders with three indexes
-103.9 → 55.5 MB), a commit of 1, 200 and 5,000 records writes 4 %, 40 % and 46 % fewer, and a damaged page is reported instead of read as a
-shorter answer. There is one format: a store written before is refused with a message, and nothing reads or converts it.
+It joins seven parts of the 1.0 on-disk format and the repairs of the [format audit](FORMAT_FREEZE_AUDIT.md) on
+current main. A store takes about half of the bytes, a commit writes fewer, and a damaged page is reported instead of
+read as a shorter answer. There is one format: a store written before is refused with a message, and nothing reads or
+converts it.
+
+| Bytes | Main | This branch |
+| --- | ---: | ---: |
+| SH1 with 100,000 contracts, files | 465.3 MB | 255.6 MB |
+| 100,000 orders with three indexes, all pages | 103.9 MB | 55.5 MB |
+| One commit of 1 order | 398,804 | 381,137 |
+| One commit of 200 orders | 1,617,359 | 963,014 |
+| One commit of 5,000 orders | 5,381,847 | 2,912,409 |
+
+[By page kind](FORMAT_INTEGRATION.md#bytes).
 
 ## Related issue
 
@@ -27,55 +37,46 @@ Breaking change (the bytes of a store) and performance improvement.
 
 ## The parts
 
-Every part is of contract class **new-default**: it changes persisted bytes that every user gets. Each needs the
-maintainer's explicit decision; [what is decided](#needs-the-maintainers-decision) is said below.
+Every part is of contract class **new-default**: it changes persisted bytes that every user gets.
 
-### 1. A commit stores no index page that did not change
+| # | Part | Requirements | What is stored | Design and costs |
+| ---: | --- | --- | --- | --- |
+| 1 | A commit stores no index page that did not change | TXN-313 | Main has this since #1692; the branch adds the limit of a leaf in front of it | |
+| 2 | Change log as columns and flag blocks | FMT-237 to FMT-239 | One column per field and a block of flags; leaves shrink to about a quarter | [CHANGE_LOG_ENCODING](CHANGE_LOG_ENCODING.md) |
+| 3 | Integer forms of projection columns | FMT-240 | The narrowest of a few forms; a value a form cannot hold exactly takes the ordinary one | [PROJECTION_INTEGER_FORMS](PROJECTION_INTEGER_FORMS.md) |
+| 4 | Temporal aggregates in narrow columns | FMT-601 to FMT-605 | Sums, counts and extrema in the width they need; leaves shrink to about a fifth | [TEMPORAL_AGGREGATE_BYTES](TEMPORAL_AGGREGATE_BYTES.md) |
+| 5 | Node history | FMT-241 to FMT-244, VER-104, VER-207, VER-208, TXN-406 | A page kind of its own with lists of gaps; nodes that change together share a list. History, temporal axes and the history copy are right after a revert | [NODE_HISTORY_LAYOUT_STUDY](NODE_HISTORY_LAYOUT_STUDY.md) |
+| 6 | Index leaves in sections | FMT-233 to FMT-236 | Keys, lengths and values in sections; a stored leaf is searched in this form | [HOT_LEAF_SECTIONS](HOT_LEAF_SECTIONS.md) |
+| 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-619 | The references of a parent in one block with a common base. **Open until the timing**, removable | [COMPACT_REFERENCE_BLOCK](COMPACT_REFERENCE_BLOCK.md) |
+| 8 | Repairs of the format audit | FMT-102, FMT-224, FMT-227, FMT-245 to FMT-249, FMT-305, FMT-502, FMT-503, CONF-113 to CONF-115 | Strict heads and lengths, 64-bit reference counts, checksums of the settings files and index catalogues, names instead of class names in the settings, an error for a page that cannot be read. FMT-249 (**M1**, a checksum in every reference) is **open until the timing**, removable | [FORMAT_FREEZE_AUDIT](FORMAT_FREEZE_AUDIT.md) |
 
-TXN-313. Main has this since #1692, and main's version is the one here. The branch adds the limit of a leaf (part 2) in front
-of it.
+## What costs more than on main
 
-### 2. Change log as columns and flag blocks
+Instructions per operation, counted on 2026-12-30 with processor counters against main `d2b4de4c8`, in the thread
+that calls (commits also over all threads of the program). No elapsed time is measured yet: the paired timing of
+`format-integration-timing.sh` follows, and it decides M1 and part 7.
 
-FMT-237, FMT-238, FMT-239. The leaves of the change log hold one column per field and a block of flags. Leaves for the SH1
-100k store shrink to about a quarter. [Design and costs](CHANGE_LOG_ENCODING.md).
+| Operation on 100,000 orders | First revision | Last revision |
+| --- | ---: | ---: |
+| Point read of a text | +6.3 % | +1.9 % |
+| Point read of a number | +0.8 % | +2.2 % |
+| Point read of an absent number | 0.0 % | +0.4 % |
+| Range of 1,000 records | −3.0 % | −0.5 % |
+| Scan of a value index | +1.7 % | −3.3 % |
+| Commit of 1 record, of 200 records | −13.2 %, −3.0 % | |
 
-### 3. Integer forms of projection columns
+A text key lies in packed sections, and the search joins two runs of bits for each word. Single operations on one
+leaf, the change log, the aggregates and the stored bytes that grew are
+[listed](FORMAT_INTEGRATION.md#what-costs-more-than-on-main); nothing on that list allocates more than on main but two
+rare operations of the change log.
 
-FMT-240. A column of integers, times or dates is stored in the narrowest of a few forms. A value that a form cannot hold
-exactly takes the ordinary form or marks the column. [Design and costs](PROJECTION_INTEGER_FORMS.md).
+## Proof that nothing is lost
 
-### 4. Temporal aggregates in narrow columns
-
-FMT-601 to FMT-605. Sums, counts and extrema per group and time are stored in the width they need. Leaves shrink to about a
-fifth. [Design and costs](TEMPORAL_AGGREGATE_BYTES.md).
-
-### 5. Node history
-
-FMT-241 to FMT-244, VER-104, VER-207, VER-208, TXN-406. A page of its own kind holds which revisions changed a node, as lists of gaps;
-nodes that change together share a list. The history, the temporal axes and the history copy are right after a revert.
-[Design and costs](NODE_HISTORY_LAYOUT_STUDY.md). The corrected answers alone would be of class **restore**.
-
-### 6. Index leaves in sections
-
-FMT-233 to FMT-236. A stored leaf of an index keeps keys, lengths and values in sections and is searched in this form. To pay
-for the packing, a commit searches the entries it carries forward in order, and a leaf is rebuilt from its fragments without a
-key array for each entry.
-[Design and costs](HOT_LEAF_SECTIONS.md).
-
-### 7. Compact parent pages
-
-FMT-228 to FMT-232, VER-305, VER-306, TXN-619. A parent page stores its references in one block with a common base.
-[Design and costs](COMPACT_REFERENCE_BLOCK.md). **Open until the timing**, and removable.
-
-### 8. Repairs of the format audit
-
-FMT-102, FMT-224, FMT-227, FMT-245 to FMT-248, FMT-305, FMT-502, FMT-503, CONF-113 to CONF-115: strict heads and lengths, 64-bit
-reference counts, checksums of the settings files and index catalogues, names instead of class names in the settings, and an
-error for a page that cannot be read. The page checksum has a loop of its own, because the library called a method for each
-8 bytes, and the settings file is parsed once for each read. FMT-249 (**M1**, a checksum in every reference) is **open until the timing**, and
-removable. [What each repairs](FORMAT_FREEZE_AUDIT.md). FMT-227 says where a later release puts a new structure: in a
-reference slot of its own in the revision root. Every reader and tool refuses a slot that it does not know.
+`io.sirix.durability` writes random JSON and XML histories (insert, update, delete, move, roll back, revert, truncate)
+and after every commit reads every revision back with empty caches, by the cursor, by key and through each declared
+index, against a model outside the store: four versioning types, restore windows 1, 2, 3 and 8. `StoredHistoryPowerLossTest`
+cuts the power at every write and sync of a commit. `FormatDamageFuzz` flips one bit of one place.
+[Runs and seeds](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost).
 
 ## Spec
 
@@ -87,6 +88,7 @@ reference slot of its own in the revision root. Every reader and tool refuses a 
 | A damaged or unknown byte is an error, not a shorter answer | `FormatDamageFuzz`, the strict tests of each page kind | 1,700 damaged places, no wrong answer |
 | The stored bytes are the specified ones | `GoldenFormatTest`, the two fixture archives | see [validation](#validation) |
 | Every form of the format has a row in the corpus inventory (FMT-405) and a stored example that is read back as recorded (FMT-407) | `FrozenStoreCorpusConformanceTest` over 66 stores, four of them new; three rows of main are still open | passes |
+| A read of a stored leaf probes no more than before (FMT-236) | `HOTLookupShapeWorkBudgetTest`, the HOT work and allocation budgets, unchanged bounds | passes |
 
 ## Vision check
 
@@ -94,42 +96,40 @@ reference slot of its own in the revision root. Every reader and tool refuses a 
 | --- | --- | --- |
 | The advantages to protect | aligns | A commit still writes one fragment per changed page. `RestoreWindowConformanceTest` holds the number of fragments of a read for every page kind |
 | History is the data model | aligns | Every revision of every random history is read back after each later commit, revert and truncate (`StoredHistoryCheck`) |
-| Speed is part of correctness | **cannot tell** | No budget was widened. Some operations need more instructions than on main ([list](FORMAT_INTEGRATION.md#what-costs-more-than-on-main)). The time is not measured yet |
+| Speed is part of correctness | **cannot tell** | No budget was widened. Commits, ranges and scans of the last revision take fewer instructions than on main, point reads up to 6.3 % more ([list](#what-costs-more-than-on-main)). The time is not measured yet |
 | A fast answer is the same answer | aligns | The histories compare each index with the model; an index that cannot hold a value says so and is not used |
 | The specification decides behaviour | aligns | Each part has its requirements in `spec/FMT-disk-format.md`, listed above |
 | One format, one route | aligns | No reader of the older form, no version branch. `FormatVersionBaselineTest` refuses other versions |
 | A library first | aligns | No new process or file. The REST, CLI and MCP modules change only where they name a setting |
-| Scope | aligns | Nothing outside the storage engine and its queries. Three faults of main are repaired that belong to no part: a projection in memory answered after a truncate, `getValueNode()` of an XML cursor always threw, and a recovery changed a store that it then refused ([list](FORMAT_INTEGRATION.md#errors-the-joined-tests-found)) |
+| Scope | aligns | Nothing outside the storage engine and its queries. Faults of main that belong to no part are repaired where a joined test met them ([list](FORMAT_INTEGRATION.md#errors-the-joined-tests-found)) |
 
 Contract class: **new-default**.
 
 ## Needs the maintainer's decision
 
-Decided already, with their dates, on the condition that nothing gets measurably slower: see
-[Decisions of the maintainer](FORMAT_INTEGRATION.md#decisions-of-the-maintainer). Open:
+Decided already, with their dates, on the condition that nothing gets measurably slower: the choices of the index
+leaves (2026-12-26 and 2026-12-27), packed node histories and joined lists (2026-12-26), the error for a page that
+cannot be read (2026-12-26); see [Decisions of the maintainer](FORMAT_INTEGRATION.md#decisions-of-the-maintainer). Open:
 
-1. **M1, the checksum in every reference** (FMT-249), after the timing. Recommended: keep it. With it none of 900 damaged
-   index leaves, overflow pages and older fragments gave a wrong answer, without it 88 did
-   ([the runs](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)).
-2. **The compact parent pages** (part 7), after the timing. Recommended: keep them if no lane is slower.
-3. **Leaves of the aggregate tree of at most 33,024 bytes.** One line, not built in. It ends the larger commits of small
-   aggregate trees: a publication of one record stores 16,945 bytes in the store of the change-log kit, 1,877 on main. It
-   costs one more read call for a point in an empty cache and 3 % more for all groups
-   ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)). Recommended: leave it out.
-4. **Half a surrogate pair in JSON text**, on main too: today it is stored as `?` without a word. Recommended: refuse it, as
-   XML does. The price is a check of every text that is written.
-5. **The Dewey ID of a node between two others**, on main too: two siblings can get the same one. Recommended: repair
-   `SirixDeweyID.newBetween` before the freeze. The price is none for stores without Dewey IDs; IDs already stored stay as
-   they are. This and three more faults are [listed with examples](FORMAT_INTEGRATION.md#found-on-main-as-well).
-6. **VER-104, VER-207 and TXN-406**, the three requirements of pull request #1673 that are still `proposed`: node keys
+1. **M1, the checksum in every reference** (FMT-249), after the timing. With it none of 900 damaged index leaves,
+   overflow pages and older fragments gave a wrong answer, without it 88 did
+   ([the runs](FORMAT_FREEZE_AUDIT.md#0-state-of-the-repairs)). It costs 8 bytes for each reference and the hash of every
+   page that is read from the file.
+2. **The compact parent pages** (part 7), after the timing.
+3. **Two changes of the aggregates after the 12 choices accepted on 2026-12-25**, both made for the requirement of
+   2026-12-30 that the compact form be as fast as it can be. A part now states its widths as octets and the lengths of
+   its numbers as half bytes at fixed places (FMT-601), which took 5 to 11 % of the instructions off four reads. And a
+   leaf of the aggregate tree splits at 4,128 bytes (FMT-604), a rule of the writer and no change of the format: the
+   publication of one record took 40 % more instructions than on main without it
+   ([numbers](FORMAT_INTEGRATION.md#small-aggregate-trees)).
+4. **VER-104, VER-207 and TXN-406**, the three requirements of pull request #1673 that are still `proposed`: node keys
    are allocated once, the history of a node across reverts, and a history copy that carries the last-revert revision.
-   VER-208 was decided on 2026-12-24. The code depends on all three. Recommended: accept them.
-7. **The evidence manifest of part 5** (7 entries), which the script cannot record on a joined branch
-   ([why](FORMAT_INTEGRATION.md#left-for-a-pull-request)).
+   VER-208 was decided on 2026-12-24. The code depends on all three.
+5. **Two faults of main that the random histories found** and that no part touches: half a surrogate pair in JSON text
+   is stored as `?`, and two siblings can get the same Dewey ID
+   ([examples](FORMAT_INTEGRATION.md#found-on-main-as-well)). They are not repaired here.
 
 ## Validation
-
-Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Prone on for all sources and tests.
 
 | Lane | Result |
 | --- | --- |
@@ -141,10 +141,15 @@ Run on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time, Error Pro
 | `:sirix-rest-api:test` against Keycloak, `offlineTest` | 1,382 and 1,218 tests pass |
 | MCP, Kotlin API, CLI, benchmarks, changed-lines plugin | 134, 12, 90, 6 tests and the plugin's pass |
 | Script tests (1,587), format of the changelog fragments, documentation index and references, pinned vectors, frozen corpus, private text | pass |
-| `spotlessCheck` | passes |
-| Traceability | 389 requirements, no defect |
+| `spotlessCheck`, Error Prone on all sources and tests | pass |
+| Traceability | 400 requirements, no defect |
 | Changed-source mutation, 16 parts over 117 changed source files | 11,594 runs, no mutant open. The branch adds 126 entries: 122 equivalent, each with its proof, and 4 that an allocation test outside the lane kills, with their evidence |
+
+The whole suites ran on 2026-12-28 and 2026-12-29 on JDK 25, one Gradle task at a time. After that came the merges
+of main through #1731, pull request #1673 with its repairs, and three repairs of reads; the suites that those touch,
+the loss proof and the mutation run over the changed classes ran again on 2026-12-30.
 
 Tests of main whose **input** had to change, with their assertions as they were: `RestoreWindowConformanceTest`,
 `XmlTemporalFunctionsTest` and `XmlValidTimeBoundReaderAllocationBudgetTest` wrote a settings file without its checksum
-(CONF-114), and the first also stored node histories that go down, which VER-207 excludes. `RestoreWindowHistories` has the ascending ones.
+(CONF-114), and the first also stored node histories that go down, which VER-207 excludes. `HOTReaderEvictionProgressTest`
+evicted its leaf in a comparison that a point lookup no longer makes; it does so at the next read of the same entry.
