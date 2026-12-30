@@ -12,8 +12,8 @@ public final class AggregateSummary {
 
   private final int lanes;
   /**
-   * The record count, then the totals of each lane. A point read adds the totals of its parts here, in
-   * the order of the stored rows, so that an answer is not copied from one array into three.
+   * The record count, then the totals of each lane. A point read adds the totals of its parts here,
+   * in the order of the stored rows, so that an answer is not copied from one array into three.
    */
   private final long[] totals;
   /** Minimum and maximum of each lane. */
@@ -32,7 +32,9 @@ public final class AggregateSummary {
     }
   }
 
-  /** The record count and the totals of each lane, for a reader in this package that adds in place. */
+  /**
+   * The record count and the totals of each lane, for a reader in this package that adds in place.
+   */
   long[] totals() {
     return totals;
   }

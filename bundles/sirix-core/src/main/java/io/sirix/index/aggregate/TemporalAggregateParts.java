@@ -2329,15 +2329,16 @@ public final class TemporalAggregateParts {
   }
 
   /**
-   * Adds the totals of a part of one chunk at a coordinate, straight from its bytes. It makes the checks
-   * of {@link Part#open} and keeps nothing, so a read that asks for no extrema needs no open part: no
-   * field is written, and a base is read just before its value.
+   * Adds the totals of a part of one chunk at a coordinate, straight from its bytes. It makes the
+   * checks of {@link Part#open} and keeps nothing, so a read that asks for no extrema needs no open
+   * part: no field is written, and a base is read just before its value.
    *
    * @param bytes the first chunk of the part
    * @param data the totals of a {@link Sums}
    * @return whether the part is one chunk; if not, nothing was added and only an open part reads it
    */
-  // Sonar S3776: on the path of every read of this structure and kept as one compiled unit. Splitting it
+  // Sonar S3776: on the path of every read of this structure and kept as one compiled unit. Splitting
+  // it
   // changes what the compiler inlines there.
   @SuppressWarnings("java:S3776")
   private boolean addTotals(final byte[] bytes, final long point, final long[] data, final long asked,
@@ -2424,8 +2425,8 @@ public final class TemporalAggregateParts {
     int number = form.countNumber;
     size = form.length(bytes, sizes, number++);
     at += size;
-    final long count = TemporalAggregatePacking.signed(numberBefore(bytes, at, size))
-        + HeapBits.decodeAt(bytes, position, countWidth);
+    final long count =
+        TemporalAggregatePacking.signed(numberBefore(bytes, at, size)) + HeapBits.decodeAt(bytes, position, countWidth);
     position += countWidth;
     data[0] = Math.addExact(data[0], count);
     for (int lane = 0; lane < lanes; lane++) {

@@ -240,8 +240,7 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     // memory, and the catalogue reaches the file through a write whose failure is seen.
     final ByteArrayOutputStream catalogue = new ByteArrayOutputStream();
     try {
-      final SubtreePrinter serializer =
-          new SubtreePrinter(new PrintStream(catalogue, false, StandardCharsets.UTF_8));
+      final SubtreePrinter serializer = new SubtreePrinter(new PrintStream(catalogue, false, StandardCharsets.UTF_8));
       serializer.print(indexes.materialize());
       serializer.end();
       catalogue.writeTo(out);
