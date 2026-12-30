@@ -8,16 +8,32 @@ import sys
 # Actions without a counterpart in the present code: proposed repairs.
 REPAIRS = {
     "commit": {"RecoverRecords", "TruncAlign", "TruncAlignForce"},
+    "pipeline": {"Help"},
 }
 
 root, work, models = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3:]
 
 
-def actions(text):
-    """The names that the disjuncts of Next call."""
-    body = re.search(r"^Next ==(.*?)^\S", text, re.S | re.M).group(1)
-    return [name for name in dict.fromkeys(re.findall(r"\b([A-Z][A-Za-z]+)\b", body))
-            if re.search(rf"^{name}(\([^)]*\))? ==", text, re.M)]
+# The end of a finite program, which lets TLC tell it from a deadlock.
+GHOSTS = {"Finished"}
+
+
+def definition(text, name):
+    """The body of an operator, or None."""
+    found = re.search(rf"^{name}(?:\([^)]*\))? ==(.*?)(?=^\S|\Z)", text, re.S | re.M)
+    return found and found.group(1)
+
+
+def actions(text, name="Next"):
+    """The names of the actions that Next offers; a disjunction of actions is replaced by its parts."""
+    names = []
+    for part in dict.fromkeys(re.findall(r"\b([A-Z][A-Za-z0-9]+)\b", definition(text, name))):
+        body = definition(text, part)
+        if body is None or part in GHOSTS:
+            continue
+        names += [part] if "'" in body or "UNCHANGED" in body or "Goto(" in body or "Step(" in body and part != "HardenStep" \
+            else actions(text, part)
+    return list(dict.fromkeys(names))
 
 
 total = hit = 0

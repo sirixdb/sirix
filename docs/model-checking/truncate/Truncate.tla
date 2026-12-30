@@ -27,20 +27,21 @@ VARIABLES
   pageC,      \* cache of pages by address
   base,       \* revision that the cursor of the writer stands on, and its content
   copied,     \* whether each revert so far copied what the resource promised
+  built,      \* whether each commit so far continued the content that the resource promised
   target, att, nTrunc,
   r           \* [Readers -> [pc, rev, want, got, opens]]
 
-vars == <<wpc, head, file, hist, rootC, pageC, base, copied, target, att, nTrunc, r>>
+vars == <<wpc, head, file, hist, rootC, pageC, base, copied, built, target, att, nTrunc, r>>
 Closed == [pc |-> "closed", rev |-> 0, want |-> None, got |-> None, opens |-> 0]
 
 Init ==
   /\ wpc = "run" /\ head = 0 /\ att = 0 /\ nTrunc = 0 /\ target = 0
   /\ file = [x \in Rev |-> IF x = 0 THEN 0 ELSE None] /\ hist = file
   /\ rootC = [x \in Rev |-> None] /\ pageC = [x \in Rev |-> None]
-  /\ base = [rev |-> 0, c |-> 0] /\ copied = TRUE
+  /\ base = [rev |-> 0, c |-> 0] /\ copied = TRUE /\ built = TRUE
   /\ r = [t \in Readers |-> Closed]
 
-W == <<wpc, head, file, hist, base, copied, target, att, nTrunc>>
+W == <<wpc, head, file, hist, base, copied, built, target, att, nTrunc>>
 
 -----------------------------------------------------------------------------
 (* A reader: check of the revision, root through the cache, page through the cache.                  *)
@@ -77,12 +78,22 @@ Close(t) ==
   /\ UNCHANGED <<W, rootC, pageC>>
 
 (* The writer.                                                                                       *)
+\* A commit that stores its difference reads the new revision through the caches and so fills them.
 Commit ==
   /\ wpc = "run" /\ head < MaxRev /\ att < MaxAtt
   /\ att' = att + 1
   /\ file' = [file EXCEPT ![base.rev + 1] = att + 1] /\ hist' = [hist EXCEPT ![base.rev + 1] = att + 1]
   /\ head' = base.rev + 1 /\ base' = [rev |-> base.rev + 1, c |-> att + 1]
-  /\ UNCHANGED <<wpc, copied, target, nTrunc, rootC, pageC, r>>
+  /\ \/ UNCHANGED <<rootC, pageC>>
+     \/ LET new == base.rev + 1
+            root == IF rootC[new] # None THEN rootC[new] ELSE att + 1
+            Fill(c) == [c EXCEPT ![base.rev] = IF @ = None THEN base.c ELSE @]
+        IN /\ rootC' = [Fill(rootC) EXCEPT ![new] = root]
+           \* The bytes in the file have to fit the root; the read fails otherwise and only the diff is missing.
+           /\ pageC' = [Fill(pageC) EXCEPT ![new] = IF @ = None /\ root = att + 1 THEN att + 1 ELSE @]
+  \* The new page is the old one, as the cache has it, with the change.
+  /\ built' = (built /\ (pageC[base.rev] # None => pageC[base.rev] = base.c))
+  /\ UNCHANGED <<wpc, copied, target, nTrunc, r>>
 \* revertTo reads the older revision through the caches and writes it as a new one.
 Revert ==
   /\ wpc = "run" /\ head > 0 /\ head < MaxRev /\ att < MaxAtt
@@ -90,28 +101,31 @@ Revert ==
        copied' = (copied /\ (IF pageC[x] # None THEN pageC[x] ELSE file[x]) = hist[x])
   /\ file' = [file EXCEPT ![head + 1] = att + 1] /\ hist' = [hist EXCEPT ![head + 1] = att + 1]
   /\ att' = att + 1 /\ head' = head + 1 /\ base' = [rev |-> head + 1, c |-> att + 1]
-  /\ UNCHANGED <<wpc, target, nTrunc, rootC, pageC, r>>
+  /\ UNCHANGED <<wpc, built, target, nTrunc, rootC, pageC, r>>
+\* Other resources need the room.
+Evict ==
+  /\ wpc = "run" /\ rootC' = [x \in Rev |-> None] /\ pageC' = [x \in Rev |-> None] /\ UNCHANGED <<W, r>>
 Conflict(x) == \E t \in Readers : r[t].pc # "closed" /\ r[t].rev > x
 TruncBeacons ==
   /\ wpc = "run" /\ head > 0 /\ nTrunc < MaxTrunc
   /\ \E x \in 0..(head - 1) : (Fenced => ~Conflict(x)) /\ target' = x
   /\ nTrunc' = nTrunc + 1 /\ wpc' = "publish"
-  /\ UNCHANGED <<head, file, hist, base, copied, att, rootC, pageC, r>>
+  /\ UNCHANGED <<head, file, hist, base, copied, built, att, rootC, pageC, r>>
 TruncPublish ==
   /\ wpc = "publish" /\ head' = target /\ wpc' = "cut"
   /\ hist' = [x \in Rev |-> IF x > target THEN None ELSE hist[x]]
-  /\ UNCHANGED <<file, base, copied, target, att, nTrunc, rootC, pageC, r>>
+  /\ UNCHANGED <<file, base, copied, built, target, att, nTrunc, rootC, pageC, r>>
 TruncCut ==
   /\ wpc = "cut" /\ file' = [x \in Rev |-> IF x > target THEN None ELSE file[x]] /\ wpc' = "clear"
-  /\ UNCHANGED <<head, hist, base, copied, target, att, nTrunc, rootC, pageC, r>>
+  /\ UNCHANGED <<head, hist, base, copied, built, target, att, nTrunc, rootC, pageC, r>>
 TruncClear ==
   /\ wpc = "clear"
   /\ rootC' = [x \in Rev |-> None] /\ pageC' = [x \in Rev |-> None]
   /\ wpc' = "run"
   /\ base' = IF UseAfterCut THEN base ELSE [rev |-> target, c |-> file[target]]
-  /\ UNCHANGED <<head, file, hist, copied, target, att, nTrunc, r>>
+  /\ UNCHANGED <<head, file, hist, copied, built, target, att, nTrunc, r>>
 
-Writer == Commit \/ Revert \/ TruncBeacons \/ TruncPublish \/ TruncCut \/ TruncClear
+Writer == Commit \/ Revert \/ Evict \/ TruncBeacons \/ TruncPublish \/ TruncCut \/ TruncClear
 Reader(t) == Admit(t) \/ Root(t) \/ RootPut(t) \/ Page(t) \/ PagePut(t) \/ Close(t)
 Next == Writer \/ \E t \in Readers : Reader(t)
 Spec == Init /\ [][Next]_vars /\ WF_vars(TruncPublish \/ TruncCut \/ TruncClear)
@@ -128,6 +142,8 @@ CachesAreCurrent ==
                                 /\ pageC[x] # None /\ x <= head => pageC[x] = hist[x]
 \* TXN-403: a revert copies the content of the revision that the caller named.
 RevertCopies == copied
+\* TXN-302, TXN-404: a commit stores the content that the resource shows, with its own change.
+CommitBuilds == built
 \* TXN-404, VER-101: a commit continues the history that the resource shows.
 Continues == base.rev = head \/ wpc \notin {"run"}
 \* TXN-404: with the fence no reader of a removed revision is left.

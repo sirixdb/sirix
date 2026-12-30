@@ -3,9 +3,21 @@
  */
 package io.sirix.io.fault;
 
+import com.github.benmanes.caffeine.cache.Caffeine;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.io.IOStorage;
+import io.sirix.io.RevisionFileData;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.filechannel.FileChannelReader;
+import io.sirix.page.PagePersister;
+import io.sirix.page.SerializationType;
+
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -56,6 +68,39 @@ public final class ModelTrace {
       lines.add(line.append('}').toString());
     }
     Files.write(directory.resolve(name + ".ndjson"), lines);
+  }
+
+  /**
+   * The data file of a resource.
+   *
+   * @param configuration the configuration of the resource
+   * @return the path of the file
+   */
+  public static Path dataFile(final ResourceConfiguration configuration) {
+    return configuration.getResource()
+                        .resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                        .resolve("sirix.data");
+  }
+
+  /**
+   * The newest revision that a beacon in the data file names, read with the reader of the product.
+   *
+   * @param configuration the configuration of the resource
+   * @return the revision, or -1 if neither beacon is whole
+   */
+  public static int newestBeacon(final ResourceConfiguration configuration) {
+    final Path data = dataFile(configuration);
+    try (final FileChannel dataChannel = FileChannel.open(data, StandardOpenOption.READ);
+        final FileChannel revisionsChannel =
+            FileChannel.open(data.resolveSibling(IOStorage.REVISIONS_FILENAME), StandardOpenOption.READ)) {
+      final var reader = new FileChannelReader(dataChannel, revisionsChannel,
+          new ByteHandlerPipeline(configuration.byteHandlePipeline), SerializationType.DATA, new PagePersister(),
+          Caffeine.newBuilder().executor(Runnable::run).<Integer, RevisionFileData>build());
+      return Math.max(reader.beaconRevisionOrMinusOne(IOStorage.PRIMARY_BEACON_OFFSET),
+          reader.beaconRevisionOrMinusOne(IOStorage.SECONDARY_BEACON_OFFSET));
+    } catch (final IOException failed) {
+      throw new UncheckedIOException(failed);
+    }
   }
 
   private static void append(final StringBuilder out, final Object value) {

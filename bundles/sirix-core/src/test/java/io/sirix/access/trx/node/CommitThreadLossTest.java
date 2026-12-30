@@ -13,6 +13,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
+import io.sirix.io.fault.OwnJvm;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -21,9 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -92,29 +91,14 @@ final class CommitThreadLossTest {
   @Test
   @Verifies("TXN-504")
   void aDeadSerializerDoesNotKeepTheWriter(@TempDir final Path root) throws Exception {
-    runInOwnJvm(root, "serializer", List.of("--add-opens", "java.base/java.util.concurrent=ALL-UNNAMED",
-        "-Dsirix.asyncFlush.stallTimeoutMillis=2000", "-Dsirix.asyncFlush.parallelism=2"));
+    runInOwnJvm(root, "serializer",
+        List.of("-Dsirix.asyncFlush.stallTimeoutMillis=2000", "-Dsirix.asyncFlush.parallelism=2"));
   }
 
   private static void runInOwnJvm(final Path root, final String name, final List<String> options) throws Exception {
-    final Path output = root.resolve("output.log");
-    final List<String> command =
-        new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx1g", "-ea",
-            "--enable-preview", "--enable-native-access=ALL-UNNAMED", "--add-modules", "jdk.incubator.vector",
-            "--add-opens", "java.base/sun.nio.ch=ALL-UNNAMED", "--add-opens", "java.base/java.nio=ALL-UNNAMED"));
-    command.addAll(options);
-    command.addAll(List.of("-cp", System.getProperty("java.class.path"), Child.class.getName(), name,
-        root.toRealPath().resolve("db").toString()));
-    final Process child = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(output.toFile()).start();
-    try {
-      final boolean ended = child.waitFor(30, TimeUnit.SECONDS);
-      final String log = Files.readString(output);
-      assertTrue(ended, () -> "the case hangs: " + log);
-      assertTrue(child.exitValue() == 0 && log.contains(DONE), () -> log);
-    } finally {
-      child.destroyForcibly();
-      child.waitFor(10, TimeUnit.SECONDS);
-    }
+    final String output =
+        OwnJvm.run(root, 30, OwnJvm.command(Child.class, options, name, root.toRealPath().resolve("db").toString()));
+    assertTrue(output.contains(DONE), output);
   }
 
   /**
