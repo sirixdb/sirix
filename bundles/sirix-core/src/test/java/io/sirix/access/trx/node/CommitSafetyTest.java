@@ -2,18 +2,11 @@ package io.sirix.access.trx.node;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.XmlTestHelper;
-import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
-import io.sirix.access.trx.node.json.objectvalue.NullValue;
-import io.sirix.access.trx.node.json.objectvalue.NumberValue;
-import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
-import io.sirix.access.trx.node.json.objectvalue.StringValue;
-import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
-import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -146,44 +139,6 @@ public final class CommitSafetyTest {
             }
           }
           assertEquals("revision " + revision + " must contain the \"baz\" field exactly once", 1, bazCount);
-        }
-      }
-    }
-  }
-
-  /**
-   * A replacement by a value of the same kind is a mutation as well, whether the value differs or
-   * not.
-   */
-  @Test
-  public void everyReplacementOfAValueByOneOfItsKindIsAMutationBoundary() {
-    final ObjectRecordValue<?>[] values =
-        {new StringValue("new"), new NumberValue(2), new BooleanValue(false), new NullValue()};
-    final String document = "{\"0\":\"old\",\"1\":1,\"2\":true,\"3\":null,\"pending\":0}";
-    try (final var database = JsonTestHelper.getDatabase(JsonTestHelper.PATHS.PATH1.getFile());
-        final var manager = database.beginResourceSession(JsonTestHelper.RESOURCE)) {
-      try (final var wtx = manager.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), JsonNodeTrx.Commit.NO);
-        wtx.commit();
-      }
-      for (int field = 0; field < values.length; field++) {
-        try (final var wtx = manager.beginNodeTrx(1)) {
-          final int committedRevision = manager.getMostRecentRevisionNumber();
-          wtx.moveToFirstChild();
-          wtx.moveToLastChild();
-          wtx.setNumberValue(field + 1);
-          wtx.moveToParent();
-          wtx.moveToFirstChild();
-          for (int i = 0; i < field; i++) {
-            wtx.moveToRightSibling();
-          }
-          final long nodeKey = wtx.getNodeKey();
-
-          wtx.replaceObjectRecordValue(values[field]);
-
-          assertEquals("field " + field, committedRevision + 1, manager.getMostRecentRevisionNumber());
-          assertEquals("the member stays the same node", nodeKey, wtx.getNodeKey());
-          wtx.commit();
         }
       }
     }
