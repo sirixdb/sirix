@@ -25,15 +25,22 @@ final class XmlPathIndexMembershipChange {
 
   private final List<Match> before = new ArrayList<>();
 
-  XmlPathIndexMembershipChange(final IndexController<?, ?> controller) {
+  private XmlPathIndexMembershipChange() { }
+
+  static @Nullable XmlPathIndexMembershipChange capture(final IndexController<?, ?> controller) {
+    XmlPathIndexMembershipChange membership = null;
     for (final ChangeListener listener : controller.getChangeListenerSnapshot()) {
       if (listener instanceof XmlPathDependentIndexListener pathListener) {
         final LongSet classes = pathListener.matchedPathClasses();
         if (classes != null) {
-          before.add(new Match(pathListener, classes));
+          if (membership == null) {
+            membership = new XmlPathIndexMembershipChange();
+          }
+          membership.before.add(new Match(pathListener, classes));
         }
       }
     }
+    return membership;
   }
 
   void update(final XmlNodeReadOnlyTrx trx) {

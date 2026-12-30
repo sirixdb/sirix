@@ -50,8 +50,20 @@ public final class PathIndexListener {
 
   public void listen(final IndexController.ChangeType type, final long nodeKey, final long pathNodeKey) {
     try {
-      if (matchesIndexedPath(pathNodeKey)) {
-        changeMembership(type, nodeKey, pathNodeKey);
+      final boolean shouldProcess = matchesIndexedPath(pathNodeKey);
+
+      switch (type) {
+        case INSERT -> {
+          if (shouldProcess) {
+            handleInsert(nodeKey, pathNodeKey);
+          }
+        }
+        case DELETE -> {
+          if (shouldProcess) {
+            hotWriter.remove(pathNodeKey, nodeKey);
+          }
+        }
+        default -> { }
       }
     } catch (final PathException e) {
       throw new SirixIOException(e);

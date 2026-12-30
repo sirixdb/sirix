@@ -56,8 +56,19 @@ public final class CASIndexListener {
 
   public void listen(final IndexController.ChangeType type, final long nodeKey, final long pathNodeKey,
       final Atomic value) {
-    if (matchesIndexedPath(pathNodeKey)) {
-      changeMembership(type, nodeKey, pathNodeKey, value);
+    final boolean matchesPath = matchesIndexedPath(pathNodeKey);
+    switch (type) {
+      case INSERT -> {
+        if (matchesPath) {
+          insert(nodeKey, pathNodeKey, value);
+        }
+      }
+      case DELETE -> {
+        if (matchesPath) {
+          delete(nodeKey, pathNodeKey, value);
+        }
+      }
+      default -> { }
     }
   }
 
@@ -69,16 +80,18 @@ public final class CASIndexListener {
       final Atomic value) {
     switch (type) {
       case INSERT -> insert(nodeKey, pathNodeKey, value);
-      case DELETE -> {
-        // Use the same typed key as insertion. Values that failed conversion have no posting.
-        final Atomic typedValue = toTypedOrNull(value, nodeKey);
-        if (typedValue != null) {
-          final CASValue casValue = new CASValue(typedValue, this.type, pathNodeKey);
-          indexWriter.remove(casValue, nodeKey);
-        }
-      }
+      case DELETE -> delete(nodeKey, pathNodeKey, value);
       default -> {
       }
+    }
+  }
+
+  private void delete(final long nodeKey, final long pathNodeKey, final Atomic value) {
+    // Use the same typed key as insertion. Values that failed conversion have no posting.
+    final Atomic typedValue = toTypedOrNull(value, nodeKey);
+    if (typedValue != null) {
+      final CASValue casValue = new CASValue(typedValue, this.type, pathNodeKey);
+      indexWriter.remove(casValue, nodeKey);
     }
   }
 

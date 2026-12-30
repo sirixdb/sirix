@@ -115,7 +115,6 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
    */
   private boolean hasPathIndex;
   private boolean hasCASIndex;
-  private boolean hasPathRestrictedIndex;
   private boolean hasNameIndex;
   private boolean hasVectorIndex;
   private boolean hasValidTimeIndex;
@@ -153,13 +152,12 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   final void refreshIndexCapabilities() {
     hasPathIndex = false;
     hasCASIndex = false;
-    hasPathRestrictedIndex = false;
     hasNameIndex = false;
     hasVectorIndex = false;
     hasValidTimeIndex = false;
     hasProjectionIndex = false;
     for (final IndexDef indexDef : indexes.getIndexDefs()) {
-      updateIndexCapability(indexDef);
+      updateIndexCapability(indexDef.getType());
     }
   }
 
@@ -180,11 +178,6 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public boolean hasCASIndex() {
     return hasCASIndex;
-  }
-
-  @Override
-  public boolean hasPathRestrictedIndex() {
-    return hasPathRestrictedIndex;
   }
 
   @Override
@@ -301,7 +294,7 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     // Save for upcoming modifications.
     for (final IndexDef indexDef : indexDefs) {
       indexes.add(indexDef);
-      updateIndexCapability(indexDef);
+      updateIndexCapability(indexDef.getType());
       switch (indexDef.getType()) {
         case PATH -> addListener(
             createPathIndexListener(nodeWriteTrx.getStorageEngineWriter(), nodeWriteTrx.getPathSummary(), indexDef));
@@ -598,7 +591,6 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     clearChangeListeners();
     hasPathIndex = false;
     hasCASIndex = false;
-    hasPathRestrictedIndex = false;
     hasNameIndex = false;
     hasVectorIndex = false;
     hasValidTimeIndex = false;
@@ -717,16 +709,10 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
-  private void updateIndexCapability(final IndexDef definition) {
-    switch (definition.getType()) {
-      case PATH -> {
-        hasPathIndex = true;
-        hasPathRestrictedIndex |= !definition.getPaths().isEmpty();
-      }
-      case CAS -> {
-        hasCASIndex = true;
-        hasPathRestrictedIndex |= !definition.getPaths().isEmpty();
-      }
+  private void updateIndexCapability(final IndexType type) {
+    switch (type) {
+      case PATH -> hasPathIndex = true;
+      case CAS -> hasCASIndex = true;
       case NAME -> hasNameIndex = true;
       case VECTOR -> hasVectorIndex = true;
       case VALIDTIME -> hasValidTimeIndex = true;

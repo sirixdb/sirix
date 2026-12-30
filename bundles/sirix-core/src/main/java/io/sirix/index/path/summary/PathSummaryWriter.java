@@ -886,8 +886,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       // path class below it is referenced only from the renamed record's subtree, too.
       final PathNode pathNode =
           storageEngineWriter.prepareRecordForModification(oldPathNodeKey, IndexType.PATH_SUMMARY, 0);
-      final XmlPathIndexMembershipChange membership = renameIndexes != null && renameIndexes.hasPathRestrictedIndex()
-          ? new XmlPathIndexMembershipChange(renameIndexes)
+      final XmlPathIndexMembershipChange membership = renameIndexes != null
+          ? XmlPathIndexMembershipChange.capture(renameIndexes)
           : null;
       renamePathNode(pathNode, name, uriKey, prefixKey, localNameKey);
       if (membership != null) {
