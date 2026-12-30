@@ -25,6 +25,8 @@ import net.jqwik.api.Property;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.lang.foreign.ValueLayout;
 import java.math.BigDecimal;
@@ -1335,7 +1337,7 @@ final class RowLanesConformanceTest {
     assertTrue(refused > 50, refused + " pages refused");
   }
 
-  /** One field, as text or number: few texts of a column, of three forms, then texts of their own, of three forms, then numbers. */
+  /** One field, as text or number: few texts of a column, of three forms, then texts of their own, of three forms, then integers and few decimals. */
   private static byte[] valueOfForm(final int form, final Random random) {
     final Random few = new Random(form * 100 + random.nextInt(9));
     return switch (form) {
@@ -1345,7 +1347,8 @@ final class RowLanesConformanceTest {
       case 3 -> RowRecordFixture.text("own \u00e4\u4e16".repeat(random.nextInt(4)) + random.nextInt());
       case 4 -> RowRecordFixture.text(Long.toString(10_000_000_000_000L + random.nextLong(1L << 40)));
       case 5 -> RowRecordFixture.text("%016x".formatted(random.nextLong()));
-      default -> RowRecordFixture.number(2, random.nextInt());
+      case 6 -> RowRecordFixture.number(2, random.nextInt());
+      default -> PackedColumnFixture.stored(BigDecimal.valueOf(few.nextLong(1L << 40), 2));
     };
   }
 
@@ -1368,7 +1371,7 @@ final class RowLanesConformanceTest {
         final int form = field == 0
             ? forms[fields - 1]
             : 6;
-        records.add(new RowRecordFixture(slot, form == 6
+        records.add(new RowRecordFixture(slot, form >= 6
             ? 49
             : 50,
             new long[] {root, field == fields - 1
@@ -1412,13 +1415,14 @@ final class RowLanesConformanceTest {
     }
   }
 
-  /** On a page of two bodies each packed dictionary starts with its first text, wherever its body is. */
-  @Test
-  void aPackedDictionaryStartsWithItsFirstText() {
+  /** On a page of two bodies a packed dictionary is known by its place, that of texts by the place of the first one. */
+  @ParameterizedTest
+  @CsvSource({"1, 2", "7, 1", "1, 7"})
+  void aPackedDictionaryIsKnownByItsPlace(final int firstForm, final int secondForm) {
     final Random random = new Random(4);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final List<RowRecordFixture> older = oneNameOnManyPaths(new int[] {1, 2}, random);
-    final List<RowRecordFixture> newer = oneNameOnManyPaths(new int[] {2, 1}, random).subList(0, 300);
+    final List<RowRecordFixture> older = oneNameOnManyPaths(new int[] {firstForm, secondForm}, random);
+    final List<RowRecordFixture> newer = oneNameOnManyPaths(new int[] {secondForm, firstForm}, random).subList(0, 300);
     try (KeyValueLeafPage below = RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, older, shapes), shapes.table());
         KeyValueLeafPage above = RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, newer, shapes), shapes.table());
         KeyValueLeafPage merged = RowLeaf.merge(List.of(above, below), 77, shapes.table())) {
@@ -1428,9 +1432,14 @@ final class RowLanesConformanceTest {
       final int groups = lanes.open(rows);
       final Set<Long> dictionaries = new HashSet<>();
       for (int group = 0; group < groups; group++) {
-        assertEquals(ValueClass.TEXT, lanes.lane(group, 0));
+        final int valueClass = lanes.lane(group, 0);
         assertTrue(lanes.different() > 1, "no dictionary");
-        assertEquals(lanes.textOfCode(0) & 0xFFFF_FFFFL, lanes.dictionary());
+        if (valueClass == ValueClass.TEXT) {
+          assertEquals(lanes.textOfCode(0) & 0xFFFF_FFFFL, lanes.dictionary());
+        } else {
+          assertEquals(ValueClass.NUMBER_BYTES, valueClass);
+          assertTrue(lanes.dictionary() > 0 && lanes.dictionary() < lanes.memory().byteSize());
+        }
         dictionaries.add(lanes.dictionary());
       }
       assertEquals(4, dictionaries.size(), "two columns in each of two bodies");

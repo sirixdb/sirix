@@ -21,6 +21,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -68,6 +69,19 @@ final class TimestampTextConformanceTest {
       days++;
     }
     assertEquals(3_652_059, days, "the days of the years 1 to 9999");
+  }
+
+  @Test
+  @DisplayName("a text of another length, or without a hyphen behind the year, is told to be no time before its bytes are read")
+  void theTextsThatMayBeTimes() {
+    final Set<Integer> lengths = Set.of("2024-02-29".length(), "2024-02-29T10:11:12".length(), "2024-02-29T10:11:12Z".length(),
+        "2024-02-29T10:11:12.345Z".length());
+    for (int length = 0; length <= 40; length++) {
+      for (int behindYear = Byte.MIN_VALUE; behindYear <= Byte.MAX_VALUE; behindYear++) {
+        assertEquals(lengths.contains(length) && behindYear == '-', TimestampText.mayBeTime(length, (byte) behindYear),
+            "length " + length + ", byte " + behindYear);
+      }
+    }
   }
 
   @ParameterizedTest
