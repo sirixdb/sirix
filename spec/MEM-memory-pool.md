@@ -335,6 +335,39 @@ requirement's note; an accepted verdict is recorded there with its cause, its ev
 change that removes the cause. If it fails, 1.0 ships step 1 with today's fixed shares; no runtime
 toggle between the two is required.
 
+### MEM-204 — Stored overflow records have a heap budget
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `StoredOverflowPages`, `NodeStorageEngineReader.readOverflowPage`, `NodeStorageEngineWriter.restoreOverflowRecords`
+- **Verified by:** `OverflowHistoryHeapTest`, `OverflowPageSwizzleTest`, `OverflowRecordOwnershipTest`, `StoredOverflowPagesTest`
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The committed fragment cache formerly retained the payload of each overflow record
+  read during FSST sampling, independently of the size of the owning frame.
+
+Written document overflow payloads attached to page references MUST share one JVM-wide budget
+of one eighth of the maximum Java heap. Admission MUST charge the payload and its bookkeeping
+once per retained page, including when several record-page fragments share its reference. A warm
+read MUST need only the existing reference lookup. When admission would exceed the budget,
+the oldest retained payloads MUST be detached, preserving their durable keys. An oversized payload
+MUST remain uncached. Removing or retiring an owning record page or reference, or clearing the
+owning resource or database, MUST detach its retained payload and release the charge. Readers
+already holding immutable payloads MUST remain safe across detachment. Index overflow reads MUST
+remain unpinned. An unwritten overflow record MUST remain available until its write succeeds or
+its enclosing transaction is discarded. A spill reference MUST remain resolvable until it is
+materialized or discarded. This
+holds for all four versioning approaches, XML and JSON, with and without FSST, including abort,
+asynchronous flush and a failed commit. The ownership follows the rollback and retry rules of
+[TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision) and
+the fence and recovery rules of [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry).
+
+FSST preparation MUST NOT restore already-written overflow records merely to sample or encode
+unchanged values. In a clean JVM with a 1 GiB maximum heap, the regression history of 1,100 XML
+records, values up to 100,000 characters, INCREMENTAL versioning and an automatic commit every
+three changes MUST complete without exhausting the heap. At checkpoints during that history,
+after collection and while the transaction and cache are still live, the heap in use MUST remain
+below half of the configured maximum heap. This is a workload bound, independent of the frame
+budget (MEM-201).
+
 ## Requirements — step 3: compact-image pool as a reservation
 
 ### MEM-301 — One account for the compact images

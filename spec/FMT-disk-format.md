@@ -2100,9 +2100,10 @@ transaction stays usable for pages it can read.
 
 **Acceptance criteria.** In a stored resource make the length word of the overflow pages, and of the leaves
 of an index, one that no reader accepts. Require the error from a move to the node, from the read of its
-record, from both slot lookups, from a walk of the index and from the opening of a path summary whose record
-is in such a page, and that the reader still reads another node. A node that does not exist, in a page that has
-other nodes, stays absent without an error.
+record, from the slot lookup that hands out the record, from a walk of the index and from the opening of a path
+summary whose record is in such a page, and that the reader still reads another node. The slot lookup that hands
+out the place alone reads no overflow page: require that it answers the place without a value, and not that the
+record is absent. A node that does not exist, in a page that has other nodes, stays absent without an error.
 
 ### FMT-249 — Which references carry a checksum
 
