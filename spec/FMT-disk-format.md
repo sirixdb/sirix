@@ -3148,15 +3148,17 @@ name or a path, not for one node key.
    of a value that it does not ask for. What it has found out about the page is gone when it goes to the next one. A scan
    that comes back to a page after another one was opened in between has all places written, so that no scan after it looks for one.
 
-*Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none but such small fragments. The
+*Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none. The
 reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). The form of a page is known
 when its image is read, and one read has to do: a scan that can do with the columns of a slotted page MUST NOT read such a page
 whole because the store also has pages of rows, and MUST NOT read a page of rows a second time because it asked for its columns first.
-Of a page with several fragments in both forms the part with fewer records takes the form of the other: a scan that reads the columns
-of slotted fragments MUST do so also when newer fragments of the page are rows and have no more records than those, and makes columns of these
-few records. If the oldest fragment is one of rows, the rows have more records, or they have more than half of the slots, the page is
-read as rows. A fragment of rows that was read before that was clear is not read again; one in the slotted form may be, so a scan asks
-first where it found rows last. For a page and a path,
+Of a page with several fragments a scan that asks one field
+reads each fragment in the form that it has, newest first, and takes from it what no newer one has a slot for: from its stored columns if it is
+slotted, from its lanes if it is one of rows. It MUST NOT put the page together for that, and does so only when it is not the first that
+comes to a page whose oldest fragment is one of rows. A field that a shape has more than once,
+or with its value in an overflow page, has to be read record by record, and then the page is put together after all. A thread that meets
+the first such page may have read its fragments for nothing; on the pages after it, it MUST NOT read a fragment of rows twice, and a
+slotted one only if an older fragment is slotted as well. For a page and a path,
 with *S* shapes on the page and lanes of *R* rows, it reads at most
 
 | Part | Cache lines of 64 bytes |

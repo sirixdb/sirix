@@ -175,7 +175,7 @@ final class RowScanWorkBudgetTest {
       assertEquals(today.answer, rowsFirst.answer, query);
       assertTrue(ofBoth.cold <= today.cold + commits,
           query + " reads " + ofBoth.cold + " pages of both forms cold, and " + today.cold + " today");
-      assertTrue(rowsFirst.cold <= today.cold + READS_OF_THE_SHAPE_TABLE + 1, // and one before the scan knows where rows are
+      assertTrue(rowsFirst.cold <= today.cold + READS_OF_THE_SHAPE_TABLE + 1,
           query + " reads " + rowsFirst.cold + " pages of rows first cold, and " + today.cold + " today");
       final long whole = wholePagesAfter(slotted, query);
       final long wholeOfBoth = wholePagesAfter(both, query);
@@ -183,6 +183,38 @@ final class RowScanWorkBudgetTest {
       // second page.
       assertTrue(wholeOfBoth <= whole + 1,
           query + " puts " + wholeOfBoth + " pages of both forms together, and " + whole + " today");
+    }
+  }
+
+  /**
+   * A scan that asks one field takes it from the fragments, and what a newer one has hides what is older. The page is put together
+   * for the one that comes back, so that it is not read again and again.
+   */
+  @ParameterizedTest
+  @MethodSource("chains")
+  void theFirstScanOfOneFieldPutsNoFragmentsTogether(final VersioningType versioning, final int commits) {
+    final Path slotted = directory.resolve("slotted");
+    RowScanStores.writeChains(slotted, RECORDS, versioning, commits, _ -> false);
+    final Path rows = directory.resolve("rows");
+    RowScanStores.writeChains(rows, RECORDS, versioning, commits, _ -> true);
+    final Path rowsFirst = directory.resolve("first");
+    RowScanStores.writeChains(rowsFirst, RECORDS, versioning, commits, revision -> revision == 1);
+    final Path byTurns = directory.resolve("turns");
+    RowScanStores.writeChains(byTurns, RECORDS, versioning, commits, revision -> (revision & 1) == 0);
+    for (final String query : List.of("count(for $u in " + RECORD + " where $u.id gt 700 return $u)",
+        "count(for $u in " + RECORD + " where $u.id lt 200 return $u)",
+        "count(for $u in " + RECORD + " where $u.name eq \"name 3\" return $u)")) {
+      final Work today = scan(slotted, query);
+      final long whole = wholePagesAfter(slotted, query);
+      for (final Path store : List.of(rows, rowsFirst, byTurns)) {
+        final Work ofRows = scan(store, query);
+        assertEquals(today.answer, ofRows.answer, store.getFileName() + ": " + query);
+        assertTrue(ofRows.cold <= today.cold + commits + 1, // a segment of the shape table for each commit
+            store.getFileName() + ": " + query + " reads " + ofRows.cold + " pages, and " + today.cold + " today");
+        final long together = wholePagesAfter(store, query);
+        assertTrue(together <= whole + 1,
+            store.getFileName() + ": " + query + " puts " + together + " pages together, and " + whole + " today");
+      }
     }
   }
 
