@@ -4704,3 +4704,30 @@ kind = "equivalent"
 checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
 justification = """The call refuses a batch with less room than the page has records of the anchor. A page has at most 1,024 slots, and every batch
 is made with room for as many, so the call does nothing but compare two ints for any page. It is there for who makes a smaller batch one day."""
+
+[[mutant]]
+class = "io.sirix.page.row.ShapeStore"
+method = "withRoomForLoaded"
+descriptor = "(IIIZ)Lio/sirix/page/row/ShapeStore;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [31]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The two differ only when the table seems to need exactly twice the room of the store. One takes the number of
+records that is expected and the other twice the room, which is the same number there, so the store gets the same arrays.
+ShapeRoomTest holds the numbers on both sides."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowColumns"
+method = "clear"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [35]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+justification = """The numbers of the fields start over once in about two billion columns. The mutant starts over
+when the count is exactly at the limit, where the original has room for this one page and starts over behind it. No column of a page depends on where the
+count stands, and the array is filled once in both, one page earlier at most. RowColumnsLongRunTest goes over the limit from
+every distance."""

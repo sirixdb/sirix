@@ -5,15 +5,20 @@ package io.sirix.page.row;
 
 import io.sirix.page.PageReference;
 import io.sirix.page.ShapeTablePage;
+import io.sirix.page.row.ShapeFixture.Entry;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,11 +27,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.IntFunction;
+import java.util.stream.IntStream;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,6 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Verifies("FMT-267")
 @Verifies("FMT-268")
 final class ShapeLoadingConformanceTest {
+
+  private static final int RECORDS = 40;
 
   /** The data file: images by offset, and how often each was read. */
   private static final class Store implements ShapeTable.PageSource {
@@ -323,5 +332,147 @@ final class ShapeLoadingConformanceTest {
       }
       assertTrue(store.reads() - before <= 1 + newest.page.olderSegments(), "a segment is read by one of them");
     }
+  }
+
+  /** A row of 40 records; all of them take the same number of bytes. */
+  private static Shape ofFortyRecords(final int number) {
+    final List<Entry> records = new ArrayList<>(Collections.nCopies(RECORDS,
+        Entry.leaf(48, 2, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 1_000 + number, 1)));
+    records.set(0, Entry.leaf(48, 2, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, 1_000 + number, 1));
+    return new Shape(records);
+  }
+
+  private static int[] numbers(final int from, final int to) {
+    return IntStream.range(from, to).toArray();
+  }
+
+  /** The room of a store in shapes of 40 records, rounded up. */
+  private static int room(final ShapeStore store) {
+    return Math.ceilDiv(store.fieldOfValue.length, RECORDS);
+  }
+
+  /**
+   * The memory for shapes is made for those that a page names, with an eighth to spare, and it is made once: whoever copies what is loaded
+   * again and again pays for it as often. This holds for a segment that is in memory and for one in front of it.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1_000})
+  void thePageGetsRoomForTheShapesThatItNames(final int first) {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 1_000, 900).getLast();
+    for (final int named : new int[] {2, 5, 25}) {
+      final int[] numbers = numbers(first, first + named);
+      final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+      final ShapeStore loaded = table.with(numbers, named);
+      assertEquals(newest.shapes.get(first + named - 1), shape(loaded, first + named - 1));
+      assertTrue(room(loaded) >= named && room(loaded) <= Math.ceilDiv(named * 9, 8), room(loaded) + " for " + named);
+
+      final int last = first + named - 1;
+      final ShapeStore ofLast = store.open(ShapeTable.EMPTY, newest.head).with(last);
+      assertTrue(room(ofLast) <= Math.ceilDiv(named * 9, 8), room(ofLast) + " for the shapes up to the one asked for");
+      // In whatever order the numbers stand.
+      final int[] backwards = numbers.clone();
+      Collections.reverse(IntArrayList.wrap(backwards));
+      assertTrue(room(store.open(ShapeTable.EMPTY, newest.head).with(backwards, named)) <= Math.ceilDiv(named * 9, 8));
+    }
+  }
+
+  /** What a table has loaded for other pages does not make a page take more room for the shapes that it names. */
+  @Test
+  void aLaterPageGetsRoomForTheShapesThatItNames() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 1_000).getLast();
+    final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+    table.with(numbers(0, 8), 8);
+    final ShapeStore loaded = table.with(numbers(8, 28), 20);
+    assertTrue(room(loaded) >= 28 && room(loaded) <= Math.ceilDiv(28 * 9, 8), room(loaded) + " for 28 shapes");
+  }
+
+  /** Page after page names one more. The room doubles, so that few of them pay for a copy, and it ends at what the table needs. */
+  @Test
+  void theRoomDoublesUpToWhatTheTableNeeds() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 300, 200, 100).getLast();
+    final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+    int copies = 0;
+    ShapeStore before = table.with(0);
+    for (int number = 1; number < 600; number++) {
+      final ShapeStore now = table.with(number);
+      if (now != before) {
+        copies++;
+        assertTrue(room(now) <= 2 * room(before) && room(now) <= Math.ceilDiv(600 * 9, 8), room(now) + " behind " + room(before) + " at " + number);
+        before = now;
+      }
+    }
+    assertEquals(newest.shapes, ShapeFixture.shapes(table));
+    assertTrue(copies <= 10, copies + " copies");
+    assertTrue(room(before) >= 600 && room(before) <= 675, room(before) + " for 600 shapes");
+  }
+
+  /** Who wants the whole table gets the room for it as soon as it is known how much that is, and copies what it has a few times only. */
+  @Test
+  void theWholeTableIsLoadedWithFewCopies() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 3_000, 2_000, 1_000).getLast();
+    final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+    assertEquals(newest.shapes, ShapeFixture.shapes(table.complete()));
+    final int room = room(table.with(0));
+    assertTrue(room >= 6_000 && room <= 6_750, room + " for 6,000 shapes");
+  }
+
+  /**
+   * One in 32 bytes of a table says how much all of it needs. Here a table has 320 shapes, takes 195 from the one in memory and reads the
+   * ten of its own, which are one in 32. With the last of these a store with room for 8,192 records is full, and it does not grow to 16,384.
+   */
+  @Test
+  void aSmallPartOfATableSaysHowMuchAllOfItNeeds() {
+    final Store store = new Store();
+    final List<Revision> history = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 310, 10);
+    final ShapeTable older = store.open(ShapeTable.EMPTY, history.getFirst().head);
+    final ShapeTable table = store.open(older, history.getLast().head);
+    for (int number = 0; number < 195; number++) {
+      table.with(number);
+    }
+    for (int number = 310; number < 320; number++) {
+      table.with(number);
+    }
+    final int room = room(table.store());
+    assertTrue(room >= 205 && room <= Math.ceilDiv(320 * 9, 8), room + " for 320 shapes");
+    assertEquals(history.getLast().shapes, ShapeFixture.shapes(table));
+  }
+
+  /** Who wants the whole table gets the room for all of it with the first of its segments, and not once more for each of the others. */
+  @Test
+  void theRoomForTheWholeTableIsMadeOnce() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 300, 200, 100).getLast();
+    final List<Integer> rooms = new ArrayList<>();
+    final ShapeTable[] table = new ShapeTable[1];
+    table[0] = ShapeTable.of(ShapeTable.EMPTY, store.read(newest.head), newest.head, reference -> {
+      rooms.add(room(table[0].store()));
+      return store.read(reference);
+    });
+    assertEquals(newest.shapes, ShapeFixture.shapes(table[0].complete()));
+    assertEquals(2, rooms.size(), "the segments behind the newest one");
+    assertEquals(0, rooms.getFirst(), "nothing was asked for before");
+    assertTrue(rooms.getLast() >= 600 && rooms.getLast() <= 675, rooms + " for 600 shapes");
+  }
+
+  /** A table of an older revision, all of whose shapes the table in memory has, takes them from there. The page that said so is not kept. */
+  @Test
+  void aTableWhoseShapesAreInMemoryKeepsNoPage() {
+    final Store store = new Store();
+    final List<Revision> history = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 300, 100);
+    final ShapeTable newer = store.open(ShapeTable.EMPTY, history.getLast().head);
+    final PageReference head = history.getFirst().head;
+    ShapeTablePage page = store.read(head);
+    final WeakReference<Object> bytes = new WeakReference<>(page.storedShapes());
+    final ShapeTable older = ShapeTable.of(newer, page, head, store);
+    page = null;
+    for (int tries = 0; tries < 50 && bytes.get() != null; tries++) {
+      System.gc();
+    }
+    assertNull(bytes.get(), "the bytes of a page that nobody will read");
+    assertEquals(history.getFirst().shapes, ShapeFixture.shapes(older));
   }
 }

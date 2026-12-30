@@ -1373,4 +1373,29 @@ final class RowLanesConformanceTest {
       }
     }
   }
+
+  /**
+   * A newer fragment has removed the only records with some texts. The dictionary still has them, for it is as it was stored, but the page
+   * does not: a scan that asks for the texts without looking at the rows is told to look at them, before another scan has done so and after it.
+   */
+  @Test
+  void theTextsOfRemovedRecordsAreNotOfThePage() {
+    final List<RowRecordFixture> older = new ArrayList<>();
+    for (int slot = 0; slot < 200; slot++) {
+      older.add(new RowRecordFixture(slot, 50, new long[] {5_000 + slot, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          RowRecordFixture.text(slot < 100 ? "gone " + slot % 4 : "here " + slot % 3)));
+    }
+    for (final int removed : new int[] {0, 100}) {
+      try (KeyValueLeafPage page = below(older, 0, removed, new ShapeAppender(ShapeTable.EMPTY))) {
+        final RowPage rows = page.rows();
+        new RowRecord().moveToRow(rows, 150); // has the places of all values written
+        final RowLanes lanes = RowLanes.ofField(1, 1);
+        assertEquals(RowLanes.NOT_KNOWN, lanes.textsOfWholePage(rows, new long[1_024]), "nobody has looked at the rows");
+        assertEquals(1, lanes.open(rows));
+        assertEquals(200 - removed, lanes.liveCount(0));
+        final int texts = RowLanes.ofField(1, 1).textsOfWholePage(rows, new long[1_024]);
+        assertEquals(removed == 0 ? 7 : RowLanes.NOT_KNOWN, texts, removed + " removed");
+      }
+    }
+  }
 }

@@ -376,7 +376,7 @@ final class RowLanesReadSetTest {
     try (KeyValueLeafPage ofOneShape =
         RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, records, shapes), shapes.table())) {
       final RowPage opened = ofOneShape.rows();
-      new RowRecord().moveToRow(opened, 0); // the places of the values are written
+      new RowRecord().moveToRow(opened, 1); // the places of the values are written
       final long[] found = new long[1_024];
       assertTrue(RowLanes.ofField(TEXT, TEXT).textsOfWholePage(opened, found) < 0, "nobody has looked at the rows");
       assertEquals(1, RowLanes.ofField(TEXT, TEXT).open(opened));

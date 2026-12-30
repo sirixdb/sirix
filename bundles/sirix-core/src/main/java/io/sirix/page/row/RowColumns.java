@@ -46,7 +46,7 @@ final class RowColumns {
    * For each field of a shape table its column on the page at hand, plus {@link #firstOfPage}. What is below that is of a page
    * before, so nothing has to be cleared between two pages.
    */
-  private int[] columnOfField = new int[0];
+  int[] columnOfField = new int[0];
   private int firstOfPage = 1;
 
   /** Forget the page, for the encoder. */
