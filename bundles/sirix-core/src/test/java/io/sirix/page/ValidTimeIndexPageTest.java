@@ -137,7 +137,8 @@ final class ValidTimeIndexPageTest {
   @Test
   void denseAndSparseRevisionRootReferencesRoundTrip() {
     final int referenceCount = RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT;
-    // Slot 1 is retired (FMT-224), 13 is reserved and 14 is taken (FMT-227): a root page of this version
+    // Slot 1 is retired (FMT-224), 13 is reserved and 14 is taken (FMT-227): a root page of this
+    // version
     // never holds a reference there.
     final int[] slots = IntStream.range(0, referenceCount)
                                  .filter(offset -> offset != FormatReservations.RETIRED_REVISION_ROOT_SLOT_1)

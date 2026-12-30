@@ -618,7 +618,10 @@ final class ValuePageStoreConformanceTest {
         "[{\"c\":\"z\",\"a\":7,\"b\":\"another\"},{\"a\":2,\"b\":\"y\"}]"), ParentPageStores.contents(store()));
   }
 
-  /** Both forms of a name are there for a transaction, old names and its own, and looking adds nothing. */
+  /**
+   * Both forms of a name are there for a transaction, old names and its own, and looking adds
+   * nothing.
+   */
   @ParameterizedTest
   @EnumSource(value = DatabaseType.class, names = {"JSON", "XML"})
   void aTransactionReadsOldAndNewNamesInBothForms(final DatabaseType type) throws IOException {
@@ -651,7 +654,8 @@ final class ValuePageStoreConformanceTest {
 
   /**
    * A long load writes document pages out before its commit, and the commit reads them again to store
-   * them for good. Their texts can be keys of values that this very commit added below the value page.
+   * them for good. Their texts can be keys of values that this very commit added below the value
+   * page.
    */
   @Test
   void aLoadReadsItsOwnValuesWhenItsPagesWereWrittenOutBeforeTheCommit() throws IOException {
@@ -784,7 +788,10 @@ final class ValuePageStoreConformanceTest {
     }
   }
 
-  /** What a transaction changes in its value page is there for its own next read, be it its first page or a copy. */
+  /**
+   * What a transaction changes in its value page is there for its own next read, be it its first page
+   * or a copy.
+   */
   @ParameterizedTest
   @EnumSource(DatabaseType.class)
   void aTransactionReadsThePageThatItPreparedLast(final DatabaseType type) {
