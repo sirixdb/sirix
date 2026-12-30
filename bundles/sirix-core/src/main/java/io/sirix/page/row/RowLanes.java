@@ -3,6 +3,7 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.node.LE;
 import io.sirix.page.KeyValueLeafPage;
 
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
@@ -97,6 +98,10 @@ public final class RowLanes {
   private final int[] others = new int[RowRecords.SLOTS];
   private int otherCount;
   private boolean hasName;
+  /** Whether the page has one body, all of whose rows are live and have their fields in lanes. */
+  private boolean allLive;
+  /** For {@link #textsOfPage} the texts of a dictionary that rows have. */
+  private final long[] textsInUse = new long[WORDS];
 
   // The lane that was asked for last.
   private long base;
@@ -200,7 +205,8 @@ public final class RowLanes {
     if (found != 0 && !next.hasValues()) {
       RowPageOpener.current().beginScan(next);
     }
-    if (found != 0 && (oneByOne || !takeAllRows(usedShapes, covered))) {
+    allLive = found != 0 && !oneByOne && takeAllRows(usedShapes, covered);
+    if (found != 0 && !allLive) {
       findRows();
     }
     return found;
@@ -810,16 +816,22 @@ public final class RowLanes {
    * each of them, also those of rows that are not live.
    */
   public void ownTexts(final int group, final long[] target) {
-    final RowPage page = page();
-    final int count = rows[group];
-    if (packed) {
-      if (valueClass == ValueClass.NUMBER_BYTES) {
-        LaneKernels.decode(page.frame(), firstBit, stride, width, count, target);
-      } else {
-        ownPackedTexts(page.frame(), count, target);
-      }
-      return;
+    final MemorySegment frame = page().frame();
+    if (packed && valueClass == ValueClass.NUMBER_BYTES) {
+      LaneKernels.decode(frame, firstBit, stride, width, rows[group], target);
+    } else {
+      addTextsOfRows(frame, rows[group], target, 0);
     }
+  }
+
+  /** Put the texts of the rows of a lane without a dictionary into an array from an index on, and return the index behind them. */
+  private int addTextsOfRows(final MemorySegment frame, final int count, final long[] target, final int from) {
+    return packed
+        ? addPackedTexts(frame, count, target, from)
+        : addOwnTexts(frame, count, target, from);
+  }
+
+  private int addOwnTexts(final MemorySegment frame, final int count, final long[] target, final int from) {
     final int startBack = (int) (texts >>> RowPage.OWN_START_BACK_SHIFT) & RowPage.SIX_BITS;
     final int startWidth = (int) (where >>> RowPage.OWN_START_WIDTH_SHIFT) & RowPage.FIVE_BITS;
     final int frontBack = (int) (where >>> RowPage.OWN_FRONT_BACK_SHIFT) & RowPage.SIX_BITS;
@@ -834,29 +846,133 @@ public final class RowLanes {
     for (int row = 0; row < count; row++, bit += stride) {
       // The start and the two ends are in one word of at most 56 bits (FMT-264), so one load has them
       // all.
-      final long word = page.word(bit >>> 3) >>> (bit & 7);
-      final long from = word & starts;
-      final long end = from + (word >>> startBack & ends);
-      final long start = from + (word >>> frontAt & fronts);
+      RowFormDiagnostics.pageLongs(1);
+      final long word = frame.get(LE.LONG, bit >>> 3) >>> (bit & 7);
+      final long first = word & starts;
+      final long end = first + (word >>> startBack & ends);
+      final long start = first + (word >>> frontAt & fronts);
       if (start > end || end > bytes) {
-        throw page.damage(RowPage.TEXT_LEAVES_ITS_ROW);
+        throw page().damage(RowPage.TEXT_LEAVES_ITS_ROW);
       }
-      target[row] = place + start | end - start << 32;
+      target[from + row] = place + start | end - start << 32;
+    }
+    return from + count;
+  }
+
+  /**
+   * The texts of the first field in one pass over the groups, for who wants to know which texts there are: every text that a
+   * row of a taken group has is among them, and no other. Pages of wide records have a shape for nearly every row, so what
+   * is done once for a group is done once for a text.
+   *
+   * @param target gets the places and lengths, as {@link #textOfRow} gives them; it has room for {@link RowRecords#SLOTS}
+   * @param taken gets a bit for each group whose rows are covered. The others have no texts, or the page has rows that are not
+   *        live
+   * @return how many texts there are
+   */
+  public int textsOfPage(final long[] target, final long[] taken) {
+    final RowPage page = page();
+    if (!allLive || !page.hasValues()) {
+      return 0;
+    }
+    final MemorySegment frame = page.frame();
+    long dictionary = 0;
+    long bodyOfDictionary = 0;
+    long whereOfDictionary = 0;
+    int count = 0;
+    for (int group = 0; group < groups; group++) {
+      final long head = templateHeads[template[group] + 2];
+      if (ShapeEntry.valueClass(head) != ValueClass.TEXT) {
+        continue;
+      }
+      final long shape = page.shapeAt(shapes[group]);
+      final long value = (page.word(shape) >>> 32) + (long) ShapeEntry.valueIndex(head) * RowPage.VALUE_BYTES;
+      final long lane = page.word(value);
+      body = page.word(shape + Long.BYTES) >>> 32;
+      where = page.word(value + Long.BYTES);
+      texts = lane;
+      valueClass = ValueClass.TEXT;
+      packed = where < 0;
+      if (packed) {
+        openPacked(page);
+      }
+      firstBit = (body << 3) + (where & RowPage.BIT_MASK);
+      stride = (int) (where >>> RowPage.VALUE_STRIDE_SHIFT) & RowPage.SEVEN_BITS;
+      width = (int) (where >>> RowPage.VALUE_WIDTH_SHIFT) & RowPage.SEVEN_BITS;
+      if (different() == 0) {
+        count = addTextsOfRows(frame, rows[group], target, count);
+      } else {
+        if (lane != dictionary || body != bodyOfDictionary) {
+          final long bodyOfLane = body;
+          final long whereOfLane = where;
+          if (dictionary != 0) {
+            toDictionary(bodyOfDictionary, dictionary, whereOfDictionary);
+            count = addTextsInUse(target, count);
+          }
+          dictionary = lane;
+          bodyOfDictionary = bodyOfLane;
+          whereOfDictionary = whereOfLane;
+          toDictionary(bodyOfLane, lane, whereOfLane);
+        }
+        useTexts(frame, rows[group]);
+      }
+      taken[group >>> 6] |= 1L << group;
+    }
+    if (dictionary == 0) {
+      return count;
+    }
+    toDictionary(bodyOfDictionary, dictionary, whereOfDictionary);
+    return addTextsInUse(target, count);
+  }
+
+  /** Set what {@link #different} and {@link #textOfCode} read of a lane of texts with a dictionary. */
+  private void toDictionary(final long bodyOfLane, final long textsOfLane, final long whereOfLane) {
+    body = bodyOfLane;
+    texts = textsOfLane;
+    where = whereOfLane;
+    packed = whereOfLane < 0;
+  }
+
+  /** Mark the texts of the dictionary of the lane that its rows have. Fields of several names can share one (FMT-262). */
+  private void useTexts(final MemorySegment frame, final int count) {
+    final int different = different();
+    final long mask = LaneKernels.mask(width);
+    long bit = firstBit;
+    for (int row = 0; row < count; row++, bit += stride) {
+      RowFormDiagnostics.pageLongs(1);
+      final int code = (int) (frame.get(LE.LONG, bit >>> 3) >>> (bit & 7) & mask);
+      if (code >= different) {
+        Arrays.fill(textsInUse, 0);
+        throw page().damage("a value names text " + code + " of " + different);
+      }
+      textsInUse[code >>> 6] |= 1L << code;
     }
   }
 
-  private void ownPackedTexts(final MemorySegment frame, final int count, final long[] target) {
+  /** Add the marked texts of the dictionary to an array from an index on, take the marks away, and return the index behind them. */
+  private int addTextsInUse(final long[] target, final int from) {
+    int count = from;
+    for (int word = 0; word < different() + 63 >>> 6; word++) {
+      for (long rest = textsInUse[word]; rest != 0; rest &= rest - 1) {
+        target[count++] = textOfCode((word << 6) + Long.numberOfTrailingZeros(rest));
+      }
+      textsInUse[word] = 0;
+    }
+    return count;
+  }
+
+  private int addPackedTexts(final MemorySegment frame, final int count, final long[] target, final int from) {
     final int step = distance;
     long at = firstText;
     if (withLengths) {
       for (int row = 0; row < count; row++, at += step) {
-        target[row] = at | (long) frame.get(ValueLayout.JAVA_BYTE, at + step - 1) << 32;
+        target[from + row] = at | (long) frame.get(ValueLayout.JAVA_BYTE, at + step - 1) << 32;
       }
     } else {
       for (int row = 0; row < count; row++, at += step) {
-        target[row] = at | (long) step << 32;
+        target[from + row] = at | (long) step << 32;
       }
     }
+    return from + count;
   }
 
   /** Write the text of a row of any class of texts and times; as {@link RowPage#copyText}. */

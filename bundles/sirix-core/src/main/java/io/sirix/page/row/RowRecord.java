@@ -28,12 +28,11 @@ public final class RowRecord {
   public static final int OTHER_PAGE = -3;
 
   private static final int NOT_READ = -1;
+  /** The page has not written out a text for the row. */
+  private static final long NOT_OF_ROWS = -1;
   private static final int ANY_ROW = -1;
   /** What a lookup reads at most: where rows start, where the runs are, the run, the shape. */
   private static final int LONGS_OF_LOOKUP = 4;
-
-  /** The page has not written out a text for the row. */
-  private static final long NOT_OF_ROWS = -1;
 
   private @Nullable RowPage page;
   private long[] entries = new long[0];
@@ -46,6 +45,10 @@ public final class RowRecord {
   private int lanes;
   private int values;
   private int body;
+  // Where the texts are that the page has written out for the rows of the shape, for the record of which the shape has
+  // its first long there: the next row has the same.
+  private int entryOfTexts = NOT_READ;
+  private long textsOfRows;
   // Both revisions of the last row whose were read, with the lanes that have them and the row, or that it is any row:
   // a row has one pair for all of its records, and often a body has one for all of its rows.
   private long revisions;
@@ -225,6 +228,7 @@ public final class RowRecord {
       body = (int) (lanesAndBody >>> 32);
       lanes = (int) lanesAndBody;
       shapeOfPlaces = shape;
+      entryOfTexts = NOT_READ;
     }
     return current;
   }
@@ -422,9 +426,31 @@ public final class RowRecord {
     return pageWithPlaces().numberValue(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
   }
 
+  /**
+   * Find a text that the page has written out for the row. This is the shortest way, and packed columns go it.
+   *
+   * @param current {@link #pageWithPlaces()}
+   * @return the place and in the high 32 bits the length, or {@link #NOT_OF_ROWS}
+   */
+  private long findOfRow(final RowPage current) {
+    if (entry != entryOfTexts) {
+      final long where = current.word(valueAt() + Long.BYTES);
+      if (!PackedTexts.isOfRows(where)) { // true for no other column, of whatever class
+        return NOT_OF_ROWS;
+      }
+      textsOfRows = where + body; // the place is in the lowest bits, and no place of a page fills them
+      entryOfTexts = entry;
+    }
+    return PackedTexts.findOfRow(current.frame, 0, textsOfRows, RowPage.rank(run));
+  }
+
   /** The text of the record, as the bytes that were stored. */
   public byte[] text() {
-    return pageWithPlaces().text(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
+    final RowPage current = pageWithPlaces();
+    final long found = findOfRow(current);
+    return found != NOT_OF_ROWS
+        ? current.textOfPlace(found)
+        : current.text(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run));
   }
 
   /**
@@ -433,12 +459,20 @@ public final class RowRecord {
    * @return its length, or -1 - length when {@code target} has fewer bytes, and then nothing is written
    */
   public int copyText(final byte[] target) {
-    return pageWithPlaces().copyText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), target);
+    final RowPage current = pageWithPlaces();
+    final long found = findOfRow(current);
+    return found != NOT_OF_ROWS
+        ? current.copyTextOfPlace(found, target)
+        : current.copyText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), target);
   }
 
   /** Whether the text of the record is this one, as {@link RowPage#isText}. */
   public boolean isText(final byte[] expected) {
-    return pageWithPlaces().isText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), expected);
+    final RowPage current = pageWithPlaces();
+    final long found = findOfRow(current);
+    return found != NOT_OF_ROWS
+        ? current.isTextOfPlace(found, expected)
+        : current.isText(ShapeEntry.valueClass(head), valueAt(), body, RowPage.rank(run), expected);
   }
 
   /** Whether the text of the record is stored as a time, and so has ASCII characters only. */

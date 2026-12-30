@@ -406,10 +406,6 @@ public final class RowPage {
     return (int) (run >>> RUN_LAST_SHIFT) & TEN_BITS;
   }
 
-  static boolean isOfOneShape(final long run, final long other) {
-    return ((run ^ other) & (long) TEN_BITS << RUN_SHAPE_SHIFT) == 0;
-  }
-
   static int shape(final long run) {
     return (int) (run >>> RUN_SHAPE_SHIFT) & TEN_BITS;
   }
@@ -428,16 +424,33 @@ public final class RowPage {
    * @param bitmap 16 words
    */
   public void addCoveredTo(final long[] bitmap) {
-    for (int slot = 0; slot < RowRecords.SLOTS;) {
-      final long run = run(slot);
-      if (run >= 0) {
-        slot++;
-        continue;
-      }
-      for (final int last = last(run); slot <= last; slot++) {
-        bitmap[slot >>> 6] |= 1L << slot;
+    if (slots == RowRecords.SLOTS) {
+      Arrays.fill(bitmap, 0, RowRecords.SLOTS >>> 6, -1L);
+      return;
+    }
+    // One pass over the blocks, as in copyRuns: a merge asks this of every fragment.
+    for (int i = 0; i < RowRecords.SLOTS >>> blockShift; i++) {
+      final long block = blocksAt + (long) i * BLOCK_BYTES;
+      final int starts = Long.bitCount(word(block));
+      if (starts != 0) {
+        final long runs = starts <= RUNS_IN_BLOCK
+            ? block + BLOCK_RUNS
+            : word(block + BLOCK_ELSEWHERE);
+        for (int next = 1; next <= starts; next++) {
+          final long run = word(runs + (long) next * Long.BYTES);
+          addRange(bitmap, first(run), last(run));
+        }
       }
     }
+  }
+
+  private static void addRange(final long[] bitmap, final int first, final int last) {
+    final int lastWord = last >>> 6;
+    long from = -1L << first;
+    for (int word = first >>> 6; word < lastWord; word++, from = -1L) {
+      bitmap[word] |= from;
+    }
+    bitmap[lastWord] |= from & -1L >>> ~last;
   }
 
   /** The record kind of a slot, 0 when no row covers it. */
@@ -1126,7 +1139,10 @@ public final class RowPage {
       TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, text, 0);
       return text;
     }
-    final long found = findText(at, body, rank);
+    return textOfPlace(findText(at, body, rank));
+  }
+
+  byte[] textOfPlace(final long found) {
     final byte[] text = new byte[(int) (found >>> 32)];
     copy((int) found, text, text.length);
     return text;
@@ -1164,7 +1180,10 @@ public final class RowPage {
           ? -1 - length
           : TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, target, 0);
     }
-    final long found = findText(at, body, rank);
+    return copyTextOfPlace(findText(at, body, rank), target);
+  }
+
+  int copyTextOfPlace(final long found, final byte[] target) {
     final int length = (int) (found >>> 32);
     if (length > target.length) {
       return -1 - length;
@@ -1183,7 +1202,10 @@ public final class RowPage {
       return TimestampText.length(valueClass) == expected.length
           && Arrays.equals(text(valueClass, at, body, rank), expected);
     }
-    final long found = findText(at, body, rank);
+    return isTextOfPlace(findText(at, body, rank), expected);
+  }
+
+  boolean isTextOfPlace(final long found, final byte[] expected) {
     return (int) (found >>> 32) == expected.length && hasBytes((int) found, expected);
   }
 

@@ -100,7 +100,9 @@ final class RowFieldScan {
     Arrays.fill(counted, 0, groups + 63 >>> 6, 0);
     hasName = view.hasName();
     slotCount = view.otherCount();
-    System.arraycopy(view.others(), 0, slots, 0, slotCount);
+    if (slotCount != 0) {
+      System.arraycopy(view.others(), 0, slots, 0, slotCount);
+    }
     final KeyValueLeafPage rest = page.slottedRest();
     if (rest != null) {
       // Slots of older or newer fragments in the slotted form. No row covers any of them.
@@ -176,6 +178,16 @@ final class RowFieldScan {
   int ownTexts(final int group) {
     lanes.ownTexts(group, values);
     return keepLive(group);
+  }
+
+  /**
+   * Put texts to the front of {@link #values} among which is every one that a row of a group has for which {@link #isCounted}
+   * is true from here on; see {@link RowLanes#textsOfPage}. To be called once, before anything is counted.
+   *
+   * @return how many
+   */
+  int textsOfPage() {
+    return lanes.textsOfPage(values, counted);
   }
 
   private int keepLive(final int group) {
