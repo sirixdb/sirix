@@ -186,23 +186,6 @@ extra permitted step changes no answer for any block a frontier join can assembl
 that really reached that depth would have been refused long before this question is asked."""
 
 [[mutant]]
-class = "io.sirix.index.hot.NameKeySerializer"
-method = "utf8Width"
-descriptor = "(I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [5]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "1cc911a0c28814ac59defcb5f847f5ef7d04338a"
-justification = """0x80 is the only argument whose answer the mutant changes, and it never arrives.
-This method is asked for the width of a UTF-8 LEAD byte: callers pass `encoded[prefix] & 0xFF` where
-prefix advances by whole character widths, `encoded[0] & 0xFF`, or a char of a string
-AsciiKeyBytes.isAsciiPrefix accepted, which is below 0x80. 0x80 is a continuation byte and cannot
-lead a character of well-formed UTF-8, which is what String.getBytes(UTF_8) produces. Every other
-byte takes the same branch under both forms."""
-
-
-[[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
 method = "printBackupSummary"
 descriptor = "(Lio/sirix/backup/BackupManager$BackupSummary;Lio/sirix/cli/CliPrinter;)V"

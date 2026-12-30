@@ -476,6 +476,9 @@ final class ValuePageStoreConformanceTest {
       assertThrows(SirixIOException.class, () -> ValuePage.addSymbolTable(later, failed));
       assertThrows(SirixIOException.class, () -> ValuePage.reserveProjectionValueKeys(1, failed));
       assertThrows(SirixIOException.class, () -> ValuePage.putProjectionValue(entry, failed));
+      final ValueDictionaryEntryNode unreserved = new ValueDictionaryEntryNode(1_000, later);
+      assertThrows(SirixIOException.class, () -> ValuePage.putProjectionValue(unreserved, failed),
+          "the failed operation is named before a key is looked at");
       writer.rollback();
       assertEquals(1, addTable(writer, "after the rollback"));
       writer.commit();
@@ -844,14 +847,14 @@ final class ValuePageStoreConformanceTest {
     create(type, VersioningType.FULL);
     commit(type, transaction -> {
       final StorageEngineWriter writer = transaction.getStorageEngineWriter();
-      assertThrows(IllegalArgumentException.class,
-          () -> ValuePage.putProjectionValue(new ValueDictionaryEntryNode(1, bytes("unreserved")), writer));
+      final ValueDictionaryEntryNode unreserved = new ValueDictionaryEntryNode(1, bytes("unreserved"));
+      assertThrows(IllegalArgumentException.class, () -> ValuePage.putProjectionValue(unreserved, writer));
       assertNull(writer.getValuePage(writer.getActualRevisionRootPage()));
       addName(transaction, 0);
     }, transaction -> assertEquals(1, addValue(transaction, "reserved")), transaction -> {
       final StorageEngineWriter writer = transaction.getStorageEngineWriter();
-      assertThrows(IllegalArgumentException.class,
-          () -> ValuePage.putProjectionValue(new ValueDictionaryEntryNode(2, bytes("unreserved")), writer));
+      final ValueDictionaryEntryNode unreserved = new ValueDictionaryEntryNode(2, bytes("unreserved"));
+      assertThrows(IllegalArgumentException.class, () -> ValuePage.putProjectionValue(unreserved, writer));
       changeText(transaction, "changed");
     });
     try (final var database = open(type, store()); final var session = database.beginResourceSession(RESOURCE)) {
