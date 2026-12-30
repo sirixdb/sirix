@@ -104,6 +104,36 @@ All routes close the detached predecessor and
 retire its pending root even when hardening fails; a hardening failure remains
 terminal after the permit is released.
 
+### A part that dies or stands still
+
+[TXN-707](../spec/TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time)
+owns the rules. `BackgroundCommit` is the task that phase 2 is handed over as. It records which thread has
+claimed it and which step it has reached. A call that waits for the slot therefore does one of three things.
+
+- No thread has claimed the task: the caller claims it and hardens. A pool whose threads died, or are all busy,
+  costs no commit.
+- A thread is inside: the caller waits as long as the part goes on from step to step, and gives it up after the
+  stall time. Giving up and going on to the next step exclude each other, so a part that was given up before the
+  hardening never hardens, and one that was given up while hardening never publishes.
+- The thread has ended without giving the slot back: the caller takes its place at once.
+
+A resource whose commit outcome is unknown is fenced before the committing storage writer is closed. That close
+publishes the revision that the beacons name, which must not happen for an uncertain one.
+
+Phase 1 shares its page serialization with the common pool through `BoundedParallelPass`. The caller takes elements
+like every helper and waits only for helpers that are inside the pass. A parallel stream cannot be used here: a pool
+thread that runs out of memory while it records its task's failure leaves the task unfinished, and the terminal
+operation waits for it forever.
+
+Choices that could be made differently:
+
+| Choice | Price of the other one |
+| --- | --- |
+| The caller runs a task that no thread has started, and the commit succeeds. | Reporting an error instead would end a healthy writer and lose the revision because a pool was busy. |
+| The stall time is 120 s, for each step (`sirix.commit.stallTimeoutMillis`). | A shorter one takes a slow disk for a dead one and forces a reopen; none is the wait without end. |
+| A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
+| A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
+
 Public transaction close follows the terminal-writer rules of the commit contract linked above.
 Resource-session close can explicitly abort a dirty successor after fencing the failed predecessor;
 see [`ResourceSession.close()`](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java).

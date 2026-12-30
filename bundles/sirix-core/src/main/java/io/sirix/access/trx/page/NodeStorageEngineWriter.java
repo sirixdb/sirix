@@ -335,6 +335,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    */
   private volatile @Nullable Throwable transactionRollbackOnlyCause;
 
+  /**
+   * The page serialization of a commit that gave up on one of its threads; otherwise {@code null}.
+   */
+  private @Nullable BoundedParallelPass<PageContainer> unfinishedSerialization;
+
   /** A dirty HOT root is normalized once, before this recursive serialization enters its children. */
   private boolean committingHotSubtree;
 
@@ -5289,11 +5294,36 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
       }
     } else {
-      // Parallel: stream-filter avoids materializing an intermediate ArrayList
-      logList.parallelStream()
-             .map(PageContainer::getModified)
-             .filter(p -> p instanceof KeyValueLeafPage)
-             .forEach(page -> prepareAndNoteKeyValuePage(resourceConfig, page));
+      // spec: TXN-707 clause 6 -- not a parallel stream: it waits forever for a pool thread that dies.
+      final BoundedParallelPass<PageContainer> pass = new BoundedParallelPass<>(logList, container -> {
+        if (container.getModified() instanceof final KeyValueLeafPage page) {
+          prepareAndNoteKeyValuePage(resourceConfig, page);
+        }
+      });
+      try {
+        pass.run(ForkJoinPool.commonPool(), ForkJoinPool.getCommonPoolParallelism());
+      } catch (final RuntimeException | Error failure) {
+        if (!pass.isQuiescent()) {
+          unfinishedSerialization = pass;
+          markTransactionRollbackOnly(failure);
+        }
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * Refuses to go on while a thread of a serialization pass that was given up still works on the
+   * pages of this writer. {@code spec: TXN-707} clause 6
+   */
+  private void requireQuiescentSerialization() {
+    final BoundedParallelPass<?> pass = unfinishedSerialization;
+    if (pass != null) {
+      if (!pass.isQuiescent()) {
+        throw new SirixIOException("A thread of an abandoned page serialization still uses the pages of this writer;"
+            + " repeat the call when it has ended", transactionRollbackOnlyCause);
+      }
+      unfinishedSerialization = null;
     }
   }
 
@@ -5528,6 +5558,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     storageEngineReader.resourceSession.assertNotInCommitCallback();
     storageEngineReader.assertNotClosed();
     requireKnownCommitOutcome();
+    requireQuiescentSerialization();
 
     Throwable asyncFailure = null;
 
@@ -5636,6 +5667,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (isClosed) {
       return;
     }
+    requireQuiescentSerialization();
     projectionDictionaryRecordMemo = null;
     projectionDictionaryRecordMemoBytes = 0L;
 

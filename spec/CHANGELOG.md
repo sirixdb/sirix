@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time). Whatever
+  ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
+  outcome, the writer refuses further writes, and its close works.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
   [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
   Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page

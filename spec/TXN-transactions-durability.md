@@ -1136,7 +1136,7 @@ An abandoned persistent async-flush tail MUST become unreachable and be repaired
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Successor setup/submission fallbacks now fence and retire the predecessor while preserving the first failure and releasing the async slot once. NodeTransactionAbortLifecycleTest covers double failures; DatabaseNotificationLifecycleTest covers delivery without blocking successor mutation.
 
-KEEP_OPEN_ASYNC_COMMIT MUST have at most one hardening in flight. Its successor MUST be based on completed phase-one bytes and may overlap independent work with hardening. Commit/rollback/close MUST fence the predecessor before depending on its durable frontier. Every submission, rejection and inline fallback path MUST release the async slot exactly once.
+KEEP_OPEN_ASYNC_COMMIT MUST have at most one hardening in flight. Its successor MUST be based on completed phase-one bytes and may overlap independent work with hardening. Commit/rollback/close MUST fence the predecessor before depending on its durable frontier. Every submission, rejection and inline fallback path MUST release the async slot exactly once. A background part that fails, dies or stands still follows TXN-707.
 
 ### TXN-704 — Unknown async outcome fences the resource
 
@@ -1397,6 +1397,55 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
 9. **Cost.** A commit without a failure writes the same bytes with the same number of writes and
    forces as without this requirement; only the catalogue of step 4 is now one write. An open pays
    one test for the marker file for each resource and database instance; a read pays nothing.
+
+### TXN-707 — A commit in the background ends in bounded time
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [BackgroundCommit.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/BackgroundCommit.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`, `acquireAsyncCommitSlot`, `backgroundCommitFailed`, `awaitPendingAsyncCommit`, `closeInMemory`; [BoundedParallelPass.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/BoundedParallelPass.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`parallelSerializationOfKeyValuePages`, `requireQuiescentSerialization`
+- **Verified by:** [BackgroundCommitFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitFailureConformanceTest.java); [BackgroundCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitTest.java); [BoundedParallelPassTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassTest.java); [BoundedParallelPassAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassAllocationBudgetTest.java): a pass allocates the same for 8 and for 8,192 pages
+- **Evidence class:** code+test (local execution of the mapped classes)
+- **Gap/note:** The page writes of `KEEP_OPEN_ASYNC_FLUSH` run in a pool of their own whose waits were bounded before; a worker of that pool that dies there still costs the whole stall time before the writer learns of it. The maintenance of a projection inside a commit still uses fork/join tasks of its own, which have the weakness of clause 6. The time limit is a choice: see the note behind clause 6.
+
+The *background part* of a pipelined commit is everything that another thread does for it: the page serialization that is shared with the common pool in phase one, and the hardening, publication and cleanup in phase two. Whatever ends the background part, every call that waits for it MUST return in bounded time, and the outcome it reports MUST be one of TXN-305, TXN-307 and TXN-705.
+
+1. **What ends it.** Any `Throwable`, checked or unchecked and thrown at any step, a failure of the
+   failure handling itself, a thread that ends without running or without finishing the part, a
+   task the executor rejects, drops, or accepts and then reports as rejected, and a thread that stands still.
+   The part runs at most once.
+2. **A part that no thread has started** is run by the call that waits for it. The commit then
+   succeeds or fails as if the background had run it. An interrupt that was pending when the call
+   came is kept for the caller and does not reach the commit.
+3. **A part that has started.** The caller waits while the part goes from one step to the next: before the hardening, the
+   hardening, what follows the commit point. It gives a step at most the stall time, and a thread
+   that has ended gets none. Then the outcome is the one that the reached step allows: before the hardening
+   starts the commit is known not to have happened (TXN-305) and the part MUST NOT harden it later; from there to the commit point the
+   outcome is unknown, the resource is fenced (TXN-705) and the part MUST NOT publish the revision later;
+   behind the commit point the revision is durable (TXN-307), and the call reports that its
+   publication has not ended. Later calls do not wait again.
+4. **The writer.** After any failure of the background part the writer refuses every mutation,
+   commit, rollback, revert, truncation and maintenance, whether or not a call has waited for the
+   part before. The refusal has the first failure as its cause. The revisions that were published before stay readable.
+5. **The close** of such a writer releases it whether or not it holds uncommitted changes, and admits
+   the next writer unless the resource is fenced. It reports the failure (an unknown outcome as TXN-705
+   clause 4 says) and that uncommitted changes are lost. While
+   a thread is still inside the part, the close MUST refuse in bounded time and keep the ownership
+   (TXN-504); a close after that thread has left succeeds.
+6. **Phase one.** The calling thread takes part in the serialization of the pages and waits only
+   for pages that another thread has started and not finished. It never waits for a thread that
+   has yet to start. The first failure ends the pass and is reported after every thread has left
+   it, so that nothing works on the pages of a transaction that is rolled back. A stall there is a
+   failure before the commit point; until the threads have left the pass, the writer refuses to
+   commit, roll back or close.
+
+The stall time is 120 seconds, the limit the flush of `KEEP_OPEN_ASYNC_FLUSH` has, and is set by the system
+property `sirix.commit.stallTimeoutMillis`. A device that needs longer for one force is taken for a dead one:
+the resource is fenced and has to be reopened. The other choice, to wait for the device as long as it takes,
+is the fault that this requirement removes.
+
+A pipelined commit costs the calling thread no more than before: no wait, no clock and no lock is added where the
+background part has ended by itself.
 
 ### TXN-801 — Pre-commit hooks
 
@@ -2258,6 +2307,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-704 | [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java): the pipelined asynchronous commit with every barrier failed in turn (mutate, commit, rollback, revert and a second session are refused with the first cause, no barrier follows, the reopen resolves the outcome), `closeIsTheFirstToLearnOfAFailedPipelinedCommit`, `aNeighbouringResourceKeepsCommitting`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** a cleanup failure that follows the uncertain force, and the time- and node-count-triggered schedules together. | partial |
 | TXN-705 | See [requirement mapping](#txn-705--unknown-durability-outcome-and-no-fsync-retry). | partial |
 | TXN-706 | See [requirement mapping](#txn-706--a-failing-disk-costs-no-committed-revision). | partial |
+| TXN-707 | See [requirement mapping](#txn-707--a-commit-in-the-background-ends-in-bounded-time). | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |
