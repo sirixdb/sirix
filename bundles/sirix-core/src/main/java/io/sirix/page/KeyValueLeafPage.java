@@ -3906,6 +3906,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** The double that is exactly this decimal number, or NaN when there is none. */
+  // Sonar S2111: the exact value of the double is what is asked for, not its shortest text.
+  @SuppressWarnings("java:S2111")
   public static double exactDouble(final BigDecimal number) {
     final double d = number.doubleValue();
     return Double.isFinite(d) && number.compareTo(new BigDecimal(d)) == 0

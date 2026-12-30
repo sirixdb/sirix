@@ -555,7 +555,7 @@ final class PackedColumnEncoder {
       }
       final int place = (int) (bit >>> 3);
       // Behind the last letter are zeros, from the word that was written before.
-      LONG.set(target, place, target[place] | PackedLetters.gather(codes, width) << (bit & 7));
+      LONG.set(target, place, target[place] & 0xFFL | PackedLetters.gather(codes, width) << (bit & 7));
       bit += bits;
     }
   }
