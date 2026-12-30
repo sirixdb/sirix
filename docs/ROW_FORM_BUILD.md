@@ -1400,6 +1400,19 @@ Two were open until 2026-12-29. Both are found by a test of the behaviour now, w
   condition only costs more. That was wrong: a page with a record beside its frame and no reference would have kept it in place of
   the row (`RowCopyConformanceTest.aRowTakesThePlaceOfARecordBesideTheFrame`).
 
+## Timing it
+
+```
+SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> \
+  bundles/sirix-benchmarks/scripts/row-form-timing.sh <old SHA> <new SHA> <output directory> [stage...]
+```
+
+It builds both commits with the same benchmark and times reads of a node, the nine axes, the opening of pages, every query of ClickBench,
+JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`6257a6bfa6`) and against
+the joined format before the row form (`71826f2d8`). The stages can be started one by one; the header of the script lists them. `answers`
+compares what both commits answer to every query and stops the kit if one differs. What a query reads first from the disk is not timed
+here, for the page cache of the platform is left as it is; the campaigns of ClickBench and JSONBench do that.
+
 ## What the next session must know
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
@@ -1422,8 +1435,8 @@ Two were open until 2026-12-29. Both are found by a test of the behaviour now, w
   more, killed for lack of memory beside a run of valgrind; the 548 classes without a result ran afterwards in four parts, without a
   failure. `ResourceReplacementTest#recoveryPreservesWhitespaceInResourceNames` needs a file system encoding of UTF-8
   (`LC_ALL=C.UTF-8`), which this container does not have by itself.
-- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. A store has row pages now, so
-  this is owed before the format is frozen, for the reads of a held page and for the commits in [What a commit costs](#what-a-commit-costs).
+- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine, and is owed before the format is frozen.
+  See [Timing it](#timing-it).
 - The two examples of [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) are held by tests of `RowPageConformanceTest`; change both or none.
 - A reader that wants to go through a page row by row can stand on a `RowRecord` like the cursor does. The counters of
   `RowFormDiagnostics` say what it reads (`-Dsirix.rowform.workDiag=true`, on in the tests of `sirix-core`).
