@@ -121,6 +121,13 @@ final class BackgroundCommitFixture implements AutoCloseable {
 
   private int pipelined;
 
+  /**
+   * Open once the mutation that handed the faulty commit over has ended. A part that fails before
+   * that may refuse this very mutation, which is no fault but leaves the case without its starting
+   * point.
+   */
+  private volatile CountDownLatch handedOver = new CountDownLatch(0);
+
   BackgroundCommitFixture(final Flavor flavor, final VersioningType versioning, final int nodeLimit)
       throws IOException {
     this.root = Files.createTempDirectory("sirix-background-commit-").toRealPath();
@@ -139,7 +146,9 @@ final class BackgroundCommitFixture implements AutoCloseable {
         revisions.add(modelled());
         pipelined++;
       } else if ("before-harden".equals(stage)) {
-        hardenings.incrementAndGet();
+        if (hardenings.incrementAndGet() == faultyCommit) {
+          awaitUninterruptibly(handedOver);
+        }
       }
       if (hardenings.get() == faultyCommit) {
         hook.accept(stage);
@@ -182,12 +191,19 @@ final class BackgroundCommitFixture implements AutoCloseable {
   /** Lets {@code fault} see every step of the pipelined commit number {@code commit}, from 1. */
   void onCommit(final int commit, final Consumer<String> fault) {
     hook = fault;
+    handedOver = new CountDownLatch(1);
     faultyCommit = commit;
   }
 
   void insert() {
     final int value = values.size();
-    FaultedStore.insert(wtx, value);
+    try {
+      FaultedStore.insert(wtx, value);
+    } finally {
+      if (pipelined >= faultyCommit) {
+        handedOver.countDown();
+      }
+    }
     values.add(value);
   }
 
@@ -211,6 +227,8 @@ final class BackgroundCommitFixture implements AutoCloseable {
     try (MockedStatic<CompletableFuture> submission = mockStatic(CompletableFuture.class, CALLS_REAL_METHODS)) {
       submission.when(() -> CompletableFuture.runAsync(any(Runnable.class))).thenAnswer(call -> {
         final Runnable task = call.getArgument(0);
+        // The part may run inside the mutation.
+        handedOver.countDown();
         switch (executor) {
           case THREAD_ENDS -> {
             final Thread worker = new Thread(() -> {

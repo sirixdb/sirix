@@ -125,19 +125,13 @@ final class BackgroundCommitFailureConformanceTest {
   private static void failAt(final Flavor flavor, final VersioningType versioning, final Step step, final Kind kind,
       final Executor executor) throws Exception {
     final Throwable injected = kind.create();
-    final CountDownLatch mayRun = new CountDownLatch(1);
     try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, versioning, NODE_LIMIT)) {
       store.onCommit(FAULTY_COMMIT, stage -> {
-        if (stage.equals("before-harden")) {
-          // The mutation that handed the commit over ends before the part goes on.
-          BackgroundCommitFixture.awaitUninterruptibly(mayRun);
-        }
         if (stage.equals(step.hook)) {
           BackgroundCommitFixture.<RuntimeException>sneakyThrow(injected);
         }
       });
       store.insertUntilPipelined(FAULTY_COMMIT, executor);
-      mayRun.countDown();
       if (executor == Executor.HEALTHY) {
         // Clause 4: the writer is over although no call has waited for the part.
         store.awaitBackgroundEnd();
