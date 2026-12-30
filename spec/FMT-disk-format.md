@@ -2095,14 +2095,35 @@ backend; with 2^31 - 3 require that the number is no reason to refuse.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getSlottedValue`, `lookupSlotOrCached`, `lookupSlotWithGuard`, `loadHOTPage`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
-- **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java)
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readPage`, `readTriePage`, `readOverflowPage`, `getSlottedValue`, `lookupSlotOrCached`, `loadHOTPage`, `nameUnreadable`, `requireChecksumList`; [UnreadablePage.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/UnreadablePage.java):`named`, `namedForTrie`; [SirixCorruptionException.java](../bundles/sirix-core/src/main/java/io/sirix/exception/SirixCorruptionException.java):`causeOf`, `namesResource`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [LevelOrderSettingInMemoryInstancesAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/pathsummary/LevelOrderSettingInMemoryInstancesAxis.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`, `moveToSingletonWrite`; [NodeReferencesSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java):`resolveReferencedPayload`; [PathIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/PathIndexBuilder.java); [NameIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/NameIndexBuilder.java); [CASIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/cas/CASIndexBuilder.java); [JsonDiffSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/diff/JsonDiffSerializer.java); [ValidTimeBoundReader.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/ValidTimeBoundReader.java); [ToolHandlers.java](../bundles/sirix-mcp/src/main/java/io/sirix/mcp/ToolHandlers.java)
+- **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java); [NamedUnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/NamedUnreadablePageTest.java) (clauses 1 to 4); [EveryDamagedPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/EveryDamagedPageTest.java) (each stored page of a store of three revisions damaged in turn, for all versioning types); [UnreadablePagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePagePropertyTest.java) (against a plain list of values); [UnreadablePathSummaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/UnreadablePathSummaryTest.java); [UnreadablePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/UnreadablePageTest.java); [DurableBatchReadFailureReleaseTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/DurableBatchReadFailureReleaseTest.java) (batched reads); [SirixCorruptionExceptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/exception/SirixCorruptionExceptionTest.java); [ReferencedPostingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/ReferencedPostingTest.java); [ReadableRecordAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReadableRecordAllocationBudgetTest.java); [UnreadablePageQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UnreadablePageQueryTest.java); [RequestFailureHandlingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RequestFailureHandlingTest.kt); [UnreadablePageToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/UnreadablePageToolTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The maintainer accepted on 2026-12-26 that such a page is reported as an error. It changes no byte. An index that declines and makes the query read the document is not covered: that is an answer, and a correct one. An advisory read-ahead may ignore an error, because the read that follows reports it.
+- **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The maintainer accepted on 2026-12-26 that such a page is reported as an error. It changes no byte. Clauses 2 to 5 were added on 2026-12-30 with the repair of pull request 1726 ([write-up and choices](../docs/postmortems/unreadable-page-read-as-absent.md)). A resource that is opened with `verifyChecksumsOnRead` off reports only what a decoder refuses: a changed byte that still decodes is returned as it is. A page whose damaged length makes a decoder exhaust the memory ends in an `OutOfMemoryError`, which names no page; a verified page is refused before it is decoded. Clause 5 has no test of its own; the projection suites cover the declining routes.
 
-A read that needs a page which cannot be read, or whose bytes a check refuses, MUST fail with that error.
-It MUST NOT answer that the record, the path or the index entry does not exist, and it MUST end. The
-transaction stays usable for pages it can read.
+A stored page is *unreadable* when its frame does not lie inside its file, its checksum or its checksum
+list does not match (FMT-249), its image cannot be decoded, it is not the page its reference stands for
+(FMT-245) or of another kind, or the storage fails the read. "The record is absent" and "the page that
+would hold it is unreadable" are two answers. The clauses hold for reads of an opened resource. A file
+that is refused while the resource is opened fails with the errors of FMT-202 and FMT-204.
+
+1. A read that needs an unreadable page MUST fail with that error, and it MUST end. It MUST NOT answer
+   that the record, the value, the name, the path or the index entry does not exist, and MUST NOT
+   return an empty or default answer. This holds for cursors, path summaries, indexes, comparisons and
+   query functions, in read-only and in write transactions.
+2. The failure MUST be a `SirixCorruptionException` or carry one as a cause. Its message MUST name the
+   offset of the page, the resource and its database, and MUST NOT contain a path of the file system. A
+   `SirixIOException` or `IllegalStateException` of the read MUST keep its type and carry the corruption
+   as a cause. A failure that says nothing about the page, such as a closed transaction, an interrupted
+   read or a pruned revision, MUST stay as it is. The name MUST be made after the read has failed: a read
+   that succeeds allocates nothing for it.
+3. After the failure the cursor MUST stand on the node it stood on before, the transaction MUST answer
+   for every node whose pages are readable, and no page guard or frame of the failed read may remain
+   held.
+4. An operation that builds an index from the document MUST fail when it cannot read or index a record.
+   It MUST NOT leave out the entry and complete.
+5. A route that is only an optimization, such as a projection or a statistic, MAY decline an unreadable
+   page of its own when the answer is then computed exactly from readable pages. A hint, such as a read
+   ahead, MAY ignore the failure, because the read that follows reports it.
 
 **Acceptance criteria.** In a stored resource make the length word of the overflow pages, and of the leaves
 of an index, one that no reader accepts. Require the error from a move to the node, from the read of its
@@ -2110,6 +2131,10 @@ record, from the slot lookup that hands out the record, from a walk of the index
 summary whose record is in such a page, and that the reader still reads another node. The slot lookup that hands
 out the place alone reads no overflow page: require that it answers the place without a value, and not that the
 record is absent. A node that does not exist, in a page that has other nodes, stays absent without an error.
+Damage each page of a store of several revisions with three indexes, under each versioning type: a length word
+that leads out of the file, a changed bit at the start, in the middle and at the end of the image, and a page of
+another kind in its place. Require of every read of the store the answer of the undamaged store or the error
+that names that page.
 
 ### FMT-249 — Which references carry a checksum
 

@@ -215,6 +215,13 @@
 - Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). A history copy stores a kept
   entry for each free key in front of a copied name, so that a name behind another one with the same
   hash is found by name in the copy and keeps its one key. No byte of an ordinary commit changes.
+- Amend [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read). The error of a page that
+  cannot be read names the page, its resource and its database. The cursor keeps its position, no guard
+  of the failed read remains, and an index build over such a page fails.
+- Amend [JAPI-105](JAPI-java-api.md#japi-105--cursor-movement-failure): `moveTo` returns false for an
+  absent node only; a node on an unreadable page fails the movement.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): an unreadable page answers
+  500 with the message that names it, also when the failure arrives inside a query error.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

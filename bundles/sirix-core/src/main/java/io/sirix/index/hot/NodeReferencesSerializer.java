@@ -27,12 +27,12 @@
  */
 package io.sirix.index.hot;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.hot.reader.HOTRangeCursor;
 import io.sirix.index.hot.reader.HOTTrieReader;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
-import io.sirix.io.HashAlgorithm;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
@@ -178,11 +178,11 @@ public final class NodeReferencesSerializer {
    *
    * @throws IllegalStateException when the side reference or its page is missing or the length
    *         disagrees
-   * @throws SirixCorruptionException when checksum verification is enabled and the payload hash
+   * @throws SirixCorruptionException when the resource verifies checksums and the payload hash
    *         disagrees
    */
   public static byte[] resolveReferencedPayload(final HOTLeafPage leaf, final long refKey, final int payloadLength,
-      final long payloadHash, final boolean verifyChecksums,
+      final long payloadHash, final ResourceConfiguration resource,
       final Function<PageReference, @Nullable OverflowPage> reader) {
     if (payloadLength <= 0 || payloadLength > 0xFFFF) {
       throw new IllegalStateException("Invalid referenced posting payload length: " + payloadLength);
@@ -198,16 +198,17 @@ public final class NodeReferencesSerializer {
           "referenced posting chunk " + refKey + " on leaf " + leaf.getPageKey() + " has an unresolvable side page");
     }
     if (page.dataLength() != payloadLength) {
-      throw new IllegalStateException("referenced posting chunk " + refKey + " on leaf " + leaf.getPageKey() + " has "
-          + page.dataLength() + " payload bytes but its marker records " + payloadLength);
+      final SirixCorruptionException corruption = new SirixCorruptionException(sideReference.getKey(), resource,
+          "referenced posting chunk " + refKey + " on leaf " + leaf.getPageKey() + " has " + page.dataLength()
+              + " payload bytes but its marker records " + payloadLength,
+          null);
+      throw new IllegalStateException(corruption.getMessage(), corruption);
     }
     final byte[] payload = page.getDataBytes();
-    if (verifyChecksums) {
+    if (resource.verifyChecksumsOnRead) {
       final long actualHash = ProjectionIndexColumnSegmentCodec.contentHash(payload);
       if (actualHash != payloadHash) {
-        throw new SirixCorruptionException(sideReference.getKey(),
-            "referenced posting chunk " + refKey + " on leaf " + leaf.getPageKey(),
-            HashAlgorithm.longToBytes(payloadHash), HashAlgorithm.longToBytes(actualHash));
+        throw SirixCorruptionException.checksumMismatch(sideReference.getKey(), resource, payloadHash, actualHash);
       }
     }
     return payload;
@@ -575,7 +576,7 @@ public final class NodeReferencesSerializer {
           if (candidate.length == compositeLen && isReferenced(chunkBytes, 0, chunkBytes.length)) {
             chunkBytes =
                 resolveReferencedPayload(leaf, referencedKey(chunkBytes, 0), referencedPayloadLength(chunkBytes, 0),
-                    referencedPayloadHash(chunkBytes, 0), cursor.verifyChecksumsOnRead(), cursor::readSideOverflowPage);
+                    referencedPayloadHash(chunkBytes, 0), cursor.resourceConfig(), cursor::readSideOverflowPage);
           }
         }
       } catch (RuntimeException e) {
@@ -1004,7 +1005,7 @@ public final class NodeReferencesSerializer {
         final long refKey = referencedKey(leaf, ref);
         final int payloadLength = referencedPayloadLength(leaf, ref);
         final byte[] payload = resolveReferencedPayload(leaf, refKey, payloadLength, referencedPayloadHash(leaf, ref),
-            trie.verifyChecksumsOnRead(), trie::readSideOverflowPage);
+            trie.resourceConfig(), trie::readSideOverflowPage);
         if (!trie.validateCurrentLeaf()) {
           return false; // the marker (and so the side reference) may have been torn — restart the walk
         }

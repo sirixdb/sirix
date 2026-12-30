@@ -5,7 +5,6 @@ import io.sirix.api.visitor.VisitResultType;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
-import io.sirix.exception.SirixIOException;
 import io.sirix.index.hot.HOTLongBulkIndexLoader;
 import io.sirix.index.hot.HOTLongIndexWriter;
 import io.sirix.index.path.summary.PathSummaryReader;
@@ -56,7 +55,7 @@ public final class PathIndexBuilder {
       if (matchesIndexedPath(PCR)) {
         processNode(node, PCR);
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
     return VisitResultType.CONTINUE;
@@ -87,7 +86,7 @@ public final class PathIndexBuilder {
       } else {
         hotWriter.indexNodeKey(pathNodeKey, nodeKey);
       }
-    } catch (final PathException | SirixIOException e) {
+    } catch (final PathException e) {
       LOGGER.error(e.getMessage(), e);
     }
   }
@@ -134,7 +133,7 @@ public final class PathIndexBuilder {
    * node under the indexed path shares one key, so that was the whole index.
    * </p>
    */
-  private void processNode(final ImmutableNode node, final long PCR) throws SirixIOException {
+  private void processNode(final ImmutableNode node, final long PCR) {
     if (bulkLoader != null) {
       bulkLoader.add(PCR, node.getNodeKey());
     } else {

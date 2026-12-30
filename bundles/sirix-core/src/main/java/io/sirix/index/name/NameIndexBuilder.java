@@ -2,14 +2,11 @@ package io.sirix.index.name;
 
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.visitor.VisitResultType;
-import io.sirix.exception.SirixIOException;
 import io.sirix.index.hot.HOTBulkIndexLoader;
 import io.sirix.index.hot.HOTIndexWriter;
-import io.sirix.utils.LogWrapper;
 import io.brackit.query.atomic.QNm;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import org.jspecify.annotations.Nullable;
-import org.slf4j.LoggerFactory;
 
 import java.util.Set;
 
@@ -17,7 +14,6 @@ import static java.util.Objects.requireNonNull;
 
 /** Builder for the canonical HOT-backed NAME index. */
 public final class NameIndexBuilder {
-  private static final LogWrapper LOGGER = new LogWrapper(LoggerFactory.getLogger(NameIndexBuilder.class));
 
   private final Set<QNm> includes;
   private final Set<QNm> excludes;
@@ -52,11 +48,7 @@ public final class NameIndexBuilder {
       return VisitResultType.CONTINUE;
     }
 
-    try {
-      addPosting(name, node.getNodeKey());
-    } catch (final SirixIOException e) {
-      LOGGER.error(e.getMessage(), e);
-    }
+    addPosting(name, node.getNodeKey());
 
     return VisitResultType.CONTINUE;
   }
@@ -71,11 +63,7 @@ public final class NameIndexBuilder {
     if (!included || excluded) {
       return;
     }
-    try {
-      addPosting(name, nodeKey);
-    } catch (final SirixIOException e) {
-      LOGGER.error(e.getMessage(), e);
-    }
+    addPosting(name, nodeKey);
   }
 
   /**

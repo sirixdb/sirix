@@ -180,6 +180,9 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
       childLookupCache = new PathSummaryChildIndex(maxNrOfNodes + 1);
       boolean first = true;
       boolean hasMoved = moveToFirstChild();
+      if (!hasMoved && hasFirstChild()) {
+        throw new IllegalStateException("The path summary is damaged: its first path node does not exist");
+      }
       if (hasMoved) {
         int nodesLoaded = 0;
         var axis = new LevelOrderSettingInMemoryInstancesAxis.Builder(this).includeSelf().build();

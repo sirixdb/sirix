@@ -1,5 +1,6 @@
 package io.sirix.index.hot;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.index.IndexType;
@@ -33,6 +34,9 @@ import static org.mockito.Mockito.mock;
 
 /** Ownership conservation and fail-closed decoding of folded posting side pages. */
 final class ReferencedPostingTest {
+  private static final ResourceConfiguration VERIFYING =
+      ResourceConfiguration.newBuilder("verified").verifyChecksumsOnRead(true).build();
+
   @Test
   void markerRoundTripAndMissingOrMismatchedPayloadsFailClosed() {
     final long key = HOTLeafPage.overflowPageRefKey(123, PostingDeltas.REFERENCE_SUB_ID);
@@ -50,24 +54,30 @@ final class ReferencedPostingTest {
       assertTrue(leaf.put(key(4), marker));
       assertEquals(hash, NodeReferencesSerializer.referencedPayloadHash(leaf, leaf.valueRef(0)));
       assertThrows(IllegalStateException.class, () -> NodeReferencesSerializer.resolveReferencedPayload(leaf, key,
-          payload.length, hash, true, ReferencedPostingTest::read));
+          payload.length, hash, VERIFYING, ReferencedPostingTest::read));
       final PageReference reference = reference(payload);
       leaf.setPageReference(key, reference);
       assertArrayEquals(payload, NodeReferencesSerializer.resolveReferencedPayload(leaf, key, payload.length, hash,
-          true, ReferencedPostingTest::read));
+          VERIFYING, ReferencedPostingTest::read));
+      final IllegalStateException otherLength =
+          assertThrows(IllegalStateException.class, () -> NodeReferencesSerializer.resolveReferencedPayload(leaf, key,
+              payload.length + 1, hash, VERIFYING, ReferencedPostingTest::read));
+      assertEquals(reference.getKey(), SirixCorruptionException.causeOf(otherLength).getPageKey(), "FMT-248");
       assertThrows(IllegalStateException.class, () -> NodeReferencesSerializer.resolveReferencedPayload(leaf, key,
-          payload.length + 1, hash, true, ReferencedPostingTest::read));
-      assertThrows(IllegalStateException.class, () -> NodeReferencesSerializer.resolveReferencedPayload(leaf, key,
-          payload.length, hash, true, ignored -> null));
+          payload.length, hash, VERIFYING, ignored -> null));
       assertThrows(IllegalStateException.class,
           () -> leaf.mergeWithNodeRefs(key(4), key(4).length, payload, payload.length));
       final byte[] corrupted = payload.clone();
       corrupted[corrupted.length - 1] ^= 1;
       reference.setPage(new OverflowPage(corrupted));
-      assertThrows(SirixCorruptionException.class, () -> NodeReferencesSerializer.resolveReferencedPayload(leaf, key,
-          payload.length, hash, true, ReferencedPostingTest::read));
-      assertArrayEquals(corrupted, NodeReferencesSerializer.resolveReferencedPayload(leaf, key, payload.length, hash,
-          false, ReferencedPostingTest::read));
+      final SirixCorruptionException otherBytes =
+          assertThrows(SirixCorruptionException.class, () -> NodeReferencesSerializer.resolveReferencedPayload(leaf,
+              key, payload.length, hash, VERIFYING, ReferencedPostingTest::read));
+      assertTrue(otherBytes.getMessage().contains("resource 'verified'"), otherBytes.getMessage());
+      assertArrayEquals(corrupted,
+          NodeReferencesSerializer.resolveReferencedPayload(leaf, key, payload.length, hash,
+              ResourceConfiguration.newBuilder("unverified").verifyChecksumsOnRead(false).build(),
+              ReferencedPostingTest::read));
     }
   }
 
@@ -155,7 +165,8 @@ final class ReferencedPostingTest {
             : second,
             NodeReferencesSerializer.resolveReferencedPayload(rebuilt, refKey,
                 NodeReferencesSerializer.referencedPayloadLength(rebuilt, value),
-                NodeReferencesSerializer.referencedPayloadHash(rebuilt, value), true, ReferencedPostingTest::read));
+                NodeReferencesSerializer.referencedPayloadHash(rebuilt, value), VERIFYING,
+                ReferencedPostingTest::read));
       }
       assertSame(firstRef, source1.getPageReference(collision));
       assertSame(secondRef, source2.getPageReference(collision));

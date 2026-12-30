@@ -13,6 +13,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
@@ -841,10 +842,20 @@ public final class ToolHandlers {
     } catch (AccessControl.AccessDeniedException e) {
       auditLog.log(toolName, params, "denied", e.getMessage());
       return structuredResult(Map.of("code", "access_denied", "message", e.getMessage()), true);
-    } catch (IllegalArgumentException e) {
-      auditLog.log(toolName, params, "error", e.getMessage());
-      return errorResult(e.getMessage());
     } catch (Exception e) {
+      final SirixCorruptionException unreadable = SirixCorruptionException.causeOf(e);
+      if (unreadable != null) {
+        // FMT-248: name the page and its resource, however often the failure was wrapped.
+        auditLog.log(toolName, params, "error", unreadable.getMessage());
+        LOG.error("Tool {} failed", toolName, e);
+        return structuredResult(
+            Map.of("code", "unreadable_page", "page", unreadable.getPageKey(), "message", unreadable.getMessage()),
+            true);
+      }
+      if (e instanceof IllegalArgumentException) {
+        auditLog.log(toolName, params, "error", e.getMessage());
+        return errorResult(e.getMessage());
+      }
       final String detail = e.getMessage() != null
           ? e.getMessage()
           : e.getClass().getSimpleName();
