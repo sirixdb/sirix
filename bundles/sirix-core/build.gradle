@@ -409,6 +409,7 @@ def dictionaryReadViewAllocationTest = tasks.register('dictionaryReadViewAllocat
         includeTestsMatching 'io.sirix.page.HOTLeafRefusalAllocationTest'
         includeTestsMatching 'io.sirix.index.name.NameIndexRecheckAllocationBudgetTest'
         includeTestsMatching 'io.sirix.page.PageEnvelopeAllocationTest'
+        includeTestsMatching 'io.sirix.index.projection.ProjectionOrderLabelAllocationTest'
     }
 }
 
@@ -869,6 +870,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/RuntimeRequirementsAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/node/xml/XmlHashFoldAllocationBudgetTest*.class'
     exclude 'io/sirix/page/PageEnvelopeAllocationTest*.class'
+    exclude 'io/sirix/index/projection/ProjectionOrderLabelAllocationTest*.class'
     exclude 'io/sirix/cache/FrameReuseAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/CompactImageAllocationBudgetTest*.class'
     exclude 'io/sirix/cache/PressureReliefAllocationBudgetTest*.class'
