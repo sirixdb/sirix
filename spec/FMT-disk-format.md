@@ -1403,7 +1403,7 @@ unchanged.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ChangeLogSlab.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlab.java); [ChangeLogSlabEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabEncoder.java); [ChangeLogSlabDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogSlabDecoder.java); [ChangeLogStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/changelog/ChangeLogStorage.java):`write`, `read`, `put`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`exceedsLeafLimit`; [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`readHOTProjectionEntry`; [BitUnpackSimd.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BitUnpackSimd.java):`pack`, `unpack`
-- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (size of a leaf, leaves passed on the way); [ChangeLogSlotReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlotReadTest.java) (fragments loaded for one slot)
+- **Verified by:** [ChangeLogSlabTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabTest.java) (frozen bytes, limits, damaged bytes); [ChangeLogSlabPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlabPropertyTest.java) (round trip against the entries); [ChangeLogVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogVersioningTest.java) (all versioning strategies, revert, reopen, crash); [ChangeLogPassedLeafTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogPassedLeafTest.java) (size of a leaf, leaves passed on the way); [ChangeLogSlotReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/changelog/ChangeLogSlotReadTest.java) (fragments loaded for one slot); [HOTLeafLimitConsolidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafLimitConsolidationTest.java):`consolidationRespectsLeafBytesAcrossPublications`.
 - **Evidence class:** code+test
 - **Gap/note:** Sizes and choices: [CHANGE_LOG_ENCODING.md](../docs/CHANGE_LOG_ENCODING.md); the maintainer accepted choices 1 to 15 on 2026-12-24 and, on 2026-12-25, choices 16 and 17, the size of a leaf; choice 16, a rule for the leaves a new slot passes, is replaced by TXN-313, by which such a leaf is not stored at all; open to change until the 1.0 format is frozen, on the condition that no read and no commit becomes measurably slower. The size limit is tested on the output buffer with a small limit, not with a slab of 2^31 bytes. The change log exists for JSON resources only.
 
@@ -1466,7 +1466,10 @@ constructor of a slab refuses a violation.
 16,512 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. If all slots
 of the leaf and the new one belong to one slab, the limit is 33,024 bytes instead. A half that the
 new slot joins may be larger by that slot. A value that replaces one at least as long splits no
-leaf. The limits are eight and sixteen times a full chunk with 16 bytes
+leaf. Leaf consolidation MUST decline a pair whose merged ordinary size, calculated with the
+common prefix of the combined keys, exceeds the same limit. The larger limit applies only if the
+combined prefix identifies one slab. A declined pair retains both source leaves. The limits are eight
+and sixteen times a full chunk with 16 bytes
 for its key and lengths. A commit stores the slots of its leaves again that are about to leave the versioning
 window, so what a small commit stores grows with the leaf it ends in. Slab columns take about a quarter of
 the bytes that stored rows took, so a leaf of the smaller size holds about as many slabs as one of 64 KiB did
@@ -1493,7 +1496,9 @@ values of every kind; refusal of every truncation, of a trailing byte and of eac
 *Damage*; reads after commit, reopen, revert and an unfinished commit under every versioning strategy; the slots
 stored by a commit whose keys pass a full leaf, the size of every stored leaf after small and large
 commits; the older fragments loaded for a slab read at its own revision with empty caches, and reads of every revision after such commits have
-filled the window several times.
+filled the window several times. For consolidation under each versioning strategy, same-slab
+and mixed-slab pairs above their respective byte limits stay separate, pairs below the limits
+merge, and repeated publications preserve that shape and the stored slots.
 
 ### FMT-238 — Change-log flag blocks
 
@@ -3345,7 +3350,7 @@ integers the order of the keys is the order of the values. Every key in the repl
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
-- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [HOTLeafLimitConsolidationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLeafLimitConsolidationTest.java):`consolidationRespectsLeafBytesAcrossPublications`.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The reader's length limit is pinned with the first chunk of such a part. No test builds a part of more than 2^31 - 1 bytes; the writer's refusal is checked by reading the code.
 
@@ -3359,7 +3364,9 @@ always lie in chunk 0: with 16 lanes they take at most 818 bytes.
 **Size of a leaf.** If a slot would give its leaf of the aggregate tree an ordinary size (FMT-211) of
 more than 4,128 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
 that the new slot joins may be larger by that slot. A value that replaces one at least as long splits
-no leaf. The limit is twice a full chunk with 16 bytes for its key and lengths. A commit stores the
+no leaf. Leaf consolidation MUST decline a pair whose merged ordinary size, calculated with the
+common prefix of the combined keys, exceeds 4,128 bytes. A declined pair retains both source leaves.
+The limit is twice a full chunk with 16 bytes for its key and lengths. A commit stores the
 slots of its leaves again that are about to leave the versioning window, so what the publication of
 one changed record stores grows with the leaf it ends in: 6,117 bytes with this limit and 22,978
 without it in a store of 1,500 rows, where the eight-byte form stored 15,402. A reader reads a leaf
@@ -3416,7 +3423,10 @@ coordinate tried. A part of exactly 2,048 bytes and one of 4,088 whose last endp
 8 bytes are read. Two parts whose rows pass the limit of a count between them, and whose sum does not,
 are folded. A value one above the range of a column widens it and reads back. After a
 history whose parts take many times the limit of a leaf, under every versioning strategy, no leaf with
-several slots takes more than 4,128 bytes and the largest takes more than half of that.
+several slots takes more than 4,128 bytes and the largest takes more than half of that. For
+consolidation under each versioning strategy, a pair at 4,128 bytes merges, pairs above the limit
+(including those whose prefixes shrink on merging) stay separate, and repeated publications
+preserve that shape and every stored slot.
 
 ### FMT-605 — Answers and read work of the aggregate structure
 

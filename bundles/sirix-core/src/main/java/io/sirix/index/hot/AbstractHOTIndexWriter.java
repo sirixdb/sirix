@@ -6878,7 +6878,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       final List<PageReference> orphanedLeaves = new ArrayList<>(HOTIndirectPage.MAX_NODE_ENTRIES);
       final HOTIndirectPage consolidated = HOTIncrementalInsert.consolidateNodeLeaves(parent, CONSOLIDATION_TARGET,
           storageEngineWriter.getRevisionNumber(), indexType, pageKeyAllocator, orphanedLeaves,
-          consolidationRetentionScratch());
+          consolidationRetentionScratch(), leafLimit);
       if (consolidated == parent) {
         return false;
       }
