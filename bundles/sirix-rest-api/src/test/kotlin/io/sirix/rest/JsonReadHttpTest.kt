@@ -7,11 +7,15 @@ import io.sirix.service.json.serialize.JsonReadModel.Read
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.kotlin.coroutines.coAwait
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.FieldSource
 import java.nio.file.Path
 
 /** REST-224 through `GET /{database}/{resource}`: small documents, every kind of parameter combined. */
@@ -22,24 +26,27 @@ class JsonReadHttpTest {
     @TempDir
     lateinit var directory: Path
 
-    @Test
-    fun everyReadAnswersTheStoredDocument() = runBlocking {
-        val wrong = mutableListOf<String>()
+    /** The reads of a document are sent side by side, as many as the client has connections for. */
+    @ParameterizedTest
+    @FieldSource("io.sirix.service.json.serialize.JsonReadModel#DOCUMENTS")
+    fun everyReadAnswersTheStoredDocument(document: String) = runBlocking {
+        val model = JsonReadModel(document)
         OfflineRestServer.withHttp(directory) { client, port ->
-            for (document in JsonReadModel.DOCUMENTS) {
-                val stored = client.put(port, "127.0.0.1", "/db/res").putHeader("Content-Type", "application/json")
-                    .sendBuffer(Buffer.buffer(document)).coAwait()
-                assertEquals(2, stored.statusCode() / 100, "$document: ${stored.bodyAsString()}")
-                val model = JsonReadModel(document)
-                for (read in reads(model)) {
-                    val query = read.queryString()
-                    val response = client.get(port, "127.0.0.1", "/db/res?$query").send().coAwait()
-                    assertEquals(200, response.statusCode(), "$document, $query: ${response.bodyAsString()}")
-                    runCatching { model.check(read, response.bodyAsString()) }.onFailure { wrong += it.message!! }
-                }
-            }
+            val stored = client.put(port, "127.0.0.1", "/db/res").putHeader("Content-Type", "application/json")
+                .sendBuffer(Buffer.buffer(document)).coAwait()
+            assertEquals(2, stored.statusCode() / 100, stored.bodyAsString())
+            val wrong = coroutineScope {
+                reads(model).map { read ->
+                    async {
+                        val query = read.queryString()
+                        val response = client.get(port, "127.0.0.1", "/db/res?$query").send().coAwait()
+                        assertEquals(200, response.statusCode(), "$query: ${response.bodyAsString()}")
+                        runCatching { model.check(read, response.bodyAsString()) }.exceptionOrNull()?.message
+                    }
+                }.awaitAll()
+            }.filterNotNull()
+            assertEquals(emptyList<String>(), wrong)
         }
-        assertEquals(emptyList<String>(), wrong)
     }
 
     private fun reads(model: JsonReadModel): List<Read> = buildList {
