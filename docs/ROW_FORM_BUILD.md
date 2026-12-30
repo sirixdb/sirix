@@ -244,9 +244,30 @@ seldom compete for a place. Two runs each, on the final code; they agree within 
 | Generated contracts, every tenth object | 77.3 → 62.3 (−19 %) | 6,498 → 3,787 (−42 %) |
 | SH1, the encoder alone | 5.6 → 4.9 (−12 %) | 181 → 128 |
 
-The +5.6 % of the SH1 load is above the base. It is not the encoder. About half of it is in functions that execute exactly the same number of instructions
-in both builds, so the same code finds its data in the cache less often. The likely reason is where the objects of the load lie on the heap; that is
-not proven, and the measurement on the quiet machine has to show whether it costs time.
+The +5.6 % of the SH1 load is above the base. An earlier text here called the place of the objects on the heap the likely reason and said that the encoder has no part
+in it. A profile by method showed that both were wrong. The load was counted again, main `6257a6bf` against the joined branch, in four positions of the heap
+(young generation of 380, 390, 400 and 410 MB) for each size of cache; 72 pages, 4,215 → 3,668 million instructions (−13.0 %):
+
+| First cache for data | L1 data misses in the four positions, million | Mean |
+|---|---|---:|
+| 32 kB, 64 ways | 29.7, 31.4, 29.6, 28.9 → 30.9, 32.0, 31.0, 30.7 | 29.9 → 31.2 (+4.2 %) |
+| 48 kB, 12 ways, as in the fast cores of the laptop | 8.6, 8.0, 10.1, 9.4 → 9.8, 8.4, 9.4, 9.7 | 9.05 → 9.32 (+3.0 %) |
+| 64 kB, 64 ways | 2.54, 2.42, 2.32, 2.47 → 2.43, 2.46, 2.39, 2.56 | 2.44 → 2.46 (+1.0 %) |
+
+- **At 32 kB it repeats:** it is above main in each position. At 48 kB one position is 7 % below main and one 14 % above it, and main itself differs by 27 % between
+  two positions, so nothing smaller than that is certain. At 64 kB there is no difference.
+- **The choice and the encoder of rows** have 0.41 to 0.43 million misses, in each size the same (`RowRecords.reset` 0.10, `RowColumnEncoder.collect` and
+  `RowSplitter.link` 0.04 each). They read a page into arrays of their own, which do not stay in 32 kB. The encoder of the slotted form, which they stand for, had 0.15 (48 kB) to 0.27
+  million (32 kB) more than now. What is left, about 0.15 to 0.25 million, belongs to the row form.
+- **The rest is code that does the same work as before.** Methods with exactly the same number of instructions have 0.2 to 0.3 million more, and others go up in one position
+  and down in the next. That they find less of their data after a page was encoded
+  would explain it and is not proven. No single method carries it.
+- **Smaller arrays did not help.** A trial with revisions as `int` and without child links for records that have no children took 0.03 to 0.05 million misses from the encoder
+  and gave none in the sum (48 kB: 9.4 → 9.9 million). It is not in the code.
+- Misses of the last level are equal within 1 % (321 to 326 thousand for the whole load), and misses for instructions go from 101.9 to 103.7 million (+1.8 %).
+
+So the load saves 550 million instructions and pays with 0.3 to 1.1 million lines that come from the second level. Whether that costs time is for the measurement on the quiet machine;
+the counts do not say that it does.
 
 Five numbers of the table are above the base. All have one of three reasons:
 
