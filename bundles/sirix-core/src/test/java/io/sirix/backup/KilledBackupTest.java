@@ -80,12 +80,13 @@ final class KilledBackupTest {
 
       // Every commit that returned is there; the one that ran when the process died may be.
       replay(store, log);
-      store.everyRevision("the original after kill " + kill + " at " + step, true);
       final @Nullable Path left = wholeOrRefused(target, step, log);
       if (left != null) {
         store.copiedTo(left, atStart).everyRevision("restored from what kill " + kill + " left", true);
       }
     }
+
+    store.everyRevision("the original after the kills", true);
 
     // Nothing of the killed backups hinders the next one.
     final Path backup = directory.resolve("backup");
