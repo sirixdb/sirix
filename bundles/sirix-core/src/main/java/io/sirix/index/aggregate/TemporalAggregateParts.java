@@ -353,7 +353,16 @@ public final class TemporalAggregateParts {
 
   /** Signed prefix arithmetic; only a final checkpoint or query result needs nonnegative counts. */
   private final class Sums {
-    private final long[] data = new long[1 + 3 * lanes];
+    private final long[] data;
+
+    private Sums() {
+      data = new long[1 + 3 * lanes];
+    }
+
+    /** Totals that are added where the answer of a point read keeps them. */
+    private Sums(final long[] totals) {
+      data = totals;
+    }
 
     // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
     // Splitting it changes what the compiler inlines there.
@@ -2569,10 +2578,11 @@ public final class TemporalAggregateParts {
    */
   public final class PointReader {
     private final Store store;
-    private final Sums sums = new Sums();
+    private final AggregateSummary summary = new AggregateSummary(lanes);
+    /** The totals of the answer itself: a read adds them in place. */
+    private final Sums sums = new Sums(summary.totals());
     private final List<Part> opened = new ArrayList<>();
     private final List<List<Vector>> vectors = new ArrayList<>(lanes);
-    private final AggregateSummary summary = new AggregateSummary(lanes);
 
     private PointReader(final Store store) {
       this.store = store;
@@ -2635,7 +2645,6 @@ public final class TemporalAggregateParts {
           sums.keep(asked, askedSums);
         }
         sums.validate();
-        summary.setSums(sums.data);
         for (int lane = 0; lane < lanes; lane++) {
           final long present = summary.present(lane);
           final long minimum;

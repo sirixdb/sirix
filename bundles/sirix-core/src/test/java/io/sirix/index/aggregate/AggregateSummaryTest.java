@@ -115,7 +115,8 @@ final class AggregateSummaryTest {
 
   private static AggregateSummary summary(final long[] sums, final long[] minimum, final long[] maximum) {
     final AggregateSummary result = new AggregateSummary(minimum.length);
-    result.setSums(sums);
+    assertEquals(sums.length, result.totals().length);
+    System.arraycopy(sums, 0, result.totals(), 0, sums.length);
     for (int lane = 0; lane < minimum.length; lane++) {
       result.setExtrema(lane, minimum[lane], maximum[lane]);
     }
