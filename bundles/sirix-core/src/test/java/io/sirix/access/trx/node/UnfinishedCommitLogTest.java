@@ -91,9 +91,7 @@ final class UnfinishedCommitLogTest {
       files.arm(0, Fault.REFUSED);
       append(session, 2);
       final List<String> trace = files.trace();
-      final int failing = operation.equals("the first force")
-          ? indexOf(trace, false)
-          : indexOf(trace, true);
+      final int failing = indexOf(trace, !operation.equals("the first force"));
       files.arm(failing, Fault.REFUSED);
       assertThrows(CommitOutcomeUnknownException.class, () -> append(session, 3));
     }

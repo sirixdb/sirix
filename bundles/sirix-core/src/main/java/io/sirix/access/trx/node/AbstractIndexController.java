@@ -235,8 +235,8 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public void serialize(final OutputStream out) {
     requireNonNull(out);
-    // spec: TXN-706 clause 1 -- a PrintStream swallows what its stream throws, so it only fills memory;
-    // the catalogue reaches the file through a write whose failure is seen.
+    // spec: TXN-706 clause 1 -- a PrintStream swallows what its stream throws. It therefore only fills
+    // memory, and the catalogue reaches the file through a write whose failure is seen.
     final ByteArrayOutputStream catalogue = new ByteArrayOutputStream();
     try {
       final SubtreePrinter serializer = new SubtreePrinter(new PrintStream(catalogue));

@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -88,6 +89,8 @@ final class FailedWritePropertyTest {
   }
 
   /** Runs one process; returns whether its last commit left an unknown outcome. */
+  // The first close may fail and is repeated once the disk has room, which no resource variable does.
+  @SuppressWarnings("java:S2093")
   private static boolean process(final FaultedShape shape, final Path database, final FaultyFileSystem files,
       final Run run, final List<String> model, final boolean candidate) {
     Databases.clearGlobalCaches();
@@ -102,18 +105,18 @@ final class FailedWritePropertyTest {
         commit(shape, session, run, model);
         files.free();
       } catch (final CommitOutcomeUnknownException failure) {
-        assertTrue(files.fired() != null, () -> "nothing failed: " + failure);
+        assertNotNull(files.fired(), () -> "nothing failed: " + failure);
         unknown = true;
       } catch (final SirixIOException | IllegalStateException | AssertionError failure) {
         // An ordinary failure, or the refusal of a writer that a failed cleanup has ended; its cursor
         // refuses with an assertion.
-        assertTrue(files.fired() != null, () -> "nothing failed: " + failure);
+        assertNotNull(files.fired(), () -> "nothing failed: " + failure);
       }
       assertHolds(shape, session, model);
     } finally {
       try {
         db.close();
-      } catch (final SirixIOException closing) {
+      } catch (final SirixIOException _) {
         // The disk is still full, or the force of the closing writer failed: the second close ends it.
         files.free();
         db.close();

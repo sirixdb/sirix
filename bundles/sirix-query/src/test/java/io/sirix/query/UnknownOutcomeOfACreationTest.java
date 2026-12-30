@@ -174,10 +174,10 @@ final class UnknownOutcomeOfACreationTest {
       assertEquals(NAME, unknown.getDatabaseName());
       try (var database = creation.open(location.resolve(NAME));
           var session = database.beginResourceSession(unknown.getResourceName())) {
-        final CommitOutcome outcome =
-            session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
+        final CommitOutcome outcome = session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
         assertNotEquals(CommitOutcome.UNKNOWN, outcome);
-        assertEquals(outcome == CommitOutcome.COMMITTED, session.getMostRecentRevisionNumber() == unknown.getRevision());
+        assertEquals(outcome == CommitOutcome.COMMITTED,
+            session.getMostRecentRevisionNumber() == unknown.getRevision());
       }
     }
     if (creation == Creation.JSON_PATHS || creation == Creation.JSON_PARTITIONS) {

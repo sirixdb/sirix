@@ -28,6 +28,7 @@ import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -278,13 +279,10 @@ final class RecreatedSessionFenceTest {
             files.when(
                 () -> DurableFiles.rename(argThat(from -> from != null && from.endsWith(moved)), any(Path.class)))
                  .thenThrow(new IOException("injected rename failure"));
-            assertThrows(SirixIOException.class, () -> {
-              if (replacement == null) {
-                db.removeResource(FaultedStore.RESOURCE);
-              } else {
-                replacement.publish();
-              }
-            });
+            final Executable change = replacement == null
+                ? () -> db.removeResource(FaultedStore.RESOURCE)
+                : replacement::publish;
+            assertThrows(SirixIOException.class, change);
           }
         }
         assertTrue(db.existsResource(FaultedStore.RESOURCE));
@@ -466,8 +464,8 @@ final class RecreatedSessionFenceTest {
   private static String target(final Path descriptor) {
     try {
       return Files.readSymbolicLink(descriptor).toString();
-    } catch (final IOException closedMeanwhile) {
-      return "";
+    } catch (final IOException _) {
+      return ""; // closed meanwhile
     }
   }
 }

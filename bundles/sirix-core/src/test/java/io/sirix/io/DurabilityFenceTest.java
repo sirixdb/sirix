@@ -358,10 +358,12 @@ final class DurabilityFenceTest {
     assertEquals(6L, channel.size());
 
     // Relative I/O, transfers, mappings and locks would reach the file without the fence seeing it.
-    assertThrows(UnsupportedOperationException.class, () -> guarded.write(ByteBuffer.wrap(bytes)));
-    assertThrows(UnsupportedOperationException.class, () -> guarded.write(new ByteBuffer[] {ByteBuffer.wrap(bytes)}));
-    assertThrows(UnsupportedOperationException.class, () -> guarded.read(ByteBuffer.allocate(1)));
-    assertThrows(UnsupportedOperationException.class, () -> guarded.read(new ByteBuffer[] {ByteBuffer.allocate(1)}));
+    final ByteBuffer buffer = ByteBuffer.wrap(bytes);
+    final ByteBuffer[] buffers = {buffer};
+    assertThrows(UnsupportedOperationException.class, () -> guarded.write(buffer));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.write(buffers));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.read(buffer));
+    assertThrows(UnsupportedOperationException.class, () -> guarded.read(buffers));
     assertThrows(UnsupportedOperationException.class, guarded::position);
     assertThrows(UnsupportedOperationException.class, () -> guarded.position(0L));
     assertThrows(UnsupportedOperationException.class, () -> guarded.transferTo(0L, 1L, channel));

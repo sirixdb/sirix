@@ -1310,7 +1310,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   @Override
   public CommitOutcome resolveCommitOutcome(final int revision, final Instant commitTimestamp) {
-    checkArgument(revision >= 0, "Revision must not be negative.");
+    checkArgument(revision >= 0, "A revision whose commit outcome is asked for must not be negative.");
     requireNonNull(commitTimestamp, "commitTimestamp");
     assertNotClosed();
     // spec: TXN-705 clause 6 -- a read of the published history; it recovers and repairs nothing.

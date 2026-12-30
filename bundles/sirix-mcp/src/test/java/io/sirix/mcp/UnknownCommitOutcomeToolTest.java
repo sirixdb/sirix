@@ -94,12 +94,12 @@ final class UnknownCommitOutcomeToolTest {
     assertThat(faults.fired()).as("the armed barrier was never reached").isTrue();
     assertThat(result.isError()).isTrue();
     assertThat(text(result)).doesNotContain("Operation failed");
-    final Map<?, ?> report = (Map<?, ?>) result.structuredContent();
-    assertThat(report.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
-    assertThat(report.get("database")).isEqualTo(DATABASE);
-    assertThat(report.get("resource")).isEqualTo(RESOURCE);
-    assertThat(report.get("revision")).isEqualTo(head + 1);
-    assertThat(report.get("message")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN_MESSAGE);
+    final Map<String, Object> report = content(result);
+    assertThat(report).containsEntry("code", ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+    assertThat(report).containsEntry("database", DATABASE);
+    assertThat(report).containsEntry("resource", RESOURCE);
+    assertThat(report).containsEntry("revision", head + 1);
+    assertThat(report).containsEntry("message", ToolHandlers.COMMIT_OUTCOME_UNKNOWN_MESSAGE);
     assertThat(faults.barriersAfterFailure()).as("barriers: %s", faults.trace()).isZero();
     // The audit trail records the call as neither a success nor an error.
     final List<String> entries = Files.readAllLines(audit);
@@ -136,17 +136,17 @@ final class UnknownCommitOutcomeToolTest {
     try (final var held = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
       assertThat(held.isOpen()).isTrue();
       faults.arm(1, Loss.LOST);
-      final Map<?, ?> failed = (Map<?, ?>) call("update").structuredContent();
-      assertThat(failed.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+      final Map<String, Object> failed = content(call("update"));
+      assertThat(failed).containsEntry("code", ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
 
       assertThat(history()).contains("\"commitOutcome\":\"unknown\"").contains("\"revision\":" + (head + 1));
       final CallToolResult refused = call("update");
       assertThat(refused.isError()).isTrue();
-      final Map<?, ?> report = (Map<?, ?>) refused.structuredContent();
-      assertThat(report.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_REFUSED);
-      assertThat(report.get("message")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_REFUSED_MESSAGE);
-      assertThat(report.get("resource")).isEqualTo(RESOURCE);
-      assertThat(report.get("timestamp")).isEqualTo(failed.get("timestamp"));
+      final Map<String, Object> report = content(refused);
+      assertThat(report).containsEntry("code", ToolHandlers.COMMIT_OUTCOME_REFUSED);
+      assertThat(report).containsEntry("message", ToolHandlers.COMMIT_OUTCOME_REFUSED_MESSAGE);
+      assertThat(report).containsEntry("resource", RESOURCE);
+      assertThat(report).containsEntry("timestamp", failed.get("timestamp"));
       assertThat(Files.readAllLines(audit).getLast()).contains("\"status\":\"refused\"");
       faults.arm(0, Loss.KEPT);
     }
@@ -167,9 +167,9 @@ final class UnknownCommitOutcomeToolTest {
       assertThat(held.isOpen()).isTrue();
       // The second barrier follows the write of the beacons.
       faults.arm(2, Loss.KEPT);
-      final Map<?, ?> failed = (Map<?, ?>) call("update").structuredContent();
-      assertThat(failed.get("code")).isEqualTo(ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
-      assertThat(failed.get("revision")).isEqualTo(head + 1);
+      final Map<String, Object> failed = content(call("update"));
+      assertThat(failed).containsEntry("code", ToolHandlers.COMMIT_OUTCOME_UNKNOWN);
+      assertThat(failed).containsEntry("revision", head + 1);
 
       assertThat(newestRevision()).isEqualTo(head);
       assertThat(history()).contains("\"commitOutcome\":\"unknown\"")
@@ -216,6 +216,12 @@ final class UnknownCommitOutcomeToolTest {
         final var session = db.beginResourceSession(RESOURCE)) {
       return session.getMostRecentRevisionNumber();
     }
+  }
+
+  private static Map<String, Object> content(final CallToolResult result) {
+    final Map<String, Object> content = new HashMap<>();
+    ((Map<?, ?>) result.structuredContent()).forEach((key, value) -> content.put((String) key, value));
+    return content;
   }
 
   private static CallToolRequest request(final Map<String, Object> arguments) {

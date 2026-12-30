@@ -81,6 +81,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   private static final Logger LOGGER = LoggerFactory.getLogger(AbstractNodeTrxImpl.class);
 
+  /** The message of a commit that no caller asked for. */
+  private static final String AUTO_COMMIT = "autoCommit";
+
   /** Static-final branch: disabled production runs pay neither clocks nor counter updates. */
   private static final boolean HFT_TELEMETRY_ENABLED = Boolean.getBoolean("sirix.hft.telemetry");
 
@@ -354,15 +357,17 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * sees the exception. The failure is therefore logged, and an unknown outcome stays untold: the
    * next operation of the owner, or its close, reports it. {@code spec: TXN-705} clause 4
    */
-  // An Error leaves the outcome as unreported as an exception does; it is rethrown.
-  @SuppressWarnings("java:S1181")
+  // An Error leaves the outcome as unreported as an exception does. The scheduler keeps what is
+  // rethrown
+  // to itself, so it is logged here as well.
+  @SuppressWarnings({"java:S1181", "java:S2139"})
   private void commitForTimer() {
     if (isClosed() || rollbackOnlyCause != null) {
       return;
     }
     final boolean reported = commitOutcomeUnknownReported;
     try {
-      commit("autoCommit", null);
+      commit(AUTO_COMMIT, null);
     } catch (final RetirementInProgressException refused) {
       throw refused;
     } catch (final RuntimeException | Error failure) {
@@ -1098,8 +1103,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * @param coordinator whether to report proven pre-publication failures to the internal facade
    * @return this transaction for chaining
    */
-  // Keep staged ownership and first-failure handling explicit; cleanup must also run after Error.
-  @SuppressWarnings("java:S1181")
+  // Keep staged ownership and first-failure handling explicit; cleanup must also run after Error. Not
+  // split: the steps have one order, and this runs for every commit.
+  @SuppressWarnings({"java:S1181", "java:S3776"})
   private W commitInternal(@Nullable final String commitMessage, @Nullable final Instant commitTimestamp,
       final boolean isIntermediateCommit, final boolean coordinator) {
     resourceSession.assertNotInCommitCallback();
@@ -1506,11 +1512,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       flushIntermediateAsyncEpoch(true);
     } else if (isCountBasedCommitDue()) {
       if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_COMMIT) {
-        asyncCommitInternal("autoCommit");
+        asyncCommitInternal(AUTO_COMMIT);
       } else {
         LOGGER.debug(
             "AUTO-COMMIT triggered: modificationCount=" + modificationCount + ", maxNodeCount=" + maxNodeCount);
-        commitInternal("autoCommit", null, true, false);
+        commitInternal(AUTO_COMMIT, null, true, false);
         LOGGER.debug("AUTO-COMMIT completed");
       }
     } else {
@@ -2110,7 +2116,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     ShardedPageCache.rethrowCleanupFailure(failure);
   }
 
-  @SuppressWarnings("java:S1181")
+  // Each step runs whatever failed before it, in one order.
+  @SuppressWarnings({"java:S1181", "java:S3776"})
   private void closeInMemory(final boolean abort) {
     if (isClosed()) {
       return;

@@ -251,7 +251,7 @@ final class FailedWriteConformanceTest {
 
     for (int attempt = 0; attempt < 2; attempt++) {
       try (final Database<? extends ResourceSession<?, ?>> db = FaultedShape.JSON.open(database)) {
-        assertThrows(RuntimeException.class, () -> db.beginResourceSession(FaultedStore.RESOURCE).close());
+        assertThrows(RuntimeException.class, () -> db.beginResourceSession(FaultedStore.RESOURCE));
       }
       Databases.clearGlobalCaches();
     }
@@ -953,7 +953,7 @@ final class FailedWriteConformanceTest {
     }
     try {
       db.close();
-    } catch (final SirixIOException closing) {
+    } catch (final SirixIOException _) {
       // The close has to write or to force, too. The instance stays open and a second close ends it.
       failed.files.free();
       db.close();

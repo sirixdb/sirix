@@ -105,8 +105,9 @@ public final class ShredderTarget {
     if (unknown == null) {
       return null;
     }
-    final SirixIOException settled = new SirixIOException("Could not import into " + target
-        + ": a commit could not be made durable. The new database was removed.", unknown.getCause());
+    final SirixIOException settled = new SirixIOException(
+        "Could not import into " + target + ": a commit could not be made durable. The new database was removed.",
+        unknown.getCause());
     settled.addSuppressed(failure);
     return settled;
   }

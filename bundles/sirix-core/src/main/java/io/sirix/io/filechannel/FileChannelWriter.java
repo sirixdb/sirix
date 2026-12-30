@@ -1509,6 +1509,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     return pageHash;
   }
 
+  // Not split: the order of force and release is the contract, and this runs for every commit.
+  @SuppressWarnings("java:S3776")
   @Override
   public void close() {
     // Idempotent: a second close must not force again, and — when the channels are POOLED — must

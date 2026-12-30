@@ -320,7 +320,7 @@ final class UnknownCommitOutcomeConformanceTest {
       }
 
       // Clauses 3 and 4: nothing forced the resource again, and the recovery marker is still there.
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       assertTrue(Files.exists(marker), "closing must leave the recovery marker");
 
       // Clause 5: the open database instance has ended; the next one reads the files.
@@ -378,7 +378,7 @@ final class UnknownCommitOutcomeConformanceTest {
         faults.arm(barrier, loss);
         try {
           work(wtx, path);
-        } catch (final RuntimeException | AssertionError refused) {
+        } catch (final RuntimeException | AssertionError _) {
           // The writer is terminal after the failed cleanup of its durable commit; what it throws
           // when used again is TXN-307's business. The acknowledged commit is what counts here.
         }
@@ -387,11 +387,11 @@ final class UnknownCommitOutcomeConformanceTest {
         assertTrue(acknowledged >= 2, "the commit before the failed close was acknowledged");
         try {
           wtx.close();
-        } catch (final RuntimeException closeFailure) {
+        } catch (final RuntimeException _) {
           assertTrue(wtx.isClosed(), "a failed close still closes the terminal writer");
         }
       }
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
 
       if (reopen == Reopen.COLD) {
         Databases.clearGlobalCaches();
@@ -453,7 +453,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertEquals(published, session.getMostRecentRevisionNumber());
     } finally {
       AbstractNodeTrxImpl.asyncCommitTestHook = null;
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }
@@ -500,7 +500,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertEquals(published, session.getMostRecentRevisionNumber());
     } finally {
       AbstractNodeTrxImpl.asyncCommitTestHook = null;
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }
@@ -521,7 +521,7 @@ final class UnknownCommitOutcomeConformanceTest {
       // This request arrives before the failure and waits for the open writer.
       final CompletableFuture<Throwable> waited = new CompletableFuture<>();
       final Thread requester = new Thread(() -> {
-        try (NodeTrx admitted = session.beginNodeTrx()) {
+        try (NodeTrx _ = session.beginNodeTrx()) {
           waited.complete(null);
         } catch (final Throwable refusal) {
           waited.complete(refusal);
@@ -549,7 +549,7 @@ final class UnknownCommitOutcomeConformanceTest {
       });
       assertEquals(written, faults.modifications(), () -> "a refused request changed the files: " + describe());
     } finally {
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }
@@ -583,7 +583,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertEquals(published, session.getMostRecentRevisionNumber());
       assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(published + 1, unknown.getCommitTimestamp()));
     } finally {
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }
@@ -622,7 +622,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertEquals(published, session.getMostRecentRevisionNumber());
     } finally {
       AbstractNodeTrxImpl.asyncCommitTestHook = null;
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }
@@ -690,7 +690,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertRefused(refusal, session::beginNodeTrx);
       assertEquals(CommitOutcome.UNKNOWN, session.resolveCommitOutcome(published + 1, refusal.getCommitTimestamp()));
     } finally {
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }
@@ -740,7 +740,7 @@ final class UnknownCommitOutcomeConformanceTest {
         }
 
         assertTrue(faults.fired(), "the armed barrier was never reached");
-        assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+        assertEquals(0, faults.barriersAfterFailure(), this::describe);
         removed = failure != null;
         if (removed) {
           assertNull(CommitOutcomeUnknownException.findIn(failure),
@@ -801,7 +801,7 @@ final class UnknownCommitOutcomeConformanceTest {
           failure = thrown;
         }
         assertTrue(faults.fired(), "barrier " + barrier + " of " + barriers + " was never reached");
-        assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+        assertEquals(0, faults.barriersAfterFailure(), this::describe);
         faults.arm(0, Loss.KEPT);
         if (failure == null) {
           // The failed barrier followed the commit point: the import stands.
@@ -860,7 +860,7 @@ final class UnknownCommitOutcomeConformanceTest {
    * that admits no writer still removes the resource.
    */
   @Test
-  void aRemovalThatAdmitsTheWriterIsRefusedAndRemovesNothing() throws Exception {
+  void aRemovalThatAdmitsTheWriterIsRefusedAndRemovesNothing() {
     final Path database = newDatabase(StorageType.FILE_CHANNEL, Flavor.JSON);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON)) {
       final CommitOutcomeUnknownException first;
@@ -873,13 +873,19 @@ final class UnknownCommitOutcomeConformanceTest {
       final AtomicInteger admitted = new AtomicInteger();
       final ResourceAccessScope.Policy decidesOnTheRemoval = new ResourceAccessScope.Policy() {
         @Override
-        public void checkDatabase(final Path databasePath, final boolean write) {}
+        public void checkDatabase(final Path databasePath, final boolean write) {
+          // everything is allowed
+        }
 
         @Override
-        public void checkResource(final Path databasePath, final String resource, final boolean write) {}
+        public void checkResource(final Path databasePath, final String resource, final boolean write) {
+          // everything is allowed
+        }
 
         @Override
-        public void checkWrite() {}
+        public void checkWrite() {
+          // everything is allowed
+        }
 
         @Override
         public boolean checksRemoval(final Path databasePath, final String resource) {
@@ -892,8 +898,9 @@ final class UnknownCommitOutcomeConformanceTest {
         }
       };
 
+      final var scope = ResourceAccessScope.where(decidesOnTheRemoval);
       final CommitOutcomeUnknownException refused = assertThrows(CommitOutcomeUnknownException.class,
-          () -> ResourceAccessScope.where(decidesOnTheRemoval).call(() -> db.removeResource(FaultedStore.RESOURCE)));
+          () -> scope.call(() -> db.removeResource(FaultedStore.RESOURCE)));
 
       assertEquals(first.getRevision(), refused.getRevision());
       assertEquals(first.getCommitTimestamp(), refused.getCommitTimestamp());
@@ -938,7 +945,7 @@ final class UnknownCommitOutcomeConformanceTest {
       assertDoesNotThrow(transaction::close);
       assertDoesNotThrow(wtx::close);
     } finally {
-      assertEquals(0, faults.barriersAfterFailure(), () -> describe());
+      assertEquals(0, faults.barriersAfterFailure(), this::describe);
       Databases.removeDatabase(database);
     }
   }

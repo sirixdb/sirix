@@ -4423,6 +4423,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
+  // Not split: the writes have one order, and this runs for every commit. An Error ends it like an
+  // exception.
+  @SuppressWarnings({"java:S1181", "java:S3776"})
   @Override
   public UberPage commitWritePages(@Nullable final String commitMessage, @Nullable final Instant commitTimestamp,
       final boolean isIntermediateCommit) {

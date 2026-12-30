@@ -626,6 +626,8 @@ final class UnknownCommitOutcomeRecoveryTest {
     assertEquals(refusal, thrown.isRefusal(), thrown::getMessage);
   }
 
+  // A commit on a timer has no caller to wait for; the deadline is only for a test that fails.
+  @SuppressWarnings("java:S2925")
   private static void awaitFence(final ResourceSession<?, ?> session, final int candidate) throws InterruptedException {
     final long started = System.nanoTime();
     while (session.resolveCommitOutcome(candidate, Instant.EPOCH) != CommitOutcome.UNKNOWN) {

@@ -23,6 +23,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -74,7 +75,7 @@ final class FullDiskTest {
     assertTrue(output.exit() == 0 && result.matches(), output::toString);
     final int returned = Integer.parseInt(result.group(1));
     final int reopened = Integer.parseInt(result.group(3));
-    assertTrue(!result.group(2).equals("none"), () -> "the disk was never full: " + output);
+    assertNotEquals("none", result.group(2), () -> "the disk was never full: " + output);
     assertTrue(!program.equals("appends") || returned > 2, () -> "no commit before the full disk: " + output);
     if (reopened != returned + 1 || !result.group(2).equals("unknown")) {
       assertEquals(returned, reopened, output::toString);
