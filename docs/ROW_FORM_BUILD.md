@@ -1121,8 +1121,8 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`304cf27ff`), the packed columns (`9a689e77e`), the scans (`e38a885c3`) and the
-joined format with main (`8c9db4a3a`). Whoever goes on with one of them takes this branch first. What is different here:
+This branch puts the row form together as one change. It has the reader (`d1594c95f`), the packed columns (`f81f012ad`), the scans (`09a06d9a2`) and the
+joined format with main (`71826f2d8`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
@@ -1275,8 +1275,13 @@ since were measured again, together with the reader:
 | `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 811 | 808 | 3 with an entry |
 | `TimestampText` | 240 | 240 | |
 | Node views and their factory, the methods for rows | 54 | 54 | |
-| Record path of the engine, on the lines of this change | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
-| Cursor, on the lines of this change | 70 | 68, and 2 by tests of this change | |
+| Record path of the engine, on the lines of the reader | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
+| Cursor, on the lines of the reader | 70 | 68, and 2 by tests of this change | |
+| **Late copies, on the lines that changed since:** `RowPage`, `RowRecord` | 139 | 135 | 2 with an entry, 2 open |
+| the same: the 12 node views | 501 | 497, and 4 by tests written after the run | |
+| the same: cursor | 59 | 58, and 1 by a test written after the run | |
+| the same: record path of the engine and node factory | 35 | 35 | |
+| the same: `KeyValueLeafPage` | 9 | 9 | |
 
 The first two lines are from repeated runs. In the runs before, one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
 ([write-up](postmortems/test-read-behind-the-record.md)). The numbers that this document had for the first reader and these classes had the same
@@ -1307,8 +1312,8 @@ record, a record that did not change but its page's form did (both directions), 
 read in chunks. The older lines of the two classes have survivors that this work did not touch. The changed lines of `SirixVectorizedExecutor` and of `KeyValueLeafPage` were
 not measured here: a mutant of theirs needs the query tests, and only the lane of a pull request has the time for that.
 
-Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. One of
-them is found by an allocation test that cannot run in PIT.
+Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. Those that
+only cost memory are found by allocation tests, which have a process of their own and cannot run in PIT.
 
 Four of the survivors were more than work; the code was right, but no test held it. Three belong to the check of the links at opening: a parent in front of
 node 0 in a damaged shape table, a link behind the largest node key, and a row of the page that was opened before. The fourth is a listed link. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
@@ -1322,6 +1327,8 @@ The run over the late copies found 138 mutants of the node views that no test ca
 fault: a copy that gets another key read another record ([write-up](postmortems/late-copy-with-another-key.md)). A test gives a page back at each single read of a copy,
 through `RowFormDiagnostics.atPageRead`, once with other bytes in the memory and once with the same, so that every check for a page that is gone is found. The shorter way to a page in memory
 costs only work when it is not taken; `ROW_LONG_WAYS_TO_PAGES` counts that.
+
+Five entries for `setParentKey` are confirmed again: the setters have a line for late copies now, behind the branch that the entries are about.
 
 **Two mutants are open and have no entry:** the fences in `RowPage.close` and `RowPage.requireOpen`. They order the reads of a copy and the look whether its page is still there
 between threads. No test can show their absence on this processor, and they are not without effect on others, so neither kind of entry of CONV-201 says the truth. The lane of a pull request
