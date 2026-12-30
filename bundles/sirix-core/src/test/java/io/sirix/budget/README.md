@@ -113,6 +113,7 @@ fresh, isolated JUnit reports with that inventory; Python tooling checks agreeme
 | `sirix-core` `ChangeLogWorkBudgetTest` | 20 projected row changes beside 256/4096 rows, all versioning types | slab bytes or slots grow with untouched rows; first old cells or represented base revisions disappear across page flushes, explicit barriers, cold reopening or revert; unchanged writer reads rebuild, encode or replay an already-applied batch |
 | `sirix-core` `RefusedOverflowLeafTableTest` | eight unused writer tables, then an actual overflow refusal | unused tables allocate 8 KiB or more; the positive witness fails to allocate the real 1 MiB backing array; concurrent first refusals lose an identity |
 | `sirix-core` `HotWriterLeafRetentionAllocationBudgetTest` | HOT puts that extend a leaf beside a committed neighbour and beside a logged one; puts of a posting and of an opaque value a stored leaf already holds | reading the committed neighbour allocates, or an ordinary put takes a guard on a leaf of the page cache instead of validating the unheld read; a put that changes nothing costs more on a stored leaf than on a logged one, or more than one smallest object (TXN-313) |
+| `sirix-core` `XmlLoadAllocationBudgetTest` | XML loads of 2,000 and 8,000 elements with a six-character text each: without white space, with it at both ends, of nothing else, and none; with and without the option that leaves out text of white space only; measured without a top-tier compiler | a text is copied between the parser and its record, white space makes a load dearer, the option copies a text it keeps or leaves something behind for one it drops, or an element without a text costs more than 672 bytes (JAPI-313) |
 | `sirix-core` `HOTSubInsertAllocationTest` | 16 puts of keys whose place in a node is taken, so that they go into a leaf below it; measured without a top-tier compiler | the writer makes a leaf page, a route with its path arrays, an exception or copies of the children's keys to find that out: more than 1 KiB for a put |
 | `sirix-core` `HOTStoredRouteWorkTest` | the first put of a transaction into a stored PATH trie with two levels of nodes, at a present and at an absent key; a new posting for a present key under every versioning type; puts of present and absent keys into a stored and into an owned PATH, NAME and aggregate leaf | copying a node of the route asks its other children for their page, a put searches its leaf a second time to change it, or the merged posting list is written on the stored leaf as well as on the copy (TXN-313) |
 | `sirix-core` `HOTFragmentMergeWorkTest` | a 400-entry PATH, NAME, CAS and projection leaf rebuilt from a full fragment and a 40-entry newer one | an entry of the older fragment is searched for a second time to insert it: more suffixes are read than one binary search per entry takes |
@@ -396,6 +397,11 @@ task and included in coverage, so sibling Mockito mocks cannot contaminate the m
 Mutation evidence (2026-11-02): restoring either unconditional empty-map lookup or removal in an
 interpreted JVM failed at 393,216 bytes (24 bytes per copy), against zero with the guards. The source
 was restored afterwards.
+
+`XmlLoadAllocationBudgetTest` reads the bytes of one more element from two loads of different size, in
+the `zeroAllocationBudgetTest` fork. It is no exact-zero budget. Before the repair of 2026-12-30 the
+same test failed in the same lane: a text added 257 bytes to its element, against 210 after it, and
+the element itself costs 665.6 bytes on both sides.
 
 `HotWriterLeafRetentionAllocationBudgetTest` compares two kinds of put in one loop: one that reads a
 committed neighbour, which the page cache owns, and one that reads a neighbour the transaction log

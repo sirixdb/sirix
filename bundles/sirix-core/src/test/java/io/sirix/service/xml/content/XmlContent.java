@@ -143,16 +143,16 @@ public final class XmlContent {
         : prefix + ":" + local;
   }
 
-  private static String start(final String name, final String uri, final TreeSet<String> bindings,
+  static String start(final String name, final String uri, final TreeSet<String> bindings,
       final TreeSet<String> attributes) {
     return "element " + name + " {" + nullToEmpty(uri) + "} " + bindings + " " + attributes;
   }
 
-  private static String binding(final String prefix, final String uri) {
+  static String binding(final String prefix, final String uri) {
     return "xmlns:" + nullToEmpty(prefix) + "=" + visible(nullToEmpty(uri));
   }
 
-  private static String attribute(final String name, final String uri, final String value) {
+  static String attribute(final String name, final String uri, final String value) {
     return name + " {" + nullToEmpty(uri) + "}=" + visible(value);
   }
 
@@ -207,8 +207,9 @@ public final class XmlContent {
       endRun();
       final TreeSet<String> values = new TreeSet<>();
       for (int i = 0; i < attributes.getLength(); i++) {
-        if (!attributes.getQName(i).startsWith("xmlns")) {
-          values.add(attribute(attributes.getQName(i), attributes.getURI(i), attributes.getValue(i)));
+        final String attribute = attributes.getQName(i);
+        if (!attribute.equals("xmlns") && !attribute.startsWith("xmlns:")) {
+          values.add(attribute(attribute, attributes.getURI(i), attributes.getValue(i)));
         }
       }
       items.add(start(name, uri, bindings, values));

@@ -76,8 +76,8 @@ final class XmlContentToolTest {
   }
 
   private CallToolResult create(final Map<String, Object> arguments) {
-    final Map<String, Object> all = new HashMap<>(
-        Map.of("database", DATABASE, "resource", RESOURCE, "format", "xml", "overwrite", true));
+    final Map<String, Object> all =
+        new HashMap<>(Map.of("database", DATABASE, "resource", RESOURCE, "format", "xml", "overwrite", true));
     all.putAll(arguments);
     return handlers.createResource(null, new CallToolRequest("sirix_create_resource", all));
   }

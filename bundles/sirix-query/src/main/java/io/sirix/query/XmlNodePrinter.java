@@ -7,13 +7,16 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Kind;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DefaultHandler;
+import io.sirix.access.trx.node.xml.ForwardingXmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.node.NodeKind;
+import io.sirix.query.node.XmlDBNode;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jspecify.annotations.Nullable;
 
 import java.io.PrintWriter;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
-import java.util.Deque;
 import java.util.List;
 
 import static java.util.Objects.requireNonNull;
@@ -60,18 +63,57 @@ final class XmlNodePrinter {
       node.parse(new Writer(null));
       return;
     }
-    final MixedContent mixed = new MixedContent();
-    node.parse(mixed);
-    node.parse(new Writer(mixed.elements));
+    node.parse(new Writer(mixedElements(node)));
     out.println();
   }
 
-  /** Finds the elements that have a text child. They are numbered in document order. */
+  /** The elements of a tree that have a text child, by their number in document order. */
+  private static BitSet mixedElements(final Node<?> node) {
+    if (node instanceof final XmlDBNode stored) {
+      return mixedElements(stored);
+    }
+    final MixedContent mixed = new MixedContent();
+    node.parse(mixed);
+    return mixed.elements;
+  }
+
+  /** Walks a stored tree with the moves of the cursor, which cost no allocation per node. */
+  private static BitSet mixedElements(final XmlDBNode node) {
+    // The reader of a query looks up the reader of the thread on each call; one look-up is enough.
+    final XmlNodeReadOnlyTrx cursor = node.getRtx() instanceof final ForwardingXmlNodeReadOnlyTrx shared
+        ? shared.nodeReadOnlyTrxDelegate()
+        : node.getRtx();
+    final BitSet mixed = new BitSet();
+    // The numbers of the elements around the current node, the innermost one on top.
+    final IntArrayList open = new IntArrayList();
+    int number = -1;
+    while (true) {
+      final NodeKind kind = cursor.getKind();
+      if (kind == NodeKind.ELEMENT) {
+        number++;
+      } else if (kind == NodeKind.TEXT && !open.isEmpty()) {
+        mixed.set(open.topInt());
+      }
+      if (cursor.moveToFirstChild()) {
+        open.push(number);
+        continue;
+      }
+      while (!open.isEmpty() && !cursor.moveToRightSibling()) {
+        cursor.moveToParent();
+        open.popInt();
+      }
+      if (open.isEmpty()) {
+        return mixed;
+      }
+    }
+  }
+
+  /** Finds the elements that have a text child in a tree that is not stored. */
   private static final class MixedContent extends DefaultHandler {
 
     private final BitSet elements = new BitSet();
 
-    private final Deque<Integer> open = new ArrayDeque<>();
+    private final IntArrayList open = new IntArrayList();
 
     private int count;
 
@@ -82,13 +124,13 @@ final class XmlNodePrinter {
 
     @Override
     public void endElement(final QNm name) {
-      open.pop();
+      open.popInt();
     }
 
     @Override
     public void text(final Atomic content) {
       if (!open.isEmpty()) {
-        elements.set(open.peek());
+        elements.set(open.topInt());
       }
     }
   }
