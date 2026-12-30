@@ -3122,6 +3122,8 @@ name or a path, not for one node key.
    A comparison of such a lane with a text MUST be made in numbers: the text is turned into a bound once for
    each class, also when it is not of the form of the class. A comparison of a lane with a dictionary tests each text of the
    dictionary at most once for each scan of the page, whatever the comparison is, and then only codes.
+   A constant with half of a surrogate pair has no bytes of its own: UTF-8 writes a question mark for it, which is
+   another text. A scan MUST NOT compare such a constant with the bytes of a lane.
 
 6. *A page without the path.* A page of which no shape has the path has no value of it. A scan MUST
    find that out from the shapes of the page and MUST NOT read its rows or its values.
@@ -4241,6 +4243,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-271 | See [FMT-271 evidence and remaining gaps](#fmt-271--cost-of-the-row-form-where-it-is-not-used). | partial |
 | FMT-272 | See [FMT-272 evidence and remaining gaps](#fmt-272--row-pages-are-read-in-place). | partial |
 | FMT-273 | See [FMT-273 evidence and remaining gaps](#fmt-273--no-record-is-lost-by-the-row-form). | partial |
+| FMT-278 | See [FMT-278 evidence and remaining gaps](#fmt-278--packed-text-columns). | partial |
 | FMT-279 | See [FMT-279 evidence and remaining gaps](#fmt-279--scans-read-rows). | partial |
 | FMT-301 | [HOTInvariantValidator.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidator.java); [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java) **Planned:** HOTFanoutConformance: inject one-child nodes at every production constructor/decoder/publish boundary; delete down to one child, cold reopen, then scan and point lookup. | designed |
 | FMT-302 | [HOTInvariantValidatorChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInvariantValidatorChecksTest.java); [HOTHeightOptimalTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTHeightOptimalTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java) **Planned:** HOTHeightBoundConformance: independent encoded-key discriminative-position oracle; empty/leaf-only/one-indirect conventions; ascending, descending, shuffled, long common-prefix and variable-length/prefix keys; valid boundaries and malformed repeated/decreasing/undefined/out-of-range leading positions; assert h <= D and D <= 8*L after mutation and cold reopen, across node types; compare lookup/scan with an ordered-map oracle. | designed |

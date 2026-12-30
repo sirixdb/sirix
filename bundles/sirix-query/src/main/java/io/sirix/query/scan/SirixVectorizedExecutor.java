@@ -8678,7 +8678,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return convertPredicateLeaf(cp, n, handle, true);
   }
 
-  private static boolean hasLossyStringLiteral(final CompiledPredicate cp, final int n) {
+  /** Whether the UTF-8 form of the literal of a leaf is another text: it has half of a surrogate pair. */
+  static boolean hasLossyStringLiteral(final CompiledPredicate cp, final int n) {
     final int literalIndex = cp.strIdx[n];
     if (literalIndex < 0) {
       return false;
