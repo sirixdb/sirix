@@ -35,6 +35,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static io.brackit.query.util.path.Path.parse;
@@ -166,6 +167,44 @@ final class HistoryTransferQueryTest {
       }
     }
     assertEquals(Set.of(), silent, "test setup: every query has an answer in some revision");
+  }
+
+  /**
+   * FMT-503: the names "Aa" and "BB" have the same hash, and the entry of the removed one leads to the
+   * other.
+   */
+  @Test
+  @Verifies("FMT-503")
+  void aFieldBehindARemovedNameIsFoundInTheCopy() throws Exception {
+    final Path names = Files.createDirectories(directory.resolve("names"));
+    final Path imported = Files.createDirectories(directory.resolve("imported"));
+    Databases.createJsonDatabase(new DatabaseConfiguration(names.resolve(DATABASE)));
+    final var export = new ByteArrayOutputStream();
+    try (var database = Databases.openJsonDatabase(names.resolve(DATABASE))) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+      try (var session = database.beginResourceSession(RESOURCE); var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[{\"Aa\":1,\"c\":7},{\"BB\":2,\"c\":7},{\"BB\":5,\"c\":8}]"),
+            JsonNodeTrx.Commit.NO);
+        writer.moveTo(3);
+        writer.remove();
+        writer.commit();
+      }
+      new HistoryExport(database).write(export);
+    }
+    new HistoryImport(new ByteArrayInputStream(export.toByteArray())).into(imported.resolve(DATABASE));
+    Databases.clearGlobalCaches();
+
+    try (var original = new Shell(names); var copied = new Shell(imported)) {
+      for (final var answer : Map.of("sum(for $r in DOC[] return $r.BB)", "7",
+          "count(for $r in DOC[] where $r.BB gt 3 return $r)", "1",
+          "for $r in DOC[] let $c := $r.c group by $c order by $c return sum($r.BB)", "2 5").entrySet()) {
+        final String text = text(answer.getKey(), 1);
+        assertEquals(answer.getValue(), original.scan(text), text);
+        assertEquals(answer.getValue(), copied.scan(text), text);
+        assertEquals(answer.getValue(), copied.indexed(text), text + " with indexes");
+      }
+    }
   }
 
   /** Runs queries against one store, with and without its indexes. */

@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name), FMT-701, FMT-703, FMT-704 and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision). A copy of a
+  history has the kept entries of removed names with their keys, and an export states them.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
   [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
   Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page

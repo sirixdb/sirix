@@ -12,6 +12,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
 import java.util.Objects;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
+import it.unimi.dsi.fastutil.ints.IntIterator;
+import it.unimi.dsi.fastutil.ints.IntRBTreeSet;
 
 import static java.util.Objects.requireNonNull;
 
@@ -121,6 +124,29 @@ public final class JsonRevisionChanges {
         oldRoot.getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages(),
         newRoot.getIndirectRecordToRevisionsIndexPageReference(),
         newRoot.getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages());
+  }
+
+  /** Visit the names whose entry stays without a node that carries them, and those that did (FMT-503). */
+  public void keptNames(final Visitor<String> visitor) {
+    requireNonNull(visitor);
+    final var oldReader = before.getStorageEngineReader();
+    final var newReader = after.getStorageEngineReader();
+    final var oldRoot = oldReader.getActualRevisionRootPage();
+    final var newRoot = newReader.getActualRevisionRootPage();
+    if (oldRoot.getNamePageReference().getKey() == newRoot.getNamePageReference().getKey()) {
+      return;
+    }
+    final Int2ObjectSortedMap<String> old = oldReader.getNamePage(oldRoot).keptJsonNames(oldReader);
+    final Int2ObjectSortedMap<String> current = newReader.getNamePage(newRoot).keptJsonNames(newReader);
+    final var keys = new IntRBTreeSet(old.keySet());
+    keys.addAll(current.keySet());
+    for (final IntIterator iterator = keys.iterator(); iterator.hasNext();) {
+      final int key = iterator.nextInt();
+      final String name = current.get(key);
+      if (!Objects.equals(old.get(key), name)) {
+        visitor.visit(key, name);
+      }
+    }
   }
 
   private static int @Nullable [] history(final StorageEngineReader reader, final long key) {

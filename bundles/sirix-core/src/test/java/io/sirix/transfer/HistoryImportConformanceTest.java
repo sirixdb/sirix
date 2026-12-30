@@ -1,5 +1,7 @@
 package io.sirix.transfer;
 
+import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -33,6 +35,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import static io.sirix.transfer.TransferTestSupport.ADA;
 import static io.sirix.transfer.TransferTestSupport.BOB;
@@ -312,6 +316,34 @@ class HistoryImportConformanceTest {
           assertNotEquals(source1.getIncarnationId(), copy.getIncarnationId());
         }
       }
+    }
+  }
+
+  /**
+   * Every member of the two settings files is part of an export or named in FMT-704 as left out. A
+   * member that a later version adds fails here until it is one or the other.
+   */
+  @Test
+  @Verifies("FMT-704")
+  void aSettingIsExportedOrNamedAsLeftOut() throws IOException {
+    final Path source = write(directory.resolve("source"),
+        settings().validTimeConfig(new ValidTimeConfig("/[]/from", "/[]/to")).requirePreconditions(true),
+        insert("[1]"));
+    final var known = new TreeSet<>(JsonParser.parseString(lines(export(source)).get(1))
+                                              .getAsJsonObject()
+                                              .getAsJsonObject("settings")
+                                              .keySet());
+    known.addAll(List.of("binaryEncoding", "persistenter", "resourceID", "aggregateKernel", "resourceUuid",
+        "incarnationId", "checksum"));
+    assertEquals(known, members(source.resolve("resources").resolve(RESOURCE).resolve("ressetting.obj")));
+
+    assertEquals(new TreeSet<>(List.of("ID", "databaseId", "databaseType", "maxSegmentAllocationSize", "checksum")),
+        members(source.resolve("dbsetting.obj")));
+  }
+
+  private static Set<String> members(final Path settings) throws IOException {
+    try (var reader = new JsonReader(Files.newBufferedReader(settings))) {
+      return new TreeSet<>(JsonParser.parseReader(reader).getAsJsonObject().keySet());
     }
   }
 

@@ -123,6 +123,10 @@ final class SameAnswers {
         copyStorage.getActualRevisionRootPage().getLastRevertRevision());
     assertEquals(sourceStorage.getActualRevisionRootPage().getMaxNodeKeyInRecordToRevisionsIndex(),
         copyStorage.getActualRevisionRootPage().getMaxNodeKeyInRecordToRevisionsIndex());
+    for (final String name : List.of("Aa", "BB", "a", "b", "c", "q\"\\", "日")) {
+      assertEquals(sourceStorage.keyForName(name, NodeKind.OBJECT_NAMED_NUMBER),
+          copyStorage.keyForName(name, NodeKind.OBJECT_NAMED_NUMBER), "key of " + name);
+    }
     source.moveToDocumentRoot();
     copy.moveToDocumentRoot();
     final var expected = new DescendantAxis(source, IncludeSelf.YES);

@@ -102,6 +102,8 @@ import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
+import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -4932,6 +4934,8 @@ final class JsonNodeTrxImpl extends
       JsonDetachedSideState.importHistoryEntry(storageEngineWriter, revision);
       bulkAccountMutations(1);
     }
+    // An empty document has no names, and so no kept ones.
+    importKeptNames(JsonDetachedSideState.keptNames(revision, new Int2ObjectRBTreeMap<>()));
     final boolean statistics = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
     JsonImportedTree.check(this, nodes, () -> {
       if (statistics) {
@@ -4942,6 +4946,11 @@ final class JsonNodeTrxImpl extends
     controller.buildForImport(missing, definitions, this);
     moveToDocumentRoot();
     commitImported(revision.commit());
+  }
+
+  private void importKeptNames(final Int2ObjectSortedMap<String> kept) {
+    storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                       .importKeptJsonNames(kept, storageEngineWriter);
   }
 
   private JsonReplayPaths.Changes importPaths(final JsonReplaySideState side) {
@@ -4992,6 +5001,9 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
+      final Int2ObjectSortedMap<String> keptNamesBefore =
+          storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                             .keptJsonNames(storageEngineWriter);
       final LongSet reclassified = replayReclassifiedValues(delta);
       final LongSet additionalIndexKeys = replayAdditionalIndexKeys(delta);
       additionalIndexKeys.addAll(reclassified);
@@ -5044,6 +5056,7 @@ final class JsonNodeTrxImpl extends
       JsonReplayTransitionValidator.validate(this, delta);
       final var importedPaths = importPaths(side);
       side.importHistory(storageEngineWriter);
+      importKeptNames(side.keptNames(keptNamesBefore));
       if (imported != null) {
         for (final var record : delta.puts().values()) {
           requirePath(record);

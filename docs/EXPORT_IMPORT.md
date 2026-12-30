@@ -72,10 +72,22 @@ grep '^{"revision"' history.jsonl | jq '{revision, committed, author: .author.na
 [PlainReader.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/PlainReader.java) is a
 complete reader in about 250 lines that uses nothing of SirixDB.
 
+## Choices and their price
+
+| Choice | Instead | Price of the other one |
+| --- | --- | --- |
+| Lines for name keys that stay taken after a removal (`keptName`, `releasedName`) | leave them out | a field whose name collides with a removed one is not found by a compiled scan of the copy |
+| An import checks that every name is found at its key | trust the digest | a file from another writer could hide a field; the check reads the names of a revision once |
+| A resource with a vector index is refused | export it without the index | the loss would show only in a later search; embeddings cannot be computed from the document |
+| The settings of the database are named here and not exported | write them into the file | a memory limit of one machine would be applied to another |
+
 ## What is not covered
 
 - XML databases, and resources with a vector index. The export refuses them.
 - Resources from which revisions were pruned. A history that is not complete is not exported.
 - Other settings for the copy, such as another versioning type.
+- What belongs to the installation and not to the data: the identity of the database and of the
+  resource, encryption keys, the memory limit of the database (`maxSegmentAllocationSize`), and the
+  files with update operations, which are a cache. The copy gets its own.
 - The nodes that one revision changes are held in memory while it is imported. The first load of a
   resource is not, whatever its size.

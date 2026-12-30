@@ -3122,8 +3122,8 @@ decrements with exact integers.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`
-- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java)
+- **Code:** [Names.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/Names.java):`probe`, `removeName`, `releaseUnusedEntries`, `importKeptNames`
+- **Verified by:** [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java) (random insertions and removals against a plain map); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java); [CopiedNamesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/transfer/CopiedNamesConformanceTest.java) (copies by export and import and from an open source)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding S6 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The audit proposed to keep the entry of every removed name. That would let a dictionary grow with the names it once had, so an entry is kept only while something stands behind it.
 
@@ -3140,10 +3140,15 @@ carries the name, but the key is taken. When the last occurrence of a name is re
 2. otherwise its two records MUST be removed, and so MUST the kept entries directly in front of it, one
    after the other.
 
-A kept entry MUST NOT be given to another name. The next occurrence of its own name counts it up from
+A kept entry MUST NOT be given to another name, except that a revert restores the dictionary of its
+target revision with everything else. The next occurrence of its own name counts it up from
 0 again. A name therefore has at most one key in a revision and keeps it for as long as a record
 carries it, and a reader finds it by the walk alone. A dictionary whose names are all in use has no
 kept entry.
+
+A copy of a history, by an import (FMT-703) or from an open source (TXN-406), MUST have the same
+entries with the same keys and counts in every revision. The copied nodes do not determine the kept
+ones, so the copy takes those from its source.
 
 **Acceptance criteria.** Compare random insertions and removals of names whose hashes are equal or
 neighbours, also around 2^31 − 1, −2, −1 and 0, with a plain map: one key for each name in use, exact
@@ -3498,6 +3503,7 @@ so the stream can be written and read once from front to back.
 | `{"path":<key>,…}`, `{"removedPath":<key>}` | below | an added or changed, or a removed, class of the path summary |
 | `{"node":<key>,…}`, `{"removed":<key>}` | below | the node as it is in this revision, added or changed; or a node that is not part of it any more |
 | `{"history":<key>,…}`, `{"removedHistory":<key>}` | `keep`, `add` | the stored node history of a resource that keeps one: the first `keep` revisions of the entry before, followed by the revisions in `add`; they ascend strictly, because a revision is listed once however often its commit wrote the node (VER-207) |
+| `{"keptName":<key>,…}`, `{"releasedName":<key>}` | `name` | the dictionary entry of a removed name that stays taken (FMT-503) since this revision, by its name key; or an entry that was kept in the revision before and is not any more |
 | `{"check":<n>,…}` | `sha256` | the *n* lines before this one are complete |
 | `{"end":<n>,…}` | `sha256` | last line; the *n* lines before it are the whole export |
 
@@ -3514,8 +3520,8 @@ Revision 1 lists every node. Every later revision lists the *changes* against th
 before it: a `node` line holds the complete node, never a part of it, and a node without a line is
 unchanged. Applying the lines of revisions 1 to *r* to an empty map from key to node therefore gives
 exactly the document of revision *r*. Within a revision the lines MUST come in the order of the
-table: `indexes`, then the path lines, then the node lines, then the history lines. In each of the
-three groups the lines, those that add and those that remove, come by ascending key, and a key MUST
+table: `indexes`, then the path lines, then the node lines, then the history lines, then the lines of
+kept names. In each of the four groups the lines, those that add and those that remove, come by ascending key, and a key MUST
 NOT occur twice. One walk over the changed record pages gives this order, so nothing is sorted.
 
 **Text.** In a string, `"` and `\` are written as `\"` and `\\`, a control character as `\u00` with two
@@ -3547,6 +3553,11 @@ value, and for `decimal` also its scale.
 `children`, `descendants`, `level`, `references`, `previous` and `modified`, in this order and with the
 rules above; `level` and `references` are absent when they are 0. `kind` is `document` for class 0, the
 root of the summary, `field` for the class of a field, and `array` for the class of an array.
+
+**Kept names.** A name key can stay taken although no node carries its name, and which ones do depends
+on the edits inside the commits, not on the content of the revisions (FMT-503). Without these lines a
+reader could not tell where the walk for a name goes on, and a copy would give the next node with the
+name another key than the source. Most histories have no such line.
 
 **Checks.** `sha256` is the SHA-256 digest, in lowercase hexadecimal, of every byte of the stream
 before the line that holds it. A `check` line MUST end every revision, and at most 4096 other lines
@@ -3640,7 +3651,8 @@ revisions than the export states, and MUST be removed before the import is repea
 The first revision that loads content into the empty document MUST be imported with a bounded number
 of nodes in memory, whatever its size. Every other revision MAY hold the nodes it changes. The links,
 kinds, counts and DeweyIDs of the imported nodes MUST be checked against each other before a revision
-is committed, and so MUST the links of the classes of the path summary. A stream whose nodes or
+is committed, and so MUST the links of the classes of the path summary. Every name of a revision MUST
+be found at its key by the walk of FMT-503, and a kept name MUST be one that FMT-503 keeps. A stream whose nodes or
 classes form no tree is refused. A node keeps its kind for as long as it has its key, and a line that
 states another kind for one MUST be refused.
 
@@ -3656,8 +3668,8 @@ states another kind for one MUST be refused.
 
 **Carried**, because a caller can see them and no computation from the content gives them back: node
 keys and the highest allocated one, the links and stored counts, DeweyIDs, revision stamps, the
-stored node history, name keys, the classes of the path summary with their keys, whether a commit
-published a revert, and the definitions of the secondary indexes with their ids in the revision that
+stored node history, name keys and the names that keep theirs without a node (FMT-503), the classes of
+the path summary with their keys, whether a commit published a revert, and the definitions of the secondary indexes with their ids in the revision that
 created, changed or dropped them.
 
 Node hashes are carried too. They depend on the content and on the hash function, which the settings
@@ -3675,13 +3687,16 @@ definition says about values that its index leaves out is carried: an index that
 incomplete is incomplete in the copy, too, and one that the source calls complete is built complete.
 
 **Settings.** `settings` holds the members of CONF-102 under their names, except these:
-`binaryEncoding`, `persistenter`, `resourceID` and `aggregateKernel` describe the store and not the
-data; `resourceUuid` and `incarnationId` are the identity of one installation, and the import gives
-the copy its own, so that no token or cache entry of the source is valid for it; and
-`byteHandlerClasses` is replaced by `byteHandlers`, a list of the handler names `lz4`, `deflate`
-and `encryption`. An import of a resource with `encryption` creates a new key. An unknown,
-missing or repeated member MUST be refused. The database is created with the settings of its own
-defaults; its type is that of the stream.
+`binaryEncoding`, `persistenter`, `resourceID`, `aggregateKernel` and `checksum` describe the store
+and not the data; `resourceUuid` and `incarnationId` are the identity of one installation, and the
+import gives the copy its own, so that no token or cache entry of the source is valid for it.
+`byteHandlers` is the list of the handler names `lz4`, `deflate` and `encryption` without their keys.
+An import of a resource with `encryption` creates a new key. An unknown,
+missing or repeated member MUST be refused. The content of an `extensions` object is not exported,
+because no reader of the settings retains it (CONF-102). Of the database settings (CONF-103) only
+`databaseType` is part of the stream. `ID` and `databaseId` belong to one installation, and
+`maxSegmentAllocationSize` bounds its memory: a database that the import creates gets its own, and an
+existing one keeps them.
 
 **Left out:** the update-diff files, which are a cache (FMT-218); a comparison computes its answer
 without them. Page layout, page salts and checksums are those of the importing store.

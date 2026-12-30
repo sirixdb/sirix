@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayInputStream;
@@ -509,6 +510,15 @@ class DamagedExportConformanceTest {
       writer.remove();
       writer.moveTo(1);
       writer.insertObjectRecordAsFirstChild("c", new NumberValue(3));
+    }, (writer, _) -> writer.revertTo(1), (writer, _) -> {
+      writer.moveTo(4);
+      writer.remove();
+      writer.moveTo(1);
+      writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(3));
+      writer.moveTo(1);
+      writer.insertObjectRecordAsFirstChild("BB", new NumberValue(3));
+      writer.moveToRightSibling();
+      writer.remove();
     }, (writer, _) -> writer.revertTo(1));
     final List<String> indexed = lines(export(source));
     final Set<String> kinds = new TreeSet<>();
@@ -524,7 +534,56 @@ class DamagedExportConformanceTest {
       }
     }
     assertEquals(Set.of("sirixExport", "resource", "revision", "indexes", "path", "removedPath", "node", "removed",
-        "history", "removedHistory", "check", "end"), kinds);
+        "history", "removedHistory", "keptName", "releasedName", "check", "end"), kinds);
+  }
+
+  /**
+   * Lines about kept names that contradict FMT-503. The names "Aa" and "BB" have the hash 2112, "Aa" is
+   * removed in revision 2 and "BB" in revision 3.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '\0', textBlock = """
+      kept name left out             | {"keptName":2112,"name":"Aa"}  |                                 | is not found at its key 2113
+      another name kept              | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Ab"}   | is not found at its key 2112
+      name of a used key             | {"keptName":2112,"name":"Aa"}  | {"keptName":2113,"name":"BB"}   | is in use
+      nothing behind the key         | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Aa"} ; {"keptName":97,"name":"a"} | does not follow
+      nothing behind a later key     | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Aa"} ; {"keptName":2114,"name":"BC"} | is free
+      key beyond 32 bits             | {"keptName":2112,"name":"Aa"}  | {"keptName":4294969408,"name":"Aa"} | more than 32 bits
+      no name                        | {"keptName":2112,"name":"Aa"}  | {"keptName":2112}               | name
+      released before it was kept    | {"keptName":2112,"name":"Aa"}  | {"releasedName":2112}           | was not kept
+      release left out               | {"releasedName":2112}          |                                 | is free
+      release with a name            | {"releasedName":2112}          | {"releasedName":2112,"name":"Aa"} | Expected '}'
+      """)
+  void aKeptNameThatIsNoneIsRefused(final String what, final String match, final @Nullable String replacement,
+      final String reason) throws IOException {
+    final Path source =
+        write(directory.resolve("names"), settings(), insert("[{\"Aa\":1},{\"BB\":2}]"), (writer, _) -> {
+          writer.moveTo(3);
+          writer.remove();
+        }, (writer, _) -> {
+          writer.moveTo(5);
+          writer.remove();
+        });
+    final List<String> changed = new ArrayList<>(lines(export(source)));
+    final int line = line(changed, match);
+    assertEquals(match, changed.remove(line), "test setup");
+    if (replacement != null) {
+      changed.addAll(line, List.of(replacement.split(" ; ")));
+    }
+
+    final ExportRefusedException refusal = refuse(sealed(changed));
+
+    assertTrue(message(refusal).contains(reason), what + ": " + message(refusal));
+  }
+
+  /** A key that no walk from the hash of the name reaches would hide the field from every query. */
+  @Test
+  void aNameWithAKeyThatIsNotItsOwnIsRefused() throws IOException {
+    final Path source = write(directory.resolve("names"), settings(), insert("[{\"b\":1}]"));
+    final List<String> changed = new ArrayList<>(lines(export(source)));
+    changed.replaceAll(line -> line.replace("\"nameKey\":98", "\"nameKey\":99"));
+
+    assertTrue(message(refuse(sealed(changed))).contains("The name 'b' is not found at its key 99"));
   }
 
   /**

@@ -11,7 +11,8 @@ import java.util.List;
  * (FMT-703).
  *
  * <p>
- * The importer reads all path changes, then all node changes, then all history changes. Each
+ * The importer reads all path changes, then all node changes, then all history changes, then the
+ * changes of the kept names. Each
  * {@code next} method moves to the next change of its kind by ascending key and returns
  * {@code false} after the last one; the accessors describe the change it moved to.
  */
@@ -55,4 +56,11 @@ public interface JsonRevisionStream {
 
   /** The revisions that follow the kept ones. */
   int[] addedRevisions();
+
+  /** The next name key whose entry stays without a node that carries the name (FMT-503), or did. */
+  boolean nextKeptName();
+
+  /** The name whose entry stays, or {@code null} when it stays no longer. */
+  @Nullable
+  String keptName();
 }

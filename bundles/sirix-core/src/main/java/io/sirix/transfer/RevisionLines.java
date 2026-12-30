@@ -36,12 +36,14 @@ final class RevisionLines implements JsonRevisionStream {
   private long pathKey = -1;
   private long nodeKey = -1;
   private long historyKey = -1;
+  private long keptNameKey = Long.MIN_VALUE;
 
   private long key;
   private @Nullable JsonReplayPathRecord path;
   private @Nullable JsonReplayRecord node;
   private int keptRevisions;
   private int[] addedRevisions = new int[0];
+  private @Nullable String keptName;
 
   /**
    * Reads the first lines of a revision.
@@ -223,6 +225,31 @@ final class RevisionLines implements JsonRevisionStream {
     }
     advance();
     return true;
+  }
+
+  @Override
+  public boolean nextKeptName() {
+    final boolean present = "keptName".equals(lines.kind());
+    if (!present && !"releasedName".equals(lines.kind())) {
+      return false;
+    }
+    keptNameKey = keyAfter(keptNameKey);
+    if (key != (int) key) {
+      throw lines.refuse("The name key " + key + " has more than 32 bits", null);
+    }
+    if (present) {
+      lines.required("name");
+      keptName = lines.string();
+    } else {
+      keptName = null;
+    }
+    advance();
+    return true;
+  }
+
+  @Override
+  public @Nullable String keptName() {
+    return keptName;
   }
 
   private long keyAfter(final long previous) {

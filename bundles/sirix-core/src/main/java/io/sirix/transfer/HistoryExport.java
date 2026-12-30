@@ -281,6 +281,21 @@ public final class HistoryExport {
           }
         });
       }
+      changes.keptNames((key, name) -> {
+        try {
+          writeKeptName(key, name);
+        } catch (final IOException e) {
+          throw new UncheckedIOException(e);
+        }
+      });
+    }
+
+    private void writeKeptName(final long key, final @Nullable String name) throws IOException {
+      if (name == null) {
+        lines.line("releasedName").value(key).end();
+      } else {
+        lines.line("keptName").value(key).member("name").value(name).end();
+      }
     }
 
     private void writePath(final long key, final @Nullable JsonReplayPathRecord path) throws IOException {

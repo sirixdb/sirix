@@ -12,6 +12,8 @@ import io.sirix.node.SirixDeweyID;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.json.JsonDocumentRootNode;
+import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -230,6 +232,27 @@ public final class JsonDetachedSideState implements JsonReplaySideState {
     target.persistRecord(new RevisionReferencesNode(key, revisions), IndexType.RECORD_TO_REVISIONS, 0);
     final var root = target.getActualRevisionRootPage();
     root.setMaxNodeKeyInRecordToRevisionsIndex(Math.max(key, root.getMaxNodeKeyInRecordToRevisionsIndex()));
+  }
+
+  @Override
+  public Int2ObjectSortedMap<String> keptNames(final Int2ObjectSortedMap<String> before) {
+    return keptNames(revision, before);
+  }
+
+  /** Read the changes of the kept names, the last ones of a revision, and apply them. */
+  public static Int2ObjectSortedMap<String> keptNames(final JsonRevisionStream revision,
+      final Int2ObjectSortedMap<String> before) {
+    final var kept = new Int2ObjectRBTreeMap<>(before);
+    while (revision.nextKeptName()) {
+      final int key = Math.toIntExact(revision.key());
+      final String name = revision.keptName();
+      if (name != null) {
+        kept.put(key, name);
+      } else if (kept.remove(key) == null) {
+        throw new IllegalStateException("The name key " + key + " was not kept");
+      }
+    }
+    return kept;
   }
 
   @Override

@@ -105,6 +105,8 @@ public final class StoredHistory implements ModelledHistory {
   final Plan plan;
   final java.nio.file.Path location;
   final String resource;
+  /** Without vectors the history can be exported (FMT-702). */
+  private final boolean withVectors;
   /** Index 0 is the empty revision of the bootstrap. */
   final List<State> revisions = new ArrayList<>();
   private final SplittableRandom random;
@@ -117,16 +119,27 @@ public final class StoredHistory implements ModelledHistory {
 
   /** The history of one resource; {@link #create} makes the database unless another one did. */
   public StoredHistory(final Plan plan, final java.nio.file.Path location, final String resource) {
+    this(plan, location, resource, true);
+  }
+
+  private StoredHistory(final Plan plan, final java.nio.file.Path location, final String resource,
+      final boolean withVectors) {
+    this.withVectors = withVectors;
     this.plan = plan;
     this.location = location;
     this.resource = resource;
     random = new SplittableRandom(plan.seed);
   }
 
+  /** The same history without the vector index, before it is created. */
+  public StoredHistory withoutVectors() {
+    return new StoredHistory(plan, location, resource, false);
+  }
+
   /** This history up to {@code newest}, to be continued in a copy of the store at another place. */
   @Override
   public StoredHistory continuedAt(final java.nio.file.Path copy, final int newest) {
-    final StoredHistory continued = new StoredHistory(plan, copy, resource);
+    final StoredHistory continued = new StoredHistory(plan, copy, resource, withVectors);
     continued.revisions.addAll(revisions.subList(0, newest + 1));
     continued.unique = unique + 1_000_000;
     continued.write = write + 1_000_000;
@@ -198,7 +211,7 @@ public final class StoredHistory implements ModelledHistory {
     }
   }
 
-  private static void declareIndexes(final JsonResourceSession session, final JsonNodeTrx writer) {
+  private void declareIndexes(final JsonResourceSession session, final JsonNodeTrx writer) {
     final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
     controller.createIndexes(Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON),
         IndexDefs.createPathIdxDef(Set.of(path("/[]/price"), path("/[]/zone"), path("/[]/tags/[]")), 0,
@@ -212,7 +225,9 @@ public final class StoredHistory implements ModelledHistory {
         writer);
     TemporalAggregateDeclarations.declare(controller, writer, "/[]", List.of("zone"),
         List.of("count(*)", "sum(price)", "min(price)", "max(price)"));
-    VECTORS.createIndex(writer.getStorageEngineWriter(), VECTOR_DEFINITION, DatabaseType.JSON);
+    if (withVectors) {
+      VECTORS.createIndex(writer.getStorageEngineWriter(), VECTOR_DEFINITION, DatabaseType.JSON);
+    }
   }
 
   @Override
@@ -486,6 +501,9 @@ public final class StoredHistory implements ModelledHistory {
   }
 
   private void addVector(final JsonNodeTrx writer, final State state) {
+    if (!withVectors) {
+      return;
+    }
     final float[] vector = new float[DIMENSION];
     for (int lane = 0; lane < DIMENSION; lane++) {
       vector[lane] = (float) random.nextDouble(-1, 1);

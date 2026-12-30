@@ -44,6 +44,7 @@ import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
@@ -569,6 +570,19 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
       jsonObjectKeys = getNames(writer, JSON_OBJECT_KEY_REFERENCE_OFFSET);
     }
     jsonObjectKeys.importName(key, name, writer);
+  }
+
+  /** The kept entries of removed JSON field names (FMT-503), by ascending key. */
+  public Int2ObjectSortedMap<String> keptJsonNames(final StorageEngineReader reader) {
+    return namesForRead(NodeKind.OBJECT_NAMED_OBJECT, reader).keptNames();
+  }
+
+  /** Make the kept entries of the JSON field names those of an imported revision. */
+  public void importKeptJsonNames(final Int2ObjectMap<String> kept, final StorageEngineWriter writer) {
+    if (jsonObjectKeys == null) {
+      jsonObjectKeys = getNames(writer, JSON_OBJECT_KEY_REFERENCE_OFFSET);
+    }
+    jsonObjectKeys.importKeptNames(kept, writer);
   }
 
   /**

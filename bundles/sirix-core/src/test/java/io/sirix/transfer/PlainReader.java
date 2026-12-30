@@ -41,13 +41,15 @@ final class PlainReader {
   private static final List<String> REVISION_MEMBERS =
       List.of("revision", "committed", "author", "message", "reverted", "maxNodeKey", "maxPathKey");
   private static final Map<String, Integer> GROUPS =
-      Map.of("indexes", 1, "path", 2, "removedPath", 2, "node", 3, "removed", 3, "history", 4, "removedHistory", 4);
+      Map.of("indexes", 1, "path", 2, "removedPath", 2, "node", 3, "removed", 3, "history", 4, "removedHistory", 4,
+          "keptName", 5, "releasedName", 5);
 
   private final Map<String, List<Revision>> resources = new TreeMap<>();
   private final List<Revision> revisions = new ArrayList<>();
   private final Map<Long, JsonObject> nodes = new TreeMap<>();
   private final Map<Long, JsonObject> paths = new TreeMap<>();
   private final Map<Long, List<Integer>> histories = new TreeMap<>();
+  private final Map<Long, String> keptNames = new TreeMap<>();
   private List<String> indexes = List.of();
   private @Nullable JsonObject resource;
   private @Nullable JsonObject revision;
@@ -153,6 +155,7 @@ final class PlainReader {
     nodes.clear();
     paths.clear();
     histories.clear();
+    keptNames.clear();
     indexes = List.of();
     resource = null;
   }
@@ -190,7 +193,12 @@ final class PlainReader {
         assertEquals(entry.stream().sorted().toList(), entry);
         histories.put(key, entry);
       }
-      default -> assertNotNull(histories.remove(key));
+      case "removedHistory" -> assertNotNull(histories.remove(key));
+      case "keptName" -> {
+        assertEquals(List.of("keptName", "name"), List.copyOf(line.keySet()));
+        keptNames.put(key, line.get("name").getAsString());
+      }
+      default -> assertNotNull(keptNames.remove(key));
     }
   }
 
@@ -208,6 +216,7 @@ final class PlainReader {
       return;
     }
     assertTrue(checked, "a revision ends with a check");
+    requireNames();
     final int number = revision.get("revision").getAsInt();
     assertEquals(revisions.size(), number);
     final Instant committed = Instant.parse(revision.get("committed").getAsString());
@@ -222,6 +231,27 @@ final class PlainReader {
             : message.getAsString(),
         revision.has("reverted"), revision.get("maxNodeKey").getAsLong(), indexes, document()));
     revision = null;
+  }
+
+  /** FMT-503: a walk from the hash of a name ends at its key, and a removed name stays for a reason. */
+  private void requireNames() {
+    final Map<Long, String> names = new TreeMap<>(keptNames);
+    for (final JsonObject node : nodes.values()) {
+      if (node.has("name")) {
+        final String name = node.get("name").getAsString();
+        assertTrue(!keptNames.containsKey(node.get("nameKey").getAsLong()), "a name in use is no kept one");
+        final String same = names.put(node.get("nameKey").getAsLong(), name);
+        assertTrue(same == null || same.equals(name), "one name for a key");
+      }
+    }
+    names.forEach((key, name) -> {
+      long position = name.hashCode();
+      while (position != key) {
+        assertTrue(names.containsKey(position), "the walk for " + name + " ends in front of its key " + key);
+        position++;
+      }
+    });
+    keptNames.keySet().forEach(key -> assertTrue(names.containsKey(key + 1), "nothing stands behind " + key));
   }
 
   private JsonObject node(final long nodeKey) {
