@@ -15,6 +15,8 @@ import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.bytes.ByteArrayList;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,8 +24,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
@@ -229,6 +233,41 @@ final class RowPageDamageConformanceTest {
     }
     final String message = refusal(HexFormat.of().parseHex(damaged), shapes.table());
     assertTrue(message.startsWith("Damaged row page 0: ") && message.contains(reason), message);
+  }
+
+  /**
+   * Whatever is behind a body, its records are the same. Values are read eight bytes at a time, so a body with fewer behind it is copied,
+   * and whoever leaves eight, as a commit does that checks what it has written, pays for no copy: its records are read where they stand.
+   */
+  @Test
+  void aBodyWithEightBytesBehindItIsReadWhereItStands() {
+    final List<RowRecordFixture> records = List.of(new RowRecordFixture(0, 50, ALONE, 0, 0, 1, 1, -1, 1,
+        RowRecordFixture.text("Übergabe")));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] whole = image(0, records, shapes);
+    final int length = whole.length - 5;
+    final byte[] text = "Übergabe".getBytes(StandardCharsets.UTF_8);
+    byte[] expected = null;
+    for (int behind = 0; behind <= 20; behind++) {
+      final byte[] body = Arrays.copyOfRange(whole, 5, whole.length + behind);
+      Arrays.fill(body, length, body.length, (byte) 0xA5);
+      final RowPageDecoder decoder = RowPageDecoder.current();
+      decoder.decode(body, length, 0, shapes.table());
+      final byte[] record = record(decoder);
+      if (expected == null) {
+        expected = record;
+      }
+      assertArrayEquals(expected, record, behind + " bytes behind it");
+      final int at = Collections.indexOfSubList(ByteArrayList.wrap(body), ByteArrayList.wrap(text));
+      assertTrue(at > 0, "the text is not packed");
+      body[at + 4] = 'X';
+      assertEquals(behind >= Long.BYTES, !Arrays.equals(expected, record(decoder)), behind + " bytes behind it");
+    }
+  }
+
+  private static byte[] record(final RowPageDecoder decoder) {
+    final byte[] target = new byte[decoder.maxBytes(0)];
+    return Arrays.copyOf(target, decoder.writeRecord(0, target));
   }
 
   /** Objects and fields: three rows of two records, whose links are those of page 1, all of them right there. */
