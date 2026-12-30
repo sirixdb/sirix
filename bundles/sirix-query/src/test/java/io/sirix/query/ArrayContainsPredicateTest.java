@@ -5,6 +5,7 @@ import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import io.sirix.query.json.BasicJsonDBStore;
 import org.junit.jupiter.api.AfterEach;
@@ -128,6 +129,7 @@ final class ArrayContainsPredicateTest {
    */
   @Test
   @DisplayName("the column route answers exactly what the record route answers")
+  @SlottedPages("the pages that slotted columns served are counted; a page of rows has none")
   void theColumnRouteAgreesWithTheRecordRoute() throws Exception {
     long servedAcrossShapes = 0;
     // Every genre in the corpus, not just a common one. A page seam that the column route mishandles

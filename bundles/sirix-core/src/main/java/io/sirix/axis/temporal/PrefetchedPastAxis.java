@@ -75,6 +75,9 @@ public final class PrefetchedPastAxis<R extends NodeReadOnlyTrx & NodeCursor, W 
   }
 
   /** Whether the key lies at or below the frontier of the revision {@code rtx} reads; closes it. */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private boolean allocatedIn(final R rtx) {
     try (rtx) {
       return nodeKey <= rtx.getMaxNodeKey();

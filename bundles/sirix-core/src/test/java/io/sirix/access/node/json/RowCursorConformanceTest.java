@@ -26,6 +26,7 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
+import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeAppender;
@@ -334,6 +335,9 @@ final class RowCursorConformanceTest {
             }
             requireSameValue(expected, cursor, where);
             requireSameRecord(expected, cursor, key, where);
+            if (found) {
+              requireSameAnswerToTheFirstQuestion(expected, cursor, key, where);
+            }
             final Method move = MOVES.get(random.nextInt(MOVES.size()));
             assertEquals(call(move, expected), call(move, cursor), where + ": " + move.getName());
             assertEquals(answers(expected), answers(cursor), where + ": " + move.getName());
@@ -369,6 +373,30 @@ final class RowCursorConformanceTest {
       assertEquals(expected.readFusedStringUtf8(bytes), cursor.readFusedStringUtf8(found), node + " into " + room);
       assertArrayEquals(bytes, found, node + " into " + room);
     }
+  }
+
+  /** What is asked right after a move, before the cursor has a view of the node or has read its value. */
+  private static void requireSameAnswerToTheFirstQuestion(final JsonNodeReadOnlyTrx expected,
+      final JsonNodeReadOnlyTrx cursor, final long key, final String where) {
+    final byte[] bytes = expected.getValueBytes();
+    comeBackTo(cursor, key);
+    assertFalse(cursor.valueEquals(null), where);
+    comeBackTo(cursor, key);
+    assertTrue(cursor.valueEquals(bytes), where);
+    if (expected.getKind() == NodeKind.OBJECT_NAMED_STRING) {
+      final byte[] text = new byte[bytes.length];
+      comeBackTo(cursor, key);
+      final ObjectNamedStringNode view = (ObjectNamedStringNode) view(cursor);
+      assertEquals(bytes.length, view.readFusedStringUtf8(text), where);
+      assertArrayEquals(bytes, text, where);
+    }
+  }
+
+  private static void comeBackTo(final JsonNodeReadOnlyTrx cursor, final long key) {
+    assertTrue(cursor.moveTo(key == 0
+        ? 1
+        : 0));
+    assertTrue(cursor.moveTo(key));
   }
 
   private static void requireSameValue(final JsonNodeReadOnlyTrx expected, final JsonNodeReadOnlyTrx cursor,

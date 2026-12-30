@@ -136,8 +136,8 @@ final class ChangeLogStorageTest {
   void aChangeListLongerThanTheBufferKeepsEveryRecord(@TempDir final Path directory) {
     inStorage(directory, 2, (writer, log) -> {
       final int records = 3 * 4096 + 5;
-      for (long record = 0; record < records; record++) {
-        log.provenance(record, flags(2, record % 3 == 0
+      for (long recordKey = 0; recordKey < records; recordKey++) {
+        log.provenance(recordKey, flags(2, recordKey % 3 == 0
             ? ChangeLogSlab.NON_INTEGRAL
             : ChangeLogSlab.NON_DOUBLE));
       }
@@ -145,15 +145,15 @@ final class ChangeLogStorageTest {
       // Ordered records fill whole blocks: 12 full ones, one of five records, and the header.
       assertEquals(1 + 12 + 1 + 1, log.slotsWritten());
       try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        for (long record = 0; record < records; record++) {
-          assertEquals(record % 3 == 0
+        for (long recordKey = 0; recordKey < records; recordKey++) {
+          assertEquals(recordKey % 3 == 0
               ? ChangeLogSlab.NON_INTEGRAL
-              : ChangeLogSlab.NON_DOUBLE, Objects.requireNonNull(next.provenance(record))[2]);
+              : ChangeLogSlab.NON_DOUBLE, Objects.requireNonNull(next.provenance(recordKey))[2]);
         }
         assertNull(next.provenance(records));
         next.clearProvenance();
-        for (long record = 0; record < records; record += 100) {
-          assertNull(next.provenance(record));
+        for (long recordKey = 0; recordKey < records; recordKey += 100) {
+          assertNull(next.provenance(recordKey));
         }
       }
     });
@@ -164,18 +164,18 @@ final class ChangeLogStorageTest {
   @ValueSource(ints = {1, 8, 2000, 4096, 12_000})
   void aLookupReadsNoMoreSlotsThanTheRowForm(final int columns, @TempDir final Path directory) {
     inStorage(directory, columns, (writer, log) -> {
-      for (long record = 0; record < 40; record++) {
+      for (long recordKey = 0; recordKey < 40; recordKey++) {
         final ChangeLogSlab.Row row = flags(columns, ChangeLogSlab.UNREPRESENTABLE);
-        row.flags[(int) record % columns] |= ChangeLogSlab.NON_DOUBLE;
-        log.provenance(record * 20, row);
+        row.flags[(int) recordKey % columns] |= ChangeLogSlab.NON_DOUBLE;
+        log.provenance(recordKey * 20, row);
       }
       log.close();
       try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        for (final long record : new long[] {0, 1, 400, 780, 1023, 1024}) {
+        for (final long recordKey : new long[] {0, 1, 400, 780, 1023, 1024}) {
           final long before = next.slotsRead();
-          final byte[] found = next.provenance(record);
+          final byte[] found = next.provenance(recordKey);
           final long read = next.slotsRead() - before;
-          if (record % 20 == 0) {
+          if (recordKey % 20 == 0) {
             assertEquals(columns + 1, Objects.requireNonNull(found).length);
             // 40 rows of 251 bytes and more leave part 0; those of 1 and 8 columns stay.
             assertEquals(columns < 10
@@ -200,42 +200,42 @@ final class ChangeLogStorageTest {
   void oneRecordCostsFewSlotsWhateverItsBlockHolds(final int columns, final int slotsPerLookup,
       @TempDir final Path directory) {
     inStorage(directory, columns, (writer, log) -> {
-      for (int record = 0; record < 200; record++) {
-        log.provenance(record * 3L, numbered(columns, record + 1));
+      for (int recordIndex = 0; recordIndex < 200; recordIndex++) {
+        log.provenance(recordIndex * 3L, numbered(columns, recordIndex + 1));
       }
       log.close();
       final StorageEngineWriter storage = writer.getStorageEngineWriter();
-      for (int record = 0; record < 200; record += 7) {
+      for (int recordIndex = 0; recordIndex < 200; recordIndex += 7) {
         final ChangeLogStorage same = new ChangeLogStorage(storage, 0);
         final long before = same.slotsRead();
-        same.provenance(record * 3L, numbered(columns, record + 1));
+        same.provenance(recordIndex * 3L, numbered(columns, recordIndex + 1));
         same.close();
         assertEquals(slotsPerLookup, same.slotsRead() - before, "unchanged flags cost one lookup");
         assertEquals(0, same.slotsWritten());
 
         final ChangeLogStorage other = new ChangeLogStorage(storage, 0);
         final long opened = other.slotsRead();
-        other.provenance(record * 3L, numbered(columns, 1000 + record));
+        other.provenance(recordIndex * 3L, numbered(columns, 1000 + recordIndex));
         other.close();
         assertTrue(other.slotsRead() - opened <= 4, other.slotsRead() - opened + " lookups");
         assertEquals(1, other.slotsWritten(), "the part that holds the row");
 
         final ChangeLogStorage gone = new ChangeLogStorage(storage, 0);
         final long begun = gone.slotsRead();
-        gone.provenance(record * 3L, null);
+        gone.provenance(recordIndex * 3L, null);
         gone.close();
         assertTrue(gone.slotsRead() - begun <= 4, gone.slotsRead() - begun + " lookups");
         assertTrue(gone.slotsWritten() <= 3 + 1, gone.slotsWritten() + " slots with the header");
         try (ChangeLogStorage restored = new ChangeLogStorage(storage, 0)) {
-          assertNull(restored.provenance(record * 3L));
-          restored.provenance(record * 3L, numbered(columns, record + 1));
+          assertNull(restored.provenance(recordIndex * 3L));
+          restored.provenance(recordIndex * 3L, numbered(columns, recordIndex + 1));
         }
       }
       try (ChangeLogStorage reader = new ChangeLogStorage(storage, 0)) {
-        for (int record = 0; record < 200; record++) {
-          final byte[] flags = Objects.requireNonNull(reader.provenance(record * 3L));
-          assertEquals((record + 1 & 3) << 1, flags[1]);
-          assertNull(reader.provenance(record * 3L + 1));
+        for (int recordIndex = 0; recordIndex < 200; recordIndex++) {
+          final byte[] flags = Objects.requireNonNull(reader.provenance(recordIndex * 3L));
+          assertEquals((recordIndex + 1 & 3) << 1, flags[1]);
+          assertNull(reader.provenance(recordIndex * 3L + 1));
         }
       }
     });
@@ -254,10 +254,10 @@ final class ChangeLogStorageTest {
   void aWideRecordChangesOnlyItsOwnRows(@TempDir final Path directory) {
     final int columns = 6000;
     inStorage(directory, columns, (writer, log) -> {
-      for (int record = 0; record < 50; record++) {
+      for (int recordIndex = 0; recordIndex < 50; recordIndex++) {
         final ChangeLogSlab.Row row = flags(columns, (byte) 0);
-        row.flags[record] = ChangeLogSlab.UNREPRESENTABLE;
-        log.provenance(record, row);
+        row.flags[recordIndex] = ChangeLogSlab.UNREPRESENTABLE;
+        log.provenance(recordIndex, row);
       }
       log.close();
       final ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0);
@@ -265,20 +265,20 @@ final class ChangeLogStorageTest {
       next.close();
       assertTrue(next.slotsWritten() <= 1 + 2 * 2, next.slotsWritten() + " slots");
       final ChangeLogStorage last = new ChangeLogStorage(writer.getStorageEngineWriter(), 0);
-      for (int record = 0; record < 50; record += 2) {
-        last.provenance(record, null);
+      for (int recordIndex = 0; recordIndex < 50; recordIndex += 2) {
+        last.provenance(recordIndex, null);
       }
       last.close();
       assertTrue(last.slotsWritten() >= 1 + 25 * 2, "the parts of 25 unused rows are emptied");
       try (ChangeLogStorage reader = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        for (int record = 0; record < 50; record++) {
-          final byte[] found = reader.provenance(record);
-          if (record % 2 == 0) {
+        for (int recordIndex = 0; recordIndex < 50; recordIndex++) {
+          final byte[] found = reader.provenance(recordIndex);
+          if (recordIndex % 2 == 0) {
             assertNull(found);
           } else {
-            assertEquals(record == 7
+            assertEquals(recordIndex == 7
                 ? ChangeLogSlab.NON_DOUBLE
-                : ChangeLogSlab.UNREPRESENTABLE, Objects.requireNonNull(found)[record + 1]);
+                : ChangeLogSlab.UNREPRESENTABLE, Objects.requireNonNull(found)[recordIndex + 1]);
           }
         }
       }
@@ -314,8 +314,8 @@ final class ChangeLogStorageTest {
   void heldRecordsAreBounded(@TempDir final Path directory) {
     inStorage(directory, 3, (writer, log) -> {
       final long before = log.slotsWritten();
-      for (long record = 0; record < 4095; record++) {
-        log.provenance(record, flags(3, ChangeLogSlab.NON_DOUBLE));
+      for (long recordKey = 0; recordKey < 4095; recordKey++) {
+        log.provenance(recordKey, flags(3, ChangeLogSlab.NON_DOUBLE));
       }
       assertEquals(before, log.slotsWritten());
       log.provenance(4095, flags(3, ChangeLogSlab.NON_DOUBLE));
@@ -331,16 +331,16 @@ final class ChangeLogStorageTest {
     final int columns = 10_921; // 4,096 packed bytes of flags with the kind
     inStorage(directory, columns, (writer, log) -> {
       final long before = log.slotsWritten();
-      for (int record = 0; record < 600; record++) {
-        log.provenance(record, flags(columns, ChangeLogSlab.NON_DOUBLE));
+      for (int recordIndex = 0; recordIndex < 600; recordIndex++) {
+        log.provenance(recordIndex, flags(columns, ChangeLogSlab.NON_DOUBLE));
       }
       assertEquals(before, log.slotsWritten(), "600 records share one array");
       // The shared array and 255 others are 1 MiB.
-      for (int record = 1; record < 256; record++) {
+      for (int recordIndex = 1; recordIndex < 256; recordIndex++) {
         assertEquals(before, log.slotsWritten());
         final ChangeLogSlab.Row row = flags(columns, (byte) 0);
-        row.flags[record] |= ChangeLogSlab.UNREPRESENTABLE;
-        log.provenance(record, row);
+        row.flags[recordIndex] |= ChangeLogSlab.UNREPRESENTABLE;
+        log.provenance(recordIndex, row);
       }
       assertTrue(log.slotsWritten() > before);
       log.close();
@@ -358,13 +358,13 @@ final class ChangeLogStorageTest {
   @Test
   void aLogWithoutExceptionalRecordsReadsNoFlagSlot(@TempDir final Path directory) {
     inStorage(directory, 3, (writer, log) -> {
-      for (long record = 0; record < 5000; record += 500) {
-        log.provenance(record, flags(3, ChangeLogSlab.NON_DOUBLE));
+      for (long recordKey = 0; recordKey < 5000; recordKey += 500) {
+        log.provenance(recordKey, flags(3, ChangeLogSlab.NON_DOUBLE));
       }
       log.close();
       try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        for (long record = 0; record < 5000; record += 500) {
-          next.provenance(record, record % 1000 == 0
+        for (long recordKey = 0; recordKey < 5000; recordKey += 500) {
+          next.provenance(recordKey, recordKey % 1000 == 0
               ? null
               : flags(3, (byte) 0));
         }
@@ -463,7 +463,8 @@ final class ChangeLogStorageTest {
           {-1, 0}, {0, 0}}) {
         log.put(ChangeLogStorage.slabKey(1, -1),
             ByteBuffer.allocate(24).putInt(wrong[0]).putInt(wrong[1]).putLong(1).putLong(2).array());
-        assertThrows(IllegalStateException.class, () -> ChangeLogStorage.read(writer.getStorageEngineWriter(), 0, 1),
+        final var storageEngineWriter = writer.getStorageEngineWriter();
+        assertThrows(IllegalStateException.class, () -> ChangeLogStorage.read(storageEngineWriter, 0, 1),
             Arrays.toString(wrong));
       }
     });
@@ -474,7 +475,8 @@ final class ChangeLogStorageTest {
     inStorage(directory, 1, (writer, log) -> {
       for (final int format : new int[] {4, 6}) {
         log.put(new byte[] {0}, ByteBuffer.allocate(20).putInt(format).putInt(1).putInt(1).putLong(0).array());
-        assertThrows(IllegalStateException.class, () -> new ChangeLogStorage(writer.getStorageEngineWriter(), 0));
+        final var storageEngineWriter = writer.getStorageEngineWriter();
+        assertThrows(IllegalStateException.class, () -> new ChangeLogStorage(storageEngineWriter, 0));
       }
     });
   }
@@ -484,7 +486,8 @@ final class ChangeLogStorageTest {
     inStorage(directory, 2, (writer, log) -> {
       try (ChangeLogStorage other = new ChangeLogStorage(writer.getStorageEngineWriter(), 1)) {
         assertFalse(other.initialized());
-        assertThrows(IllegalStateException.class, () -> other.provenance(1, flags(2, ChangeLogSlab.NON_DOUBLE)));
+        final var flagsValue = flags(2, ChangeLogSlab.NON_DOUBLE);
+        assertThrows(IllegalStateException.class, () -> other.provenance(1, flagsValue));
         assertThrows(IllegalStateException.class, () -> other.provenance(1, null));
       }
     });
@@ -493,7 +496,8 @@ final class ChangeLogStorageTest {
   @Test
   void rowsOfAnotherSchemaAreRefused(@TempDir final Path directory) {
     inStorage(directory, 2, (writer, log) -> {
-      assertThrows(IllegalArgumentException.class, () -> log.provenance(1, flags(3, ChangeLogSlab.NON_DOUBLE)));
+      final var flagsValue = flags(3, ChangeLogSlab.NON_DOUBLE);
+      assertThrows(IllegalArgumentException.class, () -> log.provenance(1, flagsValue));
       assertNull(log.provenance(1));
     });
   }
@@ -543,8 +547,8 @@ final class ChangeLogStorageTest {
       final ChangeLogFlagWork work = ChangeLogFlagWork.take(3);
       work.release();
       final var changes = work.changes;
-      for (int record = 0; record < ChangeLogFlagWork.KEPT_CHANGES; record++) {
-        log.provenance(record, flags(3, ChangeLogSlab.NON_DOUBLE));
+      for (int recordIndex = 0; recordIndex < ChangeLogFlagWork.KEPT_CHANGES; recordIndex++) {
+        log.provenance(recordIndex, flags(3, ChangeLogSlab.NON_DOUBLE));
       }
       log.close();
       final ChangeLogFlagWork small = ChangeLogFlagWork.take(6000);
@@ -554,8 +558,8 @@ final class ChangeLogStorageTest {
       assertEquals(0, small.block.records());
       small.release();
       try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
-        for (int record = 0; record <= ChangeLogFlagWork.KEPT_CHANGES; record++) {
-          next.provenance(record, flags(3, ChangeLogSlab.UNREPRESENTABLE));
+        for (int recordIndex = 0; recordIndex <= ChangeLogFlagWork.KEPT_CHANGES; recordIndex++) {
+          next.provenance(recordIndex, flags(3, ChangeLogSlab.UNREPRESENTABLE));
         }
       }
       final ChangeLogFlagWork large = ChangeLogFlagWork.take(3);

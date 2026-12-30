@@ -52,6 +52,7 @@ import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 
 import java.io.IOException;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -279,8 +280,11 @@ public final class JsonNodeReadOnlyTrxImpl extends
   }
 
   private String valueOf(final RowRecord row) {
+    if (row.hasBytesOfText()) {
+      return textOf(row, StandardCharsets.UTF_8);
+    }
     return switch (getKind()) {
-      case STRING_VALUE, OBJECT_NAMED_STRING -> textOf(row);
+      case STRING_VALUE, OBJECT_NAMED_STRING -> textOf(row, StandardCharsets.ISO_8859_1); // which has nothing to check
       case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> String.valueOf(row.booleanValue());
       case NULL_VALUE, OBJECT_NAMED_NULL -> "null";
       case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> String.valueOf(row.numberValue());
@@ -291,15 +295,13 @@ public final class JsonNodeReadOnlyTrxImpl extends
   /** The bytes of a text on their way into a string, so that no other array is made for them. */
   private byte[] textBytes = new byte[64];
 
-  private String textOf(final RowRecord row) {
+  private String textOf(final RowRecord row, final Charset charset) {
     int length = row.copyText(textBytes);
     if (length < 0) {
       textBytes = new byte[Math.max(-1 - length, 2 * textBytes.length)];
       length = row.copyText(textBytes);
     }
-    return row.isTimeText()
-        ? new String(textBytes, 0, length, StandardCharsets.ISO_8859_1) // which has nothing to check
-        : new String(textBytes, 0, length, StandardCharsets.UTF_8);
+    return new String(textBytes, 0, length, charset);
   }
 
   @Override

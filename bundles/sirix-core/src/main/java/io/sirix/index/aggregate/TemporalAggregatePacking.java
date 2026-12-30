@@ -67,6 +67,9 @@ final class TemporalAggregatePacking {
   }
 
   /** The number byte by byte: nine or ten bytes long, or close to the end of the slot. */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private static long unsignedByBytes(final byte[] bytes, final int offset) {
     long value = 0;
     for (int shift = 0, at = offset;; shift += 7, at++) {

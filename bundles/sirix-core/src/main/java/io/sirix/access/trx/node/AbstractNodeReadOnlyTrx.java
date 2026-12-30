@@ -1343,7 +1343,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     DataRecord newNode;
     try {
       newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException e) {
+    } catch (final IllegalArgumentException _) {
       newNode = null;
     }
     if (newNode == null) {
@@ -1547,7 +1547,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     DataRecord newNode;
     try {
       newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException e) {
+    } catch (final IllegalArgumentException _) {
       newNode = null;
     }
 

@@ -69,6 +69,9 @@ final class NodeHistoryJoiner {
      * Decode a list. Damage is for the lookup to report that asks for the list, and no reason to refuse
      * a commit of other nodes.
      */
+    // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+    // block, far below the range of an int, so the int result is exact.
+    @SuppressWarnings("java:S2184")
     private void decode(final MemorySegment source, final int from, final int bytes) {
       decoded++;
       count = RevisionListCodec.count(source, from, from + bytes);
@@ -186,15 +189,15 @@ final class NodeHistoryJoiner {
     uses = IntArrays.ensureCapacity(uses, commons + 1, 0);
     Arrays.fill(uses, 0, commons + 1, 0);
     page.countJoined(uses);
-    for (int common = 1; common <= commons; common++) {
+    for (int commonList = 1; commonList <= commons; commonList++) {
       int at = Math.min(knowns, MOST_KNOWN - 1);
-      if (knowns == MOST_KNOWN && uses[common] <= uses[known[at]]) {
+      if (knowns == MOST_KNOWN && uses[commonList] <= uses[known[at]]) {
         continue;
       }
-      for (; at > 0 && uses[known[at - 1]] < uses[common]; at--) {
+      for (; at > 0 && uses[known[at - 1]] < uses[commonList]; at--) {
         known[at] = known[at - 1];
       }
-      known[at] = common;
+      known[at] = commonList;
       knowns = Math.min(knowns + 1, MOST_KNOWN);
     }
   }
@@ -300,6 +303,9 @@ final class NodeHistoryJoiner {
   }
 
   /** The common list: what at least half of the chosen samples have behind their first revision. */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void takeRevisionsOfMost(final int chosen) {
     Arrays.fill(cursors, 0);
     common.count = 0;

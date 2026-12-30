@@ -250,9 +250,12 @@ final class TemporalAggregateKeyFormatConformanceTest {
     final Row row = new Row(true, 1);
     final byte[] kinds = {ChangeLogSlab.LONG};
     assertArrayEquals(new byte[] {1, 0}, ChangeLogGroupKey.encode(row, kinds, List.of(0)));
-    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, kinds, List.of(-1)));
-    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, kinds, List.of(1)));
-    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, new byte[2], List.of(0)));
+    final var listValue = List.of(-1);
+    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, kinds, listValue));
+    final var listValueValue = List.of(1);
+    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, kinds, listValueValue));
+    final var listValueValue2 = List.of(0);
+    assertThrows(IllegalArgumentException.class, () -> ChangeLogGroupKey.encode(row, new byte[2], listValueValue2));
   }
 
   @Test
@@ -278,7 +281,7 @@ final class TemporalAggregateKeyFormatConformanceTest {
       final int end;
       try {
         end = ChangeLogGroupKey.end(key, 1);
-      } catch (final IllegalStateException refusal) {
+      } catch (final IllegalStateException _) {
         continue;
       }
       assertEquals(hex(Arrays.copyOf(key, end)), hex(integer(ChangeLogGroupKey.longAt(key, 1))));

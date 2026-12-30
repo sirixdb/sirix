@@ -33,6 +33,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -192,7 +193,7 @@ final class MetadataPageLengthsConformanceTest {
             kind.deserializePage(session.getResourceConfig(), input(changed), SerializationType.DATA);
           } catch (final NegativeArraySizeException | OutOfMemoryError | StackOverflowError failure) {
             fail(kind + " with " + value + " at byte " + offset, failure);
-          } catch (final RuntimeException refused) {
+          } catch (final RuntimeException _) {
             // The page is refused; other tests say how each field names itself.
           }
         }
@@ -211,20 +212,26 @@ final class MetadataPageLengthsConformanceTest {
   void stringsAndNumbers() {
     for (final int length : new int[] {Integer.MAX_VALUE, 5, -2}) {
       final byte[] bytes = with(new byte[8], 0, length);
-      assertThrows(IllegalStateException.class, () -> Bytes.wrapForRead(bytes).readBigInteger());
-      assertThrows(IllegalStateException.class, () -> new ByteArrayBytesIn(bytes).readBigInteger());
-      assertThrows(IllegalStateException.class, () -> Bytes.wrapForRead(bytes).readUtf8());
+      final var bytesValue = Bytes.wrapForRead(bytes);
+      assertThrows(IllegalStateException.class, bytesValue::readBigInteger);
+      final var byteArrayBytesIn = new ByteArrayBytesIn(bytes);
+      assertThrows(IllegalStateException.class, byteArrayBytesIn::readBigInteger);
+      final var bytesValue2 = Bytes.wrapForRead(bytes);
+      assertThrows(IllegalStateException.class, bytesValue2::readUtf8);
     }
     // A number has at least one byte.
-    assertThrows(IllegalStateException.class, () -> Bytes.wrapForRead(new byte[8]).readBigInteger());
-    assertThrows(IllegalStateException.class, () -> new ByteArrayBytesIn(new byte[8]).readBigInteger());
+    final var bytesValue3 = Bytes.wrapForRead(new byte[8]);
+    assertThrows(IllegalStateException.class, bytesValue3::readBigInteger);
+    final var byteArrayBytesInValue = new ByteArrayBytesIn(new byte[8]);
+    assertThrows(IllegalStateException.class, byteArrayBytesInValue::readBigInteger);
     final byte[] exact = with(new byte[8], 0, 4);
     assertEquals(0, Bytes.wrapForRead(exact).readBigInteger().signum());
     assertEquals(0, new ByteArrayBytesIn(exact).readBigInteger().signum());
     assertEquals(4, Bytes.wrapForRead(exact).readUtf8().length());
     // This source keeps the length as a varint: 3 fits behind its byte, 4 does not.
     assertEquals(3, new ByteArrayBytesIn(new byte[] {3, 'a', 'b', 'c'}).readUtf8().length());
-    assertThrows(IllegalStateException.class, () -> new ByteArrayBytesIn(new byte[] {4, 'a', 'b', 'c'}).readUtf8());
+    final var byteArrayBytesInValue2 = new ByteArrayBytesIn(new byte[] {4, 'a', 'b', 'c'});
+    assertThrows(IllegalStateException.class, byteArrayBytesInValue2::readUtf8);
   }
 
   private void assertLengthRefused(final PageKind kind, final byte[] image, final int offset, final String named) {
@@ -232,10 +239,11 @@ final class MetadataPageLengthsConformanceTest {
     kind.deserializePage(session.getResourceConfig(), input(image), SerializationType.DATA);
     for (final int value : new int[] {Integer.MAX_VALUE, image.length - offset - Integer.BYTES + 1, Integer.MIN_VALUE,
         -7}) {
-      assertTrue(value != stored, "the case changes the field");
-      final IllegalStateException refusal =
-          assertThrows(IllegalStateException.class, () -> kind.deserializePage(session.getResourceConfig(),
-              input(with(image, offset, value)), SerializationType.DATA), named + " " + value);
+      assertNotEquals(stored, value, "the case changes the field");
+      final var resourceConfig = session.getResourceConfig();
+      final var inputValue = input(with(image, offset, value));
+      final IllegalStateException refusal = assertThrows(IllegalStateException.class,
+          () -> kind.deserializePage(resourceConfig, inputValue, SerializationType.DATA), named + " " + value);
       assertTrue(refusal.getMessage().contains(named), refusal.getMessage());
     }
   }

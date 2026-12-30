@@ -20,7 +20,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.function.IntToLongFunction;
@@ -42,7 +41,7 @@ final class ProjectionIntegerFormsPlacementTest {
   private static final int INLINE = ProjectionIndexHOTStorage.INLINE_SEGMENT_MAX_BYTES;
 
   @BeforeEach
-  void setUp() throws IOException {
+  void setUp() {
     JsonTestHelper.deleteEverything();
     Databases.createJsonDatabase(new DatabaseConfiguration(DATABASE));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE)) {
@@ -51,7 +50,7 @@ final class ProjectionIntegerFormsPlacementTest {
   }
 
   @AfterEach
-  void tearDown() throws IOException {
+  void tearDown() {
     JsonTestHelper.deleteEverything();
     Databases.getGlobalBufferManager().clearAllCaches();
   }

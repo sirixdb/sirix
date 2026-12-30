@@ -948,6 +948,9 @@ public abstract class AbstractHOTIndexReader<K> {
      * excluded groups here covers every base and delta slot without allocating their keys. NAME keys
      * can also extend a bound's logical prefix, so their comparison removes the chunk trailer.
      */
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private boolean slotWithinBounds(final HOTLeafPage leaf, final int idx) {
       final byte[] lower = lowerBoundKey;
       if (indexType == IndexType.CAS || indexType == IndexType.VALIDTIME) {
@@ -981,6 +984,9 @@ public abstract class AbstractHOTIndexReader<K> {
       return true;
     }
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private void advance() {
       // Cleared up front, not just on the exits: a throw out of the loop below (corrupt slot
       // payload) must not leave a stale entry behind for hasNext() to report.

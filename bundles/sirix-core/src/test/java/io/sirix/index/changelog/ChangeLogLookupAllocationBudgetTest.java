@@ -34,13 +34,13 @@ final class ChangeLogLookupAllocationBudgetTest {
   void aLookupAllocatesOnlyTheRowItReturns(final int columns, final int records, @TempDir final Path directory) {
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     ChangeLogStorageTest.inStorage(directory, columns, (writer, log) -> {
-      for (int record = 0; record < records; record++) {
+      for (int recordIndex = 0; recordIndex < records; recordIndex++) {
         // Six columns are enough for 4^6 different rows.
         final ChangeLogSlab.Row row = ChangeLogStorageTest.flags(columns, ChangeLogSlab.UNREPRESENTABLE);
         for (int column = 0; column < 6; column++) {
-          row.flags[column] |= (byte) ((record >>> 2 * column & 3) << 2);
+          row.flags[column] |= (byte) ((recordIndex >>> 2 * column & 3) << 2);
         }
-        log.provenance(record * 2L, row);
+        log.provenance(recordIndex * 2L, row);
       }
       log.close();
       final byte[] expected = new byte[columns + 1];
@@ -50,12 +50,12 @@ final class ChangeLogLookupAllocationBudgetTest {
       try (ChangeLogStorage next = new ChangeLogStorage(writer.getStorageEngineWriter(), 0)) {
         for (int round = 0; round < 20; round++) {
           final long before = threads.getCurrentThreadAllocatedBytes();
-          for (int record = 0; record < records; record++) {
-            Objects.requireNonNull(next.provenance(record * 2L));
+          for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+            Objects.requireNonNull(next.provenance(recordIndex * 2L));
           }
           final long between = threads.getCurrentThreadAllocatedBytes();
-          for (int record = 0; record < records; record++) {
-            assertNull(next.provenance(record * 2L + 1));
+          for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+            assertNull(next.provenance(recordIndex * 2L + 1));
           }
           final long after = threads.getCurrentThreadAllocatedBytes();
           final byte[] copy = expected.clone();

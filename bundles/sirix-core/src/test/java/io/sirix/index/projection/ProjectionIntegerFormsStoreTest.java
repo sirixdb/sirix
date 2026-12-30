@@ -78,7 +78,7 @@ final class ProjectionIntegerFormsStoreTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  void everyRevisionHoldsTheRowsOfTheModel(final VersioningType versioning) throws IOException {
+  void everyRevisionHoldsTheRowsOfTheModel(final VersioningType versioning) {
     final Path database = directory.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(database));
     try (var db = Databases.openJsonDatabase(database)) {

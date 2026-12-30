@@ -355,26 +355,38 @@ dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-in
 | A scan compares a constant in a column of letters as bytes | Coding the constant: it saves nothing, because the texts are written out and at one distance |
 | A held page is read through a view with the scope that all frames share | Reading the frame itself: its scope is an object of its own, and a read of another page misses one line more. The view is 40 bytes for each opened page |
 
-*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build with the reader of the writer's
-head `de4fd803`:
+*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build at `1356e807`:
 
 | Text | One record after the other, main | now | Random order, main | now |
 |---|---|---|---|---|
-| 8 letters | 1,042 / 4.09 | 815 / 2.07 | 2,038 / 16.42 | 1,520 / 13.46 |
-| 24 letters | 1,056 / 4.60 | 945 / 2.54 | 2,052 / 16.81 | 1,652 / 14.28 |
-| 59 letters | 1,082 / 5.76 | 1,031 / 3.74 | 2,078 / 17.85 | 1,737 / 15.19 |
-| 128 letters | 1,076 / 7.89 | 871 / 5.79 | 2,072 / 20.39 | 1,578 / 16.91 |
-| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,672 / 14.08 |
-| a plain text of 40 to 79 letters | 1,087 / 5.78 | **1,177** / 3.83 | 2,083 / 17.89 | 1,829 / 16.02 |
+| 8 letters | 1,042 / 4.09 | 849 / 2.05 | 2,038 / 16.42 | 1,501 / 13.38 |
+| 24 letters | 1,056 / 4.60 | 957 / 2.54 | 2,052 / 16.81 | 1,608 / 13.67 |
+| 59 letters | 1,082 / 5.76 | 1,059 / 3.73 | 2,078 / 17.85 | 1,710 / 14.82 |
+| 128 letters | 1,076 / 7.89 | 891 / 5.78 | 2,072 / 20.39 | 1,542 / 16.63 |
+| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
+| a plain text of 40 to 79 letters | 1,087 / 5.78 | **1,145** / 3.83 | 2,083 / 17.89 | 1,796 / 15.74 |
 
-Each number is the mean of five runs, of three for the plain text, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Every packed form takes fewer instructions and fewer lines than main in
-both orders: 5 % to 22 % and 16 % to 25 % fewer instructions, 2.0 to 3.5 fewer lines. With the first reader of rows the random order was a tie.
+Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. With the scans
+merged (`cc15a295`) the instructions are the same within five and the random order touches up to 0.7 lines more than here. Every packed form takes fewer instructions and fewer lines than main in
+both orders: 2 % to 19 % fewer instructions in order and 18 % to 26 % in random order, 2.0 to 3.8 fewer lines. With the first reader of rows the random order was a tie.
 
-A **plain** text costs 90 instructions more than on main when one record follows the other, and touches two lines less. This is the row form and not packed columns: these have the short way of `RowRecord.findText`, which
-needs the second long alone. Plain columns with one length could have it too; nobody has built it.
+A **plain** text of the last line cost 58 instructions more than on main, one record after the other. The method that finds a text was too large for the compiler to put it where it is
+called, it made three loads where [FMT-264](../spec/FMT-disk-format.md) allows one, and a text of 25 to 64 bytes was copied by loads of eight bytes, which is dearer than the copy of the platform. With
+these three repaired, and without a look at the kind of the record when it has a text, no read of a text is above main. The table above was made before; this one after, with a cache of 32 kB and
+64 ways and one kind of read for each move, so that its numbers are smaller:
 
-The read as a string takes 1,072 to 1,309 instructions in order (main 1,275 to 1,318) and 1,787 to 2,020 in random order (main 2,271 to 2,313), and the comparison with a text 882 to 913 (main 1,110 to 1,144) and 1,532 to
-1,563 (main 2,105 to 2,140), for 8 and 59 letters and a number, with fewer lines each time. Of a plain text only the string in order is dearer as well, 1,453 to 1,329. Nothing in it uses vectors, so a machine without them has the same counts. `GapTextReads` makes these numbers.
+| Instructions / lines | In order, main | now | Random order, main | now |
+|---|---|---|---|---|
+| plain text of 40 to 79 letters, bytes | 574 / 5.73 | 547 / 3.78 | 1,464 / 17.97 | 1,097 / 15.24 |
+| the same, string | 727 / 7.35 | 707 / 4.14 | 1,619 / 19.86 | 1,267 / 15.57 |
+| the same, compared | 619 / 5.74 | 400 / 1.60 | 1,512 / 18.16 | 954 / 12.27 |
+| packed text of 59 letters, bytes | 580 / 5.69 | 493 / 3.65 | 1,473 / 18.16 | 1,041 / 14.11 |
+| the same, string | 725 / 7.32 | 648 / 4.03 | 1,618 / 19.87 | 1,208 / 14.54 |
+
+The strings and comparisons of the other packed forms were below main before as well.
+
+Nothing in it uses vectors, so a machine without them has the same counts. `GapTextReads` makes these numbers.
+
 *A column by `PackedLane`*, for each row, in columns of nine rows on average, with opening the column (39 instructions of the 45 to 118): length 45 to 49; comparison with a text 84, of a number
 118; the number of a text 76; a decimal with its scale 78. Nothing is allocated. `GapLaneReads` makes them.
 
@@ -1109,14 +1121,14 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`de26e0fa1`), the packed columns (`9abf1923e`), the scans (`46a70b82c`) and the
-joined format with main (`8c9db4a3a`). Whoever goes on with one of them takes this branch first. What is different here:
+This branch puts the row form together as one change. It has the reader (`d1594c95f`), the packed columns (`f81f012ad`), the scans (`09a06d9a2`) and the
+joined format with main (`71826f2d8`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
-- **Scans.** The requirement of the scans is FMT-279 here. The scans called it FMT-274 until they took this branch, a number that the value page has. `RowLanes.textsOfPage` opens packed columns:
+- **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
   a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
 - **Packed columns.** The page writes their texts out with the places of the values, when the first reader needs one, and not when it is opened (FMT-272, rule 3). `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
-- **Tests.** `ArrayContainsScopeDifferentialTest` has `@SlottedPages` on three more tests, which look into the slotted column route.
+- **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: twelve more in eight classes of `sirix-query`. Their answers do not depend on it.
   `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
 
 ## Proof that nothing is lost
@@ -1211,8 +1223,9 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | 1 to 17 | 2,584 | 22,991 | 74,034 | 575,273 | 277,692 · 145,615 |
 | 18 to 20, after the last change of the encoder | 456 | 4,093 | 13,894 | 105,891 | 40,658 · 41,414 |
 | 1 to 12, with a symbol table as well | 2,304 | 20,682 | 73,486 | 548,542 | 434,611 · 291,107 |
+| 21 to 26, with a symbol table as well, with the reader of rows at `de4fd803` | 1,152 | 10,214 | 36,776 | 275,470 | 217,737 · 157,300 |
 
-*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 7,759 of the row pages
+*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 11,870 of the row pages
 above have such a table. Without the repair of `RowRecords.readNumber` each of these settings fails at the first seed.
 
 The first two lines packed 161,925 with letters, 79,208 with letters in a dictionary, 85,284 with numbers, 80,200 with numbers in a dictionary, 167,041 with decimals; the third 108,262, 55,870, 54,150, 56,539 and 111,736.
@@ -1262,8 +1275,13 @@ since were measured again, together with the reader:
 | `RowPageDirectory`, `RowLaneEncoder`, `RowPageDecoder`, `ShapeEntry` | 811 | 808 | 3 with an entry |
 | `TimestampText` | 240 | 240 | |
 | Node views and their factory, the methods for rows | 54 | 54 | |
-| Record path of the engine, on the lines of this change | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
-| Cursor, on the lines of this change | 70 | 68, and 2 by tests of this change | |
+| Record path of the engine, on the lines of the reader | 43 | 41, and 1 by a test written after the run | a condition inside a debug message |
+| Cursor, on the lines of the reader | 70 | 68, and 2 by tests of this change | |
+| **Late copies, on the lines that changed since:** `RowPage`, `RowRecord` | 139 | 135 | 2 with an entry, 2 open |
+| the same: the 12 node views | 501 | 497, and 4 by tests written after the run | |
+| the same: cursor | 59 | 58, and 1 by a test written after the run | |
+| the same: record path of the engine and node factory | 35 | 35 | |
+| the same: `KeyValueLeafPage` | 9 | 9 | |
 
 The first two lines are from repeated runs. In the runs before, one test of `RowLeafConformanceTest` failed by chance and claimed mutants that no test had found
 ([write-up](postmortems/test-read-behind-the-record.md)). The numbers that this document had for the first reader and these classes had the same
@@ -1277,6 +1295,13 @@ fault. With the test repaired, eleven more survivors came to light; tests find t
 - One was a value that no page could return; the branch is gone.
 - One, in `RowPage.findText`, changes nothing that can be observed and has its entry.
 
+After the merge with the new reader and the repair for FSST, the lines of both gave 184 mutants once more, and 177 were found. The other seven:
+
+- Three belong to `RowRecords`. The memory with the texts was taken in two places where one was enough, so either could go unseen. Now whoever reads takes it, and a test writes the first page of a thread, whose memory grows at any
+  record. The third was the size of an array that is taken once; the code asks whether it is there.
+- Two were loads that no budget counted: the code of a dictionary and the smallest number of a column. `RowRecordWorkBudgetTest` has them. While it was written it showed that a decimal read both longs of its value twice.
+- Two, in `RowPage.findText`, change nothing that can be observed and have their entries.
+
 **Scans.** The scans add `RowLanes`, `LaneKernels`, `RowPredicate`, `RowFieldScan`, `RowComparison`, `RowSlots` and `TimeBounds` with
 1,159 mutants. Eight live in the last reports. Five of them change nothing that can be observed. The other three only cost
 objects, and are found by a test in a process of its own: `RowScanAllocationBudgetTest` in the lane of the top compiler, and
@@ -1287,8 +1312,8 @@ record, a record that did not change but its page's form did (both directions), 
 read in chunks. The older lines of the two classes have survivors that this work did not touch. The changed lines of `SirixVectorizedExecutor` and of `KeyValueLeafPage` were
 not measured here: a mutant of theirs needs the query tests, and only the lane of a pull request has the time for that.
 
-Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. One of
-them is found by an allocation test that cannot run in PIT.
+Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. Those that
+only cost memory are found by allocation tests, which have a process of their own and cannot run in PIT.
 
 Four of the survivors were more than work; the code was right, but no test held it. Three belong to the check of the links at opening: a parent in front of
 node 0 in a damaged shape table, a link behind the largest node key, and a row of the page that was opened before. The fourth is a listed link. A reader that has read the last listed value looks behind it first; a bound that is off by one would read the
@@ -1302,6 +1327,8 @@ The run over the late copies found 138 mutants of the node views that no test ca
 fault: a copy that gets another key read another record ([write-up](postmortems/late-copy-with-another-key.md)). A test gives a page back at each single read of a copy,
 through `RowFormDiagnostics.atPageRead`, once with other bytes in the memory and once with the same, so that every check for a page that is gone is found. The shorter way to a page in memory
 costs only work when it is not taken; `ROW_LONG_WAYS_TO_PAGES` counts that.
+
+Five entries for `setParentKey` are confirmed again: the setters have a line for late copies now, behind the branch that the entries are about.
 
 **Two mutants are open and have no entry:** the fences in `RowPage.close` and `RowPage.requireOpen`. They order the reads of a copy and the look whether its page is still there
 between threads. No test can show their absence on this processor, and they are not without effect on others, so neither kind of entry of CONV-201 says the truth. The lane of a pull request

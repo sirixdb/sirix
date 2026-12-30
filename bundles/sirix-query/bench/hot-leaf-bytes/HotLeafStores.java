@@ -139,8 +139,7 @@ public final class HotLeafStores {
        .append(instant(random, EPOCH + random.nextInt(86_400 * 90))).append("</added></item>");
   }
 
-  private static void xml(final Path path, final int records, final int commits, final int changes)
-      throws Exception {
+  private static void xml(final Path path, final int records, final int commits, final int changes) {
     Databases.createXmlDatabase(new DatabaseConfiguration(path));
     try (Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE).buildPathSummary(true).build());

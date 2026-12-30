@@ -160,18 +160,18 @@ final class ChangeLogFlagBlock {
       return (int) value;
     }
 
-    private int offset(final MemorySegment part0, final int record) {
-      final int offset = base + record * stride
-          + (int) BitUnpackSimd.decodeAt(part0, residualsAt, width, BitUnpackSimd.maskFor(width), record);
+    private int offset(final MemorySegment part0, final int recordIndex) {
+      final int offset = base + recordIndex * stride
+          + (int) BitUnpackSimd.decodeAt(part0, residualsAt, width, BitUnpackSimd.maskFor(width), recordIndex);
       if (offset < 0 || offset >= RECORDS) {
         throw damaged();
       }
       return offset;
     }
 
-    private int row(final MemorySegment part0, final int record) {
+    private int row(final MemorySegment part0, final int recordIndex) {
       final int row =
-          (int) BitUnpackSimd.decodeAt(part0, numbersAt, numberWidth, BitUnpackSimd.maskFor(numberWidth), record);
+          (int) BitUnpackSimd.decodeAt(part0, numbersAt, numberWidth, BitUnpackSimd.maskFor(numberWidth), recordIndex);
       if (row >= rows) {
         throw damaged();
       }
@@ -387,8 +387,8 @@ final class ChangeLogFlagBlock {
     requireZeroTail(part0, stored.residualsAt, (long) stored.records * stored.width);
     requireZeroTail(part0, stored.numbersAt, (long) stored.records * stored.numberWidth);
     Arrays.fill(uses, 0, stored.rows, (short) 0);
-    for (int record = 0; record < stored.records; record++) {
-      uses[rowOf[record]]++;
+    for (int recordIndex = 0; recordIndex < stored.records; recordIndex++) {
+      uses[rowOf[recordIndex]]++;
     }
     for (int number = 0; number < stored.rows; number++) {
       if (uses[number] == 0 || (stored.rowsInside && !legal(part0, stored.rowAt(number)))) {
@@ -432,6 +432,9 @@ final class ChangeLogFlagBlock {
    * Set the packed flags of the record at {@code offset}, or remove it with null. Keeps a new
    * {@code row}.
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   void set(final int offset, final byte @Nullable [] row) {
     if (offset < 0 || offset >= RECORDS) {
       throw new IllegalArgumentException("Record offset " + offset + " outside a change-log flag block");
@@ -485,10 +488,10 @@ final class ChangeLogFlagBlock {
     records++;
   }
 
-  private void remove(final int record) {
-    final int old = rowOf[record];
-    System.arraycopy(offsets, record + 1, offsets, record, records - record - 1);
-    System.arraycopy(rowOf, record + 1, rowOf, record, records - record - 1);
+  private void remove(final int recordIndex) {
+    final int old = rowOf[recordIndex];
+    System.arraycopy(offsets, recordIndex + 1, offsets, recordIndex, records - recordIndex - 1);
+    System.arraycopy(rowOf, recordIndex + 1, rowOf, recordIndex, records - recordIndex - 1);
     records--;
     indexLength = 0;
     release(old);
@@ -506,9 +509,9 @@ final class ChangeLogFlagBlock {
       final byte[] moved = Arrays.copyOfRange(source, from, from + rowBytes);
       give(number, moved, Arrays.hashCode(moved));
       uses[number] = uses[last];
-      for (int record = 0; record < records; record++) {
-        if (rowOf[record] == last) {
-          rowOf[record] = (short) number;
+      for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+        if (rowOf[recordIndex] == last) {
+          rowOf[recordIndex] = (short) number;
         }
       }
     }
@@ -659,6 +662,9 @@ final class ChangeLogFlagBlock {
   }
 
   /** Write part 0 to {@link #index} unless it is there. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private void index() {
     if (indexLength != 0) {
       return;
@@ -668,8 +674,8 @@ final class ChangeLogFlagBlock {
         : (offsets[records - 1] - offsets[0]) / (records - 1);
     int base = Integer.MAX_VALUE;
     int highest = Integer.MIN_VALUE;
-    for (int record = 0, line = 0; record < records; record++, line += stride) {
-      final int distance = offsets[record] - line;
+    for (int recordIndex = 0, line = 0; recordIndex < records; recordIndex++, line += stride) {
+      final int distance = offsets[recordIndex] - line;
       base = Math.min(base, distance);
       highest = Math.max(highest, distance);
     }

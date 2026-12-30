@@ -464,8 +464,8 @@ public final class RowRecord {
         : current.isText(valueClass, valueAt(), body, RowPage.rank(run), expected);
   }
 
-  /** Whether the text of the record is stored as a time, and so has ASCII characters only. */
-  public boolean isTimeText() {
-    return ShapeEntry.valueClass(head) != ValueClass.TEXT;
+  /** Whether the record has a text that is stored as its bytes. A text that is stored as a time has ASCII characters only. */
+  public boolean hasBytesOfText() {
+    return ShapeEntry.valueClass(head) == ValueClass.TEXT;
   }
 }

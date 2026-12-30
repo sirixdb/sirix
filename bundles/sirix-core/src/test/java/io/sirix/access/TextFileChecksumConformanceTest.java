@@ -152,6 +152,7 @@ final class TextFileChecksumConformanceTest {
     Files.write(catalogueFile(), damaged);
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
         final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+      // Either call may be the one that reads the catalogue, so both stay in the lambda.
       final SirixIOException refusal =
           assertThrows(SirixIOException.class, () -> session.getRtxIndexController(1).getIndexes());
       assertTrue(messages(refusal).contains("1.xml"), messages(refusal));
@@ -167,7 +168,8 @@ final class TextFileChecksumConformanceTest {
     for (final String changed : new String[] {file + "\n", file + " ",
         file.substring(0, file.length() - 1) + ",\"b\":1}",
         file.substring(0, 21) + file.substring(21).toUpperCase(Locale.ROOT), "{\"a\":10}", "{}", ""}) {
-      assertThrows(SirixIOException.class, () -> TextFileChecksum.openJson(utf8(changed), FILE), changed);
+      final var utf8Value = utf8(changed);
+      assertThrows(SirixIOException.class, () -> TextFileChecksum.openJson(utf8Value, FILE), changed);
     }
   }
 
@@ -175,7 +177,8 @@ final class TextFileChecksumConformanceTest {
   @DisplayName("a checksum with nothing before it is no file of a store")
   void nothingStandsBeforeTheChecksum() {
     final byte[] checksumAlone = TextFileChecksum.sealXml(new byte[0]);
-    assertThrows(SirixIOException.class, () -> TextFileChecksum.openXml(checksumAlone, Path.of("1.xml")));
+    final var pathValue = Path.of("1.xml");
+    assertThrows(SirixIOException.class, () -> TextFileChecksum.openXml(checksumAlone, pathValue));
   }
 
   @Test
@@ -190,8 +193,9 @@ final class TextFileChecksumConformanceTest {
         new String(TextFileChecksum.sealJson("{\"later\":[{}]," + unsealed.substring(1)), StandardCharsets.UTF_8);
     for (final String content : new String[] {foreign, unsealed, otherOrder}) {
       Files.writeString(file, content);
+      final var resourceValue = resource();
       final UnsupportedFormatVersionException refusal =
-          assertThrows(UnsupportedFormatVersionException.class, () -> ResourceConfiguration.deserialize(resource()));
+          assertThrows(UnsupportedFormatVersionException.class, () -> ResourceConfiguration.deserialize(resourceValue));
       assertTrue(refusal.getMessage().contains("V7"), refusal.getMessage());
       assertEquals(content, Files.readString(file));
     }

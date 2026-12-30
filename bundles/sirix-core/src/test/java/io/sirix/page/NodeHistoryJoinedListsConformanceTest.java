@@ -270,8 +270,8 @@ final class NodeHistoryJoinedListsConformanceTest {
     return breaches().stream().map(breach -> DynamicTest.dynamicTest(breach.rule(), () -> {
       final NodeHistoryImage image = image();
       breach.change().accept(image);
-      final SirixIOException refusal =
-          assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
+      final var bytesValue = image.bytes();
+      final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue));
       assertTrue(refusal.getMessage().contains("node-history page 77"), refusal.getMessage());
       assertTrue(refusal.getMessage().contains(breach.reason()), refusal.getMessage());
     })).toList();
@@ -284,7 +284,8 @@ final class NodeHistoryJoinedListsConformanceTest {
         List.of(SHARED, LATE, irregular(40, 20)), 0, 1, 2, 2);
     read(UNSALTED, image.bytes()).close();
     image.commonNumbers[3] = 3;
-    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
+    final var bytesValue = image.bytes();
+    final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue));
     assertTrue(refusal.getMessage().contains("order of their use"), refusal.getMessage());
   }
 
@@ -301,8 +302,8 @@ final class NodeHistoryJoinedListsConformanceTest {
     if (bytes == 1015) {
       read(UNSALTED, image.bytes()).close();
     } else {
-      final SirixIOException refusal =
-          assertThrows(SirixIOException.class, () -> read(UNSALTED, image.bytes()).close());
+      final var bytesValue = image.bytes();
+      final SirixIOException refusal = assertThrows(SirixIOException.class, () -> read(UNSALTED, bytesValue));
       assertTrue(refusal.getMessage().contains("have 1016 bytes"), refusal.getMessage());
     }
   }
@@ -383,9 +384,10 @@ final class NodeHistoryJoinedListsConformanceTest {
     final byte[] bytes = image().bytes();
     for (int length = 3; length < bytes.length; length++) {
       final byte[] prefix = Arrays.copyOf(bytes, length);
-      assertThrows(SirixIOException.class, () -> read(UNSALTED, prefix).close(), "prefix of " + length);
+      assertThrows(SirixIOException.class, () -> read(UNSALTED, prefix), "prefix of " + length);
     }
-    assertThrows(SirixIOException.class, () -> read(UNSALTED, Arrays.copyOf(bytes, bytes.length + 1)).close());
+    final var arrays = Arrays.copyOf(bytes, bytes.length + 1);
+    assertThrows(SirixIOException.class, () -> read(UNSALTED, arrays));
   }
 
   // -------------------------------------------------------------------------------------------
@@ -1023,9 +1025,9 @@ final class NodeHistoryJoinedListsConformanceTest {
       sink.writeByte((byte) 3);
       sink.writeInt(4);
       sink.writeInt(1);
-      final MemorySegmentBytesIn record = new MemorySegmentBytesIn(MemorySegment.ofArray(sink.toByteArray()));
+      final MemorySegmentBytesIn recordBytes = new MemorySegmentBytesIn(MemorySegment.ofArray(sink.toByteArray()));
       final IllegalStateException refusal = assertThrows(IllegalStateException.class,
-          () -> UNSALTED.recordPersister.deserialize(record, 5, null, UNSALTED));
+          () -> UNSALTED.recordPersister.deserialize(recordBytes, 5, null, UNSALTED));
       assertTrue(refusal.getMessage().contains("form 3"), refusal.getMessage());
     }
   }

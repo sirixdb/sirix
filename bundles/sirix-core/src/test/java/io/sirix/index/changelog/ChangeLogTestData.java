@@ -43,7 +43,7 @@ final class ChangeLogTestData {
     final int[] styles = random.ints(kinds.length, 0, 6).toArray();
     final int flagged = random.nextInt(4);
     final List<Entry> entries = new ArrayList<>(count);
-    long record = random.nextInt(3) == 0
+    long recordKey = random.nextInt(3) == 0
         ? random.nextLong(Long.MAX_VALUE - 1_000_000)
         : random.nextInt(5);
     for (int i = 0; i < count; i++) {
@@ -71,8 +71,8 @@ final class ChangeLogTestData {
             ? -1L
             : 1L << random.nextInt(64);
       }
-      entries.add(new Entry(record, changed, before, after));
-      record += 1 + (random.nextInt(20) == 0
+      entries.add(new Entry(recordKey, changed, before, after));
+      recordKey += 1 + (random.nextInt(20) == 0
           ? random.nextInt(1000)
           : random.nextInt(3));
     }
