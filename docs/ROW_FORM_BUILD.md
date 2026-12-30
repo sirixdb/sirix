@@ -1121,7 +1121,7 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`d1594c95f`), the packed columns (`f81f012ad`), the scans (`09a06d9a2`) and the
+This branch puts the row form together as one change. It has the reader (`d1594c95f`), the packed columns (`f81f012ad`), the scans (`92203f3b9`) and the
 joined format with main (`71826f2d8`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
