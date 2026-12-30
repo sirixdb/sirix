@@ -169,6 +169,13 @@ what a part adds on top was carried over by hand.
   TXN-701 keep those of both sides. Where the rules meet: main's limit on the bytes of a DeweyID is a rule of the slots
   of document records, which the parts leave as they are; the slots of the packed node history, which part 5 rewrote,
   hold no DeweyID.
+* **Heap of large values in cached page fragments bounded (#1739).** Main `bf2cd4cdc`, merged on 2026-12-30. Three
+  conflicts: the imports of `AbstractResourceSession`, the read of a record in `NodeStorageEngineReader` (the split of
+  part 5 into a history in runs and a slotted record, with the record key that main now hands to `readOverflowPage`),
+  and lists of tests for mutation runs. Where the rules meet: main's test of the ownership of overflow records wrote
+  into the index of changed nodes, which the audit removed as unused, and uses the node history index now; and
+  `lookupSlotWithGuard` no longer reads an overflow page, so for an unreadable one FMT-248 asks the error of the reads
+  that hand out the record and, of this lookup, a place without a value that is not "absent".
 
 ### Errors the joined tests found
 
@@ -493,8 +500,8 @@ It builds main and this branch once and runs the kits of the parts on these two 
 and the variables. Start with `count`, which needs no quiet machine.
 
 The checksums of [FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) have a stage of
-their own, `checksums`. Its arms are the commit before them and the branch, so nothing else differs. It decides whether
-they stay, and does not run unless it is named:
+their own, `checksums`. Its arms are the commit that added them and its parent, so nothing else differs: the commits
+behind it change the same reads. It decides whether they stay, and does not run unless it is named:
 
 ```
 bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checksums
