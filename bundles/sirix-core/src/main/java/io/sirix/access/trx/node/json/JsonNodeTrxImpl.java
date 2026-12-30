@@ -2966,8 +2966,8 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * Validates the primitive carrier before mutation (TXN-921) and encodes a String payload.
-   * Returns {@code null} when no text encoding is required.
+   * Validates the primitive carrier before mutation (TXN-921) and encodes a String payload. Returns
+   * {@code null} when no text encoding is required.
    */
   private static byte @Nullable [] preparePrimitiveText(final ObjectRecordValue<?> value) {
     switch (value.getKind()) {
@@ -2993,7 +2993,8 @@ final class JsonNodeTrxImpl extends
                 throw new IllegalArgumentException("Primitive INT carrier value is outside the int range: " + intValue);
               }
             }
-            case PrimitiveNumberValue.LONG -> { }
+            case PrimitiveNumberValue.LONG -> {
+            }
             case PrimitiveNumberValue.NONE -> JsonNumber.requireStorable(number.getValue());
             default -> throw new IllegalArgumentException("Unknown primitive number type: " + number.primitiveType());
           }
@@ -3002,8 +3003,10 @@ final class JsonNodeTrxImpl extends
         }
       }
       case BOOLEAN_VALUE -> requireNonNull((Boolean) value.getValue());
-      case NULL_VALUE -> { }
-      default -> throw new IllegalArgumentException("Fused object record requires a primitive value kind: " + value.getKind());
+      case NULL_VALUE -> {
+      }
+      default ->
+        throw new IllegalArgumentException("Fused object record requires a primitive value kind: " + value.getKind());
     }
     return null;
   }
@@ -5056,9 +5059,13 @@ final class JsonNodeTrxImpl extends
       // accepts only anonymous values. Preserve that existing identity-copy behavior.
       NodeKind copyKind = sourceKind;
       if (sourceKind == NodeKind.OBJECT_NAMED_OBJECT || sourceKind == NodeKind.OBJECT_NAMED_ARRAY) {
-        final NodeKind parentKind = position == InsertPosition.AS_FIRST_CHILD ? getKind() : getParentKind();
+        final NodeKind parentKind = position == InsertPosition.AS_FIRST_CHILD
+            ? getKind()
+            : getParentKind();
         if (parentKind != NodeKind.OBJECT && parentKind != NodeKind.OBJECT_NAMED_OBJECT) {
-          copyKind = sourceKind == NodeKind.OBJECT_NAMED_OBJECT ? NodeKind.OBJECT : NodeKind.ARRAY;
+          copyKind = sourceKind == NodeKind.OBJECT_NAMED_OBJECT
+              ? NodeKind.OBJECT
+              : NodeKind.ARRAY;
         }
       }
       validateCopyPosition(copyKind, position);

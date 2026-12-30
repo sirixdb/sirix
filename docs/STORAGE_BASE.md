@@ -15,7 +15,7 @@ In the order of their merges.
 | Data integrity: a value is stored exactly or refused, and every name is indexed | TXN-921, JAPI-303 and postmortems | `00574c016` | [half surrogates](postmortems/half-surrogate-pair.md), [removed names](postmortems/removed-name-gap.md) and the others of that branch |
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
-| Joined format, as it went on | | `936e1592e` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Joined format, as it went on | | `81d228d0b` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
@@ -283,11 +283,6 @@ path or in a flush (S3776). The others are single places (S107, S110, S127, S118
 
 - **Time.** Nothing was timed. A quiet machine must still show that commits, cold reads and scans are not slower; the script of
   the [checksums](FRAGMENT_CHECKSUMS.md) takes the joined format as its base.
-- **Refusals of calls in the wrong place.** A value that cannot be stored is refused before the automatic commit
-  ([write-up](postmortems/refused-mutation-auto-commit.md)). A call that does not fit the node of the cursor, for example
-  `insertObjectAsLeftSibling` outside of an array or `remove` on the document root, is still refused behind it, as on `main`: the pending
-  changes become a revision and the refused call counts as a mutation. TXN-921 speaks of values; whether these calls have to follow is
-  not decided.
 - **Segment dictionaries with a restore window**: [a defect of `main`](#segment-dictionaries-with-a-restore-window), written down and not repaired.
 - **The gap of merged reads**: [16 KB is proposed for the older fragments](#reads-over-small-gaps) and has to be timed.
 - **The row form** has the list of checksums in its own page kind since the two were joined on `claude/row-form-writer-3rk4ar`:

@@ -342,8 +342,8 @@ final class AbstractNodeTrxImplTest {
   }
 
   /**
-   * Clauses 2 and 3: every use names the first failure, including mutations whose refusal
-   * preflight would ordinarily inspect the cursor or its neighbours before accounting for a change.
+   * Clauses 2 and 3: every use names the first failure, including mutations whose refusal preflight
+   * would ordinarily inspect the cursor or its neighbours before accounting for a change.
    */
   @ParameterizedTest
   @EnumSource(Flavor.class)
