@@ -13,7 +13,8 @@ class Update(
     val resource: String,
     private val insertMode: String?,
     private val nodeId: Long?,
-    val user: User?
+    val user: User?,
+    private val dropWhitespaceOnlyText: Boolean = false
 ) : CliCommand(options) {
 
     override fun execute() {
@@ -107,7 +108,9 @@ class Update(
                     if (wtx.isDocumentRoot && wtx.hasFirstChild())
                         wtx.moveToFirstChild()
 
-                    val xmlReader = XmlShredder.createStringReader(updateStr)
+                    val content = XmlShredder.createStringReader(updateStr)
+                    val xmlReader =
+                        if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
 
                     if (insertMode != null)
                         XmlInsertionMode.getInsertionModeByName(insertMode).insert(wtx, xmlReader)

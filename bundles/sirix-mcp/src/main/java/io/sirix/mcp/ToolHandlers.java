@@ -381,6 +381,9 @@ public final class ToolHandlers {
       if (type == null)
         throw new IllegalArgumentException("format must be json or xml");
       final boolean overwrite = optionalBoolean(args, "overwrite", false);
+      final boolean dropWhitespaceOnlyText = optionalBoolean(args, "dropWhitespaceOnlyText", false);
+      if (dropWhitespaceOnlyText && type != DatabaseType.XML)
+        throw new IllegalArgumentException("dropWhitespaceOnlyText is an option of the format xml");
       final String message = optionalString(args, "message");
       final JsonNode document;
       final Number number;
@@ -456,7 +459,9 @@ public final class ToolHandlers {
           }
           final var reader = XmlShredder.createStringReader(data);
           try {
-            writer.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
+            writer.insertSubtreeAsFirstChild(dropWhitespaceOnlyText
+                ? XmlShredder.dropWhitespaceOnlyText(reader)
+                : reader, XmlNodeTrx.Commit.No);
           } finally {
             reader.close();
           }

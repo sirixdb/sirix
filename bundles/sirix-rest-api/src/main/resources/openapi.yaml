@@ -554,6 +554,7 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
       requestBody:
         required: true
         content:
@@ -650,10 +651,11 @@ paths:
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
-        `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
-        pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
-        node-key attributes).
+        `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
+        (XML supports `maxLevel`, `nodeId`, `withMetaData` and `prettyPrint`
+        and is written in the RESTful `rest:item` wrapping with `rest:id`
+        node-key attributes; without `prettyPrint` the document in it holds
+        exactly the stored content).
         With `diffAgainst` and full `withMetaData`, returns the aggregated tree
         of two JSON revisions, including deleted ghosts, endpoint change counts,
         collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
@@ -797,6 +799,7 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -944,6 +947,7 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1448,7 +1452,7 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: indent the output (any value, including empty, enables it).'
+      description: 'Indent the output (any value, including empty, enables it). In XML nothing is added inside an element that has text among its children.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:
@@ -1533,6 +1537,18 @@ components:
       in: query
       description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features).
       schema: { type: boolean, default: false }
+
+    dropWhitespaceOnlyText:
+      name: dropWhitespaceOnlyText
+      in: query
+      description: |
+        XML only: whether texts of white space only, such as indentation, are
+        left out of the document. Every other text keeps all of its
+        characters, and an element with `xml:space="preserve"` keeps its white
+        space. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
 
   responses:
     BadRequest:

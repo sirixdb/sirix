@@ -12,7 +12,8 @@ class XmlCreate(
     options: io.sirix.cli.CliOptions,
     private val dataOptions: DataCommandOptions?,
     descendantCounts: Boolean = true,
-    hashType: HashType? = null
+    hashType: HashType? = null,
+    private val dropWhitespaceOnlyText: Boolean = false
 ) : AbstractCreate(options, dataOptions, descendantCounts, hashType) {
 
     override fun createDatabase(): Boolean {
@@ -40,6 +41,11 @@ class XmlCreate(
     }
 
     private fun eventStream(): XMLEventReader {
+        val content = content()
+        return if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
+    }
+
+    private fun content(): XMLEventReader {
         if (dataOptions!!.data.isNotEmpty()) {
             return XmlShredder.createStringReader(dataOptions.data)
         } else if (dataOptions.datafile.isNotEmpty()) {

@@ -172,6 +172,9 @@ public final class SirixMcpServer {
             "overwrite",
             Map.of("type", "boolean", "default", false, "description",
                 "Replace existing resource content when authorized"),
+            "dropWhitespaceOnlyText",
+            Map.of("type", "boolean", "default", false, "description",
+                "XML only: leave out texts of white space only, such as indentation; other texts keep every character"),
             "message", stringProp("Commit message")), List.of("database", "resource", "data")),
         destructiveAnnotations()), handlers::createResource);
 

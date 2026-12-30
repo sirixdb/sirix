@@ -6,6 +6,7 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.api.xml.XmlNodeTrx
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.dropsWhitespaceOnlyText
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
@@ -87,6 +88,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
                     val commitTimestamp = getCommitTimestamp(ctx)
+                    val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
 
                     // An unknown insertion mode is refused before the writer is admitted; none at
                     // all replaces the addressed node.
@@ -111,7 +113,9 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         if (wtx.isDocumentRoot && wtx.hasFirstChild())
                             wtx.moveToFirstChild()
 
-                        val xmlReader = XmlShredder.createStringReader(resFileToStore)
+                        val content = XmlShredder.createStringReader(resFileToStore)
+                        val xmlReader =
+                            if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
 
                         mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
 
@@ -123,8 +127,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         val out = ByteArrayOutputStream()
                         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
 
-                        val serializer =
-                            serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+                        val serializer = serializerBuilder.buildAnswer(ctx)
 
                         // The serializer reads the revision this update published.
                         body = XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, intArrayOf(revision))
