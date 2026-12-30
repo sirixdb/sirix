@@ -50,6 +50,14 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   static final byte[] HEADER = {0};
   /** The weight up to which a part has the lowest tier (FMT-602). */
   private static final int TIER_UNIT = 256;
+  /** A full chunk of a part with its lengths and its key. */
+  private static final int CHUNK_SLOT_BYTES = TemporalAggregateParts.CHUNK_BYTES + 16;
+  /**
+   * FMT-604: the slots of a leaf take two full chunks at most. A commit stores again the slots of its
+   * leaves that are about to leave the versioning window, so what the publication of one record
+   * stores grows with the leaf it ends in.
+   */
+  static final int LEAF_BYTES = 2 * CHUNK_SLOT_BYTES;
   private byte[] keyBuffer = new byte[32];
   private final Reader reader;
   private long nodesWritten;
@@ -71,7 +79,22 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   }
 
   public TemporalAggregateStorage(final StorageEngineWriter writer, final int index) {
+    this(writer, index, true);
+  }
+
+  /**
+   * A store whose leaves fill their pages, as the leaves of the other indexes do. No aggregate is
+   * stored this way: the tests of the shared index writer build trees of full pages through it.
+   */
+  public static TemporalAggregateStorage withFullPagesForTesting(final StorageEngineWriter writer, final int index) {
+    return new TemporalAggregateStorage(writer, index, false);
+  }
+
+  private TemporalAggregateStorage(final StorageEngineWriter writer, final int index, final boolean limited) {
     super(writer, IndexType.TEMPORAL_AGGREGATE, index);
+    if (limited) {
+      limitLeaves((key, shared) -> LEAF_BYTES);
+    }
     initializeTemporalAggregateIndex();
     reader = new Reader(writer, () -> rootReference, false);
   }
@@ -254,6 +277,9 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
       final long mask = (1L << width) - 1;
       final int step = width + TIER_BITS;
       long position = (long) at << 3;
+      // FMT-602: the base is the smallest part id and the width the smallest for the largest one.
+      long lowest = Long.MAX_VALUE;
+      long all = 0;
       if (step < Long.SIZE - 5 && value.length > Long.BYTES - 1) {
         // Eight bytes hold a field of up to 57 bits wherever it starts, and one of 58 bits, which starts
         // at an even bit. For the last fields the eight bytes end with the head.
@@ -261,14 +287,23 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         for (int index = 0; index < count; index++, position += step) {
           final int from = Math.min((int) (position >>> 3), last);
           final long field = (long) WORD.get(value, from) >>> (int) position - (from << 3);
-          parts[index] = base + (field & mask);
+          final long above = field & mask;
+          lowest = Math.min(lowest, above);
+          all |= above;
+          parts[index] = base + above;
           tiers[index] = (byte) (field >>> width & TIER_MASK);
         }
       } else {
         for (int index = 0; index < count; index++, position += step) {
-          parts[index] = base + HeapBits.decodeAt(value, position, width);
+          final long above = HeapBits.decodeAt(value, position, width);
+          lowest = Math.min(lowest, above);
+          all |= above;
+          parts[index] = base + above;
           tiers[index] = (byte) HeapBits.decodeAt(value, position + width, TIER_BITS);
         }
+      }
+      if (lowest != 0 || bits(all) != width) {
+        throw new IllegalStateException("Temporal aggregate group head whose base or width is not the smallest");
       }
       try {
         return new GroupHead(rows, checkpointWeight, deltaWeight, parts, tiers);
@@ -306,7 +341,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
 
   public static final class Reader implements AutoCloseable {
     /** One object for all callers, by which a builder sees that its next part has the same store. */
-    private final TemporalAggregateParts.Store parts = (part, chunk) -> get(partKey(part, chunk));
+    private final TemporalAggregateParts.Store parts = new Lender();
     private final StorageEngineReader storage;
     private final HOTTrieReader trie;
     private long nodesRead;
@@ -384,6 +419,38 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         }
       }
       throw new IllegalStateException("Temporal aggregate leaf did not stabilize");
+    }
+
+    /**
+     * The chunks of parts. A read of totals borrows the first chunk of a part from its leaf and asks
+     * afterwards whether the leaf still held it; every other read gets a copy.
+     */
+    private final class Lender implements TemporalAggregateParts.LendingStore {
+      @Override
+      public byte @Nullable [] read(final long part, final int chunk) {
+        return get(partKey(part, chunk));
+      }
+
+      @Override
+      public @Nullable MemorySegment lend(final long part) {
+        nodesRead++;
+        if (WORK_DIAGNOSTICS) {
+          PART_CHUNKS_READ.increment();
+        }
+        final PageReference reference = root();
+        if (reference == null) {
+          return null;
+        }
+        final MemorySegment value = trie.get(reference, partKey(part, 0));
+        return value == null || value.byteSize() == 0
+            ? null
+            : value;
+      }
+
+      @Override
+      public boolean lentIsStored() {
+        return trie.validateCurrentLeaf();
+      }
     }
 
     public boolean groups(final long maximumHeads, final GroupConsumer consumer) {

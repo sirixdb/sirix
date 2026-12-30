@@ -444,15 +444,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
   }
 
-  /**
-   * Refuses a change of a writer that ended by a failure. A call that changes the document asks this
-   * before it reads anything: such a writer has no pages any more, so that a check of the position or of
-   * the value would fail of something else, or refuse for another reason. {@code spec: TXN-705} clause 3
-   */
-  protected final void assertNotTerminal() {
+  private void assertNotTerminal() {
+    // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
+    reportUnknownCommitOutcome();
     if (postDurableFailureTerminal) {
-      // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
-      reportUnknownCommitOutcome();
       // spec: TXN-705 clause 3 -- a failed truncation refuses every write as well; the close, which
       // must succeed, does not come here.
       resourceSession.requireSettledHistory();
@@ -1334,33 +1329,34 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     pathCountMaintenance.applyCollected(storageEngineWriter);
   }
 
-  /**
-   * Checking write access and intermediate commit.
-   *
-   * @throws SirixException if anything weird happens
-   */
-  protected void checkAccessAndCommit() {
+  /** Check admission before preflight reads any of the writer's mutable state. */
+  protected final void checkMutationAccess() {
     nodeReadOnlyTrx.assertNotClosed();
     assertRunning();
+  }
+
+  /** Rotate and count only after admission and all refusal checks have succeeded. */
+  protected final void accountMutation() {
     // Rotate the completed epoch before accounting for the mutation that is about to run. Doing
     // this after incrementing loses that mutation when commit/reset clears modificationCount and
     // lets every successor epoch contain maxNodeCount + 1 actual mutations.
-    intermediateCommitIfRequired();
-    mutationSequence++;
-    modificationCount++;
-  }
-
-  /**
-   * Fast-path for bulk insert: skips assertNotClosed/assertRunning (always true mid-shredder), keeps
-   * mod count + auto-commit logic. Uses intermediate commit to skip redundant I/O.
-   */
-  protected final void checkAccessAndCommitBulk() {
-    assertNotRollbackOnly();
     if (shouldRotateIntermediateEpoch()) {
       rotateIntermediateEpoch();
     }
     mutationSequence++;
     modificationCount++;
+  }
+
+  /** Check write access and account for a mutation with no intervening preflight. */
+  protected void checkAccessAndCommit() {
+    checkMutationAccess();
+    accountMutation();
+  }
+
+  /** A shredder has already established that its writer is open and running. */
+  protected final void checkAccessAndCommitBulk() {
+    assertNotRollbackOnly();
+    accountMutation();
   }
 
   /**
@@ -1387,16 +1383,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   /**
-   * Shared insertion preflight. A subtree shredder already established that the transaction is open
-   * and running before enabling bulk mode, so its per-node inserts retain count-based rotation while
-   * avoiding two redundant state checks. Standalone JSON/XML insertions keep the full public-mutator
-   * validation path.
+   * Admission for insertion preflight. The subtree shredder already established that the writer is
+   * open and running; the per-node insert still checks the terminal and rollback-only states.
    */
-  protected final void checkAccessAndCommitForInsert() {
+  protected final void checkMutationAccessForInsert() {
     if (nodeHashing.isBulkInsert()) {
-      checkAccessAndCommitBulk();
+      assertNotRollbackOnly();
     } else {
-      checkAccessAndCommit();
+      checkMutationAccess();
     }
   }
 
@@ -1476,18 +1470,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     // For records obtained via nodeReadOnlyTrx.getCurrentNode() (e.g., setName/setValue),
     // this ensures the page enters the TIL and the record gets into records[].
     storageEngineWriter.persistRecord(record, IndexType.DOCUMENT, -1);
-  }
-
-  /**
-   * Rotate a completed count-based epoch before the caller accounts for its next mutation.
-   *
-   * @throws SirixException if commit fails
-   */
-  private void intermediateCommitIfRequired() {
-    nodeReadOnlyTrx.assertNotClosed();
-    if (shouldRotateIntermediateEpoch()) {
-      rotateIntermediateEpoch();
-    }
   }
 
   /** Test the epoch bounds only at a compound-operation-safe mutation boundary. */

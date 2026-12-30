@@ -13,6 +13,8 @@ import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.HeapBits.Appender;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -23,9 +25,12 @@ import java.util.Map;
 import java.util.Objects;
 
 import static io.sirix.index.aggregate.TemporalAggregatePacking.bits;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.countThrough;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.fieldAt;
 import static io.sirix.index.aggregate.TemporalAggregatePacking.halfSum;
 import static io.sirix.index.aggregate.TemporalAggregatePacking.numberBefore;
 import static io.sirix.index.aggregate.TemporalAggregatePacking.numberSize;
+import static io.sirix.index.aggregate.TemporalAggregatePacking.octetAt;
 import static io.sirix.index.aggregate.TemporalAggregatePacking.wordAt;
 import static io.sirix.index.aggregate.TemporalAggregatePacking.zigzag;
 
@@ -63,6 +68,13 @@ public final class TemporalAggregateParts {
   private static final int SIZE_BITS = Integer.SIZE - 1;
   private static final String TRUNCATED = "Truncated temporal aggregate part";
   private static final String ABOVE_LIMIT = "Temporal aggregate width or count above its limit";
+  private static final String OUTSIDE_DOMAIN = "Temporal aggregate endpoint outside the domain";
+  /** What {@link #totals} found: a first chunk of full size, no row at or before the point, a row. */
+  private static final int FULL_CHUNK = 0;
+  private static final int NO_ROW = 1;
+  private static final int ROW = 2;
+  /** Reads of a lent chunk before a leaf that keeps changing hands is given up. */
+  private static final int LENT_ATTEMPTS = 16;
   /** Every lane, for a read that asks for all of them. */
   public static final long ALL_LANES = -1L;
 
@@ -70,6 +82,20 @@ public final class TemporalAggregateParts {
   public interface Store {
     /** The bytes of one chunk, or null if it is not stored; a reader refuses the part then. */
     byte @Nullable [] read(long part, int chunk);
+  }
+
+  /**
+   * A store that also lends the first chunk of a part where it is stored, so that a read of totals
+   * copies nothing. What is read from a lent chunk counts only after {@link #lentIsStored()} said
+   * yes: the page behind it may have been given to other content meanwhile.
+   */
+  public interface LendingStore extends Store {
+    /** The first chunk of a part, to be read until the next call of this store, or null. */
+    @Nullable
+    MemorySegment lend(long part);
+
+    /** Whether every byte read from the chunk lent last was a stored byte of that chunk. */
+    boolean lentIsStored();
   }
 
   /** Number of chunks that hold a part of this length. */
@@ -294,6 +320,36 @@ public final class TemporalAggregateParts {
           ? total
           : total + halfSum(lengths(bytes, last) & (1L << inside) - 1);
     }
+
+    /** {@link #lengths(byte[], int)} of a lent chunk. */
+    private long lengths(final MemorySegment bytes, final int index) {
+      final int start = lengths + (index << 3);
+      final int beyond = start + Long.BYTES - fixed;
+      return beyond <= 0
+          ? wordAt(bytes, start)
+          : wordAt(bytes, fixed - Long.BYTES) >>> (beyond << 3);
+    }
+
+    /** {@link #check(byte[], long)} of a lent chunk. */
+    private int check(final MemorySegment bytes, final long first) {
+      long word = first;
+      int total = 0;
+      for (int index = 1; index < lengthWords; index++) {
+        total += checked(word);
+        word = lengths(bytes, index);
+      }
+      if ((word & unusedHalves) != 0) {
+        throw new IllegalStateException("Temporal aggregate length without a number");
+      }
+      return total + checked(word);
+    }
+
+    /** {@link #length(byte[], long, int)} of a lent chunk. */
+    private int length(final MemorySegment bytes, final long first, final int number) {
+      return number < WORD_NUMBERS
+          ? (int) (first >>> (number << 2)) & 0xF
+          : octetAt(bytes, lengths + (number >>> 1)) >>> ((number & 1) << 2) & 0xF;
+    }
   }
 
   /**
@@ -389,6 +445,20 @@ public final class TemporalAggregateParts {
                       : value > 0
                           ? -1
                           : 0));
+        }
+      }
+    }
+
+    /** Adds a row that {@link #totals} read, as far as it was asked for. */
+    private void addRow(final long[] row, final long asked, final long askedSums) {
+      data[0] = Math.addExact(data[0], row[0]);
+      for (int lane = 0; lane < lanes; lane++) {
+        final int offset = 1 + 3 * lane;
+        if ((asked >>> lane & 1) != 0) {
+          data[offset] = Math.addExact(data[offset], row[offset]);
+        }
+        if ((askedSums >>> lane & 1) != 0 && summed[lane]) {
+          addWide(offset + 1, row[offset + 1], row[offset + 2]);
         }
       }
     }
@@ -875,6 +945,9 @@ public final class TemporalAggregateParts {
       // Prefixes become differences again. The first row has no predecessor to subtract or allocate.
       Sums previous = null;
       Sums current = new Sums();
+      final Sums difference = part.endpointCount > 1
+          ? new Sums()
+          : current;
       endpointsRead += part.endpointCount;
       long before = -1;
       for (int row = 0; row < part.endpointCount; row++) {
@@ -886,14 +959,18 @@ public final class TemporalAggregateParts {
         Arrays.fill(current.data, 0);
         part.addSums(row, current, ALL_LANES, ALL_LANES);
         final Sums target = endpoint(coordinate);
-        target.add(current, false);
         final Sums spare;
         if (previous == null) {
+          target.add(current, false);
           spare = part.endpointCount == 1
               ? current
               : new Sums();
         } else {
-          target.add(previous, true);
+          // The difference of the part first, which fits because the part was built from it. A prefix
+          // added before the one in front of it is taken away can pass a limit that the sum keeps.
+          System.arraycopy(current.data, 0, difference.data, 0, current.data.length);
+          difference.add(previous, true);
+          target.add(difference, false);
           spare = previous;
         }
         previous = current;
@@ -1622,6 +1699,8 @@ public final class TemporalAggregateParts {
     private int shift;
     private int coordinateWidth;
     private long coordinateBase;
+    /** The largest stored coordinate that lies in the domain, as the difference to the base. */
+    private long coordinateSpan;
     private long sumsStart;
     private int sumsRow;
     private int countWidth;
@@ -1718,6 +1797,12 @@ public final class TemporalAggregateParts {
       countWidth = (int) (head >>> 5 * Byte.SIZE) & 0xFF;
       if (shift > MAX_SHIFT || coordinateWidth > COORDINATE_BITS || countWidth > NUMBER_BITS) {
         throw new IllegalStateException(ABOVE_LIMIT);
+      }
+      // What a stored coordinate may add to the base before it leaves the domain. A shift above the
+      // height leaves the coordinate 0 alone.
+      coordinateSpan = ((1L << height) >>> shift) - coordinateBase;
+      if (coordinateSpan < 0) {
+        throw new IllegalStateException(OUTSIDE_DOMAIN);
       }
       rows(bytes, form);
       locate(bytes, (long) tables << 3);
@@ -1963,8 +2048,17 @@ public final class TemporalAggregateParts {
       select(chunk, bytes);
     }
 
+    /**
+     * The coordinate of an endpoint, for a fold. A point read compares what is stored and never shifts
+     * it; here an endpoint beyond the domain would lose its upper bits to the shift and come back as a
+     * coordinate inside it.
+     */
     private long coordinate(final int row) {
-      return (coordinateBase + field(endpointsStart + (long) row * coordinateWidth, coordinateWidth)) << shift;
+      final long stored = field(endpointsStart + (long) row * coordinateWidth, coordinateWidth);
+      if (Long.compareUnsigned(stored, coordinateSpan) > 0) {
+        throw new IllegalStateException(OUTSIDE_DOMAIN);
+      }
+      return (coordinateBase + stored) << shift;
     }
 
     /** Number of endpoints at or before a coordinate. The part has just been opened. */
@@ -1977,8 +2071,10 @@ public final class TemporalAggregateParts {
       int from = 0;
       int to = endpointCount;
       final long lastStart = endpointsStart + (endpointCount - 1L) * coordinateWidth;
-      if (lastStart > STRIDE_BITS) {
-        final int last = (int) ((lastStart - 1) / STRIDE_BITS);
+      // An endpoint that starts in the last eight bytes of the part lies in the last chunk: the place
+      // of a further one begins there, but nothing is stored of it.
+      final int last = (int) Math.min((lastStart - 1) / STRIDE_BITS, lastChunk);
+      if (last > 0) {
         final int chunk = chunkThrough(target, last);
         from = chunk == 0
             ? 0
@@ -2328,23 +2424,40 @@ public final class TemporalAggregateParts {
     return bytes;
   }
 
+  /** An octet of a lent chunk that has a limit. */
+  private static int octet(final MemorySegment bytes, final int at, final int limit) {
+    final int value = octetAt(bytes, at);
+    if (value > limit) {
+      throw new IllegalStateException(ABOVE_LIMIT);
+    }
+    return value;
+  }
+
   /**
-   * Adds the totals of a part of one chunk at a coordinate, straight from its bytes. It makes the
-   * checks of {@link Part#open} and keeps nothing, so a read that asks for no extrema needs no open
-   * part: no field is written, and a base is read just before its value.
+   * The totals of a part of one chunk at a coordinate, read where the chunk is stored or in an array
+   * that holds it. It makes the checks of {@link Part#open} and keeps nothing, so a read that asks
+   * for no extrema needs neither an open part nor a copy: no field is written, and a base is read
+   * just before its value. The row is not added here, because bytes that were lent count only after
+   * the store confirmed them.
    *
    * @param bytes the first chunk of the part
-   * @param data the totals of a {@link Sums}
-   * @return whether the part is one chunk; if not, nothing was added and only an open part reads it
+   * @param row receives the record count and, of each asked lane, the present values and the sum
+   * @return {@link #ROW}, {@link #NO_ROW} if the part has no row at or before the coordinate, or
+   *         {@link #FULL_CHUNK} with nothing read: such a chunk is the first of several or all of a
+   *         part of exactly that size, and an open part reads the totals of either
    */
-  // Sonar S3776: on the path of every read of this structure and kept as one compiled unit. Splitting
-  // it
-  // changes what the compiler inlines there.
+  // Sonar S3776: on the path of every read of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
   @SuppressWarnings("java:S3776")
-  private boolean addTotals(final byte[] bytes, final long point, final long[] data, final long asked,
+  private int totals(final MemorySegment bytes, final long point, final long[] row, final long asked,
       final long askedSums) {
-    if (bytes.length < Long.BYTES) {
+    final long stored = bytes.byteSize();
+    if (stored < Long.BYTES) {
       throw new IllegalStateException(TRUNCATED);
+    }
+    if (stored >= CHUNK_BYTES) {
+      // Before any word of it is read: an open part would read the same words again.
+      return FULL_CHUNK;
     }
     final long head = wordAt(bytes, 0);
     final boolean raw = (head & 0xFF) == CANDIDATES;
@@ -2354,12 +2467,12 @@ public final class TemporalAggregateParts {
     if ((head & 0xFF_FFFFL) != form.prelude) {
       throw new IllegalStateException("Invalid temporal aggregate part format, domain or lanes");
     }
-    if (bytes.length < form.fixed) {
+    if (stored < form.fixed) {
       throw new IllegalStateException(TRUNCATED);
     }
     final long sizes = form.lengths(bytes, 0);
     final int tables = form.fixed + form.check(bytes, sizes);
-    if (tables > bytes.length) {
+    if (tables > stored) {
       throw new IllegalStateException(TRUNCATED);
     }
     int size = (int) sizes & 0xF;
@@ -2390,110 +2503,106 @@ public final class TemporalAggregateParts {
     if (shift > MAX_SHIFT || coordinateWidth > COORDINATE_BITS || countWidth > NUMBER_BITS) {
       throw new IllegalStateException(ABOVE_LIMIT);
     }
-    int row = countWidth;
+    if (coordinateBase > (1L << height) >>> shift) {
+      throw new IllegalStateException(OUTSIDE_DOMAIN);
+    }
+    int rowBits = countWidth;
     for (int lane = 0; lane < lanes; lane++) {
       final int octet = form.totals[lane];
-      row += Part.octet(bytes, octet, NUMBER_BITS);
+      rowBits += octet(bytes, octet, NUMBER_BITS);
       if (summed[lane]) {
-        row += Part.octet(bytes, octet + 1, SUM_BITS);
+        rowBits += octet(bytes, octet + 1, SUM_BITS);
       }
     }
     final long endpointsStart = (long) tables << 3;
     final long sumsStart = endpointsStart + (long) endpoints * coordinateWidth;
-    long end = sumsStart + (long) endpoints * row;
+    long end = sumsStart + (long) endpoints * rowBits;
     if (extremaLanes != 0) {
       end += raw
           ? candidateBits(bytes, form, endpoints)
           : treeBits(bytes, form, nodes, vectorBits);
     }
-    final long length = end + 7 >>> 3;
-    if (length > Integer.MAX_VALUE || bytes.length != Math.min(length, CHUNK_BYTES)) {
+    // The chunk is shorter than a full one, so it is all of its part.
+    if (end + 7 >>> 3 != stored) {
       throw new IllegalStateException("Invalid temporal aggregate part length");
-    }
-    if (length > CHUNK_BYTES) {
-      return false;
     }
     final long target = (point >>> shift) - coordinateBase;
     if (target < 0) {
-      return true;
+      return NO_ROW;
     }
-    final int through = HeapBits.countThrough(bytes, endpointsStart, coordinateWidth, endpoints, target);
+    final int through = countThrough(bytes, endpointsStart, coordinateWidth, endpoints, target);
     if (through == 0) {
-      return true;
+      return NO_ROW;
     }
-    long position = sumsStart + (through - 1L) * row;
+    long position = sumsStart + (through - 1L) * rowBits;
     int number = form.countNumber;
     size = form.length(bytes, sizes, number++);
     at += size;
     final long count =
-        TemporalAggregatePacking.signed(numberBefore(bytes, at, size)) + HeapBits.decodeAt(bytes, position, countWidth);
+        TemporalAggregatePacking.signed(numberBefore(bytes, at, size)) + fieldAt(bytes, position, countWidth);
     position += countWidth;
-    data[0] = Math.addExact(data[0], count);
+    row[0] = count;
     for (int lane = 0; lane < lanes; lane++) {
       final int octet = form.totals[lane];
       final int offset = 1 + 3 * lane;
-      final int missingWidth = bytes[octet] & 0xFF;
+      final int missingWidth = octetAt(bytes, octet);
       size = form.length(bytes, sizes, number++);
       at += size;
       if ((asked >>> lane & 1) != 0) {
-        final long missing = TemporalAggregatePacking.signed(numberBefore(bytes, at, size))
-            + HeapBits.decodeAt(bytes, position, missingWidth);
-        data[offset] = Math.addExact(data[offset], count - missing);
+        final long missing =
+            TemporalAggregatePacking.signed(numberBefore(bytes, at, size)) + fieldAt(bytes, position, missingWidth);
+        row[offset] = count - missing;
       }
       position += missingWidth;
       if (!summed[lane]) {
         continue;
       }
-      final int width = bytes[octet + 1] & 0xFF;
+      final int width = octetAt(bytes, octet + 1);
       final int low = form.length(bytes, sizes, number++);
       final int high = form.length(bytes, sizes, number++);
       at += low + high;
       if ((askedSums >>> lane & 1) != 0) {
         final long baseLow = TemporalAggregatePacking.signed(numberBefore(bytes, at - high, low));
-        final long sumLow = baseLow + HeapBits.decodeAt(bytes, position, Math.min(width, Long.SIZE));
+        final long sumLow = baseLow + fieldAt(bytes, position, Math.min(width, Long.SIZE));
         long sumHigh = TemporalAggregatePacking.signed(numberBefore(bytes, at, high)) + (baseLow >> 63)
             + (Long.compareUnsigned(sumLow, baseLow) < 0
                 ? 1
                 : 0);
         if (width > Long.SIZE) {
-          sumHigh += HeapBits.decodeAt(bytes, position + Long.SIZE, width - Long.SIZE);
+          sumHigh += fieldAt(bytes, position + Long.SIZE, width - Long.SIZE);
         }
-        final long previous = data[offset + 1];
-        final long next = previous + sumLow;
-        data[offset + 1] = next;
-        data[offset + 2] += sumHigh + (Long.compareUnsigned(next, previous) < 0
-            ? 1
-            : 0);
+        row[offset + 1] = sumLow;
+        row[offset + 2] = sumHigh;
       }
       position += width;
     }
-    return true;
+    return ROW;
   }
 
   /** Bits of the nodes and vectors of a tree part, with the limit of each of their octets. */
-  private long treeBits(final byte[] bytes, final Layout form, final int nodes, final long vectorBits) {
+  private long treeBits(final MemorySegment bytes, final Layout form, final int nodes, final long vectorBits) {
     final int startWidth = bits(vectorBits);
-    long row = Part.octet(bytes, form.identity, COORDINATE_BITS) + 2L * bits(nodes);
+    long row = octet(bytes, form.identity, COORDINATE_BITS) + 2L * bits(nodes);
     for (int lane = 0; lane < lanes; lane++) {
       if (extrema[lane]) {
         final int octet = form.vectors[lane];
-        row += startWidth + Part.octet(bytes, octet, SIZE_BITS);
-        Part.octet(bytes, octet + 1, NUMBER_BITS);
-        Part.octet(bytes, octet + 2, NUMBER_BITS);
+        row += startWidth + octet(bytes, octet, SIZE_BITS);
+        octet(bytes, octet + 1, NUMBER_BITS);
+        octet(bytes, octet + 2, NUMBER_BITS);
       }
     }
     return nodes * row + vectorBits;
   }
 
   /** Bits of the candidates of a candidate part, with the limit of each of their octets. */
-  private long candidateBits(final byte[] bytes, final Layout form, final int endpoints) {
+  private long candidateBits(final MemorySegment bytes, final Layout form, final int endpoints) {
     final int ranks = 2 * bits(endpoints - 1L);
     long total = 0;
     for (int lane = 0; lane < lanes; lane++) {
       if (extrema[lane]) {
         final int octet = form.vectors[lane];
-        final long candidates = Part.octet(bytes, octet, MAX_RAW_CHANGES);
-        total += candidates * (ranks + Part.octet(bytes, octet + 1, NUMBER_BITS) + 1);
+        final long candidates = octet(bytes, octet, MAX_RAW_CHANGES);
+        total += candidates * (ranks + octet(bytes, octet + 1, NUMBER_BITS) + 1);
       }
     }
     return total;
@@ -2624,12 +2733,65 @@ public final class TemporalAggregateParts {
     private final Sums sums = new Sums(summary.totals());
     private final List<Part> opened = new ArrayList<>();
     private final List<List<Vector>> vectors = new ArrayList<>(lanes);
+    /** The store, if it lends chunks. */
+    private final @Nullable LendingStore lender;
+    /** The row of totals of one part, between reading it and adding it. */
+    private final long[] row = new long[1 + 3 * lanes];
 
     private PointReader(final Store store) {
       this.store = store;
+      lender = store instanceof final LendingStore lending
+          ? lending
+          : null;
       for (int lane = 0; lane < lanes; lane++) {
         vectors.add(new ArrayList<>());
       }
+    }
+
+    /**
+     * Adds the totals of a part to the answer if its first chunk is shorter than a full one, and so all
+     * of it. Of a full first chunk it adds nothing and returns the chunk, for an open part.
+     */
+    private byte @Nullable [] totalsOrChunk(final long part, final long point, final long asked, final long askedSums) {
+      final LendingStore lending = lender;
+      if (lending == null) {
+        final byte[] bytes = firstChunk(store, part);
+        final int found = totals(MemorySegment.ofArray(bytes), point, row, asked, askedSums);
+        if (found == FULL_CHUNK) {
+          return bytes;
+        }
+        if (found == ROW) {
+          sums.addRow(row, asked, askedSums);
+        }
+        return null;
+      }
+      for (int attempt = 0; attempt < LENT_ATTEMPTS; attempt++) {
+        final MemorySegment lent = lending.lend(part);
+        if (lent == null) {
+          throw new IllegalStateException("Missing temporal aggregate part");
+        }
+        final int found;
+        byte[] copy = null;
+        try {
+          found = totals(lent, point, row, asked, askedSums);
+          if (found == FULL_CHUNK) {
+            copy = lent.toArray(ValueLayout.JAVA_BYTE);
+          }
+        } catch (final RuntimeException failure) {
+          // Bytes of other content can break any rule of a part: only stored bytes are refused.
+          if (lending.lentIsStored()) {
+            throw failure;
+          }
+          continue;
+        }
+        if (lending.lentIsStored()) {
+          if (found == ROW) {
+            sums.addRow(row, asked, askedSums);
+          }
+          return copy;
+        }
+      }
+      throw new IllegalStateException("Temporal aggregate leaf did not stabilize");
     }
 
     public AggregateSummary point(final long[] parts, final long point) {
@@ -2666,9 +2828,11 @@ public final class TemporalAggregateParts {
       int open = 0;
       try {
         for (int at = 0; at < parts.length; at++) {
-          final byte[] bytes = firstChunk(store, parts[at]);
-          // Without extrema a part of one chunk gives its totals without being opened.
-          if (askedExtrema == 0 && addTotals(bytes, point, sums.data, asked, askedSums)) {
+          // Without extrema a part of one chunk gives its totals without being opened or copied.
+          final byte[] bytes = askedExtrema == 0
+              ? totalsOrChunk(parts[at], point, asked, askedSums)
+              : firstChunk(store, parts[at]);
+          if (bytes == null) {
             continue;
           }
           if (open == opened.size()) {

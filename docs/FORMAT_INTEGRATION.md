@@ -152,10 +152,26 @@ what a part adds on top was carried over by hand.
   mutants conflicted, and both sides stay in it. Its product code meets part 3 in `ProjectionIndexHOTStorage` and the two
   codecs. The rewrite of the labels of a whole cluster (`ProjectionOrderLabelPatch`) publishes the keys segment and the
   descriptor of a row group through `putColumnSegmentSlot` and `putBlob`, which keep at most 512 bytes of a value in a leaf
-  and put a longer one into an overflow page, as before part 3. The projection index has no limit on leaf bytes; only the
-  change log has one. Its suites (`ProjectionOrder*`, `ProjectionStructuralOrderAllocationTest`, `SirixDeweyID*`, the query
-  histories of `ProjectionOrderHistoryPropertyTest`) pass on the joined format, as built and with the
-  [33,024 line](#small-aggregate-trees) for the aggregate trees. It is the comparison base for the commit counts of projections.
+  and put a longer one into an overflow page, as before part 3. The projection index has no limit on leaf bytes; the
+  change log and the [aggregate trees](#small-aggregate-trees) have one. Its suites (`ProjectionOrder*`,
+  `ProjectionStructuralOrderAllocationTest`, `SirixDeweyID*`, the query histories of `ProjectionOrderHistoryPropertyTest`)
+  pass on the joined format. It is the comparison base for the commit counts of projections.
+* **Isolation of `MainTest` and time limits of the core tests (#1736).** Main `265abb11c`, merged on 2026-12-30 without a
+  conflict: test and CI files only. A partitioned run of the core tests on Linux now ends after 27 minutes; main's lane
+  without index tests takes 20 to 22 ([headroom](CI_CORE_HEADROOM.md)).
+* **Uncertain commits and durability recovery (#1709), job list of the CI verdict (#1737).** Main `597fef2b0`, merged on
+  2026-12-30. Three conflicts: the catalogue of the index definitions is printed into memory first (main,
+  [TXN-706](../spec/TXN-transactions-durability.md)) and in UTF-8 (the audit); the Java API manifest has the hash of the merged
+  `ResourceSession`; TXN-404 names the tests of both sides. Where the rules meet: this branch adds no force of a file,
+  so none can be repeated after a failure; the recovery after a reopen copies the stored bytes of the accepted root
+  reference from one slot to the other, checksum included, and does not encode it again; and every write of the
+  parts happens inside the commit that the fence of an uncertain outcome refuses at its start, also the pages a commit
+  leaves out because they did not change.
+* **Subtree moves keep the order of DeweyIDs, XML selections by revision (#1738).** Main `43bdeb145`, merged on
+  2026-12-30. Two conflicts, both lists of tests: the tests of `JsonNodeTrxImpl` for mutation runs and the table row of
+  TXN-701 keep those of both sides. Where the rules meet: main's limit on the bytes of a DeweyID is a rule of the slots
+  of document records, which the parts leave as they are; the slots of the packed node history, which part 5 rewrote,
+  hold no DeweyID.
 
 ### Errors the joined tests found
 
@@ -327,12 +343,12 @@ operations:
 
 | Operation | Main | Joined | Remark |
 |---|---:|---:|---|
-| Point read of a text, first revision, instructions | 18,615 | 19,800 (+6.4 %) | Part 6: keys lie in packed sections |
-| The same, last revision | 18,966 | 19,493 (+2.8 %) | as above |
-| Point read of a number, first and last revision, instructions | 14,597, 14,851 | 14,824, 15,022 (+1.6 %, +1.2 %) | Part 6 |
-| Range of 1,000 records, last revision, instructions | 3.620 million | 3.685 million (+1.8 %) | Part 6. The first revision needs 2.2 % fewer |
-| Grouping over a projection, first revision, instructions | 15.09 million | 15.17 million (+0.5 %) | The last revision needs 0.4 % fewer |
-| Commit of one record, instructions; the same after 700 commits | 34.93, 31.43 million | 35.94, 33.11 million (+2.9 %, +5.3 %) | M1: about two million for the hash of 300 older pages. [Table](#work-of-reads) |
+| Point read of a text, first revision, instructions | 13,768 | 14,640 (+6.3 %) | Part 6: keys lie in packed sections. Counted with processor counters, as the next four rows ([table](#counted-again-with-the-counters-of-a-processor)) |
+| The same, last revision | 14,228 | 14,503 (+1.9 %) | as above |
+| Point read of a number, first and last revision, instructions | 12,839, 12,714 | 12,942, 12,991 (+0.8 %, +2.2 %) | Part 6 |
+| Scan of a value index, first revision, instructions | 211.2 million | 214.8 million (+1.7 %) | Part 6. The last revision needs 3.3 % fewer |
+| Grouping over a projection, first revision, instructions | 15.09 million | 15.17 million (+0.5 %) | Callgrind. The last revision needs 0.4 % fewer |
+| Commit of one record, instructions; the same after 700 commits | 34.93, 31.43 million | 35.94, 33.11 million (+2.9 %, +5.3 %) | Callgrind: M1, about two million for the hash of 300 older pages. With processor counters and after 3,000 commits it takes 13.2 % fewer than main ([table](#counted-again-with-the-counters-of-a-processor)) |
 | Commit of 5,000 records, instructions | 8,545 million | 8,589 million (+0.5 %) | Part 6 writes the sections of about 1,000 leaves; M1 hashes the pages it reads |
 | Extrema of all groups, empty cache, last revision, bytes read | 13,437,719 | 15,065,260 (+12.1 %) | Part 4: fuller leaves. 18 % fewer read calls, 62 % fewer bytes allocated |
 | Parents of index leaves, all of the orders, bytes | 956,464 | 1,050,341 (+9.8 %) | M1: 8 bytes for each reference. Without it they take less than on main |
@@ -345,6 +361,14 @@ The operations of the change log alone, instructions counted again against the n
 record looked up and found +3.7 % (5,034 → 5,219), not found +13.1 % (2,046 → 2,315), changed +7.7 % (16,319 → 17,574), inserted
 and removed +40 % (27,786 → 39,027), and one row changed that lies outside part 0 of its block 16,454 → 80,949. No block of the
 four stores has such rows. Reading a slab of 200 records needs 61 to 74 % fewer, writing one with an outlier 68 % fewer.
+
+The same steps with the counters of a processor, on 2026-12-30 against main `d2b4de4c8`, 20,000 records, instructions of
+the calling thread: the flags of a record found −46.7 % (3,996 → 2,130), not found −20.6 % (1,725 → 1,370), changed
++17.7 % (13,094 → 15,417), inserted and removed +60.5 % (21,671 → 34,791); 20 and 200 records of a block changed
+−78.7 % and −85.1 %. Rows outside part 0: found +13.3 % (3,946 → 4,469), one changed 13,186 → 70,782, inserted and
+removed 21,367 → 211,632, 20 changed −21.7 %. Writing a slab of 1 and of 200 records −15.5 % and −35.2 %, reading
+them −11.7 % and −46.6 %. One changed or inserted record with flags thus costs 2,300 to 13,000 instructions more, in
+a commit of 58 million.
 
 Nothing on this list allocates more than on main. Two rare operations of the change log do, counted again with the same
 result: a slab of 200 inserts with one value far from all others (24,000 → 41,936 bytes) and the insert and removal of a flag row
@@ -387,30 +411,44 @@ and a publication after a change that touches no aggregated value 1,456 → 16,6
 range once while it grows, but one that stays small and changes rarely stays in it. The publication runs after the
 commit has returned.
 
-**The smallest change that removes it** is one line in the constructor of `TemporalAggregateStorage`:
-`limitLeaves((key, shared) -> 33_024)`, the rule the change log already has. It is a rule of the writer: no byte of
-any page gets another meaning, a reader accepts every split, and it can also change after the format is frozen. SH1 25k
-gets 0.2 % smaller. Counted with 33,024 and with 16,512 bytes:
+**A limit on the leaves of the aggregate tree removes it, and it is built in** (FMT-604): a leaf splits before its
+slots take more than 4,128 bytes, two full chunks of a part. It is one line in the constructor of
+`TemporalAggregateStorage`, the rule the change log already has, and a rule of the writer: no byte of any page gets
+another meaning, a reader accepts every split, and it can also change after the format is frozen. Counted on 2026-12-30
+on the final reader, for the publication of one changed record, instructions of all threads of the program:
 
-| Bytes stored | Main | Joined | 33,024 | 16,512 |
+| Publication of one record | Main | No limit | 4,128 | 8,256 |
 |---|---:|---:|---:|---:|
-| Publication, 1,500 rows, kit | 16,653 | 22,713 | 16,187 | not counted |
-| Publication, change-log kit | 4,784 | 16,953 | 2,868 | 2,868 |
-| The same, no aggregated value changed | 1,456 | 16,678 | 944 | 944 |
-| 24 publications, 1,500 rows, mean | 17,826 | 10,379 | 9,890 | 1,774 |
-| 200 publications, 20,000 rows, mean | 39,157 | 12,398 | 11,606 | 11,651 |
+| 1,500 rows, instructions | 3,932,852 | 5,513,405 | 4,263,517 | 4,411,636 |
+| 1,500 rows, bytes stored | 15,402 | 22,978 | 6,117 | 6,328 |
+| 20,000 rows, instructions | 6,872,315 | 11,153,532 | 6,771,672 | 8,437,284 |
+| 20,000 rows, bytes stored | 35,194 | 25,802 | 11,050 | 12,182 |
 
-| Read in an empty cache, read calls / bytes | Main | Joined | 33,024 | 16,512 |
-|---|---:|---:|---:|---:|
-| Sums, first revision, one point | 8 / 84,896 | 5 / 60,928 | 9 / 58,393 | 10 / 41,602 |
-| Many deltas, last revision, one point | 21 / 81,374 | 13 / 67,413 | 19 / 32,698 | 22 / 33,867 |
-| Many deltas, last revision, all groups | 111 / 574,276 | 20 / 170,162 | 81 / 185,316 | 97 / 176,668 |
-| Extrema, last revision, all groups | 1,781 / 13,866,275 | 1,459 / 14,892,242 | 1,839 / 13,102,489 | 1,778 / 7,810,108 |
+Without a limit a publication takes 40 % and 62 % more instructions than main, because one small part rewrites a leaf
+of up to 63,000 bytes. With 4,128 bytes it stores a third of main's bytes. At 1,500 rows its instructions stay at the
+upper end of main's runs (3.93, 3.95 and 4.25 million): a smaller leaf is copied and filled in less work, but it
+splits more often, and every split checks the changed parent against the outer leaves of its children, which the
+index writer reads for it. That check guards every index against a malformed tree and is the same on main, so
+8,256 and 4,128 bytes are level there and neither gets below main. A limit that holds only where publications write,
+with older leaves filled up afterwards, would need a step of the writer that joins a closed leaf with its neighbour;
+the writer has none, and the stored form would allow one later.
 
-It is **not built in**. The line stays here for the case that the timing shows slower commits. It is a trade: the
-joined format opens the fewest pages in an empty cache, and the limit gives that back, down to one read call more than
-main at a point and 3 % more over all groups. 33,024 is the better of the two. A limit only for leaves that mix kinds
-of keys, such as the one with the header, changes nothing: what is stored again lies in leaves of parts.
+The limit costs reads, because the tree has 3.7 times as many leaves and is deeper. Instructions per read, the same
+store without a limit and with 4,128 bytes, against main:
+
+| Read | Main | No limit | 4,128 |
+|---|---:|---:|---:|
+| One part per group, extrema, point | 6,428 | 6,175 | 6,367 |
+| SH1, extrema, first revision, point | 6,917 | 7,070 | 7,290 |
+| Many deltas, sums, point | 30,376 | 30,359 | 29,564 |
+| One part per group, sums, all groups | 6,728,946 | 7,023,455 | 6,645,801 |
+| One part per group, sums, point | 4,466 | 4,112 | 4,374 |
+| Many deltas, sums, all groups | 215,303 | 195,028 | 209,704 |
+| Time of day, sums, point | 78,012 | 46,749 | 51,333 |
+| SH1, sums, point | 9,431 | 5,519 | 6,458 |
+
+One run each; two runs of the same code differ by up to 5 %. One read is above main with and without the limit, the
+extrema of SH1 at the first revision. SH1 t100k grows by 0.1 % with the limit, the store of one part per group by 1.9 %.
 
 ### Nodes that change together
 
@@ -553,8 +591,6 @@ revision. The histories draw no half surrogate pairs, because the store refuses 
   bound grows ([VER-208](../spec/VER-versioning-bitemporal.md)). VER-104, VER-207 and TXN-406 are still `proposed`.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
-* Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they
-  fail when the suite runs a second time in the same checkout, on main too. Delete that directory before a rerun.
 * The fail-before evidence of parts 1 and 5 cannot be recorded by the script on this branch. The script puts every test
   that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
   ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). For such a change CONV-308 asks

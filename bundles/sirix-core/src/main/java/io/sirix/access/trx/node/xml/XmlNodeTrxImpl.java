@@ -191,7 +191,7 @@ final class XmlNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       checkArgument(fromKey >= 0 && fromKey <= getMaxNodeKey(), "Argument must be a valid node key!");
 
       checkArgument(fromKey != getNodeKey(), "Can't move itself to first child of itself!");
@@ -209,7 +209,7 @@ final class XmlNodeTrxImpl extends
         final long originalParentKey = toMove.getParentKey();
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
-        checkAccessAndCommit();
+        accountMutation();
 
         final ElementNode nodeAnchor = (ElementNode) nodeReadOnlyTrx.getStructuralNode();
 
@@ -381,7 +381,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       if (fromKey < 0 || fromKey > getMaxNodeKey() || fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Argument must identify a different existing node!");
       }
@@ -421,7 +421,7 @@ final class XmlNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       if (fromKey < 0 || fromKey > getMaxNodeKey()) {
         throw new IllegalArgumentException("Argument must be a valid node key!");
       }
@@ -447,7 +447,7 @@ final class XmlNodeTrxImpl extends
         final long originalParentKey = toMove.getParentKey();
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
-        checkAccessAndCommit();
+        accountMutation();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
@@ -800,13 +800,13 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       if (kind != NodeKind.ELEMENT && kind != NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
       }
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
       final long parentKey = currentNode.getNodeKey();
@@ -841,14 +841,14 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE
           || currentKind == NodeKind.NAMESPACE) {
         throw new SirixUsageException(
             "Insert is not allowed if current node is not an StructuralNode (either Text or Element)!");
       }
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final long key = currentNode.getNodeKey();
@@ -883,14 +883,14 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE
           || currentKind == NodeKind.NAMESPACE) {
         throw new SirixUsageException(
             "Insert is not allowed if current node is not an StructuralNode (either Text or Element)!");
       }
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final long key = currentNode.getNodeKey();
@@ -958,7 +958,7 @@ final class XmlNodeTrxImpl extends
 
     boolean mutationStarted = false;
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       validateCopyPosition(NodeKind.ELEMENT, insertionPosition);
       try {
         if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
@@ -967,7 +967,7 @@ final class XmlNodeTrxImpl extends
       } catch (XMLStreamException e) {
         throw new IllegalArgumentException(e);
       }
-      checkAccessAndCommit();
+      accountMutation();
       // Maintained per insert where a revision can be published before the pass below would run,
       // as the JSON import does and for the same reason (see maintainsPerInsert()).
       final boolean perInsert = maintainsPerInsert();
@@ -1137,11 +1137,11 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       validateStructuralInsertPosition(currentKind, insert);
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
       final PositionKeys pk = calculatePositionKeys(currentNode, insert);
 
@@ -1204,11 +1204,11 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       validateStructuralInsertPosition(currentKind, insert);
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
       final PositionKeys pk = calculatePositionKeys(currentNode, insert);
 
@@ -1242,13 +1242,13 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       if (value.isEmpty() || currentKind != NodeKind.ELEMENT) {
         throw new SirixUsageException("Inserting text as first child requires an element and nonempty text!");
       }
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final long pathNodeKey = ((NameNode) currentNode).getPathNodeKey();
@@ -1298,14 +1298,14 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || value.isEmpty()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an Element- or Text-node!");
       }
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final NodeKind currentNodeKind = currentNode.getKind();
@@ -1378,7 +1378,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || value.isEmpty()) {
@@ -1386,7 +1386,7 @@ final class XmlNodeTrxImpl extends
             "Insert is not allowed if current node is not an Element- or Text-node or value is empty!");
       }
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
 
       final NodeKind currentNodeKind = currentNode.getKind();
@@ -1522,12 +1522,12 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       if (getKind() != NodeKind.ELEMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
       }
 
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       /*
        * Update value in case of the same attribute name is found but the attribute to insert has a
@@ -1609,7 +1609,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccessForInsert();
       if (getKind() != NodeKind.ELEMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
       }
@@ -1625,7 +1625,7 @@ final class XmlNodeTrxImpl extends
         }
       }
       moveTo(elementKey);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final long pathNodeKey = buildPathSummary
           ? pathSummaryWriter.getPathNodeKey(name, NodeKind.NAMESPACE)
@@ -1683,14 +1683,14 @@ final class XmlNodeTrxImpl extends
 
     boolean countedOperationStarted = false;
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062).
       final NodeKind kind = getKind();
       if (kind == NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Document root can not be removed.");
       }
-      checkAccessAndCommit();
+      accountMutation();
       // One count bracket for the whole removal: the removed subtree, a text record merged away and
       // every path node the removal drops are applied once per ancestor (TXN-901, TXN-902). It opens
       // after the last refusal; a failure from here on leaves the removal half done and marks the
@@ -1988,7 +1988,7 @@ final class XmlNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean renameStarted = false;
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.ELEMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
@@ -2005,7 +2005,7 @@ final class XmlNodeTrxImpl extends
               || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
             validateOwnedName(name, currentKind);
           }
-          checkAccessAndCommit();
+          accountMutation();
 
           if (currentKind == NodeKind.ELEMENT) {
             pendingStructuralChange = getNodeKey();
@@ -2135,7 +2135,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.TEXT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.COMMENT
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
@@ -2152,7 +2152,7 @@ final class XmlNodeTrxImpl extends
         if (currentKind == NodeKind.PROCESSING_INSTRUCTION) {
           checkInstruction(value);
         }
-        checkAccessAndCommit();
+        accountMutation();
 
         if (currentKind == NodeKind.TEXT && value.isEmpty() && !UpdateList.isTextNormalizationDeferred()) {
           remove();
@@ -2354,7 +2354,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_FIRST_CHILD);
       moveTo(nodeKey);
@@ -2375,7 +2375,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_LEFT_SIBLING);
       // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
@@ -2399,7 +2399,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
       moveTo(nodeKey);
@@ -2438,7 +2438,7 @@ final class XmlNodeTrxImpl extends
       }
 
       validateCopyPosition(rtx.getKind(), insert);
-      checkAccessAndCommit();
+      accountMutation();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time, and
       // a count-based auto-commit between two of them would publish half of the copied subtree and
@@ -2561,7 +2561,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       final NodeKind currentKind = getKind();
       if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE
           && currentKind != NodeKind.XML_DOCUMENT) {
@@ -2580,7 +2580,7 @@ final class XmlNodeTrxImpl extends
           pos = InsertPosition.AS_FIRST_CHILD;
         }
 
-        checkAccessAndCommit();
+        accountMutation();
         // Compound operation: insert + remove must not be split by an auto-commit (#1062) —
         // a mid-replace commit would durably persist both the old and the new subtree, and
         // wipe the update-operation maps between the two steps.
@@ -2631,7 +2631,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       /*
        * #text1 <emptyElement/> #text2 | <emptyElement/> #text <emptyElement/>
        *
@@ -2697,7 +2697,7 @@ final class XmlNodeTrxImpl extends
       lock.lock();
     }
     try {
-      assertNotTerminal();
+      checkMutationAccess();
       beginCompoundOperation();
       try {
         replaceAttributeInternal(name, value);
