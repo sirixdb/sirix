@@ -260,7 +260,7 @@ The mutation lane ran over the lines that this branch adds to the joined format 
   line there as not covered; `CollidingFieldNamesQueryTest` fails for both mutants.
 
 The lane first left five mutants of the repairs alive: the tests covered the refused calls and not the accepted ones, which count and
-publish the pending mutation. `HalfSurrogatePairTest`, `CommitSafetyTest`, `XmlImportExactnessTest` and `ValuePageStoreConformanceTest`
+publish the pending mutation. `HalfSurrogatePairTest`, `XmlImportExactnessTest` and `ValuePageStoreConformanceTest`
 cover both sides now.
 
 ## SonarQube
