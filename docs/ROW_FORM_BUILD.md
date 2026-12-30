@@ -359,7 +359,7 @@ dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-in
 | A scan compares a constant in a column of letters as bytes | Coding the constant: it saves nothing, because the texts are written out and at one distance |
 | A held page is read through a view with the scope that all frames share | Reading the frame itself: its scope is an object of its own, and a read of another page misses one line more. The view is 40 bytes for each opened page |
 
-*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build at `ba085878d`:
+*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build at `ef473eb8`:
 
 | Text | One record after the other, main | now | Random order, main | now |
 |---|---|---|---|---|
@@ -394,7 +394,7 @@ Nothing in it uses vectors, so a machine without them has the same counts. `GapT
 118; the number of a text 76; a decimal with its scale 78. Nothing is allocated. `GapLaneReads` makes them.
 
 *A cold opening*, up to the first value and with all fragments, instructions / lines. This is where the texts are written out. The last two columns are
-the state with the reader of `de4fd803`, which also checks the links of the first rows at opening, and the one with the scans merged (`ba085878d`), which reads no more shapes than the page names; *Rows* is the writer's branch with the reader before both:
+the state with the reader of `de4fd803`, which also checks the links of the first rows at opening, and the one with the scans merged (`ef473eb8`), which reads no more shapes than the page names; *Rows* is the writer's branch with the reader before both:
 
 | Set | Page | Main | Rows | Rows with packed columns | With the scans merged |
 |---|---|---|---|---|---|
@@ -405,7 +405,7 @@ the state with the reader of `de4fd803`, which also checks the links of the firs
 | ClickBench | merge of three | 6,235,977 / 12,283 | 368,840 / 2,173 | 1,148,568 / 2,953 | 1,018,119 / 2,204 |
 | ClickBench | small commit | 541,242 / 1,647 | 84,382 / 1,492 | 89,308 / 1,280 | 85,671 / 1,163 |
 
-*Encoding a page in a commit*, instructions / lines, without building the page. Allocation is as before (0 of its own). Packed columns at `ba085878d`:
+*Encoding a page in a commit*, instructions / lines, without building the page. Allocation is as before (0 of its own). Packed columns at `ef473eb8`:
 
 | Set | Page | Main | Rows | Rows with packed columns |
 |---|---|---|---|---|
@@ -484,7 +484,7 @@ another loader.
 | GitHub, 10,000 events and 400 small commits | 56,403,163 | 52,133,308 | **52,081,996** | −8 % |
 
 The pages of JSONBench become rows with packed columns, and stay slotted without them. Those of GitHub stay slotted in both.
-The stores are those of `ba085878d`, whose encoder chooses a dictionary of plain texts by its bits too; that made them up to 0.06 % smaller.
+The stores are those of `ef473eb8`, whose encoder chooses a dictionary of plain texts by its bits too; that made them up to 0.06 % smaller.
 
 Pages with awkward content, per page (`RowPageAwkwardStoreTest` holds them to these bounds):
 
@@ -1258,7 +1258,7 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | 1 to 12, with a symbol table as well | 2,304 | 20,682 | 73,486 | 548,542 | 434,611 · 291,107 |
 | 21 to 26, with a symbol table as well, with the reader of rows at `de4fd803` | 1,152 | 10,214 | 36,776 | 275,470 | 217,737 · 157,300 |
 | 27 to 29, with a symbol table as well, with the scans merged (`cc15a295`) | 576 | 5,691 | 18,936 | 144,292 | 103,359 · 78,135 |
-| 30 to 32, with a symbol table as well, on the last state (`ba085878d`) | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
+| 30 to 32, with a symbol table as well, on the last state (`ef473eb8`) | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
 
 *With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 16,023 of the row pages
 above have such a table. Without the repair of `RowRecords.readNumber` each of these settings fails at the first seed.
@@ -1299,7 +1299,7 @@ the identity of stores, and those of the query module. Two more depend on the ma
 - `ResourceReplacementTest`, one name, needs a locale with UTF-8.
 - `LoadIntegrationTest` (2) fails when certain other classes ran in its process before, passes alone, and does the same on the joined format branch without the writer.
 
-**With packed columns**, at `ba085878d`, one Gradle task at a time with a heap of 5 GB: the classes of `sirix-core` in the packages page (225), access (242), service (121), crash, format, budget and spec (87) and
+**With packed columns**, at `ef473eb8`, one Gradle task at a time with a heap of 5 GB: the classes of `sirix-core` in the packages page (225), access (242), service (121), crash, format, budget and spec (87) and
 the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). What failed was not of packed columns:
 
 - `ForeignColumnPageReleaseTest` mocked the read of columns that a scan called before; it answers the one that is called now, and the refusal and the release that it checks are in order.
