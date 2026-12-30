@@ -470,7 +470,8 @@ final class XmlSubtreeCopyTest {
   private static void changeRecord(final XmlResourceSession session, final long recordKey) {
     try (final XmlNodeTrx writer = session.beginNodeTrx()) {
       assertTrue(writer.moveTo(recordKey));
-      writer.setName(new QNm("renamed"));
+      // The history edit keeps the prefix binding declared by writeRecord.
+      writer.setName(new QNm(URN_A, "p", "renamed"));
       assertTrue(writer.moveToAttribute(0));
       writer.setValue("changed");
       assertTrue(writer.moveToParent());

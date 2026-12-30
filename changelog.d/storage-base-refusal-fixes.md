@@ -10,3 +10,6 @@ section: Fixed
   XML query node wrappers preserve an existing writer when a conflicting name is refused.
 - Validate XML stream insertion and replacement anchors before accounting, and make a failed
   streaming replacement rollback-only.
+- Refuse JSON and XML sibling moves on the document root before accounting, preserving the
+  cursor and prior pending edits. Preserve the specific XML element-copy position exception.
+- Keep text coalescence during XML removal inside a compound publication boundary.

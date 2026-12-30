@@ -322,6 +322,10 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           w.copySubtreeAsRightSibling(r);
         }),
+        json("move left sibling of document", w -> {},
+            (w, r) -> w.moveSubtreeToLeftSibling(w.getFirstChildKey())),
+        json("move right sibling of document", w -> {},
+            (w, r) -> w.moveSubtreeToRightSibling(w.getFirstChildKey())),
         json("move first child of number", RefusedMutationTest::jsonScalar,
             (w, r) -> w.moveSubtreeToFirstChild(w.getParentKey())),
         json("copy sibling", JsonNodeTrx::moveToFirstChild, (w, r) -> {
@@ -448,6 +452,10 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           w.copySubtreeAsRightSibling(r);
         }),
+        xml("move left sibling of document", w -> {},
+            (w, r) -> w.moveSubtreeToLeftSibling(w.getFirstChildKey())),
+        xml("move right sibling of document", w -> {},
+            (w, r) -> w.moveSubtreeToRightSibling(w.getFirstChildKey())),
         xml("move first child of text", RefusedMutationTest::xmlText,
             (w, r) -> w.moveSubtreeToFirstChild(w.getParentKey())),
         xml("copy nonstructural source", XmlNodeTrx::moveToFirstChild, (w, r) -> {

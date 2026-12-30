@@ -257,12 +257,12 @@ Commit inside an atomic publication scope MUST fail with `SirixUsageException`. 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`
-- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`; the boundary itself, where the next accepted call publishes the pending mutation: [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java):`anAcceptedTextPublishesThePendingMutation`, `aReplacementOfTheSameKindPublishesThePendingMutation`; [XmlImportExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportExactnessTest.java):`anAcceptedNamespacePublishesThePendingMutation`
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`mergeAdjacentTexts`
+- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`; [XmlAutoCommitMoveAndImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlAutoCommitMoveAndImportTest.java):`removalThatMergesTextsAcrossAnAutoCommit`; the boundary itself, where the next accepted call publishes the pending mutation: [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java):`anAcceptedTextPublishesThePendingMutation`, `aReplacementOfTheSameKindPublishesThePendingMutation`; [XmlImportExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportExactnessTest.java):`anAcceptedNamespacePublishesThePendingMutation`
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
-Count-based auto-commit MUST NOT split a compound node move or replacement into committed intermediate trees. It MUST defer publication until a complete top-level mutation boundary.
+Count-based auto-commit MUST NOT split a compound node move or replacement, or a removal that merges the two texts around the removed node, into committed intermediate trees. It MUST defer publication until a complete top-level mutation boundary.
 
 ### TXN-310 — Strictly increasing commit timestamps
 
@@ -1809,7 +1809,7 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 3. A refused call for one node MUST have changed nothing: no record, path, name or index entry, and not
    the cursor. The refusal MUST NOT count as a mutation or trigger a count-based automatic commit.
    This applies also to invalid node kinds, insertion positions, move sources and replacement
-   targets. A refusal must be determined before mutation accounting or a count-based commit, and
+   targets. A move to either sibling of the document root MUST be refused. A refusal must be determined before mutation accounting or a count-based commit, and
    any cursor movement used to validate the request must restore the original position. A structural move
    or rename refused during an append-only projection load obeys the same admission rule. A rename or replacement
    of an XML attribute or namespace MUST refuse an expanded attribute name or namespace prefix already owned by

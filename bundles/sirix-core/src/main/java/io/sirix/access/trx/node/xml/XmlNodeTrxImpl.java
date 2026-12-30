@@ -389,6 +389,9 @@ final class XmlNodeTrxImpl extends
         return this;
       }
       final long anchorKey = getNodeKey();
+      if (anchorKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
+      }
       try {
         if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
           moveToLeftSibling();
@@ -396,9 +399,9 @@ final class XmlNodeTrxImpl extends
         }
         moveToParent();
         return moveSubtreeToFirstChild(fromKey);
-      } catch (final RuntimeException failure) {
+      } catch (final IllegalArgumentException | IllegalStateException | SirixUsageException refusal) {
         moveTo(anchorKey);
-        throw failure;
+        throw refusal;
       }
     } finally {
       if (lock != null) {
@@ -421,6 +424,9 @@ final class XmlNodeTrxImpl extends
       }
       if (fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Can't move itself to first child of itself!");
+      }
+      if (getNodeKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
       }
 
       // Save: Every node in the "usual" node page is of type Node.
@@ -2308,7 +2314,14 @@ final class XmlNodeTrxImpl extends
     moveTo(rightKey);
     builder.append(getValue());
     moveTo(leftKey);
-    setValue(builder.toString());
+    // setValue() may commit on its own: here that would publish a removed subtree that is still
+    // linked, and close the writer this removal goes on with.
+    beginCompoundOperation();
+    try {
+      setValue(builder.toString());
+    } finally {
+      endCompoundOperation();
+    }
     return true;
   }
 
@@ -2432,11 +2445,11 @@ final class XmlNodeTrxImpl extends
       // An empty document has no record to copy.
       return;
     }
-    validateStructuralInsertPosition(getKind(), insert);
     if (sourceKind == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
-        && getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-      throw new IllegalStateException("Subtree can not be inserted as sibling of the root-element!");
+        && (getKind() == NodeKind.XML_DOCUMENT || getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
+      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
     }
+    validateStructuralInsertPosition(getKind(), insert);
     if (sourceKind == NodeKind.TEXT && insert == InsertPosition.AS_FIRST_CHILD && getKind() != NodeKind.ELEMENT) {
       throw new SirixUsageException("Inserting text as first child requires an element!");
     }
