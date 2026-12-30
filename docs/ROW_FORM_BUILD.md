@@ -1136,7 +1136,7 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`65da10e9a`), the
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`b7af16c95`), the
 joined format with main (`9815b516f`), the storage base (`7bd16b3ba`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
@@ -1465,6 +1465,10 @@ here, for the page cache of the platform is left as it is; the campaigns of Clic
   without an order, over a text field with more than 4,096 different values. `ScanResult.GroupByResult`, which `parallelGroupByCount` counts in, has 4,096
   places, does not grow, and goes on looking for a free one. With `order by` another kernel answers. It was found on 30 December by a test that asks each kernel by itself, and was left as it is,
   because it has nothing to do with the form of a page. The repair is a table that grows when it is half full, with its own write-up and test.
+- **A wrong answer without an error, on `main` as here, on slots as on rows:** a sum or a group by without `order by` behind a filter that looks into an array.
+  `sum(for $u in jn:doc('db','r')[] where (some $t in $u.tags[] satisfies $t eq "t1") return $u.id)` gives 0, and `… let $n := $u.name group by $n return …` gives nothing.
+  With `$u.tags[] = "t1"` in place of `some … satisfies` both are right, and so is `count`. `executePredicateAggregate` and `executePredicateGroupByCount` answer though they do not read the
+  array. This was found and left like the one above. Until they do, they have to decline a predicate with `hasArrayContains`.
 - `RecordPagePrefetcher` can ask a transaction that its session has just closed. With assertions on, its thread ends
   with "Transaction is already closed!"; without them the page is only not fetched ahead. It is older than row pages.
 - `ShapeReader` accepts a link over 0 node keys, which FMT-261 excludes and no writer makes. The scans read such a

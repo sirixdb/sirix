@@ -35,9 +35,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -167,6 +169,60 @@ final class RowFieldScanConformanceTest {
     final Found found = requireFields(FIELDS);
     assertTrue(found.partly > 20 && found.inLanes > 5_000, found.toString());
     assertEquals(mixed, found.beside > 100, found.toString());
+  }
+
+  /**
+   * Rule 5: a scan that comes back to a page of rows that are all live finds its different texts without opening it again. Whoever
+   * comes first, or to a page with slots beside its rows, has to open it.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aPageThatAScanHasSeenGivesItsDifferentTextsAtOnce(final boolean mixed) {
+    write(mixed);
+    int atOnce = 0;
+    int beside = 0;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final long pages = cursor.getMaxNodeKey() >>> Constants.NDP_NODE_COUNT_EXPONENT;
+      cursor.moveToDocumentRoot();
+      cursor.moveToFirstChild();
+      cursor.moveToFirstChild();
+      cursor.moveToFirstChild();
+      while (!"text".equals(cursor.getName().getLocalName())) {
+        assertTrue(cursor.moveToRightSibling());
+      }
+      final long path = cursor.getPathNodeKey();
+      final RowFieldScan scan = RowFieldScan.ofField(cursor.keyForName("text"), path);
+      for (int number = 0; number <= pages; number++) {
+        final KeyValueLeafPage leaf = page(cursor, number);
+        assertEquals(RowLanes.NOT_KNOWN, scan.textsOfWholePage(leaf), "page " + number + " before a scan");
+        if (!scan.open(leaf)) {
+          continue;
+        }
+        scan.textsOfPage();
+        assertTrue(scan.open(leaf)); // the second scan writes the places of all values
+        scan.textsOfPage();
+        final int texts = scan.textsOfWholePage(leaf);
+        if (leaf.slottedRest() != null) {
+          beside++;
+          assertEquals(RowLanes.NOT_KNOWN, texts, "page " + number + " with slots beside its rows");
+        } else if (texts != RowLanes.NOT_KNOWN) {
+          atOnce++;
+          final Set<String> found = new HashSet<>();
+          for (int i = 0; i < texts; i++) {
+            found.add(text(scan.lanes(), scan.values[i]));
+          }
+          final long first = (long) number << Constants.NDP_NODE_COUNT_EXPONENT;
+          final Map<Integer, String> fields = fieldsOf(cursor, number, "text");
+          fields.keySet().removeIf(slot -> !cursor.moveTo(first + slot) || cursor.getPathNodeKey() != path);
+          assertEquals(new HashSet<>(fields.values()), found, "page " + number);
+          assertEquals(found.size(), texts, "page " + number + " gives a text twice");
+        }
+      }
+    }
+    assertTrue(atOnce > 0, "no page of the store has only live rows, so that this says nothing");
+    assertEquals(mixed, beside > 0, beside + " pages with slots beside their rows");
   }
 
   /**

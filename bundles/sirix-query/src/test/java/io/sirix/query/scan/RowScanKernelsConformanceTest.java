@@ -42,6 +42,7 @@ import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -56,14 +57,17 @@ final class RowScanKernelsConformanceTest {
   private static final int RECORDS = 1_100;
   private static final String[] SOURCE = {"[]"};
   private static final String[] LARGE = {"9223372036854775807", "9223372036854775806", "-9223372036854775808", "5"};
-  private static final String[] DIGITS = {"99999999999999999999.5", "0.1234567890123456789012345", "-12345678901234567890.25"};
+  private static final String[] DIGITS = {"99999999999999999999.5", "0.1234567890123456789012345", "-12345678901234567890.25",
+      "-99999999999999999999"};
   private static final String[] DOUBLES = {"1.5e0", "2.0e0", "-1.25e2", "4.0e1"};
   private static final String[] TIMES = {"\"2024-02-29\"", "\"2024-03-01T10:15:30\"", "\"2024-03-01T10:15:30Z\"",
       "\"2024-03-01T10:15:30.125Z\"", "\"1969-12-31\"", "\"no time\""};
 
+  /** Every object has these. The kernel for texts keeps its answer only if each object gave a text. */
+  private static final List<String> OF_ALL = List.of("id", "title", "note", "day");
   /** Fields of which each value is a number, a text, true, false or null. */
-  private static final List<String> SCALARS = List.of("id", "whole", "large", "decimal", "digits", "double", "number",
-      "name", "own", "at", "on", "yes", "no", "rare", "any");
+  private static final List<String> SCALARS = List.of("id", "title", "note", "day", "whole", "large", "decimal", "digits",
+      "double", "number", "name", "own", "at", "on", "yes", "no", "rare", "any");
 
   @TempDir
   Path directory;
@@ -87,11 +91,11 @@ final class RowScanKernelsConformanceTest {
       case "number" -> recordIndex / 90 % 2 == 0
           ? Integer.toString(random.nextInt(5))
           : random.nextInt(5) + ".75";
-      case "name" -> "\"name " + random.nextInt(9) + '"';
-      case "own" -> random.nextInt(40) == 0
+      case "name", "title" -> "\"name " + random.nextInt(9) + '"';
+      case "own", "note" -> random.nextInt(40) == 0
           ? "\"\""
           : "\"own " + recordIndex * 31 % 1_009 + '"';
-      case "at" -> TIMES[recordIndex / 3 % 2 == 0
+      case "at", "day" -> TIMES[recordIndex / 3 % 2 == 0
           ? recordIndex / 100 % TIMES.length
           : random.nextInt(TIMES.length)];
       case "on" -> Boolean.toString(random.nextInt(3) == 0);
@@ -108,10 +112,11 @@ final class RowScanKernelsConformanceTest {
         default -> "7.25";
       };
       case "part" -> switch (random.nextInt(3)) {
-        case 0 -> "{\"whole\":3}";
-        case 1 -> "[4,5]";
+        case 0 -> "{\"text\":\"three\"}";
+        case 1 -> "[\"four\",5]";
         default -> "6";
       };
+      case "tags" -> "[\"tag " + random.nextInt(4) + "\"," + recordIndex % 5 + ",\"tag " + random.nextInt(9) + "\"]";
       default -> throw new IllegalArgumentException(field);
     };
   }
@@ -119,13 +124,13 @@ final class RowScanKernelsConformanceTest {
   private static List<Map<String, Object>> records(final Random random, final StringBuilder json) {
     final List<String> fields = new ArrayList<>(SCALARS);
     fields.add("part");
+    fields.add("tags");
     final List<Map<String, Object>> records = new ArrayList<>(RECORDS);
     int missing = 0;
     for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
       if (random.nextInt(8) == 0) {
         final int some = random.nextInt(1 << fields.size());
-        // About a quarter of the fields, and never the first: each record can be found by its number.
-        missing = some & random.nextInt(1 << fields.size()) & ~1;
+        missing = some & random.nextInt(1 << fields.size()) & -1 << OF_ALL.size(); // about a quarter of the others
       }
       final Map<String, Object> values = new HashMap<>();
       json.append(recordIndex == 0
@@ -160,7 +165,9 @@ final class RowScanKernelsConformanceTest {
           ? new Dbl(Double.parseDouble(value))
           : value.indexOf('.') >= 0
               ? new Dec(new BigDecimal(value))
-              : new Int64(Long.parseLong(value));
+              : value.length() < 20
+                  ? new Int64(Long.parseLong(value))
+                  : new Dec(new BigDecimal(value));
     };
   }
 
@@ -272,6 +279,10 @@ final class RowScanKernelsConformanceTest {
     return numbers(List.of(values), field).stream().anyMatch(order);
   }
 
+  private static boolean hasTag(final Map<String, Object> values, final String tag) {
+    return values.get("tags") instanceof String tags && tags.contains('"' + tag + '"');
+  }
+
   private static List<Filter> filters() {
     return List.of(
         new Filter(new PredicateNode.NumCmp("id", "lt", 640L),
@@ -281,6 +292,12 @@ final class RowScanKernelsConformanceTest {
         // A number that no value has, and that a whole number is not compared with as it is.
         new Filter(new PredicateNode.DecCmp("whole", "le", new BigDecimal("1.5")),
             values -> isNumberInOrder(values, "whole", whole -> whole.longValue() <= 1)),
+        new Filter(new PredicateNode.DecCmp("whole", "ge", new BigDecimal("0.5")),
+            values -> isNumberInOrder(values, "whole", whole -> whole.longValue() >= 1)),
+        new Filter(new PredicateNode.DecCmp("whole", "eq", new BigDecimal("2.0")),
+            values -> isNumberInOrder(values, "whole", whole -> whole.longValue() == 2)),
+        new Filter(new PredicateNode.DecCmp("whole", "ne", new BigDecimal("2.0")),
+            values -> isNumberInOrder(values, "whole", whole -> whole.longValue() != 2)),
         new Filter(new PredicateNode.DecCmp("number", "ge", new BigDecimal("2.75")),
             values -> isNumberInOrder(values, "number", number -> number.compareTo(new BigDecimal("2.75")) >= 0)),
         new Filter(new PredicateNode.NumCmp("whole", "gt", 1_000L), _ -> false),
@@ -292,6 +309,23 @@ final class RowScanKernelsConformanceTest {
                 List.of(new PredicateNode.BoolRef("on"), new PredicateNode.NumCmp("rare", "ge", 1L))),
             values -> values.get("on") == Bool.TRUE
                 && isNumberInOrder(values, "rare", rare -> rare.longValue() >= 1)));
+  }
+
+  /** Not every kernel for groups and sums knows these filters, on rows or slots, so only the one that counts is asked. */
+  private static List<Filter> filtersOfArrays() {
+    return List.of(new Filter(new PredicateNode.ArrayContains("tags", "tag 7"), values -> hasTag(values, "tag 7")),
+        new Filter(
+            new PredicateNode.And(
+                List.of(new PredicateNode.NumCmp("id", "ge", 300L), new PredicateNode.ArrayContains("tags", "tag 1"))),
+            values -> isNumberInOrder(values, "id", id -> id.longValue() >= 300) && hasTag(values, "tag 1")));
+  }
+
+  private static void requireCount(final JsonResourceSession session, final int revision, final Filter filter,
+      final List<Map<String, Object>> found) {
+    assertEquals(Integer.toString(found.size()),
+        text(run(session, revision, "count of " + filter.node,
+            executor -> executor.executePredicateCount(null, SOURCE, filter.node))),
+        filter.node.toString());
   }
 
   private void requireAnswersOfTheModel(final List<Map<String, Object>> records) {
@@ -328,12 +362,15 @@ final class RowScanKernelsConformanceTest {
         requireAggregates(numbers, field, function -> run(session, revision, function + " of " + field,
             executor -> executor.executeAggregate(null, SOURCE, function, field)));
       }
+      // Objects and arrays are no numbers. A sum that leaves them out is an answer to another question.
+      assertThrows(VectorizedRouteRefusedException.class,
+          () -> new SirixVectorizedExecutor(session, revision, 2).executeAggregate(null, SOURCE, "sum", "part"));
+      for (final Filter filter : filtersOfArrays()) {
+        requireCount(session, revision, filter, filter(records, filter.model));
+      }
       for (final Filter filter : filters()) {
         final List<Map<String, Object>> found = filter(records, filter.model);
-        assertEquals(Integer.toString(found.size()),
-            text(run(session, revision, "count of " + filter.node,
-                executor -> executor.executePredicateCount(null, SOURCE, filter.node))),
-            filter.node.toString());
+        requireCount(session, revision, filter, found);
         for (final String field : SCALARS) {
           assertEquals(groups(found, field),
               items(run(session, revision, "groups of " + field + " of " + filter.node,
@@ -403,5 +440,31 @@ final class RowScanKernelsConformanceTest {
     final List<Map<String, Object>> records = records(new Random(14), json);
     write(json.toString(), ForcedForms.rows(), 10, false);
     requireAnswersOfTheModel(records);
+  }
+
+  /**
+   * The first value is a text, so the kernel for texts is asked. Others are numbers, and it has to say that it did not count them.
+   */
+  @Test
+  void valuesThatAreNoTextsAreLeftToAnotherKernel() {
+    final StringBuilder json = new StringBuilder("[");
+    final List<Map<String, Object>> records = new ArrayList<>();
+    for (int i = 0; i < RECORDS; i++) {
+      final String value = i % 200 < 150
+          ? "\"text " + i % 7 + '"'
+          : Integer.toString(i % 3);
+      json.append(i == 0
+          ? ""
+          : ",").append("{\"id\":").append(i).append(",\"mixed\":").append(value).append(",\"more\":\"more and more\"}");
+      records.add(Map.of("mixed", parse(value)));
+    }
+    write(json.append(']').toString(), ForcedForms.rows(), 2, true);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      assertEquals(groups(records, "mixed"), items(run(session, 1, "groups of mixed",
+          executor -> executor.executeGroupByCount(null, SOURCE, "mixed"))));
+      assertEquals("10", text(run(session, 1, "different mixed",
+          executor -> executor.executeCountDistinct(null, SOURCE, "mixed"))));
+    }
   }
 }
