@@ -55,6 +55,7 @@ import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -109,26 +110,59 @@ final class OlderFragmentChecksumsColumnReadTest {
     for (final PageFragmentKey older : head.getPageFragments()) {
       chain.add(frameAt(pages, older.key()));
     }
-    assertEquals(chain.size(), columns(path, head));
+    assertEquals(chain.size(), columns(forms, path, head));
 
     int exchanged = 0;
     for (final Frame fragment : chain) {
       final byte[] image = frames.image(fragment);
       for (final int at : new int[] {0, image.length / 3, image.length / 2, image.length - 1}) {
         frames.damage(fragment.image() + at, (byte) (image[at] ^ 4));
-        assertThrows(SirixCorruptionException.class, () -> columns(path, head), "byte " + at);
+        assertThrows(SirixCorruptionException.class, () -> columns(forms, path, head), "byte " + at);
       }
       for (final Frame other : pages) {
         if (other.length() <= fragment.length() && !Arrays.equals(image, frames.image(other))) {
           frames.damage(fragment.offset(), framed(frames.image(other)));
-          assertThrows(SirixCorruptionException.class, () -> columns(path, head), "the page at " + other.offset());
+          assertThrows(SirixCorruptionException.class, () -> columns(forms, path, head), "the page at " + other.offset());
           exchanged++;
         }
       }
     }
     assertTrue(exchanged >= chain.size(), "no page fits into the place of another");
     frames.restore();
-    assertEquals(chain.size(), columns(path, head));
+    assertEquals(chain.size(), columns(forms, path, head));
+  }
+
+  /**
+   * Who can only read columns gets none if the oldest fragment is one of rows, which is read behind the head that has its checksum.
+   */
+  @ParameterizedTest
+  @CsvSource({"INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void aReadOfColumnsAloneRefusesADamagedFragmentOfRows(final VersioningType versioning) {
+    final Path path = directory.resolve("store");
+    try (final ForcedForms _ = FragmentForms.SLOTS_ON_ROWS.force()) {
+      ParentPageStores.create(path, versioning, 6, OBJECTS, true);
+      ParentPageStores.run(path, OBJECTS, 4, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
+    final PageReference head = longestChain(path, 6);
+    assertTrue(head.getPageFragments().size() >= 2);
+    final ToIntFunction<NodeStorageEngineReader> columnsAlone = reader -> {
+      assertNull(reader.getRecordPageFragmentRegions(key(reader), STRINGS));
+      return 0;
+    };
+    read(path, head, columnsAlone);
+
+    final StoreFrames frames = new StoreFrames(path.resolve("resources").resolve(ParentPageStores.RESOURCE));
+    final Frame first = frameAt(frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID()), head.getKey());
+    final Frame oldest =
+        frameAt(frames.ofKind(PageKind.ROW_PAGE.getID()), head.getPageFragments().getLast().key());
+    for (final Frame fragment : List.of(first, oldest)) {
+      final byte[] image = frames.image(fragment);
+      final int at = image.length / 2;
+      frames.damage(fragment.image() + at, (byte) (image[at] ^ 4));
+      assertThrows(SirixCorruptionException.class, () -> read(path, head, columnsAlone));
+      frames.restore();
+    }
+    read(path, head, columnsAlone);
   }
 
   /**
@@ -150,15 +184,15 @@ final class OlderFragmentChecksumsColumnReadTest {
     final List<PageFragmentKey> older = head.getPageFragments();
     final int count = older.size();
     assertTrue(count >= 2);
-    assertEquals(1 + count, columns(path, head));
+    assertEquals(1 + count, columns(forms, path, head));
 
     for (int kept = 1; kept < count; kept++) {
       final PageReference shorter = withOlder(head, older.subList(0, kept));
-      assertNamed("too long: " + count + " checksums for " + kept, () -> columns(path, shorter));
+      assertNamed("too long: " + count + " checksums for " + kept, () -> columns(forms, path, shorter));
     }
     final List<PageFragmentKey> more = new ArrayList<>(older);
     more.add(older.getLast());
-    assertNamed("too short: " + count + " checksums for " + (count + 1), () -> columns(path, withOlder(head, more)));
+    assertNamed("too short: " + count + " checksums for " + (count + 1), () -> columns(forms, path, withOlder(head, more)));
     if (forms == FragmentForms.SLOTTED) {
       assertNamed("too long: " + count + " checksums for 0",
           () -> columnsOfOnePage(path, withOlder(head, List.of())));
@@ -267,7 +301,7 @@ final class OlderFragmentChecksumsColumnReadTest {
 
     final long bounded = AbstractReader.regionChunkHits();
     final long whole = AbstractReader.regionChunkFallbacks();
-    final FutureTask<Integer> scan = new FutureTask<>(() -> columns(path, head));
+    final FutureTask<Integer> scan = new FutureTask<>(() -> columns(FragmentForms.SLOTTED, path, head));
     final Thread worker = new Thread(scan, "scan");
     worker.start();
     assertEquals(32, scan.get());
@@ -316,9 +350,10 @@ final class OlderFragmentChecksumsColumnReadTest {
   }
 
   /** Read the string column of the chain at {@code head} from the file. @return its fragments */
-  private static int columns(final Path path, final PageReference head) {
+  private static int columns(final FragmentForms forms, final Path path, final PageReference head) {
     return read(path, head, reader -> {
-      final RegionsOnlyPage[] fragments = reader.getRecordPageFragmentRegions(key(reader), STRINGS);
+      final RegionsOnlyPage[] fragments =
+          reader.getRecordPageFragmentRegions(key(reader), STRINGS, forms != FragmentForms.SLOTTED);
       assertNotNull(fragments, "the columns are not served");
       for (final RegionsOnlyPage fragment : fragments) {
         fragment.close();

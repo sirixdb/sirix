@@ -13,6 +13,8 @@ public enum FragmentForms {
   ROWS_ON_SLOTS(PageKind.KEYVALUELEAFPAGE, PageKind.ROW_PAGE),
   /** Slotted pages up to revision 4, which is a whole one under DIFFERENTIAL with a window of 4, below rows. */
   ROWS_ON_LATER_SLOTS(PageKind.KEYVALUELEAFPAGE, PageKind.ROW_PAGE),
+  /** Rows of the empty resource and of revision 1 below slotted pages. */
+  SLOTS_ON_ROWS(PageKind.KEYVALUELEAFPAGE, PageKind.ROW_PAGE),
   /** Rows in every second revision. */
   BY_TURNS(PageKind.KEYVALUELEAFPAGE, PageKind.ROW_PAGE);
 
@@ -34,6 +36,7 @@ public enum FragmentForms {
       case ROWS -> true;
       case ROWS_ON_SLOTS -> revision > 1;
       case ROWS_ON_LATER_SLOTS -> revision > 4;
+      case SLOTS_ON_ROWS -> revision <= 1;
       case BY_TURNS -> (revision & 1) == 0;
     });
   }
