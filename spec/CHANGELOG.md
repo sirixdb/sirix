@@ -325,7 +325,7 @@
   A revision outside the history, a descending range and a timestamp that cannot be parsed are a 400 on both.
   HEAD also answers that GET's status and `Content-Type`: format, 404, 410, body and window parameters.
 - Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a read of a revision retention
-  pruned is a 410 with or without a `snapshot`.
+  pruned is a 410 with or without a `snapshot`, on the history, diff and path-summary routes too.
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.

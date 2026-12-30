@@ -267,6 +267,38 @@ class ReadAnswerParityTest {
         )
     }
 
+    /** REST-209: the other routes that read a pruned revision say so as well, and name it. */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Format::class)
+    @Verifies("REST-209")
+    fun everyRouteThatReadsAPrunedRevisionAnswersThatItIsGone(format: Format) {
+        val fixture = RevisionHistoryFixture(directory)
+        prune(format, 2, fixture)
+        val gone = mutableListOf(
+            "/history", "/history?revisions=4", "/history?startRevision=1&endRevision=2", "/pathSummary?revision=2",
+            "?query=${encode("${if (format.isXml) "xn" else "jn"}:doc('${format.database}','${RevisionHistoryFixture.RESOURCE}',2)")}"
+        )
+        val served = mutableListOf("/history?revisions=2", "/history?startRevision=3&endRevision=4")
+        if (!format.isXml) {
+            for (tree in listOf("", "&format=tree")) {
+                gone += "/diff?first-revision=1&second-revision=2$tree"
+                gone += "/diff?first-revision=2&second-revision=3$tree"
+                served += "/diff?first-revision=3&second-revision=4$tree"
+            }
+            gone += "?diffAgainst=2&withMetaData=true"
+        }
+        runBlocking {
+            OfflineRestServer.withHttp(directory) { client, port ->
+                val expected = gone.map { "$it -> 410, names it: true" } + served.map { "$it -> 200, names it: false" }
+                val actual = (gone + served).map {
+                    val response = send(client, port, HttpMethod.GET, format.path + it, emptyMap())
+                    "$it -> ${response.statusCode()}, names it: ${response.bodyAsString().orEmpty().contains("Revision 2 was pruned")}"
+                }
+                assertEquals(expected.joinToString("\n"), actual.joinToString("\n"))
+            }
+        }
+    }
+
     /**
      * The storage layout of the resource decides nothing: after commits, a reopen, a revert and a
      * truncation both methods name the revision served, for every versioning type and window.

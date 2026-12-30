@@ -1206,6 +1206,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/diff:
@@ -1283,6 +1284,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/pathSummary:
@@ -1326,11 +1328,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '410':
-          description: The selected revision exists but its contents were pruned.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+        '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
 components:
@@ -1686,6 +1684,13 @@ components:
         retention pruned (REST-403, REST-209). Nothing was serialized. Starting
         a new snapshot recovers a pruned pin; a revision the request named
         explicitly stays pruned.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RevisionPruned:
+      description: |
+        The request reads a revision whose contents retention pruned; the
+        message names it. Nothing was serialized.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

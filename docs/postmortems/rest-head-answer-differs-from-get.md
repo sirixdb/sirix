@@ -15,6 +15,9 @@
   revision had no status, so they fell through to 500.
 - Fix: the steps both methods share are functions both call (`ReadResponse.kt`, `QueryRequest.kt`,
   `JsonReadShape.kt`), HEAD has one route and runs GET's order, and only the serialization is GET's own.
+  A failure that reports a pruned revision is recognised by its cause: the history route loads its
+  revisions on other threads, and their failure arrives wrapped, so the mapping of the direct
+  failure alone left that route at 500.
 - Why tests missed it: the parity tests of the first repair varied the revision selectors only, always
   sent the resource's own format in `Accept` and compared status and token, not the headers.
 - Regression test: `ReadAnswerParityTest` states the answer of both methods for each group of requests,
