@@ -10,14 +10,12 @@ import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
+import io.sirix.page.PageLayout;
 
 final class JsonDeweyIDManager extends AbstractDeweyIDManager<InternalJsonNodeTrx> {
 
-  private final InternalJsonNodeTrx nodeTrx;
-
   JsonDeweyIDManager(InternalJsonNodeTrx nodeTrx) {
-    super(nodeTrx);
-    this.nodeTrx = nodeTrx;
+    super(nodeTrx, PageLayout.MAX_JSON_DEWEY_ID_BYTES);
   }
 
   /**
@@ -28,7 +26,7 @@ final class JsonDeweyIDManager extends AbstractDeweyIDManager<InternalJsonNodeTr
    */
   SirixDeweyID newRecordValueID() {
     return nodeTrx.storeDeweyIDs()
-        ? nodeTrx.getDeweyID().getRecordValueRootID()
+        ? requireInsertStorable(nodeTrx.getDeweyID().getRecordValueRootID())
         : null;
   }
 
@@ -68,7 +66,7 @@ final class JsonDeweyIDManager extends AbstractDeweyIDManager<InternalJsonNodeTr
     }
 
     final StructNode root = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
-    root.setDeweyID(id);
+    root.setDeweyID(requireStorable(id));
     persistUpdatedRecord(storageEngineWriter, root);
 
     if (root.hasFirstChild()) {
@@ -94,7 +92,7 @@ final class JsonDeweyIDManager extends AbstractDeweyIDManager<InternalJsonNodeTr
 
         final Node node =
             storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
-        node.setDeweyID(deweyID);
+        node.setDeweyID(requireStorable(deweyID));
         persistUpdatedRecord(storageEngineWriter, node);
 
         previousNodeKey = node.getNodeKey();

@@ -257,12 +257,12 @@ Commit inside an atomic publication scope MUST fail with `SirixUsageException`. 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`
-- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`mergeAdjacentTexts`
+- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`; [XmlAutoCommitMoveAndImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlAutoCommitMoveAndImportTest.java):`removalThatMergesTextsAcrossAnAutoCommit`
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
-Count-based auto-commit MUST NOT split a compound node move or replacement into committed intermediate trees. It MUST defer publication until a complete top-level mutation boundary.
+Count-based auto-commit MUST NOT split a compound node move or replacement, or a removal that merges the two texts around the removed node, into committed intermediate trees. It MUST defer publication until a complete top-level mutation boundary.
 
 ### TXN-310 — Strictly increasing commit timestamps
 
@@ -1020,12 +1020,14 @@ A close that failed this way MUST NOT have closed any session, and the database 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`awaitPendingAsyncFlush`
-- **Verified by:** [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java)
+- **Code:** [AfterCommitState.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AfterCommitState.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`awaitPendingAsyncFlush`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`bindWritePageSlot`
+- **Verified by:** [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java); [WriteCursorOnFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriteCursorOnFullPageTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
 KEEP_OPEN_ASYNC_FLUSH intermediate thresholds MUST write pages without publishing a revision. Final explicit commit MUST publish content equivalent to the synchronous operation stream. A crash before that commit may lose the unacknowledged work.
+
+Inside the transaction, before and after each threshold, every read through its cursor MUST return what the transaction wrote last, and every edit MUST work on that state. This holds for every kind of node and for whatever form its record has on the page: a page that is full stores a record in the generic form, without the table of field offsets that the usual form begins with.
 
 ### TXN-702 — Abandoned prewrites
 
@@ -2110,7 +2112,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-616 | [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java); [DurableFilesTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/DurableFilesTest.java); [PosixDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/PosixDirectoryBarriersTest.java); [WindowsDirectoryBarriersTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/WindowsDirectoryBarriersTest.java) | partial |
 | TXN-617 | [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [StoreCreationFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StoreCreationFailureTest.java) | partial |
 | TXN-618 | [DerivedMaintainerCloseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/DerivedMaintainerCloseTest.java) | partial |
-| TXN-701 | [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java) | partial |
+| TXN-701 | [AsyncAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncAutoCommitTest.java); [AsyncFlushColdReopenVersioningTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java); [WriteCursorOnFullPageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/WriteCursorOnFullPageTest.java) | partial |
 | TXN-702 | See [requirement mapping](#txn-702--abandoned-prewrites). | partial |
 | TXN-703 | See [requirement mapping](#txn-703--depth-one-async-commit-pipeline). | partial |
 | TXN-704 | [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java): the pipelined asynchronous commit with every barrier failed in turn (mutate, commit, rollback, revert and a second session are refused with the first cause, no barrier follows, the reopen resolves the outcome), `closeIsTheFirstToLearnOfAFailedPipelinedCommit`, `aNeighbouringResourceKeepsCommitting`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** a cleanup failure that follows the uncertain force, and the time- and node-count-triggered schedules together. | partial |
