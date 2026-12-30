@@ -210,6 +210,34 @@ final class HalfSurrogatePairTest {
     }
   }
 
+  /**
+   * The other side of the refusals: a call that is accepted is a mutation, so the boundary before it
+   * is a commit.
+   */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("calls")
+  @Verifies("TXN-309")
+  void anAcceptedTextPublishesThePendingMutation(final String name, final String cursor,
+      final BiConsumer<JsonNodeTrx, String> call) {
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(DOCUMENT), Commit.NO);
+      writer.commit();
+    }
+    try (final JsonNodeTrx writer = session.beginNodeTrx(1)) {
+      final int committedRevision = session.getMostRecentRevisionNumber();
+      moveTo(writer, "string");
+      writer.setStringValue("pending");
+      moveTo(writer, cursor);
+
+      call.accept(writer, "accepted");
+
+      assertEquals(committedRevision + 1, session.getMostRecentRevisionNumber());
+      assertEquals(DOCUMENT.replace("text", "pending"), print(session, committedRevision + 1),
+          "the pending mutation without the one that follows it");
+      writer.rollback();
+    }
+  }
+
   /** The number of path nodes ever made; a refused call that left one behind would show here. */
   private static long pathNodes(final JsonResourceSession resource, final int revision) {
     try (final PathSummaryReader summary = resource.openPathSummary(revision)) {
