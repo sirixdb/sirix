@@ -38,10 +38,16 @@ final class BackgroundCommit implements Runnable {
     DURABLE
   }
 
+  /** In place of an announcement that was withdrawn, or never made. */
+  static final int WITHDRAWN = -1;
+
   private static final VarHandle RUNNER;
+
+  private static final VarHandle ANNOUNCEMENT;
 
   static {
     try {
+      ANNOUNCEMENT = MethodHandles.lookup().findVarHandle(BackgroundCommit.class, "announcement", int.class);
       RUNNER = MethodHandles.lookup().findVarHandle(BackgroundCommit.class, "runner", Thread.class);
     } catch (final ReflectiveOperationException failure) {
       throw new ExceptionInInitializerError(failure);
@@ -62,6 +68,9 @@ final class BackgroundCommit implements Runnable {
 
   private final long commitTimestampMicros;
 
+  /** Taken once, by whoever withdraws it. */
+  private volatile int announcement;
+
   /** The thread that runs the part, {@code null} while none has started it. */
   private volatile @Nullable Thread runner;
 
@@ -78,17 +87,19 @@ final class BackgroundCommit implements Runnable {
    * @param committingWriter the storage writer of the epoch, owned by the part
    * @param pendingUberPage the root of the epoch
    * @param commitTimestampMicros the commit timestamp of the epoch in epoch microseconds
+   * @param announcement the announcement of the commit to its database
    * @param publishUpdateDiffs publishes the update diffs of the epoch, or {@code null}
    * @param hooks the hooks to run after the commit
    */
   BackgroundCommit(final Consumer<BackgroundCommit> part, final StorageEngineWriter committingWriter,
-      final UberPage pendingUberPage, final long commitTimestampMicros, final @Nullable Runnable publishUpdateDiffs,
-      final List<PostCommitHook> hooks) {
+      final UberPage pendingUberPage, final long commitTimestampMicros, final int announcement,
+      final @Nullable Runnable publishUpdateDiffs, final List<PostCommitHook> hooks) {
     this.part = requireNonNull(part, "part");
     this.committingWriter = requireNonNull(committingWriter, "committingWriter");
     this.pendingUberPage = requireNonNull(pendingUberPage, "pendingUberPage");
     this.revision = pendingUberPage.getRevisionNumber();
     this.commitTimestampMicros = commitTimestampMicros;
+    this.announcement = announcement;
     this.publishUpdateDiffs = publishUpdateDiffs;
     this.hooks = requireNonNull(hooks, "hooks");
   }
@@ -175,6 +186,16 @@ final class BackgroundCommit implements Runnable {
     publishUpdateDiffs = null;
     hooks = null;
     finished = true;
+  }
+
+  /**
+   * Hands over the announcement to the one caller that withdraws it: the part behind its hardening,
+   * or the call that gives the part up.
+   *
+   * @return {@link #WITHDRAWN} if it was handed over before
+   */
+  int takeAnnouncement() {
+    return (int) ANNOUNCEMENT.getAndSet(this, WITHDRAWN);
   }
 
   /** Whether {@link #finish()} was called. */

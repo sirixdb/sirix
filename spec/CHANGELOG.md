@@ -223,6 +223,11 @@
 - Add [REST-226](REST-api.md#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else): a
   request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
   thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
+- Add [TXN-620](TXN-transactions-durability.md#txn-620--derived-maintenance-yields-to-commits-in-progress):
+  before each durable step of a publication, a fold or a rewind, the derived-index maintainer waits
+  for the commits of its database that are in progress at that moment, and for no later one. It does
+  not wait when a full batch of revisions is pending, when it is paused or closed, or when a caller
+  waits for the derived resource. A commit announces itself in constant work and never waits.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

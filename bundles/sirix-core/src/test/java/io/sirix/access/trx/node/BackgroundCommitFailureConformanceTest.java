@@ -72,6 +72,7 @@ import static org.mockito.Mockito.when;
 @Isolated
 @Timeout(value = 600, threadMode = ThreadMode.SEPARATE_THREAD)
 @Verifies("TXN-707")
+@Verifies("TXN-620")
 final class BackgroundCommitFailureConformanceTest {
 
   private static final String STALL_PROPERTY = "sirix.commit.stallTimeoutMillis";
@@ -138,6 +139,7 @@ final class BackgroundCommitFailureConformanceTest {
       } else {
         assertWaitReports(store.wtx, step.outcome, injected);
       }
+      store.assertNothingAnnounced();
       store.assertRefuses(step.outcome, CANDIDATE, injected);
       assertWaitReports(store.wtx, step.outcome, injected);
       assertWaitReports(store.wtx, step.outcome, injected);
@@ -231,6 +233,7 @@ final class BackgroundCommitFailureConformanceTest {
         store.insertUntilPipelined(FAULTY_COMMIT + 2, executor);
         store.wtx.awaitPendingAsyncCommit();
         store.assertPublished(CANDIDATE + 2);
+        store.assertNothingAnnounced();
         store.wtx.rollback();
         assertNull(store.close(store.wtx));
         store.assertReopened(Outcome.DURABLE, CANDIDATE + 2);
@@ -278,6 +281,7 @@ final class BackgroundCommitFailureConformanceTest {
       assertDoesNotThrow(store.wtx::awaitPendingAsyncCommit);
       store.assertPublished(CANDIDATE);
       store.assertRefuses(Outcome.DURABLE, CANDIDATE, null);
+      store.assertNothingAnnounced();
       assertNull(store.close(store.wtx));
       store.assertNextWriterCommits(CANDIDATE);
     }
@@ -397,6 +401,8 @@ final class BackgroundCommitFailureConformanceTest {
         final RuntimeException givenUp = assertThrows(RuntimeException.class, store.wtx::awaitPendingAsyncCommit);
         assertEquals(interrupted, Thread.interrupted(), "an interrupt is for the caller to see");
         assertEquals(step.outcome == Outcome.UNKNOWN, givenUp instanceof CommitOutcomeUnknownException);
+        // The thread still stands inside the part.
+        store.assertNothingAnnounced();
 
         // Clause 3: no later call waits again. With a limit that cannot pass, a wait would not end.
         System.setProperty(STALL_PROPERTY, "86400000");

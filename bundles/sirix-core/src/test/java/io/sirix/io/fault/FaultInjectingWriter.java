@@ -16,6 +16,7 @@ import io.sirix.page.interfaces.Page;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * A delegating {@link Writer} that throws at a configurable {@link Point} after a configurable
@@ -73,12 +74,19 @@ public final class FaultInjectingWriter implements Writer {
   }
 
   private final Writer delegate;
+  private final Consumer<Runnable> syncRunner;
   private volatile Point activePoint;
   private final AtomicInteger countdown = new AtomicInteger();
   private Runnable beforeDiscardSpilledWrites;
 
   public FaultInjectingWriter(final Writer delegate) {
+    this(delegate, Runnable::run);
+  }
+
+  /** @param syncRunner runs the calls that sync files */
+  FaultInjectingWriter(final Writer delegate, final Consumer<Runnable> syncRunner) {
     this.delegate = Objects.requireNonNull(delegate, "delegate");
+    this.syncRunner = Objects.requireNonNull(syncRunner, "syncRunner");
   }
 
   /**
@@ -147,7 +155,7 @@ public final class FaultInjectingWriter implements Writer {
   public Writer writeUberPageReference(final ResourceConfiguration resourceConfiguration,
       final PageReference pageReference, final Page page, final BytesOut<?> bufferedBytes) {
     maybeFire(Point.BEFORE_UBER_PAGE_REFERENCE_WRITE);
-    delegate.writeUberPageReference(resourceConfiguration, pageReference, page, bufferedBytes);
+    syncRunner.accept(() -> delegate.writeUberPageReference(resourceConfiguration, pageReference, page, bufferedBytes));
     maybeFire(Point.AFTER_UBER_PAGE_REFERENCE_WRITE);
     return this;
   }
@@ -215,7 +223,7 @@ public final class FaultInjectingWriter implements Writer {
   @Override
   public Writer truncateTo(final int revision) {
     maybeFire(Point.BEFORE_TRUNCATE_TO);
-    delegate.truncateTo(revision);
+    syncRunner.accept(() -> delegate.truncateTo(revision));
     maybeFire(Point.AFTER_TRUNCATE_TO);
     return this;
   }

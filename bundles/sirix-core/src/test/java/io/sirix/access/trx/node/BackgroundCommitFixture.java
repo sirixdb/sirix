@@ -349,6 +349,13 @@ final class BackgroundCommitFixture implements AutoCloseable {
     assertNextWriterCommits(newest);
   }
 
+  /** No commit holds the derived maintainer back ({@code spec: TXN-620} clause 1). */
+  void assertNothingAnnounced() {
+    ((InternalResourceSession<?, ?>) session).getNotifications().getCommitsInProgress().awaitAnnounced(() -> {
+      throw new AssertionError("a commit is still announced");
+    });
+  }
+
   /** A close that ends the writer; what it throws, or {@code null}. */
   RuntimeException close(final NodeTrx writer) {
     RuntimeException reported = null;

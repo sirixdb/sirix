@@ -47,8 +47,8 @@ final class BackgroundCommitTest {
   }
 
   private static BackgroundCommit commit(final AtomicInteger runs) {
-    return new BackgroundCommit(_ -> runs.incrementAndGet(), mock(StorageEngineWriter.class), new UberPage(), 1L, null,
-        List.of());
+    return new BackgroundCommit(_ -> runs.incrementAndGet(), mock(StorageEngineWriter.class), new UberPage(), 1L, 1,
+        null, List.of());
   }
 
   @Test
@@ -59,6 +59,14 @@ final class BackgroundCommitTest {
     commit.run();
     assertFalse(commit.claim());
     assertEquals(1, runs.get());
+  }
+
+  @Test
+  @Verifies("TXN-620")
+  void theAnnouncementIsHandedOverOnce() {
+    final BackgroundCommit commit = commit(new AtomicInteger());
+    assertEquals(1, commit.takeAnnouncement());
+    assertEquals(BackgroundCommit.WITHDRAWN, commit.takeAnnouncement());
   }
 
   @Test

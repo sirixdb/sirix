@@ -901,6 +901,17 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
   }
 
+  /** Tells the database that a commit is on its way to its syncs. {@code spec: TXN-620} */
+  private int announceCommit() {
+    return resourceSession.getNotifications().getCommitsInProgress().announce();
+  }
+
+  private void withdrawCommit(final int announcement) {
+    if (announcement != BackgroundCommit.WITHDRAWN) {
+      resourceSession.getNotifications().getCommitsInProgress().release(announcement);
+    }
+  }
+
   /**
    * Takes the async slot, which is free once the background part of the last pipelined commit has
    * ended. A part that no thread has started runs here; one that stands still, or whose thread has
@@ -979,6 +990,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
     postDurableFailureTerminal = true;
     state = State.COMMITTED;
+    withdrawCommit(pending.takeAnnouncement());
     final SirixIOException failure;
     // The part cannot pass on to its next step in here, so it finds the resource fenced if the outcome
     // is unknown.
@@ -1106,6 +1118,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
       final Runnable publishUpdateDiffs;
       final List<PostCommitHook> committingHooks;
+      int announcement = BackgroundCommit.WITHDRAWN;
       try {
         notifyAsyncCommitTestHook("attempt");
         notifyAsyncCommitTestHook("predecessor-wait");
@@ -1116,6 +1129,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           pathSummaryWriter.flushPendingStats();
         }
         invokePreCommitHooks();
+        announcement = announceCommit();
 
         // Apply commit-time index maintenance (incremental projection
         // updates) while index writes can still ride this commit.
@@ -1132,6 +1146,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           throw new IllegalStateException("The background part of the last commit has not ended");
         }
       } catch (final RuntimeException | Error e) {
+        withdrawCommit(announcement);
         resumeAfterKnownFailure();
         throw e;
       }
@@ -1143,9 +1158,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       try {
         pendingUberPage = committingWriter.commitWritePages(commitMessage, null, true);
         commit = new BackgroundCommit(backgroundPart, committingWriter, pendingUberPage,
-            committingWriter.getActualRevisionRootPage().getRevisionTimestampMicros(), publishUpdateDiffs,
+            committingWriter.getActualRevisionRootPage().getRevisionTimestampMicros(), announcement, publishUpdateDiffs,
             committingHooks);
       } catch (final RuntimeException | Error e) {
+        withdrawCommit(announcement);
         asyncCommitPermit.release();
         // Nothing is durable yet — keep the transaction usable, mirroring commitInternal.
         resumeAfterKnownFailure();
@@ -1239,10 +1255,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     boolean durable = false;
     Throwable failure = null;
     try {
-      notifyAsyncCommitTestHook("before-harden");
-      requireNotGivenUp(commit.startHardening(), commit);
-      notifyAsyncCommitTestHook("hardening-started");
-      committingWriter.hardenCommit(pendingUberPage, true);
+      try {
+        notifyAsyncCommitTestHook("before-harden");
+        requireNotGivenUp(commit.startHardening(), commit);
+        notifyAsyncCommitTestHook("hardening-started");
+        committingWriter.hardenCommit(pendingUberPage, true);
+      } finally {
+        withdrawCommit(commit.takeAnnouncement());
+      }
       notifyAsyncCommitTestHook("hardened");
       requireNotGivenUp(commit.reachCommitPoint(), commit);
       durable = true;
@@ -1377,6 +1397,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
       final UberPage uberPage;
       boolean storageCommitStarted = false;
+      int announcement = BackgroundCommit.WITHDRAWN;
       try {
         // Flush deferred PathSummary statistics into real PathNodes before
         // commit. Each recordValue() call during the transaction buffered its
@@ -1391,6 +1412,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
         // Execute pre-commit hooks.
         invokePreCommitHooks();
+        announcement = announceCommit();
 
         // Apply commit-time index maintenance (incremental projection
         // updates) while index writes can still ride this commit. A final
@@ -1418,6 +1440,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           throw new PrePublicationCommitFailure(e);
         }
         throw e;
+      } finally {
+        withdrawCommit(announcement);
       }
 
       // The revision is durable from this point on. Clear the dirty counter only now: resetting
