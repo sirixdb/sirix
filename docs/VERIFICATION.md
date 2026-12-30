@@ -408,12 +408,19 @@ A change with more than 400 changed lines for one of the two jobs is **divided**
 ([CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs)): `Build`
 lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
 analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
-their evidence and gives the one verdict (`judge --parts DIR`). It is not clean when a part is
-missing, belongs to another selection, uses a different effective analysis scope or did not finish.
+their evidence and gives the one verdict (`judge --parts DIR`). CONV-207 owns the part ceiling,
+overflow rules, complete per-module selection and evidence-completeness requirements.
 To judge a large change locally, run
 `select`, then `run --part K/N --output DIR/pr-mutation-part-K` for every part on a copy of the
 selection, then `judge --parts DIR --output ORIGINAL_OUTPUT`. Keep its requirement-test
 selection identical to the one supplied to each part.
+
+CONV-207 also owns the controller, Gradle and minion memory limits. REST uses one minion;
+other modules use two. The configured heap and direct-memory limits total 14 GiB for non-REST
+modules, leaving the rest of the 16 GiB Linux runner for JVM native memory and the OS. The
+controller terminates on heap exhaustion. The Build job asks the configured PIT task for its
+memory settings in
+[pr_mutation_build_contract.py](../.github/scripts/tests/pr_mutation_build_contract.py).
 
 A deadline kills the
 launcher's process group and detached descendants, then waits for their termination before
@@ -814,9 +821,10 @@ The opt-in [Gradle configuration](../gradle/pr-mutation.gradle) uses the existin
 executes `:sirix-pit-changed-lines:test`, including its adversarial tests and ordering proof
 against the pinned PIT release, without allocating another runner.
 
-Each module is analysed by exactly one PIT invocation, so its slow test scope is covered once per
-run. The single-use daemon described [above](#pr-mutation-testing) has a bounded heap
-(`-Dorg.gradle.jvmargs=-Xmx3g`), rather than the workstation-sized heap in `gradle.properties`.
+Each module is analysed by one PIT invocation per part, collecting its complete selected coverage
+baseline each time. The single-use daemon described [above](#pr-mutation-testing) uses the heap
+limit owned by [CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs),
+rather than the workstation-sized heap in `gradle.properties`.
 The PR mutation job uses the Build job's Error Prone compiler
 inputs and restores its compiled output plus project-local Gradle task history. The existing
 output cache remains shared as before; a separate PR-only history archive supplies `.gradle`
