@@ -480,7 +480,7 @@ Do not delete it to bypass a failed admission.
 
 When the marker or process guard requires recovery, ordinary node-bound and
 standalone page writer admission establishes the marker before constructing
-reader state, reads the verified durable uber beacon,
+reader state, reads the validated uber beacon,
 truncates to that revision, invalidates later index catalogues and clears only
 that resource's caches. This ordering prevents reuse of aborted offsets while
 stale pages remain cached. A failure after durable publication preserves the
@@ -489,7 +489,9 @@ published revision. The beacon protocol is owned by [DISK_FORMAT.md](DISK_FORMAT
 Recovery failures reject writer admission, name the marker and failing stage,
 close the temporary backend and release temporary write ownership. This includes
 backend-open failure and unsupported truncation; recovery is never silently
-skipped for a durable backend. Correct the reported cause and retry admission.
+skipped for a durable backend. If a durability barrier failed, follow
+[the unknown-outcome recovery procedure](#a-commit-with-an-unknown-outcome) before retrying;
+otherwise, correct the reported cause and retry admission.
 If marker creation itself fails, an in-process guard keyed by marker path and
 persisted database/resource identity retains the obligation across session close;
 admission must establish the marker before recovery can proceed. Successful
