@@ -12,10 +12,19 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexType;
+import io.sirix.io.StorageType;
+import io.sirix.io.fault.FaultedStore;
+import io.sirix.io.fault.FaultedStore.Flavor;
+import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.node.interfaces.StructNode;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -24,10 +33,14 @@ import org.junit.jupiter.params.provider.EnumSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -46,6 +59,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * numbers are those of {@link CountsAfterRefusedOperationTest}: nine counted records, the top-level
  * record holds 8, {@code p} 4, {@code q} 2 and {@code t} 2. The conformance tests in
  * {@code io.sirix.counts} state the same requirements over every operation and setting.
+ *
+ * <p>
+ * The last three cases are about the end of a writer: what it reports once the outcome of its
+ * commit is unknown (TXN-705), and that work nobody committed is not lost by a close (TXN-305).
  */
 final class AbstractNodeTrxImplTest {
 
@@ -312,5 +329,79 @@ final class AbstractNodeTrxImplTest {
       writer.commit();
     }
     model.assertEveryRevisionExactAfterColdReopen(database, context);
+  }
+
+  /**
+   * Clauses 2 and 3: a wait for the commit, a mutation and a second commit all name the first
+   * failure, and as the transaction's own commit. The close has nothing left to report.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void everyUseOfAWriterWhoseCommitIsUncertainRepeatsItsReport() throws Exception {
+    final Path root = temporary.toRealPath();
+    try (final ForceFaults faults = ForceFaults.install(root)) {
+      final Path database = createStore(root);
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        final NodeTrx writer = session.beginNodeTrx();
+        FaultedStore.insert(writer, 1);
+        faults.arm(1, Loss.KEPT);
+        final int candidate = assertThrows(CommitOutcomeUnknownException.class, writer::commit).getRevision();
+
+        for (final Executable use : List.<Executable>of(writer::awaitPendingAsyncCommit,
+            () -> FaultedStore.mutateInPlace(writer), writer::commit)) {
+          final CommitOutcomeUnknownException again = assertThrows(CommitOutcomeUnknownException.class, use);
+          assertEquals(candidate, again.getRevision());
+          assertFalse(again.isRefusal(), "it is the transaction's own commit");
+        }
+        assertDoesNotThrow(writer::close);
+        assertTrue(writer.isClosed());
+      }
+    }
+  }
+
+  /** The time limit is a bound on a commit that never comes, not a measurement. */
+  @Test
+  void aTimedCommitPublishesTheChangeOfAWriterThatDoesNotCommit() throws Exception {
+    final Path database = createStore(temporary.toRealPath());
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      try (final NodeTrx writer = session.beginNodeTrx(20, TimeUnit.MILLISECONDS, AfterCommitState.KEEP_OPEN)) {
+        FaultedStore.insert(writer, 1);
+        final long started = System.nanoTime();
+        while (session.getMostRecentRevisionNumber() == published) {
+          assertTrue(System.nanoTime() - started < TimeUnit.SECONDS.toNanos(8), "no timed commit was published");
+          Thread.sleep(2L);
+        }
+        writer.rollback();
+      }
+      assertTrue(FaultedStore.content(session, published + 1).contains("1"));
+    }
+  }
+
+  @Test
+  @Verifies("TXN-305")
+  void aCloseRefusesToLoseUncommittedWork() throws Exception {
+    final Path database = createStore(temporary.toRealPath());
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final int published = session.getMostRecentRevisionNumber();
+      final NodeTrx writer = session.beginNodeTrx();
+      FaultedStore.insert(writer, 1);
+
+      assertThrows(SirixUsageException.class, writer::close);
+
+      assertFalse(writer.isClosed());
+      writer.commit();
+      writer.close();
+      assertEquals(published + 1, session.getMostRecentRevisionNumber(), "the work was still there to commit");
+    }
+  }
+
+  private static Path createStore(final Path root) {
+    final Path database = root.resolve("store");
+    FaultedStore.create(database, Flavor.JSON, StorageType.FILE_CHANNEL);
+    return database;
   }
 }

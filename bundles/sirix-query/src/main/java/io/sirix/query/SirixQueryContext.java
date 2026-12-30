@@ -393,6 +393,12 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   private static void release(final NodeTrx writer, final Throwable failure) {
     try {
       writer.rollback();
+    } catch (final RuntimeException releaseFailure) {
+      // A refused rollback (spec: TXN-705: the commit outcome is unknown) must not leave the writer
+      // open on its session.
+      failure.addSuppressed(releaseFailure);
+    }
+    try {
       writer.close();
     } catch (final RuntimeException releaseFailure) {
       failure.addSuppressed(releaseFailure);

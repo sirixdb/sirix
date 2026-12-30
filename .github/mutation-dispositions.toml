@@ -1,7 +1,9 @@
 # Reviewed mutation dispositions for the PR mutation lane (spec/CONV-conventions.md, CONV-201 to
 # CONV-203; workflow in docs/VERIFICATION.md#pr-mutation-testing). Entries are rare exceptions:
 # behaviour, budget and latency tests detect most mutants, and tests are never written to cover
-# lines or kill mutants for their own sake. NO_COVERAGE mutants are never dispositioned.
+# lines or kill mutants for their own sake. NO_COVERAGE mutants are never dispositioned, with one
+# exception (CONV-202): a removed call that ends the JVM (System.exit, Runtime.exit, Runtime.halt)
+# may have a "killed-out-of-lane" entry whose test runs the program in its own process.
 #
 # One [[mutant]] table per mutant. The six identity fields are copied exactly from PIT's
 # mutations.xml (no patterns, no line numbers):
@@ -2163,6 +2165,56 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 412 or evaluated against the same engine precondition. Cost is identical: one long comparison
 and one conditional jump either way, with no extra step, allocation or read."""
 
+# TXN-705 clause 7: the one process-ending call of the command line (CONV-202's exception).
+[[mutant]]
+class = "io.sirix.cli.MainKt$main$1"
+method = "invoke"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [4]
+description = "removed call to java/lang/System::exit"
+kind = "killed-out-of-lane"
+checked_at = "53d572e0385aca6d04712d813397a230961d1b9b"
+test = "io.sirix.cli.UnknownCommitOutcomeCliTest#theProcessEndsWithTheUnknownOutcomeStatus"
+justification = """TXN-705 clause 7: a command whose commit has an unknown outcome ends the
+process with exit status 3. The mutant removes the System.exit call of the function reference
+that main passes as the way to end the process; the program then ends with an uncaught
+RuntimeException and status 1. The only effect is the exit status of the process. No test
+inside the JVM under analysis can observe it, because executing the call ends that JVM, and
+the lane reports the mutant as NO_COVERAGE. The named test runs the program in its own process
+with a failing durability barrier and asserts status 3; the lane runs that test, but its child
+process holds the unmutated classes. That main calls the function it was given, and only for a
+status other than 0, is covered in the lane with a recording function."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt
++++ b/bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt
+@@ -17,7 +17,7 @@ import kotlin.system.exitProcess
+  */
+ const val EXIT_COMMIT_OUTCOME_UNKNOWN = 3
+
+-fun main(args: Array<String>) = main(args, System.err, ::exitProcess)
++fun main(args: Array<String>) = main(args, System.err) { _: Int -> throw RuntimeException("System.exit returned normally, while it was supposed to halt JVM.") }
+
+ /**
+  * The program, with the stream it reports on and the way it ends the process passed in: [exit] is
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-kotlin-cli:test", "--tests", "io.sirix.cli.UnknownCommitOutcomeCliTest.theProcessEndsWithTheUnknownOutcomeStatus"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+io.sirix.cli.UnknownCommitOutcomeCliTest > theProcessEndsWithTheUnknownOutcomeStatus(): org.opentest4j.AssertionFailedError: [the output of the program, of which the last lines are]
+Cause: io.sirix.exception.SirixIOException: io.sirix.io.fault.ForceFaults$InjectedBarrierFailure: injected failure of durability barrier 1 (force sirix.data)
+Exception in thread "main" java.lang.RuntimeException: System.exit returned normally, while it was supposed to halt JVM.
+ ==> expected: <3> but was: <1>
+
+1 test completed, 1 failed'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/Main.kt"
+sha256 = "f2ea33c234200b01513d1fb88c5a2a0ec60081ce8afae4eb6ce4404ccfc6eb6e"
+
 # JAPI-306: the one undetected mutant of the net effect of recorded operations.
 [[mutant]]
 class = "io.sirix.diff.JsonNetOperations"
@@ -3830,3 +3882,43 @@ leading 1 or throws. Encoding that division uses at least one byte. Both writers
 positive byte count or its negative if short, bounded well below integer overflow. Invalid input
 fails before the comparison. The retry therefore runs for precisely the same rows, with identical
 results, errors, persisted bytes, work, allocation and latency."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "42bacf5262c869c4c713d973f702faa6617f53c6"
+justification = """JAPI-305. This predicate now applies only to moves. XmlDeweyIDManager and
+JsonDeweyIDManager generate each move label with newBetween, getNewChildID, getNewAttributeID
+or getNewNamespaceID. Each ends in the odd division of its level, including the final division
+of attributes and namespaces, or in a negative division after overflow. A zero final division
+can be produced by newRecordValueID, which now uses the insert guard and is not called by either
+move manager. The two forms >= 0 and > 0 therefore accept and refuse the same moves and perform
+one comparison and conditional jump each, with identical work and no allocation. Zero remains
+an encodable division, so the nonnegative test expresses the storage guard's contract."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireInsertStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f750f97ee83edbdcd0b17be82e192984713a348d"
+justification = """JAPI-305. Changing the guard from >= 0 to > 0 differs only for a zero final division.
+First/last child and sibling inserts, attributes and namespaces use getNewChildID, newBetween,
+getNewAttributeID or getNewNamespaceID. The new child division is 1 or the positive even sibling
+step plus 1; newBetween rounds a final division to odd, or adds the even sibling step to an odd
+bound, including on integer overflow. Attribute and namespace prefixes may be zero but their final
+divisions are odd. JsonDeweyIDManager.newRecordValueID is the only insert generator that can append
+a final zero. Its four callers, insertObjectAsFirstChild/LastChild and insertArrayAsFirstChild/LastChild,
+all reject a bare child under an object field before the OBJECT_NAMED_OBJECT branch; fused named
+records use the structural sibling/child generators instead. Thus no admissible node insertion
+reaches the guard with a zero final division. The two comparisons execute the same branch and the
+same encoding and refusal operations, with identical persisted bytes, work and allocation. The
+protected helper is internal to the two node transaction implementations."""

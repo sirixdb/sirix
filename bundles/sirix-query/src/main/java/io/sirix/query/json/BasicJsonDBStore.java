@@ -14,6 +14,8 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
+import io.sirix.query.CreationRollback;
+import io.sirix.query.DocumentFailures;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.NewDatabase;
@@ -27,6 +29,7 @@ import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.index.IndexDef;
@@ -585,7 +588,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         addDatabase(collection, database);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw new DocumentException(e.getCause());
+        throw DocumentFailures.of(e);
       }
     }
     return null;
@@ -595,7 +598,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
   public JsonDBCollection create(final String name) {
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
     try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
-        final var created = createNew(name, dbConf)) {
+        final var created = createNew(name, dbConf, new CreationRollback(name))) {
       final JsonDBCollection collection = new JsonDBCollectionImpl(name, created.database(), this);
       addDatabase(collection, created.database());
       return created.keep(collection);
@@ -792,7 +795,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+    final var rollback = new CreationRollback(collName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
       final var database = created.database();
       final String resourceName = optionalResourceName != null
           ? optionalResourceName
@@ -854,8 +858,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
         throw BasicJsonDBStore.<RuntimeException>rethrowUnchecked(loadFailure);
       }
       return created.keep(collection);
+    } catch (final CommitOutcomeUnknownException | DocumentException e) {
+      throw rollback.keep(e);
     } catch (final SirixException e) {
-      throw NewDatabase.translateFailure(e);
+      throw rollback.translate(e);
     }
   }
 
@@ -976,7 +982,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+    final var rollback = new CreationRollback(collName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
       final var partitions = acquirePartitions.get();
       final var database = created.database();
       final var resourceNames = new ArrayList<String>(partitions.size());
@@ -1003,8 +1010,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
       return created.keep(collection);
+    } catch (final CommitOutcomeUnknownException | DocumentException e) {
+      throw rollback.keep(e);
     } catch (final SirixRuntimeException | SirixException e) {
-      throw NewDatabase.translateFailure(e);
+      throw rollback.translate(e);
     }
   }
 
@@ -1085,7 +1094,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+    final var rollback = new CreationRollback(collName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
       final var database = created.database();
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
@@ -1104,8 +1114,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
         }
       }
       return created.keep(collection);
+    } catch (final CommitOutcomeUnknownException | DocumentException e) {
+      throw rollback.keep(e);
     } catch (final SirixRuntimeException e) {
-      throw NewDatabase.translateFailure(e);
+      throw rollback.translate(e);
     }
   }
 
@@ -1128,7 +1140,8 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+    final var rollback = new CreationRollback(collName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
       final var database = created.database();
       final var resourceNames = new ArrayList<String>();
       final var partitions = new ArrayList<Callable<JsonReader>>();
@@ -1151,8 +1164,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
       return created.keep(collection);
+    } catch (final CommitOutcomeUnknownException | DocumentException e) {
+      throw rollback.keep(e);
     } catch (final SirixRuntimeException | SirixException e) {
-      throw NewDatabase.translateFailure(e);
+      throw rollback.translate(e);
     }
   }
 
@@ -1196,9 +1211,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
    * Create the database {@code name}, which removes itself on close unless the caller keeps it
    * (JAPI-311).
    */
-  private NewDatabase<JsonResourceSession> createNew(final String name, final DatabaseConfiguration configuration) {
+  private NewDatabase<JsonResourceSession> createNew(final String name, final DatabaseConfiguration configuration,
+      final CreationRollback rollback) {
     final NewDatabase<JsonResourceSession> created = NewDatabase.create(name, configuration,
-        Databases::createAndOpenJsonDatabase, () -> removeDatabase(name, configuration));
+        Databases::createAndOpenJsonDatabase, () -> removeDatabase(name, configuration), rollback);
     databases.add(created.database());
     return created;
   }
@@ -1243,7 +1259,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     try {
       Files.createDirectory(Paths.get(path));
     } catch (final IOException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     }
   }
 
@@ -1260,6 +1276,10 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public void close() {
+    // spec: TXN-705 -- the close commits what the queries left open. A commit whose outcome is
+    // unknown is not a failure to log and forget: everything is still released, and then the caller
+    // learns it.
+    final CommitOutcomeUnknownException[] unknown = new CommitOutcomeUnknownException[1];
     try {
       // First, commit and close any open write transactions on tracked sessions
       // These are sessions where getReadWriteTrx() was called
@@ -1271,7 +1291,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
                 wtx.commit();
               } catch (Exception e) {
                 LOGGER.warn("Failed to commit write transaction during store close", e);
+                if (unknown[0] == null) {
+                  unknown[0] = CommitOutcomeUnknownException.findIn(e);
+                }
                 try {
+                  // After an unknown outcome the engine refuses the rollback: nothing is written.
                   wtx.rollback();
                 } catch (Exception rollbackEx) {
                   LOGGER.warn("Failed to rollback write transaction during store close", rollbackEx);
@@ -1302,9 +1326,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
         }
       }
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw DocumentFailures.of(e);
     } finally {
       discardClosedDatabases();
+    }
+    if (unknown[0] != null) {
+      throw unknown[0];
     }
   }
 }

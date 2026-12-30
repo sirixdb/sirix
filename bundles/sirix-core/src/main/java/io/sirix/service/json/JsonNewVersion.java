@@ -2,6 +2,7 @@ package io.sirix.service.json;
 
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.diff.service.JsonFMSEImport;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 
@@ -42,6 +43,9 @@ public final class JsonNewVersion {
    * @return the difference as JSON text, in the format of {@link BasicJsonDiff}
    * @throws SirixUsageException if {@code document} is not exactly one JSON value, or nested more
    *         than 255 levels deep; nothing is stored
+   * @throws CommitOutcomeUnknownException if the commit may or may not have become durable; every
+   *         later write to the resource is refused until the database is reopened. Do not repeat the
+   *         call before {@link JsonResourceSession#resolveCommitOutcome} has answered
    */
   public static String store(final JsonResourceSession session, final String document) {
     requireNonNull(session, "session");

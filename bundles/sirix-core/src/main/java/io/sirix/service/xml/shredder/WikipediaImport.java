@@ -196,7 +196,11 @@ public final class WikipediaImport implements Import<StartElement> {
           failure.addSuppressed(cleanupFailure);
         }
       }
-      ShredderTarget.discard(database.getDatabaseConfig().getDatabaseFile(), database, failure);
+      final SirixIOException settled =
+          ShredderTarget.discard(database.getDatabaseConfig().getDatabaseFile(), database, failure);
+      if (settled != null) {
+        throw settled;
+      }
       throw failure;
     }
   }

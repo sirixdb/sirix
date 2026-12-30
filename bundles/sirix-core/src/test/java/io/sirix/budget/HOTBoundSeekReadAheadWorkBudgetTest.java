@@ -964,7 +964,10 @@ final class HOTBoundSeekReadAheadWorkBudgetTest {
           ResourceConfiguration.newBuilder("aggregates").storageType(StorageType.FILE_CHANNEL).build()));
       try (JsonResourceSession session = database.beginResourceSession("aggregates");
           JsonNodeTrx transaction = session.beginNodeTrx()) {
-        try (TemporalAggregateStorage storage = new TemporalAggregateStorage(transaction.getStorageEngineWriter(), 0)) {
+        // Full pages, as this fixture always had: the aggregates themselves split their leaves earlier
+        // (FMT-604).
+        try (TemporalAggregateStorage storage =
+            TemporalAggregateStorage.withFullPagesForTesting(transaction.getStorageEngineWriter(), 0)) {
           final byte[] value = new byte[VALUE_BYTES];
           final Random random = new Random(SEED);
           for (int key = 0; key < KEYS; key++) {

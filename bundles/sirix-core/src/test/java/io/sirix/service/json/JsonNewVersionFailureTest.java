@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultInjectingStorage;
 import io.sirix.io.fault.FaultInjectingWriter.Point;
@@ -36,6 +37,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,7 +79,7 @@ final class JsonNewVersionFailureTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = Point.class, names = {"BEFORE_WRITE", "AFTER_WRITE", "BEFORE_UBER_PAGE_REFERENCE_WRITE"})
+  @EnumSource(value = Point.class, names = {"BEFORE_WRITE", "AFTER_WRITE"})
   void theCallAfterAFailedCommitWorks(final Point point) throws IOException {
     try (final var database = Databases.openJsonDatabase(path);
         final var session = database.beginResourceSession(RESOURCE)) {
@@ -90,6 +92,35 @@ final class JsonNewVersionFailureTest {
     }
     try (final var database = Databases.openJsonDatabase(path);
         final var session = database.beginResourceSession(RESOURCE)) {
+      checkBothVersions(session);
+    }
+  }
+
+  /**
+   * The data is forced and the write that makes the revision the newest one fails: nobody can tell
+   * how much of it arrived, so the call after it has to wait for the reopen (TXN-705).
+   */
+  @Test
+  @Verifies("TXN-705")
+  void theCallAfterAnUnknownOutcomeWorksOnceTheDatabaseIsReopened() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      FaultInjectingStorage.injectAtNextWriterOf(RESOURCE, Point.BEFORE_UBER_PAGE_REFERENCE_WRITE, 1);
+      final var unknown =
+          assertThrows(CommitOutcomeUnknownException.class, () -> JsonNewVersion.store(session, FAILED));
+      assertInstanceOf(SimulatedCrashException.class, unknown.getCause());
+      assertEquals(2, unknown.getRevision());
+      checkNothingRemains(session);
+
+      final var refusal =
+          assertThrows(CommitOutcomeUnknownException.class, () -> JsonNewVersion.store(session, SECOND));
+      assertTrue(refusal.isRefusal());
+      checkNothingRemains(session);
+    }
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      checkNothingRemains(session);
+      JsonNewVersion.store(session, SECOND);
       checkBothVersions(session);
     }
   }

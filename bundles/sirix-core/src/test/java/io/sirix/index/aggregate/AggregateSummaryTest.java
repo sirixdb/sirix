@@ -32,6 +32,29 @@ final class AggregateSummaryTest {
     assertEquals(11, summary.max(1));
   }
 
+  /**
+   * A lane outside the answer is refused before its place is computed. The place of a lane far
+   * outside wraps around: three times 1,431,655,765 is one below 2^32, the place of the record count,
+   * and twice the smallest integer is 0, the minimum of the first lane.
+   */
+  @Test
+  void aLaneOutsideTheAnswerIsRefusedAlsoWhereItsPlaceWrapsAround() {
+    final AggregateSummary summary = summary(new long[] {5, 3, 40, 0, 2, 60, 0}, new long[] {4, 6}, new long[] {8, 9});
+    assertEquals(3, summary.present(0));
+    assertEquals(2, summary.present(1));
+    assertEquals(6, summary.min(1));
+    assertEquals(9, summary.max(1));
+    for (final int lane : new int[] {-1, 2, 3, Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE + 1,
+        1_431_655_765, 1_431_655_766, -1_431_655_765, 715_827_883, -715_827_882}) {
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.present(lane), "present, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.min(lane), "minimum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.max(lane), "maximum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sum(lane), "sum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sumFitsLong(lane), "sum, lane " + lane);
+      assertThrows(IndexOutOfBoundsException.class, () -> summary.sumLongExact(lane), "sum, lane " + lane);
+    }
+  }
+
   @Test
   void mergingReusedSummaryDoesNotModifyItsInputs() {
     final long[] sums = {1, 1, 7, 0};
@@ -115,7 +138,8 @@ final class AggregateSummaryTest {
 
   private static AggregateSummary summary(final long[] sums, final long[] minimum, final long[] maximum) {
     final AggregateSummary result = new AggregateSummary(minimum.length);
-    result.setSums(sums);
+    assertEquals(sums.length, result.totals().length);
+    System.arraycopy(sums, 0, result.totals(), 0, sums.length);
     for (int lane = 0; lane < minimum.length; lane++) {
       result.setExtrema(lane, minimum[lane], maximum[lane]);
     }
