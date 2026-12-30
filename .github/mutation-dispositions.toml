@@ -711,14 +711,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [24]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -728,14 +729,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [27]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -745,14 +747,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [24]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -762,14 +765,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [27]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -779,14 +783,15 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMuta
 indexes = [5]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "45eadda4d969bc906d491d6ef8e7852e2d3729a0"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
 justification = """Refusing to mutate a packed or decoder-only image happens at two points: this entry guard and the
 slow path of ensureMutableSlotMemory, which every slot write reaches first. Negating one operand of one
 check leaves the other refusal in place: an immutable image is still refused (IllegalStateException, or
 AssertionError under -ea) before its slots, prefix or entries change, and before a split moves an entry;
 HOTLeafPageImmutableImageTest exercises every public mutation of both image kinds and checks the content is
 unchanged. On a writable leaf the mutant only adds a call to the slow path, which returns at once for a
-full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27)."""
+full-size slot memory or grows a smaller one at the entry instead of a few statements later. Maintainer decision (key pit-cost-boundaries-4, 2026-11-27).
+Read again for FMT-249: these methods now reset discBitCount where they reset pextValid; both guards are unchanged."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -1704,6 +1709,102 @@ checked_at = "2cbf87ffffe14ef3f94ea71e5776998c14cbfddd"
 justification = """The method words the refusal of a list whose length is not the expected one. It is private and each of its
 callers calls it only for actual != expected (requireNone: 0 against a count of at least 1, which readCount
 checks). The two comparisons differ only for equal numbers."""
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "copyInternal"
+descriptor = "(JIZ)Lio/sirix/index/hot/page/HOTLeafPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [114]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
+test = "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest#aCopyOfAnIndexLeafMakesItsSideMapOnce"
+justification = """With exactly two side pages the mutant makes a second map of the same capacity for each copy of the leaf.
+The entries are the same either way. A commit copies every index leaf that it changes, so this is an allocation
+for each of them. The allocation budget test runs outside the PIT lane, because coverage instrumentation
+distorts allocation counts; it fails on the mutant (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
+@@ -3820,7 +3820,7 @@
+       // page can never contain this marker, and map replacement/removal does not mutate the shared ref.
+       beginSideReferenceRead();
+       try {
+-        if (pageReferences.size() > SIDE_REFERENCE_CAPACITY) {
++        if (pageReferences.size() >= SIDE_REFERENCE_CAPACITY) {
+           copy.pageReferences = new SideReferenceMap(pageReferences.size());
+         }
+         for (var entry : pageReferences.long2ObjectEntrySet()) {
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+OlderFragmentChecksumsAllocationBudgetTest > aCopyOfAnIndexLeafMakesItsSideMapOnce() FAILED
+    org.opentest4j.AssertionFailedError: expected: <208> but was: <368>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest.aCopyOfAnIndexLeafMakesItsSideMapOnce(OlderFragmentChecksumsAllocationBudgetTest.java:109)
+
+6 tests completed, 1 failed
+
+BUILD FAILED'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java"
+sha256 = "a75132434a14c1716d5fadb540698b6907a15e3d2a290a7a01f4be873b18ae3f"
+
+[[mutant]]
+class = "io.sirix.index.hot.page.HOTLeafPage"
+method = "copyInternal"
+descriptor = "(JIZ)Lio/sirix/index/hot/page/HOTLeafPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [114]
+description = "negated conditional"
+kind = "killed-out-of-lane"
+checked_at = "fe5b1e162f90b1e3146420b9f788f7bf7de499d1"
+test = "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest#aCopyOfAnIndexLeafMakesItsSideMapOnce"
+justification = """The mutant makes a second map for each copy of a leaf with up to two side pages, and lets the map of a larger one grow in steps.
+The entries are the same either way. A commit copies every index leaf that it changes, so this is an allocation
+for each of them. The allocation budget test runs outside the PIT lane, because coverage instrumentation
+distorts allocation counts; it fails on the mutant (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java
+@@ -3820,7 +3820,7 @@
+       // page can never contain this marker, and map replacement/removal does not mutate the shared ref.
+       beginSideReferenceRead();
+       try {
+-        if (pageReferences.size() > SIDE_REFERENCE_CAPACITY) {
++        if (pageReferences.size() <= SIDE_REFERENCE_CAPACITY) {
+           copy.pageReferences = new SideReferenceMap(pageReferences.size());
+         }
+         for (var entry : pageReferences.long2ObjectEntrySet()) {
+'''
+command = ["./gradlew", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+> Task :sirix-core:zeroAllocationBudgetTest FAILED
+
+OlderFragmentChecksumsAllocationBudgetTest > aCopyOfAnIndexLeafMakesItsSideMapOnce() FAILED
+    org.opentest4j.AssertionFailedError: expected: <208> but was: <232>
+        at app//org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:673)
+        at app//io.sirix.page.OlderFragmentChecksumsAllocationBudgetTest.aCopyOfAnIndexLeafMakesItsSideMapOnce(OlderFragmentChecksumsAllocationBudgetTest.java:109)
+
+6 tests completed, 1 failed
+
+BUILD FAILED'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java"
+sha256 = "a75132434a14c1716d5fadb540698b6907a15e3d2a290a7a01f4be873b18ae3f"
 
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIndexRowGroupCodec"
