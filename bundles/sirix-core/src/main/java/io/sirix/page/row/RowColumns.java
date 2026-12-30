@@ -24,6 +24,8 @@ final class RowColumns {
 
   private int shapes;
   int places;
+  /** Whether some place has no column. */
+  boolean hasOverflow;
   /** The first place of each shape, and behind the last shape the number of places. */
   final int[] firstPlace = new int[MAX_SHAPES + 1];
   final char[] columnOfPlace = new char[VALUES];
@@ -74,6 +76,7 @@ final class RowColumns {
     shapes = 0;
     places = 0;
     columns = 0;
+    hasOverflow = false;
     firstPlace[0] = 0;
   }
 
@@ -93,6 +96,7 @@ final class RowColumns {
       classOfPlace[places] = valueClass;
       if (ValueClass.isOverflow(valueClass)) {
         columnOfPlace[places++] = NO_COLUMN;
+        hasOverflow = true;
         continue;
       }
       final int column = column(ShapeEntry.pathNodeKey(head), valueClass);
@@ -118,6 +122,7 @@ final class RowColumns {
       final int field = fields[value];
       if (field == ShapeStore.NO_FIELD) {
         columnOfPlace[place++] = NO_COLUMN;
+        hasOverflow = true;
         continue;
       }
       int column = columnOfField[field >>> ShapeStore.FIELD_SHIFT] - firstOfPage;

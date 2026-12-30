@@ -9,6 +9,7 @@ import io.sirix.page.pax.DoubleRegion;
 import io.sirix.exception.SirixIOException;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeEntry;
@@ -30,9 +31,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
@@ -53,6 +56,7 @@ final class RowLanesConformanceTest {
   private final Map<Long, RowLanes> views = new HashMap<>();
   private int rowsInLanes;
   private int comparedRanges;
+  private int groupsInOnePass;
 
   private RowLanes view(final int name, final long path) {
     return views.computeIfAbsent((long) name << 32 | path & 0xFFFF_FFFFL, _ -> RowLanes.ofField(name, path));
@@ -105,6 +109,10 @@ final class RowLanesConformanceTest {
       if (rows == null) {
         assertTrue(inRows.isEmpty());
         return;
+      }
+      if (random.nextBoolean()) {
+        // Somebody has read the page by its records, so the places of its values are written.
+        new RowRecord().moveToRow(rows, inRows.keySet().iterator().next());
       }
       final Map<Long, TreeSet<Integer>> fields = new HashMap<>();
       for (final RowRecordFixture record : inRows.values()) {
@@ -175,6 +183,42 @@ final class RowLanesConformanceTest {
       checkValues(random, lanes, group, 0, slots, live, records);
     }
     assertEquals(expected, seen, () -> "name " + name + ", path " + path + ", " + records.get(expected.first()));
+    checkTextsOfPage(lanes, groups, records);
+  }
+
+  /** The texts of one pass are those that the rows of the groups have that it says it took, and no group is without a text. */
+  private void checkTextsOfPage(final RowLanes lanes, final int groups, final Map<Integer, RowRecordFixture> records) {
+    final long[] taken = new long[16];
+    final long[] places = new long[1_024];
+    final int count = lanes.textsOfPage(places, taken);
+    final Set<String> found = new HashSet<>();
+    for (int i = 0; i < count; i++) {
+      found.add(new String(textAt(lanes, places[i]), StandardCharsets.ISO_8859_1));
+    }
+    final Set<String> expected = new HashSet<>();
+    final int[] slots = new int[1_024];
+    for (int group = 0; group < groups; group++) {
+      if ((taken[group >>> 6] >>> group & 1) != 0) {
+        groupsInOnePass++;
+        assertTrue(lanes.liveCount(group) > 0);
+        lanes.slots(group, 0, slots);
+        for (int row = 0; row < lanes.rows(group); row++) {
+          final byte[] text = RowRecordFixture.textOf(records.get(slots[row]).value());
+          expected.add(new String(text, StandardCharsets.ISO_8859_1));
+        }
+      }
+    }
+    assertEquals(expected, found);
+  }
+
+  /** On a page without gaps, one pass has all texts of all shapes, with one dictionary or with texts of their own. */
+  @Test
+  void onePassHasAllTextsOfAPage() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    for (long seed = 0; seed < 40; seed++) {
+      checkFields(new Random(seed), List.of(objects(new Random(seed))), shapes);
+    }
+    assertTrue(groupsInOnePass > 100, () -> groupsInOnePass + " groups");
   }
 
   private void checkValues(final Random random, final RowLanes lanes, final int group, final int field,
@@ -869,6 +913,9 @@ final class RowLanesConformanceTest {
         final List<Object> expected = oneByOne(lanes);
         final String what = "bit " + bit + " of the image, name " + name;
         assertEquals(expected, atOnce(lanes), what);
+        if (lanes.lane(0, 0) == ValueClass.TEXT) {
+          assertEquals(new HashSet<>(expected), inOnePass(lanes, page.rows()), what);
+        }
         final List<Object> before = whole.putIfAbsent(name, expected);
         if (expected.isEmpty()) {
           refused++;
@@ -915,6 +962,26 @@ final class RowLanesConformanceTest {
       values.clear();
     }
     return values;
+  }
+
+  /** The texts of a page whose rows have one shape, or none if one of them is refused. */
+  private static Set<Object> inOnePass(final RowLanes lanes, final RowPage page) {
+    final Set<Object> texts = new HashSet<>();
+    final long[] target = new long[1_024];
+    final long[] taken = new long[16];
+    final int[] slots = new int[1_024];
+    lanes.slots(0, 0, slots);
+    new RowRecord().moveToRow(page, (page.pageKey() << 10) + slots[0]); // has the places of all values written
+    try {
+      final int count = lanes.textsOfPage(target, taken);
+      assertEquals(1, taken[0]);
+      for (int i = 0; i < count; i++) {
+        assertTrue(texts.add(target[i]) || lanes.different() == 0, "a text of a dictionary twice");
+      }
+    } catch (final SirixIOException | IndexOutOfBoundsException damaged) {
+      texts.clear();
+    }
+    return texts;
   }
 
   private static boolean isTime(final RowLanes lanes) {
