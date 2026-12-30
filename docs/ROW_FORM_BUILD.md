@@ -1270,6 +1270,14 @@ the identity of stores, and those of the query module. Two more depend on the ma
 - `ResourceReplacementTest`, one name, needs a locale with UTF-8.
 - `LoadIntegrationTest` (2) fails when certain other classes ran in its process before, passes alone, and does the same on the joined format branch without the writer.
 
+**With packed columns**, at `ef473eb8`, one Gradle task at a time with a heap of 5 GB: the classes of `sirix-core` in the packages page (225), access (242), service (121), crash, format, budget and spec (87) and
+the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). What failed was not of packed columns:
+
+- `ForeignColumnPageReleaseTest` mocked the read of columns that a scan called before; it answers the one that is called now, and the refusal and the release that it checks are in order.
+- `MainTest` (3) needs a directory `build/sirix-data` without the databases of a run before. It fails in the second run after a build that is not clean, on main too, and passes without them.
+
+@@INDEX@@
+
 ## Mutation testing
 
 PIT over all classes that write the row form made about 2,425 mutants when they were built; all but 18 were found by a test. Those that changed

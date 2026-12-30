@@ -219,8 +219,8 @@ final class RowFormChoiceConformanceTest {
   }
 
   /**
-   * The first page with a symbol table that a thread writes, with texts and then numbers of 40 bytes. The memory for all of
-   * these bytes grows while the page is read, at another record of each page and at the last one, too.
+   * The first page with a symbol table that a thread writes, with texts and then numbers of 40 bytes or times. The memory for
+   * all of these bytes grows while the page is read, at another record of each page and at the last one, too.
    */
   @Test
   void theFirstPageWithASymbolTableOfAThreadIsAsItWas() throws InterruptedException {
@@ -228,39 +228,56 @@ final class RowFormChoiceConformanceTest {
     final byte[] symbols = FSSTCompressor.buildSymbolTable(Collections.nCopies(100, text));
     final byte[] compressed = RowRecordFixture.text(FSSTCompressor.encode(text, FSSTCompressor.parseSymbolTable(symbols)));
     compressed[0] = 1;
-    final long[] links = {5_000, -1, -1, -1, -1};
     for (int texts = 0; texts <= 6; texts++) {
-      for (int numbers = 0; numbers <= 6; numbers++) {
-        final int first = texts;
+      for (int others = texts == 0
+          ? 1
+          : 0; others <= 6; others++) {
         final List<RowRecordFixture> stored = new ArrayList<>();
-        final List<byte[]> plain = new ArrayList<>();
-        for (int slot = 0; slot < first + numbers; slot++) {
+        final List<RowRecordFixture> plain = new ArrayList<>();
+        for (int slot = 0; slot < texts; slot++) {
+          stored.add(value(slot, 50, compressed));
+          plain.add(value(slot, 50, RowRecordFixture.text(text)));
+        }
+        final List<RowRecordFixture> numbers = new ArrayList<>();
+        final List<RowRecordFixture> times = new ArrayList<>();
+        for (int slot = texts; slot < texts + others; slot++) {
           final byte[] number = new byte[42];
           Arrays.fill(number, (byte) (slot + 1));
           number[0] = 4;
           number[1] = 40;
-          final int kind = slot < first
-              ? 50
-              : 49;
-          stored.add(new RowRecordFixture(slot, kind, links, 0, 0, 1, 1, -1, 1, slot < first
-              ? compressed
-              : number));
-          plain.add(new RowRecordFixture(slot, kind, links, 0, 0, 1, 1, -1, 1, slot < first
-              ? RowRecordFixture.text(text)
-              : number).image(0));
+          numbers.add(value(slot, 49, number));
+          times.add(value(slot, 50, RowRecordFixture.text("2023-02-28T19:59:" + (10 + slot) + ".999Z")));
         }
-        if (stored.isEmpty()) {
-          continue;
-        }
-        final List<byte[]> read = new ArrayList<>();
-        final Thread thread = new Thread(() -> read.addAll(throughARowPage(stored, symbols)));
-        thread.start();
-        thread.join();
-        assertEquals(plain.size(), read.size(), "a page of " + first + " texts and " + numbers + " numbers was not written");
-        for (int slot = 0; slot < plain.size(); slot++) {
-          assertArrayEquals(plain.get(slot), read.get(slot), "slot " + slot + " behind " + first + " texts");
-        }
+        requireSameOfANewThread(stored, plain, numbers, symbols);
+        requireSameOfANewThread(stored, plain, times, symbols);
       }
+    }
+  }
+
+  private static RowRecordFixture value(final int slot, final int kind, final byte[] value) {
+    return new RowRecordFixture(slot, kind, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, value);
+  }
+
+  /**
+   * @param stored the texts as the page has them
+   * @param plain the same without compression
+   * @param others what stands behind them, which is never compressed
+   */
+  private static void requireSameOfANewThread(final List<RowRecordFixture> stored, final List<RowRecordFixture> plain,
+      final List<RowRecordFixture> others, final byte[] symbols) throws InterruptedException {
+    final List<RowRecordFixture> records = new ArrayList<>(stored);
+    records.addAll(others);
+    final List<byte[]> read = new ArrayList<>();
+    final Thread thread = new Thread(() -> read.addAll(throughARowPage(records, symbols)));
+    thread.start();
+    thread.join();
+    final String page = stored.size() + " texts and " + others.size() + " others";
+    assertEquals(records.size(), read.size(), () -> "not written: " + page);
+    for (int slot = 0; slot < records.size(); slot++) {
+      final RowRecordFixture expected = slot < plain.size()
+          ? plain.get(slot)
+          : records.get(slot);
+      assertArrayEquals(expected.image(0), read.get(slot), "slot " + slot + " of " + page);
     }
   }
 
