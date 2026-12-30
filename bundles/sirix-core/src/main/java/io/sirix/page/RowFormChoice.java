@@ -95,7 +95,7 @@ final class RowFormChoice {
     choice.declined = null;
     choice.front = RowPageImage.bytes(page.getPageKey(), page.getRevision(), salted
         ? 1
-        : 0, page.getReferencesMap(), 0);
+        : 0, page.getReferencesMap(), page.getOlderFragmentChecksums(), 0);
     return choice;
   }
 
@@ -187,7 +187,8 @@ final class RowFormChoice {
   void write(final BytesOut<?> sink, final long salt) {
     final KeyValueLeafPage current = requirePage();
     final long start = sink.writePosition();
-    RowPageImage.write(sink, current.getPageKey(), current.getRevision(), salt, current.getReferencesMap(), encoder);
+    RowPageImage.write(sink, current.getPageKey(), current.getRevision(), salt, current.getReferencesMap(),
+        current.getOlderFragmentChecksums(), encoder);
     if (rule != null) {
       rule.change(current, sink, start, requireForms().shapes());
     }
@@ -258,14 +259,15 @@ final class RowFormChoice {
     }
     final long pageKey = page.getPageKey();
     final Map<Long, PageReference> references = page.getReferencesMap();
-    final long bytes = RowPageImage.bytes(pageKey, page.getRevision(), salt, references, encoder.bodyBytes());
+    final long bytes = RowPageImage.bytes(pageKey, page.getRevision(), salt, references,
+        page.getOlderFragmentChecksums(), encoder.bodyBytes());
     if (!encoder.paysForShapes(shapes, saved(bytes, slottedBytes))) {
       return TOO_LARGE;
     }
     if (!encoder.addShapes(shapes)) {
       return TABLE_FULL;
     }
-    RowPageImage.write(sink, pageKey, page.getRevision(), salt, references, encoder);
+    RowPageImage.write(sink, pageKey, page.getRevision(), salt, references, page.getOlderFragmentChecksums(), encoder);
     return null;
   }
 

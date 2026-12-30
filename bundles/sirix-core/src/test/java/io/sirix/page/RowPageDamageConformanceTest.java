@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
@@ -436,7 +437,7 @@ final class RowPageDamageConformanceTest {
             assertThrows(IllegalStateException.class, reader, image).getMessage(), image);
       }
     }
-    for (final String free : new String[] {"160008", "160010", "160020", "160040"}) {
+    for (final String free : new String[] {"160008", "160010", "160020"}) {
       final String message = String.valueOf(assertThrows(IllegalStateException.class,
           () -> RowPageCheck.check(HexFormat.of().parseHex(free + "0109"), ShapeTable.EMPTY)).getMessage());
       assertTrue(message.startsWith("Unknown page envelope flags") && !message.contains("reserved"), message);
@@ -445,7 +446,7 @@ final class RowPageDamageConformanceTest {
 
   @Test
   void anErrorInFrontOfThePageKeySaysSo() {
-    for (final String image : new String[] {"16", "1600", "160000", "16000080"}) {
+    for (final String image : new String[] {"16", "1600", "160000", "16000080", "160040"}) {
       final String message = String.valueOf(assertThrows(RuntimeException.class,
           () -> RowPageCheck.check(HexFormat.of().parseHex(image), ShapeTable.EMPTY)).getMessage());
       assertTrue(message.startsWith("Damaged row page without a page key: "), message);
@@ -466,17 +467,37 @@ final class RowPageDamageConformanceTest {
       assertTrue(String.valueOf(refusal.getMessage()).startsWith("Damaged row page "), refusal::getMessage);
       return true;
     } catch (final IllegalStateException refusal) {
-      // The flags and the extension block that every page has (FMT-203), and the reserved flag (FMT-269).
+      // The flags, the extension block (FMT-203) and the checksum list (FMT-249) that other pages have too, and the reserved flag
+      // (FMT-269).
       assertTrue(String.valueOf(refusal.getMessage())
-                       .matches("(?i).*page (envelope flags|extension|is reserved for compressed bodies).*"),
+                       .matches(
+                           "(?i).*page (envelope flags|extension|is reserved for compressed bodies).*|.*checksums of .* older fragments.*"),
           refusal::getMessage);
       return true;
     }
   }
 
+  /** A page without older fragments, and the same page with two (FMT-249). */
+  private static List<byte[]> withAndWithoutOlderFragments() {
+    final byte[] page = HexFormat.of().parseHex(EVERY_SECTION);
+    final String behindTheFlags = HexFormat.of().formatHex(page, 3, page.length);
+    final byte[] flags = {page[0], page[1], (byte) (page[2] | 0x40)};
+    return List.of(page, HexFormat.of().parseHex(
+        HexFormat.of().formatHex(flags) + "02" + "1122334455667788" + "99aabbccddeeff00" + behindTheFlags));
+  }
+
   @Test
-  void everyOtherValueOfEachByteIsRefusedOrAnotherPage() {
-    final byte[] image = HexFormat.of().parseHex(EVERY_SECTION);
+  void aPageWithOlderFragmentsIsAccepted() {
+    final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
+    for (final byte[] image : withAndWithoutOlderFragments()) {
+      assertFalse(isRefused(image, shapes));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void everyOtherValueOfEachByteIsRefusedOrAnotherPage(final int which) {
+    final byte[] image = withAndWithoutOlderFragments().get(which);
     final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
     int refused = 0;
     for (int at = 0; at < image.length; at++) {
@@ -491,9 +512,10 @@ final class RowPageDamageConformanceTest {
     assertTrue(refused > image.length * 100, "only " + refused);
   }
 
-  @Test
-  void eachLengthOfAPageIsRefused() {
-    final byte[] image = HexFormat.of().parseHex(EVERY_SECTION);
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1})
+  void eachLengthOfAPageIsRefused(final int which) {
+    final byte[] image = withAndWithoutOlderFragments().get(which);
     final ShapeTable shapes = shapes(1, RowPageConformanceTest.everySection());
     for (int length = 0; length < image.length; length++) {
       assertTrue(isRefused(Arrays.copyOf(image, length), shapes), "cut to " + length);

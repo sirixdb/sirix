@@ -1194,6 +1194,7 @@ public abstract class AbstractHOTIndexWriter<K> {
   private HOTLeafPage takeLeafIntoSlot(final PageReference slot, final HOTLeafPage leaf) {
     final HOTLeafPage copy = cowHOTLeafForModification(slot, leaf);
     slot.setPageFragments(List.of());
+    copy.setOlderFragmentChecksums(null);
     copy.markAllEntriesDirty();
     return copy;
   }

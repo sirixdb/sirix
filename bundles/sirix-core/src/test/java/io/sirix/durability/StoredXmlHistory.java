@@ -25,6 +25,7 @@ import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
 import io.sirix.page.PageConstants;
 import io.sirix.settings.StringCompressionType;
 import org.jspecify.annotations.Nullable;
@@ -47,8 +48,7 @@ import java.util.function.Predicate;
  * it a model of every revision in plain Java objects.
  *
  * <p>
- * Two things are left out because the store fails in them whatever its format
- * (docs/FORMAT_INTEGRATION.md, "Found on main as well"): text compression and Dewey IDs. Only the
+ * The seed decides whether the store keeps Dewey IDs and whether it compresses long texts. Only the
  * strings of JSON are compressed with symbol tables, so a plan with them asks this store for
  * something that it does not do.
  */
@@ -67,6 +67,8 @@ public final class StoredXmlHistory implements ModelledHistory {
   private final SplittableRandom random;
   private String when = "";
   private long compared;
+  /** The Dewey ID of the node read last; null in a store that keeps none. */
+  private @Nullable SirixDeweyID last;
 
   public StoredXmlHistory(final Plan plan, final boolean projection, final java.nio.file.Path location) {
     this.plan = plan;
@@ -165,6 +167,8 @@ public final class StoredXmlHistory implements ModelledHistory {
                                                    .stringCompressionType(plan.symbolTables()
                                                        ? StringCompressionType.FSST
                                                        : StringCompressionType.NONE)
+                                                   .useDeweyIDs(random.nextBoolean())
+                                                   .useTextCompression(random.nextBoolean())
                                                    .build());
       try (XmlResourceSession session = database.beginResourceSession(RESOURCE);
           XmlNodeTrx writer = session.beginNodeTrx()) {
@@ -251,13 +255,7 @@ public final class StoredXmlHistory implements ModelledHistory {
           writer.remove();
           root.children.remove(record);
         }
-        case 2, 3 -> {
-          // A projection refuses some moves of a record whose value changed in the same transaction
-          // (docs/VALUE_PAGE.md, "Found on the way").
-          if (!projection) {
-            move(writer, root, record);
-          }
-        }
+        case 2, 3 -> move(writer, root, record);
         case 4, 5 -> set(writer, record.attributes.getFirst(), Integer.toString(random.nextInt(-20, 20)));
         case 6 -> {
           writer.moveTo(record.attributes.getLast().key);
@@ -437,6 +435,9 @@ public final class StoredXmlHistory implements ModelledHistory {
         final Node root = revisions.get(revision);
         try (XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
           reader.moveToDocumentRoot();
+          last = session.getResourceConfig().areDeweyIDsStored
+              ? reader.getDeweyID()
+              : null;
           same(true, reader.moveToFirstChild(), "the document has a node");
           node(reader, root, 0, -1);
           same(false, reader.moveToRightSibling(), "the document has a second node");
@@ -451,8 +452,19 @@ public final class StoredXmlHistory implements ModelledHistory {
     return compared - before;
   }
 
+  /** The Dewey IDs of the store give the order of the document. */
+  private void follows(final XmlNodeReadOnlyTrx reader) {
+    if (last != null) {
+      final SirixDeweyID found = reader.getDeweyID();
+      same(true, found != null && last.compareTo(found) < 0,
+          "Dewey ID " + found + " of node " + reader.getNodeKey() + " follows " + last);
+      last = found;
+    }
+  }
+
   private void node(final XmlNodeReadOnlyTrx reader, final Node node, final long parent, final long left) {
     final String at = "node " + node.key;
+    follows(reader);
     same(node.key, reader.getNodeKey(), "node key below " + parent + " behind " + left);
     same(parent, reader.getParentKey(), "parent of " + at);
     same(left, reader.hasLeftSibling()
@@ -465,6 +477,7 @@ public final class StoredXmlHistory implements ModelledHistory {
       for (int i = 0; i < node.attributes.size(); i++) {
         same(true, reader.moveToAttribute(i), "attribute " + i + " of " + at);
         attributes.add(reader.getNodeKey());
+        follows(reader);
         reader.moveTo(node.key);
       }
       final Set<Long> expected = new TreeSet<>();

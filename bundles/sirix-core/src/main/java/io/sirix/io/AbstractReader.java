@@ -19,6 +19,7 @@ import io.sirix.page.SerializationType;
 import io.sirix.page.StoreFeatures;
 import io.sirix.page.UberPage;
 import io.sirix.page.interfaces.Page;
+import io.sirix.settings.VersioningType;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
@@ -462,7 +463,25 @@ public abstract class AbstractReader implements Reader {
    * Bytes fetched from the front of a page to learn where its region table starts. The header is ~190
    * bytes at most; the rest of this is slack so the probe is one read even if the format grows.
    */
-  protected static final int REGION_PROBE_BYTES = 256;
+  private static final int REGION_PROBE_BYTES = 256;
+
+  /**
+   * The slack of {@link #REGION_PROBE_BYTES} has room for a list of this many checksums (FMT-249).
+   */
+  private static final int CHECKSUMS_IN_PROBE_SLACK = 4;
+
+  /**
+   * Bytes fetched from the front of a page of this resource. A page of a chain has the checksums of
+   * its older fragments in front of its header, and a chain is as long as the restore window allows.
+   */
+  protected static int regionProbeBytes(final ResourceConfiguration configuration) {
+    if (configuration.versioningType != VersioningType.INCREMENTAL
+        && configuration.versioningType != VersioningType.SLIDING_SNAPSHOT) {
+      return REGION_PROBE_BYTES;
+    }
+    final int older = Math.min(configuration.maxNumberOfRevisionsToRestore - 1, SerializationType.MAX_OLDER_FRAGMENTS);
+    return REGION_PROBE_BYTES + Math.max(0, older - CHECKSUMS_IN_PROBE_SLACK) * Long.BYTES;
+  }
 
   /**
    * Bytes fetched from the region table on the first attempt. A scan's columns — values, field names,
@@ -481,7 +500,7 @@ public abstract class AbstractReader implements Reader {
    * page it sits in the tail, behind everything the probe is trying not to read, so those pages have
    * to decline; a chunked page carries it in the body prefix, which the probe passes through anyway.
    */
-  protected static final ThreadLocal<long[]> PROBE_OUT = ThreadLocal.withInitial(() -> new long[5]);
+  protected static final ThreadLocal<long[]> PROBE_OUT = ThreadLocal.withInitial(() -> new long[6]);
 
   /**
    * Per-thread scratch for the probe's slot bitmap.

@@ -234,15 +234,16 @@ public final class PageReference {
   }
 
   /**
-   * Name {@code fragment} as the page of this reference: its key and its checksum, or none.
+   * Name {@code fragment} as the page of this reference: its key, and its checksum from the list of
+   * the page that names it as an older fragment (FMT-249).
    *
    * @param fragment the fragment to name
+   * @param checksum the XXH3-64 of the stored fragment
    * @return this instance
    */
-  public PageReference setToFragment(final PageFragmentKey fragment) {
+  public PageReference setToFragment(final PageFragmentKey fragment, final long checksum) {
     setKey(fragment.key());
-    pageHash = fragment.hash();
-    pageHashPresent = fragment.hasHash();
+    setHash(checksum);
     return this;
   }
 

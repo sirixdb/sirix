@@ -67,6 +67,14 @@ counts the second run. A later repeat failed once in the harness: it asked for t
 while the resource that holds this index was still being truncated in the background, and got none. No answer
 was wrong. The harness now waits for that truncation, and further repeats had no failure.
 
+Every page below the value page is under a checksum
+([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)): the revision root has the one of
+the value page, the value page has those of the roots of its two sub-tries, and a record page that has older
+fragments lists theirs ([design](FRAGMENT_CHECKSUMS.md)).
+[ValuePageFragmentChecksumsTest](../bundles/sirix-core/src/test/java/io/sirix/format/ValuePageFragmentChecksumsTest.java)
+computes them again from the bytes of the file, for each versioning type with windows 1, 2, 3 and 8, and changes or
+replaces each page that the newest revision needs there. No such read gave an answer.
+
 ## Counts
 
 Against the state before (`2909a9dc8`). The stores have 400 records, a sliding snapshot with a restore window
@@ -221,28 +229,21 @@ Each can be decided otherwise until the format is frozen.
 
 ## Found on the way
 
-Three faults that are older than the value page. None loses data. They are written down here and not
-repaired in this change.
+Three faults that are older than the value page. None lost data. Main has repaired what caused them since, and the
+repairs are part of this branch.
 
-- **Closing a database can fail with `Derived maintainer did not stop; sessions remain open`.**
-  [DerivedIndexMaintainer.close](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/DerivedIndexMaintainer.java) waits with
-  `worker.join(Duration)` and then asks `worker.isAlive()`. The first returns when the thread has the state
-  *terminated*. The JVM sets that state a moment before it clears what the second reads, so a thread that
-  is descheduled in between has ended and is alive. Without any code of this project: 19 of 218,314 threads,
-  only with more threads than processors. Repair: `if (!worker.join(Duration.ofSeconds(30)))` in place of the
-  second question. The database stays open and a second `close` succeeds.
-- **Moving an XML record can fail with `projection Dewey order labels are not strictly increasing`**, if the
+- **Closing a database could fail with `Derived maintainer did not stop; sessions remain open`**, when the worker
+  ended in the moment in which it was asked for. Repaired by #1735
+  ([postmortem](postmortems/2026-12-29-ended-worker-looks-alive.md)).
+- **Moving an XML record could fail with `projection Dewey order labels are not strictly increasing`**, if the
   resource has a projection and a value of the record was changed earlier in the same transaction. One of 60
-  random histories, the same one with and without the value page. The transaction fails and nothing is stored.
-  The XML histories above therefore move no record when they have a projection.
-- **The mutation lane never passes a change of more than 400 lines that has a `for` loop.** The filter of the
-  changed lines runs before the filters of PIT, which drop mutants that cannot matter: the counter of a loop,
-  the loop over a collection, `return null` for `return null`. A part therefore records such a mutant of
-  another part's line as removed, the part that has the line never sees it, and `judge` in
-  [pr_mutation.py](../.github/scripts/pr_mutation.py) reports that no part measured it. For this change: 224
-  mutants on the changed lines, 222 detected, 2 [reviewed as equivalent](../.github/mutation-dispositions.toml),
-  none failing, and 14 reported in this way. 13 are of the kinds named above; the last, a condition in
-  `NodeStorageEngineReader`, was made by hand and `ValuePageStoreConformanceTest` fails with it.
+  random histories, the same one with and without the value page. The transaction failed and nothing was stored.
+  FMT-310 (#1713) states and repairs the order of moved rows
+  ([postmortem](postmortems/projection-order-label-exhaustion.md)). The histories move such records again.
+- **The mutation lane never passed a change of more than 400 lines that has a `for` loop**, because a mutant that
+  one part had dropped counted for all parts. Repaired by #1713
+  ([postmortem](postmortems/projection-ci-coverage.md)). For the change of the value page: 224 mutants on the
+  changed lines, 222 detected, 2 [reviewed as equivalent](../.github/mutation-dispositions.toml), none failing.
 
 An XML resource writes a name page in every commit, because each write transaction counts the name of the
 type `xs:untyped`. The saving of a values-only commit is therefore one of JSON. That was so before.

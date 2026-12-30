@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Properties of the reservations and of the feature words (FMT-204, FMT-225, FMT-403), over every
  * value of each field: an unknown feature bit is always refused in its class, every reserved bit
- * that is set is named, every hash form but 0 and 1 is refused, and every extension tag is refused
+ * that is set is named, every hash form but 0 and 3 is refused, and every extension tag is refused
  * or skipped by its class.
  */
 class FormatReservationsPropertyTest {
@@ -181,8 +181,8 @@ class FormatReservationsPropertyTest {
       assertEquals(4096L, ((IndirectPage) decode(indirectImageWithHashForm(0, 0))).getReferences().get(0).getKey());
       return;
     }
-    if (hashForm == 1) {
-      final IndirectPage page = (IndirectPage) decode(indirectImageWithHashForm(1, Long.BYTES));
+    if (hashForm == 3) {
+      final IndirectPage page = (IndirectPage) decode(indirectImageWithHashForm(3, Long.BYTES));
       assertEquals(0x3333333333333333L, page.getReferences().get(0).getHashAsLong());
       return;
     }
@@ -190,7 +190,7 @@ class FormatReservationsPropertyTest {
     for (final int hashBytes : new int[] {0, Long.BYTES, 32}) {
       final byte[] image = indirectImageWithHashForm(hashForm, hashBytes);
       final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> decode(image));
-      assertTrue(refusal.getMessage().contains("Unknown page reference hash form " + hashForm), refusal.getMessage());
+      assertTrue(refusal.getMessage().contains("hash form " + hashForm), refusal.getMessage());
       assertEquals(hashForm == 2, refusal.getMessage().contains("reserved for a 32-byte digest"), refusal.getMessage());
     }
   }

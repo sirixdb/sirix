@@ -45,8 +45,9 @@ and all others stay.
 | 2 | `ChangeLogFlagBlock`, `ChangeLogSlabDecoder`, `ChangeLogSlabEncoder`, `AbstractHOTIndexWriter`, `BitUnpackSimd`, `ChangeLogCensusMain`, five change-log tests, its study |
 | 1 | none to take: main has the part itself since #1692 |
 
-**Checksums and parent pages together.** The checksum of an older fragment and of an index child (M1, FMT-249) is stored in
-the reference block of part 7. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
+**Checksums and parent pages together.** The checksum of an index child (M1, FMT-249) is stored in the reference block of
+part 7, that of an older fragment behind the envelope of the page that follows it ([design](FRAGMENT_CHECKSUMS.md)); that
+change came last, so it goes before both. So M1 goes first ([how](FORMAT_FREEZE_AUDIT.md)), then part 7. Format the sources again afterwards. This order was tried on
 2026-12-29: the rest compiles, and the 44 tests of the strict parent pages and of the random histories pass. To take out part
 7 and keep M1, the older form of a reference would need a checksum field, which is a change of the format of its own.
 
@@ -264,7 +265,7 @@ the change log has blocks of 1,024 records.
 | Rebuilding an index leaf from three fragments | 21,648 | 6,624 | `HOTCarryForwardAllocationBudgetTest`: nothing for each entry |
 | Finding the entries that a commit carries forward | one array for each entry | one array for a leaf | `HOTCarryForwardAllocationBudgetTest` |
 | Point read of a value index, last revision | 4,256 | 4,255 | the lane `topTierAllocationBudgetTest` |
-| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 217,560 | `ReferenceBlockWriteAllocationBudgetTest`: 40 bytes for each entry |
+| Decoding a parent page of 1,024 references with two older fragments each | 217,560 | 184,792 | `ReferenceBlockWriteAllocationBudgetTest`: 24 bytes for each entry |
 | Writing the references of a parent page | 0 | 0 | `ReferenceBlockWriteAllocationBudgetTest` |
 | Lookup of a node history | 176 | 136 | `NodeHistoryLookupAllocationBudgetTest`, `NodeHistoryReadAllocationBudgetTest`: the record and its array |
 | Loading and writing a page of node histories | 913, 1,182 | 729, 966 | the kit `node-history` counts it |
@@ -316,7 +317,7 @@ did, and are repaired:
 |---|---:|---:|---:|---|
 | Reading the settings of a resource, bytes allocated | 16,411 | 23,936 | 11,272 | The file was parsed twice, once to look for another format version |
 | Point read behind an empty cache (node-history kit, `ALTERNATING`), bytes allocated | 147,102 | 164,726 | 128,686 | the same |
-| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 217,560 | The checksum in each entry (M1); the entries now share the identifiers of their resource |
+| Decoding a parent page of 1,024 references with two older fragments each, bytes allocated | 217,560 | 250,328 | 184,792 | The checksum in each entry (M1); it now stands in the page that follows the fragment, and an entry holds a revision and a key |
 
 ### Small aggregate trees
 
@@ -469,15 +470,19 @@ A sixth run followed the last change of the code that reads a record (a branch t
 6100 (300 records, 15 revisions), 7100 (500 records), 1010, 1020 and 1030, XML 1798555478, 1798555567 and 1798555672, power loss
 101, 111 and 121. 368 histories, and 12 with 2,332 stores after a crash, 13 minutes beside the test suites, all pass.
 
+A seventh run followed the move of the checksums of older fragments into the pages (2026-12-29), for its first and its last code: JSON 100, 200,
+300, 400, 500 and 600, XML 100, 200, 400 and 500, power loss 100 to 700 for JSON and XML. That is 608 histories and 224 with 52,288 stores
+after a crash; [every answer was right](FRAGMENT_CHECKSUMS.md#proof-that-nothing-is-lost). The same document lists 7,830 damaged and
+replaced fragments, all refused.
+
 `ExactOrRefusedTest` adds 51 values that only look like a time or are odd doubles: each is stored exactly or not in the narrow
 form. `FormatDamageFuzz` damaged 1,700 places (seeds 11, 99, and 77 on a store with `FULL`): 1,053 were refused or declined, 647
 changed no answer, none gave a wrong one. The commands are in [VERIFICATION.md](VERIFICATION.md).
 
 ## Found on main as well
 
-The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. No part of this
-branch touches their code, and none is repaired here: each repair is a change of its own, and the first two need a decision.
-Tried again after the merge of #1727, which repairs other lost writes: all four are still there.
+The random histories of `io.sirix.durability` found four faults that main `1162284379` has in the same way. Main
+has since repaired one, and the storage base the other three, each with a postmortem; the table says what happened before.
 
 One more fault of main loses nothing and is repaired here: the recovery of an interrupted commit cut the uncommitted
 end of the data file before it read the newest revision root, so it changed a store that this version then refused
@@ -488,14 +493,15 @@ the removed revisions in memory, and the commit that took a freed revision numbe
 ([postmortem](postmortems/names-cache-after-truncate.md)). The test over reverts and truncations of pull request 1673 had
 cleared every cache to get past it.
 
-| Fault | Smallest example | What happens | Cause |
-|---|---|---|---|
-| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
-| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. |
-| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. |
-| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. |
+| Fault | Smallest example | What happened | Cause | Repair |
+|---|---|---|---|---|
+| **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. | Such a text or name is refused ([postmortem](postmortems/half-surrogate-pair.md)). |
+| **Two siblings get the same Dewey ID** (JSON and XML, `useDeweyIDs(true)`) | An array with one number; insert at positions 0, 0, 1, 2; remove the item at 1; insert at 1 | The commit succeeds. Items 0 and 1 both have the ID `1.17.5`, so an order by Dewey ID is wrong. A later insert between them fails. | `SirixDeweyID.newBetween("1.17.5", "1.17.8.17")` returns `1.17.5`: the middle of 5 and 8 is 6, and making it odd subtracts 1. It has to add 1 when the left number is odd and the right one is 3 higher. | On main already; `SirixDeweyIDSiblingOrderPropertyTest`. |
+| **A compressed XML text of about 1,550 bytes or more cannot be read** (`useTextCompression(true)`, off by default) | Insert a text of 1,600 random letters, commit, read with empty caches | The commit succeeds. Every read fails with `incorrect header check`; the plain text is still in the file. The same holds for comments and processing instructions. | `NodeKind.serialize` writes the mark "compressed" and then calls `getRawValue()`, which returns the plain bytes. | [Postmortem](postmortems/compressed-text.md). |
+| **An XML move fails after a commit** (`useDeweyIDs(true)`) | Two elements, the second with an attribute or a text; commit; move the second to the front with the same writer | `NullPointerException`; nothing is stored. A new writer can do it. | `XmlDeweyIDManager` keeps the storage writer of the first transaction. | [Postmortem](postmortems/deweyids-after-move.md). |
 
-The histories therefore draw no half surrogate pairs, and the XML ones use neither Dewey IDs nor text compression.
+The XML histories draw Dewey IDs and text compression by their seed; Dewey IDs must ascend in document order in every
+revision. The histories draw no half surrogate pairs, because the store refuses them.
 
 ## Left for a pull request
 

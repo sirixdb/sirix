@@ -68,11 +68,11 @@ final class WriterRecordPageCacheTest {
     reference.setHash(42L);
     final KeyValueLeafPage changedHash = cache.get(reference);
     assertNotSame(first, changedHash);
-    reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 50, 0, 0)));
+    reference.setPageFragments(List.of(new PageFragmentKeyImpl(1, 50)));
     final KeyValueLeafPage changedHistory = cache.get(reference);
     assertNotSame(changedHash, changedHistory);
     assertSame(changedHistory, cache.get(reference));
-    reference.setPageFragments(List.of(new PageFragmentKeyImpl(2, 50, 0, 0)));
+    reference.setPageFragments(List.of(new PageFragmentKeyImpl(2, 50)));
     assertNotSame(changedHistory, cache.get(reference));
 
     for (int i = 0; i < WriterRecordPageCache.MIN_CAPACITY; i++) {

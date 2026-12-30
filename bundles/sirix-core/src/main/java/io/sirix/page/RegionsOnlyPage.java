@@ -62,11 +62,30 @@ public final class RegionsOnlyPage implements AutoCloseable {
   private boolean closed;
 
   /**
-   * Populated slots on the page. Read from the page header the column-only decode passes over anyway,
-   * so it costs nothing — and it answers "how many records are here?" without a single record being
-   * built.
+   * Bit of {@link #populatedSlots}: a positive certificate that no record is stored through the
+   * overflow-reference section.
+   *
+   * <p>
+   * Overflow values are intentionally absent from the PAX regions. A column scan therefore must
+   * reconstruct a page unless completeness is known; otherwise it could either resurrect an older
+   * inline value or miss a predicate matching the current overflow value. Older images carry no
+   * positive bit and are conservatively treated as unknown.
    */
-  private final int populatedSlotCount;
+  private static final int COMPLETE_COLUMN_COVERAGE = 1 << 11;
+
+  /**
+   * Populated slots on the page, 0 to 1024, and {@link #COMPLETE_COLUMN_COVERAGE}: one short, because
+   * a scan makes one of these objects for each page. The number is read from the page header the
+   * column-only decode passes over anyway, so it costs nothing — and it answers "how many records are
+   * here?" without a single record being built.
+   */
+  private final short populatedSlots;
+
+  /**
+   * How many checksums of older fragments the stored page lists, 0 to 255 as an unsigned byte, also
+   * when a bounded read did not take them.
+   */
+  private byte olderFragmentChecksumCount;
 
   /**
    * Id of the FSST symbol table this page's strings were encoded against, or
@@ -88,16 +107,8 @@ public final class RegionsOnlyPage implements AutoCloseable {
    */
   private final long[] slotBitmap;
 
-  /**
-   * Positive certificate that no record is stored through the overflow-reference section.
-   *
-   * <p>
-   * Overflow values are intentionally absent from the PAX regions. A column scan therefore must
-   * reconstruct a page unless completeness is known; otherwise it could either resurrect an older
-   * inline value or miss a predicate matching the current overflow value. Older images carry no
-   * positive bit and are conservatively treated as unknown.
-   */
-  private final boolean completeColumnCoverage;
+  /** The checksums of the older fragments of the page, newest first; {@code null} without any. */
+  private long @Nullable [] olderFragmentChecksums;
 
   public RegionsOnlyPage(final long pageKey, final int revision, final int populatedSlotCount,
       final long fsstSymbolTableId, final RegionTable regions) {
@@ -128,10 +139,39 @@ public final class RegionsOnlyPage implements AutoCloseable {
     this.slotBitmap = slotBitmap;
     this.pageKey = pageKey;
     this.revision = revision;
-    this.populatedSlotCount = populatedSlotCount;
+    this.populatedSlots = (short) (completeColumnCoverage
+        ? populatedSlotCount | COMPLETE_COLUMN_COVERAGE
+        : populatedSlotCount);
     this.fsstSymbolTableId = fsstSymbolTableId;
     this.regions = Objects.requireNonNull(regions, "regions");
-    this.completeColumnCoverage = completeColumnCoverage;
+  }
+
+  /** Take the checksum list of a page that was read whole (FMT-249). */
+  void setOlderFragmentChecksums(final long @Nullable [] checksums) {
+    olderFragmentChecksums = checksums;
+    olderFragmentChecksumCount = checksums == null
+        ? 0
+        : (byte) checksums.length;
+  }
+
+  /**
+   * Note the length of the checksum list of a page of which only a part was read, which is allowed
+   * only without verification.
+   *
+   * @param count 0 to 255
+   */
+  public void setOlderFragmentChecksumCount(final int count) {
+    olderFragmentChecksumCount = (byte) count;
+  }
+
+  /** @return the checksums of the older fragments, or {@code null} if there are none or not read */
+  public long @Nullable [] olderFragmentChecksums() {
+    return olderFragmentChecksums;
+  }
+
+  /** @return the length of the stored checksum list */
+  public int olderFragmentChecksumCount() {
+    return olderFragmentChecksumCount & 0xFF;
   }
 
   /** Whether this fragment defines {@code slot} at all — including as a deletion. */
@@ -150,7 +190,7 @@ public final class RegionsOnlyPage implements AutoCloseable {
    *         body/regions; {@code false} includes both known overflow and an older/unknown image
    */
   public boolean hasCompleteColumnCoverage() {
-    return completeColumnCoverage;
+    return (populatedSlots & COMPLETE_COLUMN_COVERAGE) != 0;
   }
 
   /**
@@ -230,7 +270,7 @@ public final class RegionsOnlyPage implements AutoCloseable {
 
   /** Number of populated slots (records) on the page. */
   public int getPopulatedSlotCount() {
-    return populatedSlotCount;
+    return populatedSlots & COMPLETE_COLUMN_COVERAGE - 1;
   }
 
   public long getPageKey() {

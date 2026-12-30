@@ -114,6 +114,7 @@ import io.sirix.page.UberPage;
 import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.page.interfaces.KeyValuePage;
@@ -2892,6 +2893,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         pinnedTrieSpillShadowReference.clearHash();
         pinnedTrieSpillShadowReference.setKey(Constants.NULL_ID_LONG);
         pinnedTrieSpillShadowReference.setPage(null);
+        // The shadow lists no fragments; the reference it stands for does.
+        OlderFragmentChecksums.requireStorable(pinnedTrieSpillBatch.referenceAt(i), pinnedTrieSpillBatch.pageAt(i));
         writeUncommittedPage(resourceConfiguration, pinnedTrieSpillShadowReference, pinnedTrieSpillBatch.pageAt(i),
             bufferBytes);
         pinnedTrieSpillBatch.setWriteResult(i, pinnedTrieSpillShadowReference.getKey(),
@@ -3045,6 +3048,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     prepareFinalCommitKeyValuePage(config, page);
     page.commit(this);
     requireNoSpillKeys(reference, page);
+    OlderFragmentChecksums.requireStorable(reference, page);
     writeUncommittedPage(config, reference, page, bufferBytes);
   }
 
@@ -4204,6 +4208,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           if (!(modified instanceof KeyValueLeafPage kvl)) {
             return;
           }
+          OlderFragmentChecksums.requireStorable(log.getSnapshotRef(i), kvl);
           final KeyValueLeafPage.OverflowReferenceState carriers = kvl.overflowReferenceState();
           if (carriers == KeyValueLeafPage.OverflowReferenceState.PENDING_SIDE_WRITES
               && kvl.flushDeferrals() < MAX_KVL_FLUSH_DEFERRALS) {
@@ -4482,6 +4487,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // Recursively commit indirectly referenced pages and then write self.
       page.commit(this);
       requireNoSpillKeys(reference, page);
+      OlderFragmentChecksums.requireStorable(reference, page);
       final PageReference.TransactionLogReference logReference = reference.transactionLogReference();
       writeUncommittedPage(getResourceSession().getResourceConfig(), reference, page, bufferBytes);
       PageReference.completeTransactionLogReference(logReference, reference.getKey(), reference.getHashAsLong(),

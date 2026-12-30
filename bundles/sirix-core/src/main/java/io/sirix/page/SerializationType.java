@@ -162,10 +162,17 @@ public enum SerializationType {
   public static final int HASH_FORM_NONE = 0;
 
   /**
-   * Hash form of a page reference that carries an eight-byte XXH3-64 hash (FMT-207). Form 2 is
-   * {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every other form is unknown.
+   * Hash form of the overflow references of a page: an eight-byte XXH3-64 hash for each (FMT-249).
+   * Form 2 is {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every form without a constant
+   * is unknown.
    */
   public static final int HASH_FORM_XXH3_64 = 1;
+
+  /**
+   * Hash form of a reference block: an eight-byte XXH3-64 hash for the newest fragment of a child and
+   * none for its older ones, which stand in the newest one (FMT-228, FMT-249).
+   */
+  public static final int HASH_FORM_XXH3_64_OF_HEAD = 3;
 
   /**
    * Write the reference block (FMT-228) of the references of a bitmap or four-slot body. A body

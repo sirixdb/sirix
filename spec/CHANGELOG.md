@@ -28,6 +28,9 @@
   tables and the whole text values of projections stand below a value page of their own, revision root slot 15,
   page kind 24 and index type 15, at the same numbers in JSON and XML. The name page holds names and NAME
   indexes, and the first NAME index of a user is number 1 in JSON and 4 in XML.
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
+  checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
+  `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
 - Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
   was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
   checked the place of every byte of every word.
