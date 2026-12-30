@@ -404,19 +404,12 @@ room for setup and report upload. Each module may use all the time still left ex
 finishes early donates its remainder to those that follow. If the remaining budget cannot
 provide that floor for every pending module, it is divided equally among them.
 
-A change with more than 400 changed lines for the first job, or more than 200 for the REST job, is **divided**
+Large changes are **divided** under the limits defined by CONV-207
 ([CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs)): `Build`
 lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
 analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
 their evidence and gives the one verdict (`judge --parts DIR`). CONV-207 owns the part ceiling,
 overflow rules, complete per-module test selection and evidence-completeness requirements.
-The parts hold balanced, contiguous ranges in source and line order. Each part targets the exact
-compiled classes of its assigned sources, including nested classes and Kotlin file facades.
-A source with only deleted lines goes into the first part of its module, so its census still proves
-mutant identities. The judge independently derives each scope and checks that every changed line
-belongs to exactly one part. A completed part with no mutations must have positive zero-mutation
-evidence from PIT's own pre-scan or final statistics in its log. The judge compares the recorded
-report count with the report it reads again; missing or contradictory evidence fails the verdict.
 To judge a large change locally, run
 `select`, then `run --part K/N --output DIR/pr-mutation-part-K` for every part on a copy of the
 selection, then `judge --parts DIR --output ORIGINAL_OUTPUT`. Keep its requirement-test
@@ -629,7 +622,7 @@ result per module, with that split under `changed` and `unchanged`, its `generat
 `dispositioned_out_of_lane` mutants. Each module's `unattributed` counts mutants whose source file
 never mapped to a changed source (normally zero, since `targetClasses` holds only changed classes).
 Setup failures, malformed XML, timeouts and unexplained empty or missing reports are incomplete,
-not 100%; the census-explained empty-scope exception is defined by
+not 100%; the empty-scope evidence rules are defined by
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
 
 ### Blocking criterion: the PR's own lines
@@ -654,15 +647,11 @@ debt is now measured by the [scheduled full-scope report](#scheduled-full-scope-
 and reduced in dedicated work, never by widening a PR. Disposition validation still applies to
 entries matching censused mutants (CONV-202).
 
-Incomplete analysis still fails on its own, independently of any line: a module that timed out,
-errored, mapped to no test (`unmapped`), produced zero mutations, or attributed none of its
-mutants to a changed source is never clean - an empty attribution judges nothing and must not
-read as a pass. One case is not incomplete: a run that executed, generated mutants for its target
-classes and had **none of them on a changed line**. Its census proves that, so the module is
-complete with zero mutants judged and claims nothing - the case of a diff that touches only
-declarations, Kotlin comments or lines PIT does not mutate. Zero mutants with an empty census is still a
-broken run. The Gradle `mutationThreshold`/`coverageThreshold` stay at 0, so PIT itself never
-decides the outcome.
+Incomplete analysis still fails on its own, independently of any line. Empty or missing reports
+require the positive completion evidence defined by
+[CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope); an eligible empty
+scope judges zero mutants and claims none as killed. The Gradle `mutationThreshold`/`coverageThreshold`
+stay at 0, so PIT itself never decides the outcome.
 
 **Known limitation.** Sampling can no longer hide a changed line, since the lane applies no
 per-class limit and judges every mutant it generates on one. What remains is that PIT generates no
