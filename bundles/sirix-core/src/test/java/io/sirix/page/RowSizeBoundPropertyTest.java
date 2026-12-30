@@ -230,6 +230,49 @@ final class RowSizeBoundPropertyTest {
     }
   }
 
+  /** A column is a path and a class. What the columns of a page take is the same if they are taken one after another. */
+  @Property(tries = 300)
+  void theColumnsOfNumbersDoNotDisturbEachOther(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final int count = 1 + random.nextInt(1_024);
+    // Four and four of these classes of one path start side by side in the table of the columns.
+    final byte[] someClasses = {0, 36, 72, 108, 1, 37, 73, 109};
+    final int onPaths = 1 + random.nextInt(31);
+    final long[] numbers = new long[count];
+    final int[] paths = new int[count];
+    final byte[] classes = new byte[count];
+    final Set<Integer> columns = new HashSet<>();
+    for (int i = 0; i < count; i++) {
+      paths[i] = 1 + random.nextInt(onPaths);
+      classes[i] = someClasses[random.nextInt(someClasses.length)];
+      numbers[i] = (random.nextLong() >> random.nextInt(64)) * 100;
+      columns.add(paths[i] << 8 | classes[i]);
+    }
+    final RowSizeBound together = new RowSizeBound();
+    together.addNumbers(numbers, paths, classes, count);
+    final RowSizeBound oneByOne = new RowSizeBound();
+    for (final int column : columns) {
+      final int[] places = IntStream.range(0, count).filter(i -> (paths[i] << 8 | classes[i]) == column).toArray();
+      final long[] ofColumn = Arrays.stream(places).mapToLong(i -> numbers[i]).toArray();
+      final int[] path = new int[places.length];
+      Arrays.fill(path, column >>> 8);
+      final byte[] valueClass = new byte[places.length];
+      Arrays.fill(valueClass, (byte) column);
+      oneByOne.addNumbers(ofColumn, path, valueClass, places.length);
+    }
+    assertEquals(oneByOne.valueBytes(), together.valueBytes(), columns.size() + " columns");
+  }
+
+  /** A path of whose texts none is known adds nothing: the page may have no column for it. */
+  @Example
+  void noKnownTextAddsNothing() {
+    final RowSizeBound bound = new RowSizeBound();
+    bound.addSomeTexts(0, 0, 0);
+    assertEquals(0, bound.valueBytes());
+    bound.addSomeTexts(1, 100, 100);
+    assertTrue(bound.valueBytes() >= 100);
+  }
+
   /** A dictionary has the end of its last text as well as the start of each. */
   @Example
   void aPageThatIsTooLargeForItsDictionariesIsGivenUpInFrontOfTheTexts() {

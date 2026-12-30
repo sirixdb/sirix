@@ -72,6 +72,15 @@ final class TimestampTextConformanceTest {
   }
 
   @Test
+  @DisplayName("the five classes of times are the only ones whose numbers are texts of times")
+  void theClassesOfTimes() {
+    for (int valueClass = 0; valueClass < Integer.SIZE; valueClass++) {
+      final int asked = valueClass;
+      assertEquals(Arrays.stream(TIME_CLASSES).anyMatch(time -> time == asked), ValueClass.isTime(valueClass), "class " + valueClass);
+    }
+  }
+
+  @Test
   @DisplayName("a text of another length, or without a hyphen behind the year, is told to be no time before its bytes are read")
   void theTextsThatMayBeTimes() {
     final Set<Integer> lengths = Set.of("2024-02-29".length(), "2024-02-29T10:11:12".length(), "2024-02-29T10:11:12Z".length(),

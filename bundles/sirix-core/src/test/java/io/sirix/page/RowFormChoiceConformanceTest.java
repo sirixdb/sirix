@@ -33,6 +33,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -367,6 +368,45 @@ final class RowFormChoiceConformanceTest {
           ? 0
           : fixture.kind())), fixture + " with a byte more");
     }
+  }
+
+  /** The length of the digits of a large number is a varint of up to five bytes, which ends in the record. */
+  @Test
+  void aNumberWithALengthThatDoesNotEndHasNoRowForm() {
+    for (final byte tag : new byte[] {4, 5}) {
+      final byte[] behind = tag == 4
+          ? new byte[] {7, 8, 9}
+          : new byte[] {7, 8, 9, 2}; // and a scale
+      for (int bytes = 1; bytes <= 7; bytes++) {
+        final byte[] length = new byte[1 + bytes];
+        Arrays.fill(length, 2, length.length, (byte) 0x80);
+        length[0] = tag;
+        length[1] = (byte) 0x83;
+        final byte[] open = field(5, 4, 49, length).image(0);
+        assertNoByteBehindTheRecordIsRead(open, 49);
+        assertEquals(NOT_EXACT, choose(raw(open, 5, 49)), "tag " + tag + ", a length of " + bytes + " bytes without an end");
+        length[bytes] &= 0x7F;
+        final byte[] number = Arrays.copyOf(length, length.length + behind.length);
+        System.arraycopy(behind, 0, number, length.length, behind.length);
+        assertEquals(bytes <= 5
+            ? "row form"
+            : NOT_EXACT, choose(raw(field(5, 4, 49, number).image(0), 5, 49)), "tag " + tag + ", a length of " + bytes + " bytes");
+      }
+    }
+  }
+
+  /** An encoder keeps its arrays, so a page with fewer removed markers finds those of the page before behind its own. */
+  @Test
+  void theMarkersOfThePageBeforeAreNotTaken() {
+    final RowPageRoundTrip pages = new RowPageRoundTrip();
+    for (final int markers : new int[] {1_024, 10, 5, 4, 1}) {
+      final KeyValueLeafPage page =
+          RowPageFixture.page(0, 1, IntStream.range(0, markers).mapToObj(RowRecordFixture::removed).toList());
+      try (page) {
+        pages.require(RowPageFixture.CONFIG, page, 1_000);
+      }
+    }
+    assertEquals(5, pages.pages);
   }
 
   /** The page ends in its record, so that a read behind it is an access outside the page. */
