@@ -60,6 +60,16 @@ class DivisionTest(unittest.TestCase):
         parts, _ = self.divide({CORE: {'A': 401}})
         self.assertEqual([len(flat(part)) for part in parts], [201, 200])
 
+    def test_the_rest_module_has_parts_of_at_most_200(self):
+        for count, sizes in ((1, [1]), (200, [200]), (201, [101, 100]), (675, [169, 169, 169, 168])):
+            with self.subTest(count=count):
+                parts, size = self.divide({REST: {'A': count}})
+                self.assertEqual(([len(flat(part)) for part in parts], size), (sizes, 200))
+
+    def test_a_job_that_holds_the_rest_module_uses_its_part_size(self):
+        parts, size = self.divide({CORE: {'A': 400}, REST: {'B': 200}})
+        self.assertEqual(([sorted(part) for part in parts], size), ([[CORE], [CORE], [REST]], 200))
+
     def test_a_large_module_is_dealt_out_and_small_modules_stay_whole_together(self):
         parts, _ = self.divide({CORE: {'A': 900}, QUERY: {'B': 150}, 'sirix-mcp': {'C': 200}})
         self.assertEqual([sorted(part) for part in parts],
@@ -416,9 +426,9 @@ class PartRunTest(unittest.TestCase):
                 (output / 'selection.json').write_text(json.dumps(
                     {'modules': modules, 'changed_lines': changed}))
                 return mutation.list_parts(output)
-            self.assertEqual(listed({CORE: {'A': 400}, REST: {'B': 400}}), [])
+            self.assertEqual(listed({CORE: {'A': 400}, REST: {'B': 200}}), [])
             self.assertEqual(listed({}), [])
-            self.assertEqual(listed({CORE: {'A': 400}, REST: {'B': 401}}), [
+            self.assertEqual(listed({CORE: {'A': 400}, REST: {'B': 201}}), [
                 {'lane': 'pr-mutation-rest', 'part': '1/2', 'artifact': 'pr-mutation-rest-part-1'},
                 {'lane': 'pr-mutation-rest', 'part': '2/2', 'artifact': 'pr-mutation-rest-part-2'}])
             self.assertEqual([(entry['lane'], entry['part']) for entry in

@@ -133,6 +133,8 @@ SUMMARY_MUTANT_LIMIT = 100
 # CONV-207: how much one analysis judges before the lane divides the change, and into how many
 # parts at most. The measurements behind both numbers are in the requirement.
 PART_LINES = 400
+# Modules whose mutants cost more: every test of the REST module sends HTTP requests.
+MODULE_PART_LINES = {'sirix-rest-api': 200}
 PART_LIMIT = 64
 PART_FILE = 'part.json'
 # The mutation jobs, by artifact name, and the modules each analyses (CONV-204).
@@ -2253,13 +2255,17 @@ def run(root, output, seconds, blocking, only=(), skip=()):
     return int(blocking and not clean)
 
 
-def divide(selected, changed, size=PART_LINES, limit=PART_LIMIT):
+def divide(selected, changed, size=None, limit=PART_LIMIT):
     """The parts of one mutation job: [{module: {source: lines}}] and the lines a part may hold.
 
     CONV-207: a module above `size` lines is dealt out over parts of its own, smaller modules are
     packed whole, and `size` grows only as far as `limit` parts require. A pure function of the
-    selection, because every job of the lane computes it for itself.
+    selection, because every job of the lane computes it for itself; so is the default of `size`,
+    the smallest number of lines any selected module allows.
     """
+    if size is None:
+        size = min((MODULE_PART_LINES.get(module, PART_LINES) for module in selected),
+                   default=PART_LINES)
     if size < 1 or limit < 1:
         raise ValueError('A part needs at least one line, and a job at least one part')
     lines = {module: [(source, number) for source in sorted(selected[module])

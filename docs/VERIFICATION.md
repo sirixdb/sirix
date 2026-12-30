@@ -404,7 +404,7 @@ room for setup and report upload. Each module may use all the time still left ex
 finishes early donates its remainder to those that follow. If the remaining budget cannot
 provide that floor for every pending module, it is divided equally among them.
 
-A change with more than 400 changed lines for one of the two jobs is **divided**
+A change with more than 400 changed lines for the first job, or more than 200 for the REST job, is **divided**
 ([CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs)): `Build`
 lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
 analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
