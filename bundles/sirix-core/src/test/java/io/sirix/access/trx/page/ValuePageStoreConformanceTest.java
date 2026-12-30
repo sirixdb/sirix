@@ -414,8 +414,8 @@ final class ValuePageStoreConformanceTest {
       }
       // The late directory write cannot collide with any of the intervening reservations.
       assertNull(value(writer, SegmentDictionaryDirectoryNode.DIRECTORY_KEY));
-      ValuePage.putProjectionValue(new ValueDictionaryEntryNode(SegmentDictionaryDirectoryNode.DIRECTORY_KEY,
-          bytes("directory")), writer);
+      ValuePage.putProjectionValue(
+          new ValueDictionaryEntryNode(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, bytes("directory")), writer);
       trx.commit();
     }
     Databases.clearGlobalCaches();
