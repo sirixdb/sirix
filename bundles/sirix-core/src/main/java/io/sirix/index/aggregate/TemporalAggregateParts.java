@@ -2068,11 +2068,25 @@ public final class TemporalAggregateParts {
 
     private @Nullable Vector vector(final long node, final int lane) {
       final LaneColumns column = columns[lane];
-      final int size = (int) field(node + column.reference + startWidth, column.sizeWidth);
-      if (size == 0) {
-        return null;
+      final long position = node + column.reference;
+      final int sizeWidth = column.sizeWidth;
+      final int size;
+      final long start;
+      if (startWidth + sizeWidth <= Long.SIZE) {
+        // Start and size of a vector lie next to each other: one load gives both.
+        final long both = field(position, startWidth + sizeWidth);
+        size = (int) (both >>> startWidth);
+        if (size == 0) {
+          return null;
+        }
+        start = both & HeapBits.maskFor(startWidth);
+      } else {
+        size = (int) field(position + startWidth, sizeWidth);
+        if (size == 0) {
+          return null;
+        }
+        start = field(position, startWidth);
       }
-      final long start = field(node + column.reference, startWidth);
       final int entry = column.valueWidth + column.excessWidth;
       if ((entry == 0 && size > 1) || start + (long) size * entry > vectorBits) {
         throw new IllegalStateException("Invalid temporal aggregate frequency vector");
@@ -2088,21 +2102,31 @@ public final class TemporalAggregateParts {
     private void candidate(final LaneColumns column, final int index) {
       final long position = column.candidateStart + (long) index * candidateRow(column);
       final long previous = candidateValue;
-      // A point read looks at every candidate, so fields that fit into one number are read together.
-      final long ranks = field(position, 2 * rankWidth);
+      // A point read looks at every candidate, so fields that fit into one number are read together: the
+      // whole candidate where it has 64 bits at most.
+      final int rankBits = 2 * rankWidth;
+      final int width = column.valueWidth;
+      final long ranks;
+      final long sign;
+      if (rankBits + width < Long.SIZE) {
+        final long row = field(position, rankBits + width + 1);
+        ranks = row & (1L << rankBits) - 1;
+        candidateValue = column.valueBase + (row >>> rankBits & (1L << width) - 1);
+        sign = row >>> rankBits + width;
+      } else {
+        ranks = field(position, rankBits);
+        final long start = position + rankBits;
+        if (width < Long.SIZE) {
+          final long value = field(start, width + 1);
+          candidateValue = column.valueBase + (value & (1L << width) - 1);
+          sign = value >>> width;
+        } else {
+          candidateValue = column.valueBase + field(start, width);
+          sign = field(start + width, 1);
+        }
+      }
       candidateFrom = (int) (ranks & (1L << rankWidth) - 1);
       candidateTo = (int) (ranks >>> rankWidth);
-      final int width = column.valueWidth;
-      final long start = position + 2 * rankWidth;
-      final long sign;
-      if (width < Long.SIZE) {
-        final long value = field(start, width + 1);
-        candidateValue = column.valueBase + (value & (1L << width) - 1);
-        sign = value >>> width;
-      } else {
-        candidateValue = column.valueBase + field(start, width);
-        sign = field(start + width, 1);
-      }
       candidateSign = 1 - 2 * (int) sign;
       if (candidateFrom >= candidateTo || candidateTo >= endpointCount) {
         throw new IllegalStateException("Invalid temporal aggregate candidate interval");
@@ -2178,10 +2202,24 @@ public final class TemporalAggregateParts {
     // Splitting it changes what the compiler inlines there.
     @SuppressWarnings("java:S3776")
     private void descend(final long point, final List<List<Vector>> vectors, final long askedExtrema) {
+      // A node begins with its identity and its two links. Where they fit into 64 bits, one load gives
+      // all three: a descent then reads each node once and not twice.
+      final int identityBits = identityWidth;
+      final int linkBits = linkWidth;
+      final int headBits = identityBits + 2 * linkBits;
+      final boolean joined = headBits <= Long.SIZE;
+      final long identityMask = HeapBits.maskFor(identityBits);
+      final long linkMask = (1L << linkBits) - 1;
       int row = 0;
       for (int visited = 0; visited <= height; visited++) {
         final long node = nodeStart(row);
-        final long identity = identity(node);
+        final long head = field(node, joined
+            ? headBits
+            : identityBits);
+        final long identity = identityBase + (head & identityMask);
+        if (identity <= 0 || identity >>> height > 1) {
+          throw new IllegalStateException("Invalid temporal aggregate segment identity");
+        }
         final int depth = Long.SIZE - 1 - Long.numberOfLeadingZeros(identity);
         final int below = height - depth;
         final long lower = (identity - (1L << depth)) << below;
@@ -2200,7 +2238,9 @@ public final class TemporalAggregateParts {
           return;
         }
         final int side = (int) ((point >>> (below - 1)) & 1);
-        final long link = field(node + identityWidth + (long) side * linkWidth, linkWidth);
+        final long link = joined
+            ? head >>> identityBits + side * linkBits & linkMask
+            : field(node + identityBits + (long) side * linkBits, linkBits);
         if (link == 0) {
           return;
         }
