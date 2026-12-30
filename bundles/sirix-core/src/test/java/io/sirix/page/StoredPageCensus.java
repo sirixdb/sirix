@@ -61,8 +61,7 @@ public final class StoredPageCensus {
     private boolean live;
 
     private StoredPage(final long offset, final int bytes, final PageKind kind, final IndexType index,
-        final long pageKey, final int overflowRecords, final int commit,
-        final long[] targets) {
+        final long pageKey, final int overflowRecords, final int commit, final long[] targets) {
       this.offset = offset;
       this.bytes = bytes;
       this.kind = kind;
