@@ -152,15 +152,14 @@ final class StalledTaskReleaseTest {
           final Stream<? extends Item> stream =
               new TemporalSirixJsonItemStream(new PrefetchedAllTimeAxis<>(stalling, reader), item);
           return new BaseIter() {
-            private boolean started;
+            private int answered;
 
             @Override
             public Item next() {
               final Item next = stream.next();
-              if (started) {
+              if (++answered == 2) {
                 awaitStall(held.reached);
               }
-              started = true;
               return next;
             }
 
@@ -239,6 +238,28 @@ final class StalledTaskReleaseTest {
     assertTrue(readIsUsable(), "The end of the shell must leave the readers to the read that uses them");
     final long beforeTheFailure = prompt(queries.size() - 1).openReaders();
     assertEquals(beforeTheFailure, awaitOpenReaders(beforeTheFailure));
+  }
+
+  /**
+   * A query that succeeded may leave a look-ahead read behind too: only the end of the shell meets
+   * it.
+   */
+  @Test
+  @Verifies("QRY-806")
+  void aShellThatEndsNamesTheReadOfAQueryThatSucceeded() {
+    final List<String> queries = fixture();
+    queries.add("some $v in sdb:stalled-times(jn:doc('$json','r')) satisfies $v.a = 2");
+
+    session(queries, () -> {
+    });
+
+    final Prompt succeeded = prompt(queries.size());
+    assertEquals("", succeeded.errors());
+    assertTrue(succeeded.output().contains("true"), succeeded.output());
+    assertFalse(stall.usable.isDone());
+    assertEquals(-1, status, "The status that makes main end the process");
+    assertEquals(1, atEnd.errors().lines().count(), atEnd.errors());
+    assertTrue(atEnd.errors().contains("revision 6 of resource 'r'"), atEnd.errors());
   }
 
   /** One bound for the end of the shell, however many of its queries left a read behind. */
