@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.PageContainer;
 import io.sirix.exception.SirixIOException;
@@ -14,7 +15,9 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
+import io.sirix.page.RevisionRootPage;
 import io.sirix.settings.Constants;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -153,6 +156,55 @@ final class PageReferenceCommitTest {
     assertThrows(SirixIOException.class, () -> writer.commit(reference));
     assertEquals(Constants.NULL_ID_LONG, reference.getKey());
     assertFalse(page.isClosed(), "refusal must happen before serialization releases the page");
+  }
+
+  /** Nobody could read such a page again: the reader wants one checksum for each older fragment. */
+  @Test
+  @Verifies("FMT-249")
+  void aPageWithoutTheChecksumsOfItsOlderFragmentsIsNotStored() {
+    final KeyValueLeafPage page = page(41);
+    final PageReference reference = new PageReference();
+    writer.getLog().put(reference, PageContainer.getInstance(page, page));
+    reference.addPageFragment(new PageFragmentKeyImpl(1, 4_096));
+    final IllegalStateException refusal = assertThrows(IllegalStateException.class, () -> writer.commit(reference));
+    assertTrue(refusal.getMessage().contains("missing: 0 checksums for 1"), refusal.getMessage());
+    assertEquals(Constants.NULL_ID_LONG, reference.getKey());
+    assertFalse(page.isClosed(), "refusal must happen before serialization releases the page");
+  }
+
+  /** The same for a page that waits in the spill file and is encoded again for the commit; it has one older fragment. */
+  @Test
+  @Verifies("FMT-249")
+  void aSpilledPageWithoutAllChecksumsOfItsOlderFragmentsIsNotStored() {
+    writer.close();
+    try (final JsonNodeTrx nodes = session.beginNodeTrx()) {
+      // Too long for its slot: the page names a side page in the spill file and cannot be copied.
+      nodes.insertStringValueAsFirstChild("spilled ".repeat(4_096));
+      final StorageEngineWriter engine = nodes.getStorageEngineWriter();
+      final RevisionRootPage root = engine.getActualRevisionRootPage();
+      final PageReference spilled =
+          engine.getReferenceToLeafOfSubtree(root.getIndirectDocumentIndexPageReference(), 0, -1, IndexType.DOCUMENT,
+              root);
+      // The first epoch writes the side page, a later one the page that names it.
+      for (int epoch = 0; epoch < 4 && engine.getLog().get(spilled) != null; epoch++) {
+        engine.asyncFlushStorageEpoch();
+        engine.awaitPendingAsyncFlush();
+      }
+      assertNull(engine.getLog().get(spilled), "the page has left the log");
+      assertTrue(IOStorage.isSpillKey(spilled.getKey()), "fixture must have spilled the page: " + spilled);
+
+      final PageReference withOlder = new PageReference(spilled);
+      withOlder.addPageFragment(new PageFragmentKeyImpl(1, 4_096));
+      final IllegalStateException refusal =
+          assertThrows(IllegalStateException.class, () -> engine.commit(withOlder));
+      assertTrue(refusal.getMessage().contains("too short: 1 checksums for 2"), refusal.getMessage());
+      assertEquals(spilled.getKey(), withOlder.getKey());
+
+      engine.commit(spilled);
+      assertTrue(spilled.getKey() >= 0 && !IOStorage.isSpillKey(spilled.getKey()));
+      nodes.rollback();
+    }
+    writer = session.beginStorageEngineWriter();
   }
 
   private KeyValueLeafPage page(final long key) {
