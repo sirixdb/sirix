@@ -1121,6 +1121,19 @@ The scans were written before the packed columns, and the packed columns before 
   decimal numbers has no bytes: what `textOfCode`, `textOfRow` and `ownTexts` give for it is the code, and only `decimal` and `numberOf` understand it.
 - **`RowComparison` and `RowSlots`** ask first whether a number is packed. The bytes of a packed number are written to the side to compare them.
 
+### For the sessions whose branches are part of this one
+
+This branch puts the row form together as one change. It has the reader (`de26e0fa1`), the packed columns (`9abf1923e`), the scans (`46a70b82c`) and the
+joined format with main (`8c9db4a3a`). Whoever goes on with one of them takes this branch first. What is different here:
+
+- **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
+- **Scans.** The requirement of the scans is FMT-279 here. The branch calls it FMT-274, a number that the value page has. `RowLanes.textsOfPage` opens packed columns:
+  a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
+- **Packed columns.** `RowRecord.findOfRow` has the short way of the reader for packed texts too: `RowPage.textOfPlace` finds the text without its column being opened.
+  `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
+- **Tests.** `ArrayContainsScopeDifferentialTest` has `@SlottedPages` on three more tests, which look into the slotted column route.
+  `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
+
 ## Proof that nothing is lost
 
 FMT-273 asks for random histories against a model outside the store. `ModelHistoryConformanceTest` runs
@@ -1171,6 +1184,17 @@ several classes in one field, overflow values and gaps; then four revisions that
 queries, which are filters, aggregates, groups and sorted scans, have to give the answers of the store in the slotted form, and may expand no page.
 The suite runs one history for each versioning type, and `-Dsirix.rowform.scanHistories=N` runs N. A run of 25 each, on stores
 with rows everywhere and with a mixture of both forms, found no difference.
+
+### Whole stores with every index kind
+
+`WholeFormatHistoryDifferentialTest` compares every revision of random histories with a plain model: the document, the name, path, value,
+valid-time, projection and vector indexes, the temporal aggregates, the change log and the revisions of single records, for the four
+versioning types with windows of 1, 2, 3 and 8, with reverts, truncates, rollbacks and reopened databases. Its records have eight more fields now: letters and
+numbers as texts, decimals, each once with values that differ and once with three that repeat, and a text that is now and then too long for its page. Scans compare each of them.
+
+Nothing chooses a form for these stores. At the end `StoredForms`, the scanner of the corpus, reads the stored bytes, and the test fails unless the store has slotted
+pages, row pages, a shape table, overflow texts and all nine forms of a text column. A store whose records have order labels has no rows (FMT-265), and
+the test asks it only for the rest. `-Dsirix.history.seed=N` gives other histories.
 
 ### Forms that a test chooses
 
