@@ -1302,6 +1302,7 @@ type io.sirix.query.SirixQueryContext stable
   stable createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy, String, Instant)
   stable createWithNodeStore(XmlDBStore)
   stable createWithNodeStoreAndCommitStrategy(XmlDBStore, CommitStrategy)
+  internal forgetDateTime() -- proposed, for the maintainer to confirm
   stable getBaseUri()
   stable getCommitMessage()
   stable getContextItem()

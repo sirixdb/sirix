@@ -97,13 +97,25 @@ public final class ShellOutput {
       report = palette.red() + "Error [" + exception.getCode() + "]: " + message + palette.reset();
     } else
       report = "Error: " + exception.getMessage();
-    err.println(report.replace("\r", "\\r")
-                      .replace("\n", "\\n")
-                      .replace("\u000b", "\\u000b")
-                      .replace("\f", "\\f")
-                      .replace("\u0085", "\\u0085")
-                      .replace("\u2028", "\\u2028")
-                      .replace("\u2029", "\\u2029"));
+    err.println(oneLine(report));
     err.flush();
+  }
+
+  /** Names the tasks of a failed query that still run, one line for each (QRY-806). */
+  public void stillRunning(final List<String> tasks) {
+    for (final String task : tasks) {
+      err.println(palette.red() + oneLine("Still running: " + task) + palette.reset());
+    }
+    err.flush();
+  }
+
+  private static String oneLine(final String text) {
+    return text.replace("\r", "\\r")
+               .replace("\n", "\\n")
+               .replace("\u000b", "\\u000b")
+               .replace("\f", "\\f")
+               .replace("\u0085", "\\u0085")
+               .replace("\u2028", "\\u2028")
+               .replace("\u2029", "\\u2029");
   }
 }

@@ -20,7 +20,7 @@ conformance or frozen release artifact is claimed by this documentation change.
 | [QRY](QRY-query-execution.md) | column-served predicated count/sum with nested array membership: claimed shapes, interpreter equality, scope and seam proofs, threads, revisions, work/allocation budgets; readers of stored descendant counts; one resolver for every revision a query does not name; what a failed query releases in a session that outlives it; who owns every reader a query opens; the update script of `xn:diff` and the session a diff borrows; XML temporal functions | P0 draft (maintainer decisions of 2026-11-28 folded in) |
 | [VTP](VTP-valid-time-split.md) | change or delete a JSON or XML record for a part of its valid time: split table, identity of the pieces, response mapping, exact copies, one revision, errors | Approved 2026-12-23, interface stable from 1.0; interval planner, range type, strict bounds and error codes implemented (`partial`), no surface performs a split yet |
 | [OPS](OPS-operations.md) | what a release publishes: supported platforms, native archives, profile-guided builds, the smoke test of every published artifact, the release block and its rehearsal | Draft; distribution scope only |
-| [NATIVE](NATIVE-embedded-c-api.md) | JVM-free C/C++/Rust/Python embedding, stable ABI 1, JSON/XML parity; the Linux x64 build artifact (NATIVE-502 to NATIVE-507); no build-host path in a shipped native executable | Design adopted for 1.0; build artifact implemented as an ABI 0 preview and NATIVE-508 implemented for `sirix-cli` (`partial`); runtime implementation pending |
+| [NATIVE](NATIVE-embedded-c-api.md) | JVM-free C/C++/Rust/Python embedding, stable ABI 1, JSON/XML parity; the Linux x64 build artifact (NATIVE-502 to NATIVE-507); no build-host path in a shipped native executable | Design adopted for 1.0; build artifact implemented as an ABI 0 preview and NATIVE-508 implemented for `sirix-cli` and `sirix-rest-api` (`partial`); runtime implementation pending |
 
 Requirement IDs are stable and never reused. Every numbered requirement has a test
 mapping or an explicitly planned conformance case. Source-backed mappings are not test
@@ -44,6 +44,6 @@ JSON replacement JAPI-301–302, exact XML copies JAPI-303, stored DeweyIDs JAPI
 equal JSON numbers JAPI-307, derived backup TXN-613, conditional writes TXN-311 with
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
 JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,
-the diff-annotated read REST-301–311, and revision-pinned query result paging REST-401–404 with
+the diff-annotated read REST-301–312, and revision-pinned query result paging REST-401–404 with
 QRY-801, the diff functions QRY-901/902, and XML valid time VER-402/403 with CONF-112, QRY-910 and
 REST-225.

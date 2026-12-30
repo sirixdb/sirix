@@ -43,13 +43,12 @@ import io.sirix.rest.crud.DiffHandler
 import io.sirix.rest.crud.GetHandler
 import io.sirix.rest.crud.HistoryHandler
 import io.sirix.rest.crud.PathSummaryHandler
+import io.sirix.rest.crud.HeadHandler
 import io.sirix.rest.crud.requireNoPreconditionHeader
 import io.sirix.rest.crud.json.JsonCreate
 import org.slf4j.LoggerFactory
-import io.sirix.rest.crud.json.JsonHead
 import io.sirix.rest.crud.json.JsonUpdate
 import io.sirix.rest.crud.xml.XmlCreate
-import io.sirix.rest.crud.xml.XmlHead
 import io.sirix.rest.crud.xml.XmlUpdate
 import java.nio.file.Files
 import java.nio.file.Path
@@ -176,7 +175,7 @@ class SirixVerticle : CoroutineVerticle() {
     }
 
     private suspend fun listen(server: HttpServer, router: Router) {
-        server.requestHandler { router.handle(it) }
+        server.requestHandler(router)
             .listen(config.getInteger("port", 9443)).coAwait()
     }
 
@@ -351,22 +350,24 @@ class SirixVerticle : CoroutineVerticle() {
 
         get("/user/authorize").coroutineHandler { rc ->
             if (oAuth2FlowType != OAuth2FlowType.AUTH_CODE) {
-                rc.response().statusCode = HttpURLConnection.HTTP_BAD_REQUEST
-            } else {
-                val redirectUri =
-                    rc.queryParam("redirect_uri").getOrElse(0) { config.getString("redirect.uri") }
-                val state = rc.queryParam("state").getOrElse(0) { UUID.randomUUID().toString() }
-
-                val authorizationUri = keycloak.authorizeURL(
-                    OAuth2AuthorizationURL()
-                        .setRedirectUri(redirectUri)
-                        .setState(state)
+                throw HttpException(
+                    HttpResponseStatus.BAD_REQUEST.code(),
+                    "The authorization-code flow requires the server setting oAuthFlowType=AUTH_CODE."
                 )
-
-                rc.response().putHeader("Location", authorizationUri)
-                    .setStatusCode(HttpURLConnection.HTTP_MOVED_TEMP)
-                    .end()
             }
+            val redirectUri =
+                rc.queryParam("redirect_uri").getOrElse(0) { config.getString("redirect.uri") }
+            val state = rc.queryParam("state").getOrElse(0) { UUID.randomUUID().toString() }
+
+            val authorizationUri = keycloak.authorizeURL(
+                OAuth2AuthorizationURL()
+                    .setRedirectUri(redirectUri)
+                    .setState(state)
+            )
+
+            rc.response().putHeader("Location", authorizationUri)
+                .setStatusCode(HttpURLConnection.HTTP_MOVED_TEMP)
+                .end()
         }
 
         post("/token").handler(BodyHandler.create()).coroutineHandler { rc ->
@@ -485,18 +486,12 @@ class SirixVerticle : CoroutineVerticle() {
         }
 
         // "/:database/:resource"
-        head("/:database/:resource").produces("application/xml").coroutineHandler {
+        // No `produces`: the format follows Accept and the stored type, as for GET (REST-203).
+        head("/:database/:resource").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            XmlHead(location).handle(it)
-        }
-
-        head("/:database/:resource").produces("application/json").coroutineHandler {
-            Auth(keycloak, authz, AuthRole.VIEW).handle(it)
-            it.next()
-        }.coroutineHandler {
-            JsonHead(location).handle(it)
+            HeadHandler(location).handle(it)
         }
 
         post("/:database/:resource")
@@ -577,7 +572,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            DiffHandler(location, authz).handle(it)
+            DiffHandler(location, authz, diffAccumulationMaxOperations).handle(it)
         }
         get("/:database/:resource/pathSummary").produces("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)

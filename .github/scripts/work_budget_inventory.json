@@ -14,6 +14,8 @@
     "io.sirix.budget.DescendantCountAllocationBudgetTest",
     "io.sirix.budget.DescendantCountWorkBudgetTest",
     "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest",
+    "io.sirix.service.json.serialize.DiffReadIntegralNumberAllocationBudgetTest",
+    "io.sirix.budget.DiffReadMatchingWorkBudgetTest",
     "io.sirix.budget.DiffReadScopedWorkBudgetTest",
     "io.sirix.budget.DiffReadSharedLeafWorkBudgetTest",
     "io.sirix.budget.DiffReadTrieHeightWorkBudgetTest",
@@ -34,6 +36,7 @@
     "io.sirix.budget.HeldRecordPagesAllocationBudgetTest",
     "io.sirix.budget.InlineSlotCopyAllocationBudgetTest",
     "io.sirix.budget.JsonBulkInsertCollectionWorkBudgetTest",
+    "io.sirix.service.json.serialize.JsonContainerAllocationBudgetTest",
     "io.sirix.budget.JsonDiffArrayPositionWorkBudgetTest",
     "io.sirix.budget.JsonDiffBookkeepingWorkBudgetTest",
     "io.sirix.budget.JsonDiffSidecarIdentityWorkBudgetTest",
@@ -118,5 +121,7 @@
     "io.sirix.mcp.BoundedQueryResultWorkBudgetTest",
     "io.sirix.mcp.BoundedSerializationAllocationBudgetTest"
   ],
-  "sirix-rest-api": []
+  "sirix-rest-api": [
+    "io.sirix.budget.DiffTreeWorkBudgetTest"
+  ]
 }

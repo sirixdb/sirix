@@ -84,7 +84,7 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
     is answered 500 with five more members: `commitOutcome` (`"unknown"`),
@@ -203,7 +203,12 @@ paths:
       description: |
         Executes the query in the JSON request body. Read-only queries return
         their result sequence; **updating queries auto-commit** (optionally
-        with `commitMessage` / `commitTimestamp`). A query that changes data or
+        with `commitMessage` / `commitTimestamp`). Every query route refuses a
+        malformed, future or out-of-range `commitTimestamp` with 400 before
+        evaluation, including read-only queries and store function calls. A
+        resource configuration refusal happens after evaluation; resources
+        committed by store functions in that query remain committed.
+        A query that changes data or
         commits cannot be paged: `startResultSeqIndex` on one is refused with
         400 before any effect, because every window re-evaluates the query.
         This covers an updating query and a mutating function call such as
@@ -339,7 +344,7 @@ paths:
               $ref: '#/components/schemas/TokenRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/TokenRequest'
+              $ref: '#/components/schemas/TokenFormRequest'
       responses:
         '200':
           description: |
@@ -354,7 +359,9 @@ paths:
                 $ref: '#/components/schemas/TokenResponse'
         '400': { $ref: '#/components/responses/BadRequest' }
         '500':
-          description: Authentication failure (invalid credentials surface from the OAuth2 provider).
+          description: |
+            Authentication failure: the OAuth2 provider refuses the credentials,
+            or the body carries none that the configured flow reads.
           content:
             application/json:
               schema:
@@ -366,9 +373,9 @@ paths:
       summary: Revoke tokens
       security: []
       description: |
-        Revokes the access and refresh tokens of the user principal contained
-        in the request body (the JSON object previously returned by
-        `POST /token`).
+        Revokes the access token and the refresh token named in the request
+        body. The body is not the object `POST /token` returned: its members
+        are nested in `principal` and spelled with a hyphen.
       operationId: logout
       requestBody:
         required: true
@@ -376,7 +383,18 @@ paths:
           application/json:
             schema:
               type: object
-              description: The principal JSON returned by `POST /token`.
+              required: [principal]
+              properties:
+                principal:
+                  type: object
+                  required: [access-token, refresh-token]
+                  properties:
+                    access-token:
+                      type: string
+                      description: The `access_token` that `POST /token` returned.
+                    refresh-token:
+                      type: string
+                      description: The `refresh_token` that `POST /token` returned.
       responses:
         '200':
           description: Tokens revoked (empty body).
@@ -407,6 +425,10 @@ paths:
           description: Redirect to the Keycloak authorization endpoint (`Location` header).
         '400':
           description: Server is not configured for the authorization-code flow.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500': { $ref: '#/components/responses/ServerError' }
 
   /health:
     get:
@@ -482,6 +504,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResourceList'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -514,6 +537,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [database]
@@ -569,6 +593,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
@@ -600,20 +625,52 @@ paths:
       tags: [resource]
       summary: Fetch the conditional-write token as an ETag without a body
       description: |
-        Returns the conditional-write token of the revision served in the
-        `ETag` response header, for use as an `If-Match` precondition on later
-        updates/deletes. The token names the resource's history and that
-        revision; it is the same for every `nodeId` and independent of
-        `hashType`. `nodeId` is still validated. `Accept` selects the JSON or
-        XML pipeline.
+        Answers the status, the `Content-Type` and the `ETag` of a GET with
+        the same parameters and request headers, without a body. The `ETag` is
+        the conditional-write token of the revision served, for use as an
+        `If-Match` precondition on later updates/deletes. The token names the
+        resource's history and that revision; it is the same for every
+        `nodeId` and independent of `hashType`.
+
+        `Accept` selects the format as for GET: the stored one, unless it
+        names only the other. The revision selectors select what they select
+        for GET, and everything GET refuses is refused here with the same
+        status: a selection, a `nodeId`, a parameter that shapes the body, a
+        result window, a `snapshot` or an `If-Match` sent with a query. The
+        response has no `ETag` where the matching GET has none: when more than
+        one revision is selected, and with a non-empty `query`.
+
+        Two differences: a `query` is not evaluated, so a fault that only its
+        evaluation finds is not reported and the `Sirix-Snapshot` and
+        `Sirix-Result-More` headers are absent; and `diffAgainst` is refused
+        with 400.
       operationId: headResource
       parameters:
+        - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/revision'
         - $ref: '#/components/parameters/revisionTimestamp'
+        - $ref: '#/components/parameters/startRevision'
+        - $ref: '#/components/parameters/endRevision'
+        - $ref: '#/components/parameters/startRevisionTimestamp'
+        - $ref: '#/components/parameters/endRevisionTimestamp'
         - $ref: '#/components/parameters/nodeId'
+        - $ref: '#/components/parameters/maxLevel'
+        - $ref: '#/components/parameters/maxChildren'
+        - $ref: '#/components/parameters/nextTopLevelNodes'
+        - $ref: '#/components/parameters/startNodeKey'
+        - $ref: '#/components/parameters/numberOfNodes'
+        - $ref: '#/components/parameters/withMetaData'
+        - $ref: '#/components/parameters/prettyPrint'
+        - $ref: '#/components/parameters/startResultSeqIndex'
+        - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/snapshot'
+        - name: If-Match
+          in: header
+          description: "With `query` only: a value GET refuses as malformed is refused with 400. The token is not checked, because nothing is written. Ignored without `query`."
+          schema: { type: string }
       responses:
         '200':
-          description: Node exists; the ETag is the token of the revision served.
+          description: The matching GET is served; the ETag, when present, is the token of the one revision selected.
           headers:
             ETag:
               $ref: '#/components/headers/ETag'
@@ -621,6 +678,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     get:
       tags: [resource]
@@ -747,6 +805,7 @@ paths:
                   - title: Plain document data
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
+                  - $ref: '#/components/schemas/ExhaustedRecordPage'
                   - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
@@ -872,6 +931,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '412':
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
@@ -912,7 +972,12 @@ paths:
           `application/json` cannot be used for this — it would match the
           update route.
 
-        Updates commit a new revision. Optimistic concurrency: send the token
+        Updates commit one new revision, which records `commitMessage` and
+        `commitTimestamp` in every insertion mode of both formats. An XML
+        update addressed to an attribute or a namespace node is refused with
+        400.
+
+        Optimistic concurrency: send the token
         of the revision you read in `If-Match` (legacy: a request `ETag`
         header). The update is refused with 412, without committing a
         revision, when the part of the resource it depends on changed after
@@ -1159,6 +1224,8 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/diff:
@@ -1177,8 +1244,19 @@ paths:
         Diffs of consecutive revisions are cached server-side; `include-data=true`
         additionally embeds the serialized subtree for inserts/replaces
         (default is the compact form without `data` for `jsonFragment` types).
+
+        With `format=tree` the response is the diff tree (`DiffTree`): the
+        records of the diff-annotated read of the same two revisions
+        (`GET /{database}/{resource}` with `diffAgainst`), changed paths
+        expanded and unchanged subtrees collapsed, inside one object with the
+        totals. In this form `maxDepth` and `include-data` are refused, and so
+        are the scope and budget parameters of the diff-annotated read.
       operationId: getDiff
       parameters:
+        - name: format
+          in: query
+          description: Form of the response. Absent for the flat list of update operations, `tree` for the diff tree. Any other value is refused.
+          schema: { type: string, enum: [tree] }
         - name: first-revision
           in: query
           required: true
@@ -1203,14 +1281,29 @@ paths:
           schema: { type: boolean, default: false }
       responses:
         '200':
-          description: The diff.
+          description: The diff, as update operations or, with `format=tree`, as a diff tree.
+          headers:
+            Sirix-Diff-Source:
+              description: Source of a diff tree; absent on the flat diff.
+              schema: { type: string, enum: [recorded, accumulated, computed] }
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Diff'
+                oneOf:
+                  - $ref: '#/components/schemas/Diff'
+                  - $ref: '#/components/schemas/DiffTree'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: |
+            No route takes this request, because its `Accept` names no media type
+            the operation supports; or, with `format=tree`, the database or the
+            resource does not exist.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /{database}/{resource}/pathSummary:
@@ -1254,11 +1347,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '410':
-          description: The selected revision exists but its contents were pruned.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+        '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
 components:
@@ -1346,7 +1435,9 @@ components:
     startRevision:
       name: start-revision
       in: query
-      description: First revision of a serialization range (requires `end-revision`).
+      description: |
+        First revision of a serialization range (requires `end-revision`). A
+        range that descends or leaves `[1, most recent]` is a 400.
       schema: { type: integer, format: int32, minimum: 1 }
     endRevision:
       name: end-revision
@@ -1411,7 +1502,16 @@ components:
     numberOfNodes:
       name: numberOfNodes
       in: query
-      description: 'JSON only: hard cap on the number of nodes serialized.'
+      description: |
+        JSON only: hard cap on the number of nodes serialized, in document
+        order. An array element counts 1 and an object member 2 (its name and
+        its value); the addressed node counts likewise and is always
+        serialized. The first node that would exceed the cap and every node
+        after it are left out, and a container that keeps none of its members
+        is `{}` or `[]`. With `withMetaData` a container whose first member
+        would exceed the cap is written empty and an array element after it may
+        take the node left over. With `nextTopLevelNodes` the cap applies to each
+        record. A value below 1 sets no cap.
       schema: { type: integer, format: int64 }
     withMetaData:
       name: withMetaData
@@ -1448,7 +1548,7 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: indent the output (any value, including empty, enables it).'
+      description: 'JSON only: write each member and element on its own line, indented by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:
@@ -1497,7 +1597,13 @@ components:
       description: |
         Commit timestamp recorded with the revision created by this write
         (same ISO-8601 forms as `revision-timestamp`). On `PUT` it also
-        enables custom commit timestamps for the resource.
+        enables custom commit timestamps for the resource. A value that cannot
+        be parsed, lies in the future or is outside the recordable range is
+        refused with 400 before anything is created or changed, including on
+        read-only queries. An update of a resource without custom timestamps
+        is also refused with 400 before applying pending updates; resources
+        committed by store functions in that query remain committed. An instant not later than the
+        previous revision's is recorded as one microsecond after it.
       schema: { type: string }
     hashType:
       name: hashType
@@ -1595,15 +1701,32 @@ components:
     SnapshotGone:
       description: |
         The `snapshot` token names a resource that was replaced or removed
-        since, or the request reads a revision that retention pruned
-        (REST-403). Nothing was serialized. Starting a new snapshot recovers a
-        pruned pin; a revision the request named explicitly stays pruned, as it
-        does without a token.
+        since, or the request, with or without a token, reads a revision that
+        retention pruned (REST-403, REST-209). Nothing was serialized. Starting
+        a new snapshot recovers a pruned pin; a revision the request named
+        explicitly stays pruned.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RevisionPruned:
+      description: |
+        The request reads a revision whose contents retention pruned; the
+        message names it. Nothing was serialized.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NoSuchRoute:
+      description: |
+        No route takes this request: its `Content-Type` or `Accept` names no
+        media type the operation supports.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     ServerError:
-      description: Unexpected server-side failure (details are logged, not returned).
+      description: |
+        Unexpected server-side failure (details are logged, not returned). A
+        request body that is not well-formed is answered with this too, except
+        by `/token`, `/logout` and revert, which answer 400.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1707,7 +1830,7 @@ components:
           description: Commit message, when the query is updating.
         commitTimestamp:
           type: string
-          description: Commit timestamp (ISO-8601), when the query is updating.
+          description: 'Commit timestamp (ISO-8601), recorded when the query is updating. Every query route, including read-only queries, refuses malformed, future or out-of-range values with 400 before evaluation. A refusal because a resource takes no custom timestamps precedes applying pending updates, but resources committed by store functions in the query stay committed.'
         plan:
           type: boolean
           default: false
@@ -1804,14 +1927,9 @@ components:
           pattern: '^[0-9a-f]{16}$'
           description: |
             The node's stable hash as 16 lowercase hexadecimal digits, a string
-            because it does not fit in a double. The `ETag` response header
-            carries the same 64-bit value as a signed decimal integer, and only
-            that form is accepted where `If-Match` is read as a precondition: an
-            update of a resource that stores hashes whose document has content,
-            or a delete of a non-root node of it. On a resource with
-            `hashType=NONE`, on an update of an empty document root and on a
-            delete addressed at the document root, no `If-Match` value is read,
-            so neither form is a precondition there.
+            because it does not fit in a double. It is no conditional-write
+            token: `If-Match` takes the token of the `ETag` response header and
+            refuses a hash with 400.
             On a container node (an object, an array, a fused
             named object or array, or the document root) this is the stored
             subtree hash, and is present only when the resource stores hashes
@@ -1890,6 +2008,15 @@ components:
         deleted: { type: integer, format: int64, minimum: 0 }
         replaced: { type: integer, format: int64, minimum: 0 }
 
+    DiffChildRange:
+      type: object
+      required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
+      properties:
+        firstChildKey: { type: integer, format: int64 }
+        firstChildSide: { type: string, enum: [old, new] }
+        lastChildKey: { type: integer, format: int64 }
+        lastChildSide: { type: string, enum: [old, new] }
+
     DiffReadEnvelope:
       type: object
       required: [version, database, resource, old-revision, new-revision, totalChanges, totalChangeCounts, grouped, hashed]
@@ -1901,18 +2028,33 @@ components:
         old-revision: { type: integer, minimum: 1 }
         new-revision: { type: integer, minimum: 2 }
         childRange:
-          type: object
-          required: [firstChildKey, firstChildSide, lastChildKey, lastChildSide]
-          properties:
-            firstChildKey: { type: integer, format: int64 }
-            firstChildSide: { type: string, enum: [old, new] }
-            lastChildKey: { type: integer, format: int64 }
-            lastChildSide: { type: string, enum: [old, new] }
+          $ref: '#/components/schemas/DiffChildRange'
         totalChanges: { type: integer, format: int64, minimum: 0 }
         totalChangeCounts:
           $ref: '#/components/schemas/DiffChangeCounts'
         grouped: { type: boolean }
         hashed: { type: boolean }
+
+    DiffTree:
+      type: object
+      description: The diff tree of two revisions. `root` is the record of the document's root value.
+      required: [format, version, database, resource, old-revision, new-revision, root, totalChanges, totalChangeCounts, grouped]
+      additionalProperties: false
+      properties:
+        format: { type: string, enum: [sirix-diff-tree] }
+        version: { type: integer, enum: [1] }
+        database: { type: string }
+        resource: { type: string }
+        old-revision: { type: integer, minimum: 1 }
+        new-revision: { type: integer, minimum: 2 }
+        root:
+          $ref: '#/components/schemas/DiffReadRecord'
+        childRange:
+          $ref: '#/components/schemas/DiffChildRange'
+        totalChanges: { type: integer, format: int64, minimum: 0 }
+        totalChangeCounts:
+          $ref: '#/components/schemas/DiffChangeCounts'
+        grouped: { type: boolean }
 
     DiffReadRecord:
       type: object
@@ -1936,6 +2078,18 @@ components:
         diff:
           $ref: '#/components/schemas/DiffReadEnvelope'
 
+    ExhaustedRecordPage:
+      type: object
+      description: |
+        The record page (`nextTopLevelNodes`) whose cursor is the subtree root
+        itself (`startNodeKey` = `nodeId`, not 0): nothing follows the root inside its
+        subtree. It names no parent, so it carries no `metadata` in a
+        `withMetaData` read either.
+      required: [value]
+      additionalProperties: false
+      properties:
+        value: { type: array, maxItems: 0 }
+
     MetadataWrappedNode:
       type: object
       description: |
@@ -1956,23 +2110,15 @@ components:
           description: |
             Scalar value, or array of child `MetadataWrappedNode`s. An array
             without members is `[]` and an object without members is `{}`. In a
-            read with `maxLevel` or `maxChildren`, `[]` and `{}` also stand for
-            members that were cut off.
-
-            A read without either of the two writes the empty object of an
-            object member as `[{}]` rather than `{}`. The alternative below
-            accepts that form because the server emits it today; it is a known
-            serializer quirk, not a designed shape, and a client MUST NOT rely
-            on it ([REST-101](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-101--one-rest-schema-baseline)
-            records it beside the `numberOfNodes` defect).
+            read with `maxLevel`, `maxChildren` or `numberOfNodes`, `[]` and
+            `{}` also stand for members that were cut off. The parent of a
+            record page (`nextTopLevelNodes`) always holds the array of the
+            page's records, `[]` when there are none
+            ([REST-224](https://github.com/sirixdb/sirix/blob/main/spec/REST-api.md#rest-224--value-and-extent-of-a-json-resource-read)).
           oneOf:
             - type: array
               items:
-                oneOf:
-                  - $ref: '#/components/schemas/MetadataWrappedNode'
-                  - title: 'The empty object of an object member (serializer quirk, not a contract)'
-                    type: object
-                    maxProperties: 0
+                $ref: '#/components/schemas/MetadataWrappedNode'
             - title: The empty or cut-off object
               type: object
               maxProperties: 0
@@ -2219,6 +2365,21 @@ components:
       properties:
         username: { type: string }
         password: { type: string }
+        refresh_token:
+          type: string
+          description: When present, the request refreshes instead of authenticating.
+        code:
+          type: string
+          description: Authorization code (AUTH_CODE flow).
+        redirect_uri: { type: string }
+        response_type: { type: string }
+
+    TokenFormRequest:
+      type: object
+      description: |
+        A refresh request or an authorization-code exchange. A form carries no
+        password credentials: send those as `application/json`.
+      properties:
         refresh_token:
           type: string
           description: When present, the request refreshes instead of authenticating.

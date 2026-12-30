@@ -2323,6 +2323,7 @@ import org.jspecify.annotations.Nullable;
 [stable] public static SirixQueryContext createWithJsonStoreAndNodeStoreAndCommitStrategy(XmlDBStore, JsonDBStore, CommitStrategy, String, Instant);
 [stable] public static SirixQueryContext createWithNodeStore(XmlDBStore);
 [stable] public static SirixQueryContext createWithNodeStoreAndCommitStrategy(XmlDBStore, CommitStrategy);
+[internal] public void forgetDateTime(); // proposed, for the maintainer to confirm
 [stable] public AnyURI getBaseUri();
 [stable] public String getCommitMessage();
 [stable] public Item getContextItem();
@@ -3662,7 +3663,7 @@ remark; to refuse one, change its tier.
 | Declarations | Proposal | Price of the other choice |
 |---|---|---|
 | `Databases.shutdown`, `Database.beginResourceReplacement` with `ResourceReplacement`, `openRevisions`, both `importResource` and the `XmlStoreOptions` overloads with that type, `descendantCounts`, both `Builder()` | stable: programs need them to open, load and close, and nothing else in the stable core does the same | internal: a program that uses them gets no promise, and the documented way to replace a resource is none |
-| Both `deserializeForTool(Path)`, `HASH_TYPE_PROPERTY`, `DEFAULT_HASH_TYPE`, both `beginImportTrx`, `releaseResourceSession`, `concat` | internal: the offline checker, the importers and the engine itself use them | stable: file layout, import procedure and a string helper could not change before 2.0 |
+| Both `deserializeForTool(Path)`, `HASH_TYPE_PROPERTY`, `DEFAULT_HASH_TYPE`, both `beginImportTrx`, `releaseResourceSession`, `forgetDateTime`, `concat` | internal: the offline checker, the importers, the shell and the engine itself use them | stable: file layout, import procedure, the clock of a query session and a string helper could not change before 2.0 |
 | `Axis.close` | expert, as the type is | none: a member cannot be stronger than its type |
 | `NodeKind` | stable for the 20 kinds a cursor returns, internal for the kinds of the page layer and every serialization method | stable as a whole: each stored record kind becomes a promise. Expert: `getKind`, which every reader calls, returns a type without a promise |
 | `SirixDeweyID` | expert: comparison and kinship only; the arithmetic is internal | stable: the label encoding of the engine is fixed through its constructors |

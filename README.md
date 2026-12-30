@@ -304,7 +304,9 @@ multi-line queries, an empty line executes accumulated input, Control-D or Contr
 An empty submission keeps the session open. A runtime query failure reports an error,
 discards that query's pending updates and closes the read transactions that query opened,
 then returns to the prompt. Read transactions kept for later queries, and those of queries
-that succeeded, stay open.
+that succeeded, stay open. If a read of the failed query does not end within two seconds, the
+shell names it, returns to the prompt and leaves its transactions to it; if it still runs when
+the shell ends, the shell exits with status -1 without closing the stores.
 Its terminal presentation adds syntax highlighting, formatted results and a revision
 indicator. See the [shell presentation reference](docs/shell-presentation.md) for colour
 controls, error reporting, plain-output compatibility and the supported revision/diff inference forms.
@@ -564,7 +566,8 @@ are converted as UTC, independently of the query's implicit timezone.
 
 The query context captures `current-dateTime()` on first use with the JVM's timezone
 offset at that instant. `current-date()`, `current-time()`, and `implicit-timezone()`
-derive from that same snapshot, which remains stable for the context's lifetime.
+derive from that same snapshot, which remains stable for the context's lifetime. In `sirix-shell`
+each query takes its own snapshot; it follows the system clock, including any clock adjustments.
 
 ### Temporal Axis Functions
 
