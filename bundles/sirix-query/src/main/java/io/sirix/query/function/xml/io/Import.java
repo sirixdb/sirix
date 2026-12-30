@@ -17,9 +17,7 @@ import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.service.xml.shredder.XmlShredder;
-import io.sirix.utils.SirixFiles;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamException;
@@ -57,23 +55,15 @@ public final class Import extends AbstractFunction {
       if (!fileSource) {
         ImportInput.validateXml(source);
       }
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-xml-import-");
-      final Path stagedDatabase = temporary.resolve("database");
-      try {
-        if (fileSource) {
-          new FMSEImport().shredder(Path.of(source), stagedDatabase);
-        } else {
-          final XMLEventReader input = XmlShredder.createStringReader(source);
-          try {
-            new FMSEImport().shredder(input, stagedDatabase);
-          } finally {
-            input.close();
-          }
+      if (fileSource) {
+        new FMSEImport().importNewVersion(targetSession, Path.of(source), null);
+      } else {
+        final XMLEventReader input = XmlShredder.createStringReader(source);
+        try {
+          new FMSEImport().importNewVersion(targetSession, input, null);
+        } finally {
+          input.close();
         }
-        FMSEImport.importStaged(targetSession, stagedDatabase, null);
-      } finally {
-        SirixFiles.recursiveRemove(temporary);
       }
       return collection.getDocument(resourceName);
     } catch (final IOException | XMLStreamException failure) {

@@ -80,8 +80,9 @@ It commits the text as the next revision and returns the difference in the forma
 ```
 
 A field that keeps its name and its type keeps its history. Elements of an array have no name. They are
-matched by similarity: an object in an array is recognised as long as at least half of it stayed the same.
-Below that it comes back as one `replace`, and its history starts again. A field that moved to another
+matched by what they contain, and an element of which little is left by its place between two elements that
+stayed ([JAPI-309](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)). A
+field that moved to another
 place in its object is reported as `delete` and `insert`. If you know what to change, an update as in
 step 2 is cheaper: this call reads both documents completely.
 

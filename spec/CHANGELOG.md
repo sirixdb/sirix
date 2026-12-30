@@ -46,6 +46,10 @@
   an import (`xn:import`, `jn:import` and the importers of the Java API) ends, its revision holds
   exactly the new document, every older revision stays as it was, and a failed import says so and
   leaves no write transaction open. `XmlNodeTrx.setName` stores a changed prefix.
+- Amend [TXN-307](TXN-transactions-durability.md#txn-307--known-durable-commit-survives-cleanup-failure),
+  [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document): a call
+  that commits and closes for its caller answers with the stored revision when only the close fails.
 - Add [JAPI-309](JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change): an
   import gives a subtree that occurs once in both documents the keys it had, matches by content
   before position, and holds one operation for one change. In JSON the members of a kept object are

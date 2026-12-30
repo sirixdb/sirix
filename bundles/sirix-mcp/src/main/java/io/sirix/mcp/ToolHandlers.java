@@ -14,6 +14,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixRevisionPrunedException;
+import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.RevisionInfo;
@@ -440,8 +441,7 @@ public final class ToolHandlers {
             }
             writer.commit(message);
             return structuredResult(
-                Map.of("database", database, "resource", resource, "revision", session.getMostRecentRevisionNumber()),
-                false);
+                Map.of("database", database, "resource", resource, "revision", CommittedWriter.close(writer)), false);
           }
         }
       }
@@ -462,8 +462,7 @@ public final class ToolHandlers {
           }
           writer.commit(message);
           return structuredResult(
-              Map.of("database", database, "resource", resource, "revision", session.getMostRecentRevisionNumber()),
-              false);
+              Map.of("database", database, "resource", resource, "revision", CommittedWriter.close(writer)), false);
         }
       }
     });
@@ -503,7 +502,7 @@ public final class ToolHandlers {
 
         wtx.commit(message);
 
-        return textResult("Insert completed (revision " + session.getMostRecentRevisionNumber() + ")");
+        return textResult("Insert completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
   }
@@ -547,7 +546,7 @@ public final class ToolHandlers {
 
         wtx.commit(message);
 
-        return textResult("Update completed (revision " + session.getMostRecentRevisionNumber() + ")");
+        return textResult("Update completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
   }
@@ -579,7 +578,7 @@ public final class ToolHandlers {
         wtx.remove();
         wtx.commit(message);
 
-        return textResult("Delete completed (revision " + session.getMostRecentRevisionNumber() + ")");
+        return textResult("Delete completed (revision " + CommittedWriter.close(wtx) + ")");
       }
     });
   }
@@ -620,8 +619,8 @@ public final class ToolHandlers {
           wtx.commit("Reverted to revision " + targetRevision);
         }
 
-        return structuredResult(Map.of("revision", session.getMostRecentRevisionNumber(), "previousHead", latest,
-            "targetRevision", targetRevision, "message", "Reverted to revision " + targetRevision), false);
+        return structuredResult(Map.of("revision", CommittedWriter.close(wtx), "previousHead", latest, "targetRevision",
+            targetRevision, "message", "Reverted to revision " + targetRevision), false);
       }
     });
   }

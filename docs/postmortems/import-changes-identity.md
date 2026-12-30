@@ -135,25 +135,6 @@ On the lines changed for the faults 2 and 3, `pr_mutation.py run` generated 740 
 two without a text: the limit of 4,096 words and the outermost node that is kept. The three mutants of
 the first fault are killed.
 
-## Merge with the branch `claude/stranger-first-hour-t9w11z`
-
-That branch changes the same matching for JSON and is meant to reach main first. A trial merge at its
-commit `182b1f8` was made and not pushed. It found a fault here: rule 4 of the requirement of that
-branch says that one changed member of an object in an array is one update, and between equal objects
-the matching here moved an object instead. Rule 4 of JAPI-309 had left equal entries out. It holds for
-them now, in XML and JSON, and `ImportSingleEditPropertyTest` tests it. All tests of that branch for
-new versions hold with the matching here, `JsonNewVersionOraclePropertyTest` and
-`JsonNewVersionFailureTest` included.
-
-  | Conflict | Which side wins, and why |
-  | --- | --- |
-  | `JsonFMSE.java` | this one. `matchFieldsByName` and `removeMatched` go; `TreeMatcher.matchMembers` does what they do, for every kept object |
-  | `JsonFMSEVisitor.java`, changed there and deleted here | deleted. The corrected `countDescendants` served the old comparison of inner nodes, and nothing counts descendants now |
-  | `spec/JAPI-java-api.md` | both. The requirement "A new version keeps the identity of its fields" keeps the number that branch gave it, with `TreeMatcher.matchMembers` in its field *Code*; this one adds JAPI-309 and JAPI-310. Rule 6 of JAPI-309 says the same as rule 2 of that requirement and can then be a link to it |
-  | `FaultInjectingStorage.java` | both faults stay, `PLANNED` of that branch and `FAULT_OF_NEXT_WRITER` of this one, which also makes a second operation of the same writer fail. The field is the one of that branch, the name of the resource; the comparison here becomes `fault.resourceName.equals(resourceName)` |
-  | `sirix-core/build.gradle`, `budget/README.md` | both: each adds one allocation test to the same lists |
-  | `JsonFMSEImport.java`, `jn:import` | no conflict; that branch's version, with its repair of a writer that a failed commit leaves open |
-
 - Regression test: `ImportIdentityConformanceTest`, `ImportIdentityPropertyTest`,
   `ImportSingleEditPropertyTest`, `ImportWorkBudgetTest`, `ImportAllocationBudgetTest`.
 

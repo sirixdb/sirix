@@ -28,10 +28,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.function.Consumer;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.MutationGate;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -116,33 +119,70 @@ public final class FMSEImport {
   private void importData(final Path resOldRev, final Path resNewRev, final @Nullable QNm idName) {
     requireNonNull(resOldRev, "resOldRev");
     requireNonNull(resNewRev, "resNewRev");
-    final Path temporary = createTemporaryDirectory(resNewRev);
-    try {
-      final Path newRevTarget = temporary.resolve("database");
-      shredder(resNewRev, newRevTarget);
-      try (final var databaseOld = Databases.openXmlDatabase(resOldRev);
-          final var resMgrOld = databaseOld.beginResourceSession("shredded")) {
-        importStaged(resMgrOld, newRevTarget, idName);
-      }
-    } finally {
-      SirixFiles.recursiveRemove(temporary);
+    try (final var database = Databases.openXmlDatabase(resOldRev);
+        final var session = database.beginResourceSession("shredded")) {
+      importNewVersion(session, resNewRev, idName);
+    } catch (final IOException failure) {
+      throw new SirixIOException(failure);
     }
   }
 
   /**
-   * Takes the head revision of a resource to a document as one revision. If that fails, nothing is
-   * committed and no write transaction stays open.
+   * Compares an XML document with the newest revision of {@code target} and commits the edits that
+   * turn one into the other as exactly one revision. If that fails, nothing is committed and no write
+   * transaction stays open. The call fails only if the revision is not stored or its commit has an
+   * unknown outcome (JAPI-310, rule 6).
    *
    * @param target the session of the resource; stays open
-   * @param staged the database into which {@link #shredder(XMLEventReader, Path)} wrote the document
+   * @param document the new document; stays open
    * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   * @return the number of the new revision; the document was compared with the one before it
+   * @throws IOException if the document cannot be staged beside the resource
    */
-  public static void importStaged(final XmlResourceSession target, final Path staged, final @Nullable QNm idName) {
-    requireNonNull(target, "target");
-    requireNonNull(staged, "staged");
-    try (final var database = Databases.openXmlDatabase(staged);
-        final var session = database.beginResourceSession("shredded");
-        final var reader = session.beginNodeReadOnlyTrx()) {
+  public int importNewVersion(final XmlResourceSession target, final XMLEventReader document,
+      final @Nullable QNm idName) throws IOException {
+    requireNonNull(document, "document");
+    return importNewVersion(target, staged -> shredder(document, staged), idName);
+  }
+
+  /**
+   * Imports a file as {@link #importNewVersion(XmlResourceSession, XMLEventReader, QNm)} does.
+   *
+   * @param target the session of the resource; stays open
+   * @param document the file with the new document
+   * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   * @return the number of the new revision
+   * @throws IOException if the document cannot be staged beside the resource
+   */
+  public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName)
+      throws IOException {
+    requireNonNull(document, "document");
+    return importNewVersion(target, staged -> shredder(document, staged), idName);
+  }
+
+  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> staging,
+      final @Nullable QNm idName) throws IOException {
+    final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
+    final Path databasePath = resource.getResource().getParent().getParent();
+    // The database must not be replaced or removed while its directory holds the staged document.
+    try (var gate = MutationGate.acquireResource(databasePath, resource.getName())) {
+      // Keep the private parent intact while the shredder replaces its database directory.
+      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-xml-import-");
+      try {
+        final Path staged = temporary.resolve("database");
+        staging.accept(staged);
+        return importStaged(target, staged, idName);
+      } finally {
+        StagedDatabase.release(() -> SirixFiles.recursiveRemove(temporary));
+      }
+    }
+  }
+
+  private static int importStaged(final XmlResourceSession target, final Path staged, final @Nullable QNm idName) {
+    final var database = Databases.openXmlDatabase(staged);
+    try {
+      // Closed with the database.
+      final var reader = database.beginResourceSession("shredded").beginNodeReadOnlyTrx();
       final XmlNodeTrx writer = target.beginNodeTrx();
       try {
         try (final var fmse = idName == null
@@ -150,11 +190,13 @@ public final class FMSEImport {
             : FMSE.createWithIdentifier(idName)) {
           fmse.diff(writer, reader); // committed when fmse is closed
         }
-        writer.close();
+        return CommittedWriter.close(writer);
       } catch (final RuntimeException | Error failure) {
         abort(writer, failure);
         throw failure;
       }
+    } finally {
+      StagedDatabase.release(database::close);
     }
   }
 
@@ -169,14 +211,6 @@ public final class FMSEImport {
       if (failure != primary) {
         primary.addSuppressed(failure);
       }
-    }
-  }
-
-  private static Path createTemporaryDirectory(final Path source) {
-    try {
-      return Files.createTempDirectory(source.getFileName().toString());
-    } catch (final IOException failure) {
-      throw new SirixIOException(failure);
     }
   }
 

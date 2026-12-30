@@ -7,6 +7,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.diff.algorithm.fmse.json.JsonFMSE;
@@ -19,6 +20,7 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 
 import static java.util.Objects.requireNonNull;
 
@@ -66,7 +68,8 @@ public final class JsonFMSEImport {
 
   /**
    * Compares {@code document} with the newest revision of {@code target} and commits the edits that
-   * turn one into the other as exactly one revision (JAPI-118).
+   * turn one into the other as exactly one revision (JAPI-118). The call fails only if that revision
+   * is not stored or its commit has an unknown outcome (JAPI-310, rule 6).
    *
    * @param target the session of the resource; stays open
    * @param document one JSON value, see {@link #isOneJsonValue}
@@ -74,8 +77,20 @@ public final class JsonFMSEImport {
    * @throws IOException if the document cannot be staged beside the resource
    */
   public int importNewVersion(final JsonResourceSession target, final String document) throws IOException {
-    final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
+    requireNonNull(target, "target");
     requireNonNull(document, "document");
+    return importNewVersion(target, staged -> {
+      try (final JsonReader reader = JsonShredder.createStringReader(document)) {
+        shredder(reader, staged);
+      } catch (final IOException failure) {
+        throw new SirixIOException(failure);
+      }
+    });
+  }
+
+  private static int importNewVersion(final JsonResourceSession target, final Consumer<Path> staging)
+      throws IOException {
+    final ResourceConfiguration resource = target.getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (var gate = MutationGate.acquireResource(databasePath, resource.getName())) {
@@ -83,32 +98,31 @@ public final class JsonFMSEImport {
       final Path temporary = Files.createTempDirectory(databasePath, ".sirix-json-import-");
       try {
         final Path staged = temporary.resolve("database");
-        try (final JsonReader reader = JsonShredder.createStringReader(document)) {
-          shredder(reader, staged);
-        }
+        staging.accept(staged);
         return importStaged(target, staged);
       } finally {
-        SirixFiles.recursiveRemove(temporary);
+        StagedDatabase.release(() -> SirixFiles.recursiveRemove(temporary));
       }
     }
   }
 
   private static int importStaged(final JsonResourceSession target, final Path staged) {
-    try (final var database = Databases.openJsonDatabase(staged);
-        final var session = database.beginResourceSession("shredded");
-        final var reader = session.beginNodeReadOnlyTrx()) {
+    final var database = Databases.openJsonDatabase(staged);
+    try {
+      // Closed with the database.
+      final var reader = database.beginResourceSession("shredded").beginNodeReadOnlyTrx();
       final JsonNodeTrx writer = target.beginNodeTrx();
       try {
-        final int revision = writer.getRevisionNumber();
         try (final var diff = JsonFMSE.createInstance()) {
           diff.diff(writer, reader); // committed when diff is closed
         }
-        writer.close();
-        return revision;
+        return CommittedWriter.close(writer);
       } catch (final RuntimeException | Error failure) {
         discard(writer, failure);
         throw failure;
       }
+    } finally {
+      StagedDatabase.release(database::close);
     }
   }
 
@@ -163,30 +177,11 @@ public final class JsonFMSEImport {
   public void jsonDataImport(final Path resOldRev, final Path resNewRev) {
     requireNonNull(resOldRev, "resOldRev");
     requireNonNull(resNewRev, "resNewRev");
-    final Path temporary = createTemporaryDirectory(resNewRev);
-    try {
-      final Path newRevTarget = temporary.resolve("database");
-      shredder(resNewRev, newRevTarget);
-      try (final var databaseOld = Databases.openJsonDatabase(resOldRev);
-          final var resMgrOld = databaseOld.beginResourceSession("shredded");
-          final var wtx = resMgrOld.beginNodeTrx();
-          final var databaseNew = Databases.openJsonDatabase(newRevTarget);
-          final var resourceNew = databaseNew.beginResourceSession("shredded");
-          final var rtx = resourceNew.beginNodeReadOnlyTrx();
-          final var fmse = JsonFMSE.createInstance()) {
-        fmse.diff(wtx, rtx);
-      }
-    } finally {
-      SirixFiles.recursiveRemove(temporary);
-    }
-  }
-
-  private static Path createTemporaryDirectory(final Path source) {
-    try {
-      return Files.createTempDirectory(source.getFileName().toString());
+    try (final var database = Databases.openJsonDatabase(resOldRev);
+        final var session = database.beginResourceSession("shredded")) {
+      importNewVersion(session, staged -> shredder(resNewRev, staged));
     } catch (final IOException failure) {
       throw new SirixIOException(failure);
     }
   }
-
 }

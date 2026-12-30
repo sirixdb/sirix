@@ -5,6 +5,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.io.StorageType;
@@ -24,15 +25,19 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.io.StringWriter;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -178,14 +183,98 @@ final class JsonNewVersionFailureTest {
     }
   }
 
+  /**
+   * Rule 2: the revision is stored, so the caller gets the answer and has no reason to call again.
+   */
+  @ParameterizedTest
+  @EnumSource(value = Point.class, names = {"BEFORE_CLOSE", "AFTER_CLOSE"})
+  @Verifies("TXN-307")
+  void aCallWhoseCloseFailsAnswersWithTheStoredRevision(final Point point) throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      FaultInjectingStorage.failInCloseAfterCommitOf(RESOURCE, point);
+      final String answer = JsonNewVersion.store(session, SECOND);
+      assertTrue(FaultInjectingStorage.hasFailedInWriter());
+      assertEquals(new BasicJsonDiff("shop").generateDiff(session, 1, 2), answer);
+      assertTrue(answer.contains("\"new-revision\":2"), answer);
+      checkBothVersions(session);
+      checkNothingIsLeftBehind(session);
+
+      JsonNewVersion.store(session, FIRST);
+      assertEquals(3, session.getMostRecentRevisionNumber());
+    }
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      assertEquals(List.of(FIRST, SECOND, FIRST), List.of(text(session, 1), text(session, 2), text(session, 3)));
+    }
+  }
+
+  /** The staged document is closed after the commit of the target. */
+  @Test
+  @Verifies("TXN-307")
+  void aStagedDocumentThatCannotBeClosedDoesNotHideTheStoredRevision() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      final var readers = new AtomicInteger();
+      final JsonResourceSession observed = intercept(session, "beginNodeTrx", () -> {
+        readers.incrementAndGet();
+        FaultInjectingStorage.failNextStorageCloseOf("shredded");
+      });
+      final String answer = JsonNewVersion.store(observed, SECOND);
+      assertEquals(1, readers.get());
+      assertFalse(FaultInjectingStorage.isStorageCloseFailureArmed(), "the fault was reached");
+      assertTrue(answer.contains("\"new-revision\":2"), answer);
+      checkBothVersions(session);
+      checkNothingIsLeftBehind(session);
+    }
+  }
+
+  /** The document is stored, and then the two revisions cannot be read for the answer. */
+  @Test
+  void aDifferenceThatCannotBeReadSaysWhichRevisionIsStored() throws IOException {
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession(RESOURCE)) {
+      final var unreadable = new IllegalStateException("unreadable");
+      final JsonResourceSession broken = intercept(session, "beginNodeReadOnlyTrx", () -> {
+        throw unreadable;
+      });
+      final var failure = assertThrows(SirixIOException.class, () -> JsonNewVersion.store(broken, SECOND));
+      assertSame(unreadable, failure.getCause());
+      assertEquals("The document is stored as revision 2 of resource 'orders', but its difference to revision 1 "
+          + "could not be read. Do not store it again.", failure.getMessage());
+      checkBothVersions(session);
+      checkNothingIsLeftBehind(session);
+    }
+  }
+
+  /** The session, with something that happens before each call of one of its methods. */
+  private static JsonResourceSession intercept(final JsonResourceSession session, final String method,
+      final Runnable before) {
+    return (JsonResourceSession) Proxy.newProxyInstance(JsonNewVersionFailureTest.class.getClassLoader(),
+        new Class<?>[] {JsonResourceSession.class}, (_, called, arguments) -> {
+          if (called.getName().equals(method)) {
+            before.run();
+          }
+          try {
+            return called.invoke(session, arguments);
+          } catch (final InvocationTargetException failure) {
+            throw failure.getCause();
+          }
+        });
+  }
+
   private void checkNothingRemains(final JsonResourceSession session) throws IOException {
     checkNothingRemains(session, 1);
   }
 
   private void checkNothingRemains(final JsonResourceSession session, final int revisions) throws IOException {
-    assertTrue(session.getNodeTrx().isEmpty(), "no write transaction stays open");
     assertEquals(revisions, session.getMostRecentRevisionNumber());
     assertEquals(FIRST, text(session, revisions));
+    checkNothingIsLeftBehind(session);
+  }
+
+  private void checkNothingIsLeftBehind(final JsonResourceSession session) throws IOException {
+    assertTrue(session.getNodeTrx().isEmpty(), "no write transaction stays open");
     try (final Stream<Path> files = Files.walk(path)) {
       assertEquals(List.of(), files.filter(file -> file.toString().contains("import")).toList());
     }

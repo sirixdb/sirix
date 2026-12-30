@@ -3,6 +3,7 @@ package io.sirix.query.function.xml.io;
 import io.brackit.query.Query;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultInjectingStorage;
 import io.sirix.io.fault.FaultInjectingWriter.Point;
@@ -25,7 +26,6 @@ import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -48,7 +48,7 @@ final class ImportCommitFailureTest {
 
   /** Operations without which there is no revision. */
   private static final Set<Point> WRITES =
-      EnumSet.of(Point.BEFORE_WRITE, Point.AFTER_WRITE, Point.BEFORE_UBER_PAGE_REFERENCE_WRITE);
+      EnumSet.of(Point.BEFORE_WRITE, Point.AFTER_WRITE);
 
   private static final String STORED = "<l><p>alpha</p><p>beta</p></l>";
   private static final String LOST = "<l><p>gamma</p><p>alpha</p><p>beta</p></l>";
@@ -68,7 +68,8 @@ final class ImportCommitFailureTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = Point.class, mode = EnumSource.Mode.EXCLUDE, names = "AFTER_UBER_PAGE_REFERENCE_WRITE")
+  @EnumSource(value = Point.class, mode = EnumSource.Mode.EXCLUDE,
+      names = {"BEFORE_UBER_PAGE_REFERENCE_WRITE", "AFTER_UBER_PAGE_REFERENCE_WRITE"})
   void theNextImportWorksAfterAFailedCommit(final Point point) throws IOException {
     int calls = 0;
     while (importAfterFault(point, calls + 1)) {
@@ -110,17 +111,23 @@ final class ImportCommitFailureTest {
     return fault;
   }
 
-  /** TXN-705: the record of the revision is written, and then its writer fails. */
-  @Test
-  void anUnknownOutcomeIsAWholeRevisionOrNoneAndLeavesNoWriter() throws IOException {
+  /** TXN-705: the write that makes the revision the newest one fails, before or after it took effect. */
+  @ParameterizedTest
+  @EnumSource(value = Point.class, names = {"BEFORE_UBER_PAGE_REFERENCE_WRITE", "AFTER_UBER_PAGE_REFERENCE_WRITE"})
+  void anUnknownOutcomeIsAWholeRevisionOrNoneAndLeavesNoWriter(final Point point) throws IOException {
     final List<String> found;
     try (final var store = open(directory);
         final var context = SirixQueryContext.createWithNodeStore(store);
         final var chain = SirixCompileChain.createWithNodeStore(store)) {
       store.create("versions", "doc", new DocumentParser(STORED));
 
-      FaultInjectingStorage.failInNextWriterOf("doc", Point.AFTER_UBER_PAGE_REFERENCE_WRITE, 1);
-      assertNotNull(importOf(chain, context, LOST));
+      FaultInjectingStorage.failInNextWriterOf("doc", point, 1);
+      final var unknown = CommitOutcomeUnknownException.findIn(importOf(chain, context, LOST));
+      assertNotNull(unknown);
+      assertFalse(unknown.isRefusal());
+      final var refused = CommitOutcomeUnknownException.findIn(importOf(chain, context, NEXT));
+      assertNotNull(refused);
+      assertTrue(refused.isRefusal());
 
       assertFalse(session(chain, context).hasRunningNodeWriteTrx(), "a write transaction is open");
       assertNoStagedDatabase(directory);

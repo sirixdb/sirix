@@ -150,8 +150,7 @@ final class JsonNewVersionUncertainOutcomeTest {
       }
 
       if (committed) {
-        assertTrue(failure == null || CommitOutcomeUnknownException.findIn(failure) == null,
-            "the outcome of a commit that stands is known");
+        assertNull(failure, "the revision is stored, so the call succeeded (TXN-307)");
         // The next writer would have to issue the failed barrier again, so it is refused.
         final RuntimeException refused =
             assertThrows(SirixIOException.class, () -> JsonNewVersion.store(session, LAST));

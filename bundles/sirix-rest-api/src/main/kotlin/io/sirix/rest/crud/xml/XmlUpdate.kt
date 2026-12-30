@@ -5,6 +5,7 @@ import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.Revisions
@@ -96,8 +97,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         XmlInsertionMode.getInsertionModeByName(insertionMode)
                     }
                     val wtx = manager.beginNodeTrx()
-                    // The head this writer published: it appends at the head, so once it has
-                    // committed, the revision it is based on is the one it published.
+                    // The head this writer published.
                     var revision = -1
                     val maxNodeKey = wtx.use {
                         // REST-204: after writer admission, before any mutation. A supplied
@@ -115,8 +115,10 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
                         mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
 
-                        revision = wtx.revisionNumber - 1
-                        wtx.maxNodeKey
+                        val maxNodeKey = wtx.maxNodeKey
+                        // TXN-307: the insertion is committed, so a close that fails does not fail the request.
+                        revision = CommittedWriter.close(wtx)
+                        maxNodeKey
                     }
 
                     if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {

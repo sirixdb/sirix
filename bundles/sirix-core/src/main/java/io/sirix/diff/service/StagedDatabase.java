@@ -3,11 +3,15 @@ package io.sirix.diff.service;
 import io.sirix.access.Databases;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
 
 /** The temporary database in which an import stages its document before it compares it. */
 final class StagedDatabase {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(StagedDatabase.class);
 
   private StagedDatabase() {}
 
@@ -37,5 +41,22 @@ final class StagedDatabase {
         unknown.getCause());
     removed.addSuppressed(failure);
     return removed;
+  }
+
+  /**
+   * Gives up what an import used beside its target: the open staged database or its files. The import
+   * is decided by then, by its commit or by its own failure, so a failure here is logged and never
+   * thrown ({@code spec: TXN-307}, {@code spec: JAPI-310} rule 6).
+   *
+   * @param cleanup closes or removes it
+   */
+  // An Error, too, must not hide that a revision is stored.
+  @SuppressWarnings("java:S1181")
+  static void release(final Runnable cleanup) {
+    try {
+      cleanup.run();
+    } catch (final RuntimeException | Error failure) {
+      LOGGER.error("The document staged for an import could not be given up completely.", failure);
+    }
   }
 }

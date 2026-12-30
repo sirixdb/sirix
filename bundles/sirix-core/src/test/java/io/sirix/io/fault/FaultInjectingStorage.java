@@ -77,7 +77,8 @@ public final class FaultInjectingStorage implements IOStorage {
     }
     LAST_WRITER.set(writer);
     final Fault fault = FAULT_OF_NEXT_WRITER.get();
-    if (fault != null && fault.resourceName.equals(resourceName) && FAULT_OF_NEXT_WRITER.compareAndSet(fault, null)) {
+    if (fault != null && fault.resourceName.equals(resourceName)
+        && FAULT_OF_NEXT_WRITER.compareAndSet(fault, fault.afterOneWriter()) && fault.writersBefore == 0) {
       writer.injectAt(fault.point, fault.afterNCalls);
       if (fault.followUp != null) {
         writer.thenAt(fault.followUp);
@@ -90,6 +91,10 @@ public final class FaultInjectingStorage implements IOStorage {
   @Override
   public void close() {
     delegate.close();
+    final String armed = FAIL_STORAGE_CLOSE_OF.get();
+    if (resourceName.equals(armed) && FAIL_STORAGE_CLOSE_OF.compareAndSet(armed, null)) {
+      throw new SimulatedCrashException("close of the storage of " + resourceName);
+    }
   }
 
   @Override
@@ -113,9 +118,16 @@ public final class FaultInjectingStorage implements IOStorage {
 
   private static final AtomicBoolean FAIL_NEXT_WRITER = new AtomicBoolean();
 
-  /** The fault for the next writer of one resource. */
+  /** The fault for one of the next writers of one resource. */
   private record Fault(String resourceName, FaultInjectingWriter.Point point, int afterNCalls,
-      FaultInjectingWriter.@Nullable Point followUp) {
+      FaultInjectingWriter.@Nullable Point followUp, int writersBefore) {
+
+    /** What is left to arm once the resource got one more writer. */
+    private @Nullable Fault afterOneWriter() {
+      return writersBefore == 0
+          ? null
+          : new Fault(resourceName, point, afterNCalls, followUp, writersBefore - 1);
+    }
   }
 
   private static final AtomicReference<Fault> FAULT_OF_NEXT_WRITER = new AtomicReference<>();
@@ -133,7 +145,7 @@ public final class FaultInjectingStorage implements IOStorage {
   public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
       final int afterNCalls) {
     FAULTY_WRITER.set(null);
-    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, afterNCalls, null));
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, afterNCalls, null, 0));
   }
 
   /**
@@ -142,11 +154,36 @@ public final class FaultInjectingStorage implements IOStorage {
   public static void failInNextWriterOf(final String resourceName, final FaultInjectingWriter.Point point,
       final FaultInjectingWriter.Point followUp) {
     FAULTY_WRITER.set(null);
-    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, 1, followUp));
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, 1, followUp, 0));
   }
 
   /**
-   * @return whether the fault of {@link #failInNextWriterOf} happened
+   * Arms the close of the next write transaction of a resource, after its only commit. A commit
+   * closes the writer it used and goes on with a new one, so the close of the transaction meets the
+   * second writer.
+   *
+   * @param resourceName the resource
+   * @param point {@code BEFORE_CLOSE} or {@code AFTER_CLOSE}
+   */
+  public static void failInCloseAfterCommitOf(final String resourceName, final FaultInjectingWriter.Point point) {
+    failInCloseAfterCommitOf(resourceName, point, 1);
+  }
+
+  /**
+   * The same when more writers come before the one that the close meets.
+   *
+   * @param writersBefore one for a commit, one more for a revert before it, and two for each earlier
+   *        write transaction, for example that of a staged document in a resource of the same name
+   */
+  public static void failInCloseAfterCommitOf(final String resourceName, final FaultInjectingWriter.Point point,
+      final int writersBefore) {
+    FAULTY_WRITER.set(null);
+    FAULT_OF_NEXT_WRITER.set(new Fault(resourceName, point, 1, null, writersBefore));
+  }
+
+  /**
+   * @return whether the fault of {@link #failInNextWriterOf} or {@link #failInCloseAfterCommitOf}
+   *         happened
    * @throws IllegalStateException if the resource had no new writer since
    */
   public static boolean hasFailedInWriter() {
@@ -155,6 +192,17 @@ public final class FaultInjectingStorage implements IOStorage {
       throw new IllegalStateException("The resource had no new writer");
     }
     return !writer.isArmed();
+  }
+
+  private static final AtomicReference<String> FAIL_STORAGE_CLOSE_OF = new AtomicReference<>();
+
+  /** The next close of the storage of a resource, which its last session does, fails once. */
+  public static void failNextStorageCloseOf(final String resourceName) {
+    FAIL_STORAGE_CLOSE_OF.set(resourceName);
+  }
+
+  public static boolean isStorageCloseFailureArmed() {
+    return FAIL_STORAGE_CLOSE_OF.get() != null;
   }
 
   public static void failNextWriterCreation() {
@@ -250,6 +298,7 @@ public final class FaultInjectingStorage implements IOStorage {
       providersMap().remove(PROVIDER_NAME, installed);
     }
     FAIL_NEXT_WRITER.set(false);
+    FAIL_STORAGE_CLOSE_OF.set(null);
     FAULT_OF_NEXT_WRITER.set(null);
     FAULTY_WRITER.set(null);
     PLANNED.set(null);
