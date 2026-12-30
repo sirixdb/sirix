@@ -6,7 +6,8 @@
 (* close), AbstractResourceSession (requireCommitRecovery, setLastCommittedUberPage),               *)
 (* ParallelBulkJsonImporter (adoptBurst).                                                           *)
 (* Pool: ForkJoinPool.execute stores the task and then starts a worker; an error of Thread.start    *)
-(* leaves runAsync although the task stays stored.                                                  *)
+(* leaves runAsync although the task stays stored. A later submission starts a worker only if the    *)
+(* queue was empty before it.                                                                       *)
 EXTENDS Integers, FiniteSets, Sequences, TLC
 
 CONSTANTS
@@ -16,7 +17,9 @@ CONSTANTS
   MaxHardenFail,   \* failures inside hardenCommit
   OtherWork,       \* whether other work in the process starts pool threads
   KeptHandle,      \* whether rows go to the storage writer the import started with (bulk importer)
-  Claimed          \* proposed repair: whoever hardens claims the task first
+  Claimed,         \* proposed repair: whoever hardens claims the task first
+  SecondAsync,     \* whether the writer after the pipeline commits in the background too
+  Helped           \* proposed repair: a waiting thread hardens a task itself that nobody claimed
 
 Rev == 1..MaxRev
 \* The writer after the pipeline commits revision Next1 by an ordinary commit.
@@ -48,7 +51,7 @@ vars == <<upc, cur, permit, task, claim, worker, hard, closed, durable, head, fe
           log, sealed, accepted, nStart, nDeath, nFail>>
 faults == <<nStart, nDeath, nFail>>
 rows == <<log, sealed, accepted>>
-Idle == [rev |-> 0, step |-> "idle"]
+Idle == [rev |-> 0, step |-> "idle", back |-> ""]
 
 Init ==
   /\ upc = "write" /\ cur = 1 /\ permit = 1
@@ -104,9 +107,19 @@ Foreground ==
   /\ upc = "foreground"
   /\ IF Claimed /\ claim[cur]
      THEN Goto("next") /\ UNCHANGED <<hard, claim, runs>>      \* the pool has it: submitted after all
-     ELSE /\ hard' = [hard EXCEPT ![User] = [rev |-> cur, step |-> "catalogue"]]
+     ELSE /\ hard' = [hard EXCEPT ![User] = [rev |-> cur, step |-> "catalogue", back |-> "await-close"]]
           /\ claim' = [claim EXCEPT ![cur] = TRUE] /\ runs' = [runs EXCEPT ![cur] = @ + 1]
           /\ Goto("hardening")
+  /\ UNCHANGED <<cur, permit, task, worker, closed, durable, head, fence, needRec, released, rows, faults>>
+
+\* The repair: the waiting thread claims a task that no worker took and hardens it.
+Help ==
+  /\ Helped /\ upc \in {"await", "await-close"} /\ permit = 0
+  /\ \E x \in Rev :
+       /\ task[x] = "queued" /\ ~claim[x] /\ claim' = [claim EXCEPT ![x] = TRUE]
+       /\ runs' = [runs EXCEPT ![x] = @ + 1]
+       /\ hard' = [hard EXCEPT ![User] = [rev |-> x, step |-> "catalogue", back |-> upc]]
+  /\ Goto("hardening")
   /\ UNCHANGED <<cur, permit, task, worker, closed, durable, head, fence, needRec, released, rows, faults>>
 
 Next1 ==
@@ -122,13 +135,23 @@ CloseTrx ==
 NewWriter ==
   /\ upc = "closed"
   /\ IF fence # 0 THEN Goto("refused") /\ UNCHANGED <<durable, head, needRec>>
-     ELSE Goto("second") /\ needRec' = FALSE /\ UNCHANGED <<durable, head>>
+     ELSE Goto(IF SecondAsync THEN "second-submit" ELSE "second") /\ needRec' = FALSE /\ UNCHANGED <<durable, head>>
   /\ UNCHANGED <<cur, permit, task, claim, worker, hard, closed, fence, released, runs, rows, faults>>
 SecondCommit ==
   /\ upc = "second"
   /\ IF fence # 0 THEN Goto("refused") /\ UNCHANGED <<durable, head>>
      ELSE Goto("end") /\ durable' = durable + 1 /\ head' = durable + 1
   /\ UNCHANGED <<cur, permit, task, claim, worker, hard, closed, fence, needRec, released, runs, rows, faults>>
+
+\* The background commit of the second writer. Its task is not in "task": it runs when a worker is there.
+Stored == \E x \in Rev : task[x] = "queued"
+SecondSubmit ==
+  /\ upc = "second-submit" /\ Goto("second-wait")
+  /\ worker' = IF worker = "none" /\ ~Stored THEN "up" ELSE worker
+  /\ UNCHANGED <<cur, permit, task, claim, hard, closed, durable, head, fence, needRec, released, runs, rows, faults>>
+SecondWait ==
+  /\ upc = "second-wait" /\ (Helped \/ (worker = "up" /\ ~Stored /\ hard[Pool].step = "idle")) /\ Goto("second")
+  /\ UNCHANGED <<cur, permit, task, claim, worker, hard, closed, durable, head, fence, needRec, released, runs, rows, faults>>
 
 -----------------------------------------------------------------------------
 (* hardenAndPublish, by the pool thread or by the user thread after a failed submission.             *)
@@ -140,7 +163,7 @@ Take ==
           THEN task' = [task EXCEPT ![r] = "done"] /\ UNCHANGED <<hard, claim, runs>>
           ELSE /\ task' = [task EXCEPT ![r] = "taken"] /\ claim' = [claim EXCEPT ![r] = TRUE]
                /\ runs' = [runs EXCEPT ![r] = @ + 1]
-               /\ hard' = [hard EXCEPT ![Pool] = [rev |-> r, step |-> "catalogue"]]
+               /\ hard' = [hard EXCEPT ![Pool] = [rev |-> r, step |-> "catalogue", back |-> ""]]
   /\ UNCHANGED <<upc, cur, permit, worker, closed, durable, head, fence, needRec, released, rows, faults>>
 
 Step(w, s) == hard' = [hard EXCEPT ![w].step = s]
@@ -174,7 +197,7 @@ Release(w) ==
   /\ permit' = permit + 1 /\ released' = [released EXCEPT ![r] = @ + 1]
   /\ hard' = [hard EXCEPT ![w] = Idle]
   /\ IF w = Pool THEN task' = [task EXCEPT ![r] = "done"] /\ UNCHANGED upc
-     ELSE Goto("await-close") /\ UNCHANGED task
+     ELSE Goto(hard[w].back) /\ UNCHANGED task
   /\ UNCHANGED <<cur, claim, worker, closed, durable, head, fence, needRec, runs, rows, faults>>
 
 (* The pool.                                                                                         *)
@@ -189,7 +212,8 @@ OtherStartsWorker ==
   /\ OtherWork /\ worker = "none" /\ worker' = "up"
   /\ UNCHANGED <<upc, cur, permit, task, claim, hard, closed, durable, head, fence, needRec, released, runs, rows, faults>>
 
-UserStep == Write \/ Acquire \/ Phase1 \/ Submit \/ Foreground \/ Next1 \/ CloseTrx \/ NewWriter \/ SecondCommit
+UserStep == Write \/ Acquire \/ Phase1 \/ Submit \/ Foreground \/ Next1 \/ Help \/ CloseTrx \/ NewWriter
+            \/ SecondSubmit \/ SecondWait \/ SecondCommit
 HardenStep(w) == Harden(w) \/ Publish(w) \/ CloseWriter(w) \/ Release(w)
 Finished == upc \in {"end", "refused"} /\ UNCHANGED vars
 Next == UserStep \/ HardenStep(User) \/ HardenStep(Pool) \/ Take \/ WorkerDies \/ OtherStartsWorker \/ Finished

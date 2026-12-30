@@ -183,10 +183,18 @@ AlignForce ==
   /\ pc = "cAlignForce" /\ ForceData /\ Go("cPages")
   /\ UNCHANGED <<marker, mem, op, head, hist, doubt, counters>>
 
-Pages ==
+\* A large commit writes the first pages early, over whatever lay there. The root page is the last one,
+\* and it goes out only after the record and the ring were staged.
+EarlyPages ==
   /\ pc = "cPages"
-  /\ cache' = WritePg(cache, {rev}, att) /\ dirty' = [dirty EXCEPT !.pg = @ \cup {rev}]
+  /\ \/ UNCHANGED <<cache, dirty>>
+     \/ /\ cache' = WritePg(cache, {rev}, Torn) /\ dirty' = [dirty EXCEPT !.pg = @ \cup {rev}]
   /\ Go("cRecord")
+  /\ UNCHANGED <<disk, marker, mem, op, head, hist, doubt, counters>>
+Pages ==
+  /\ pc = "hPages"
+  /\ cache' = WritePg(cache, {rev}, att) /\ dirty' = [dirty EXCEPT !.pg = @ \cup {rev}]
+  /\ Go("hRing")
   /\ UNCHANGED <<disk, marker, mem, op, head, hist, doubt, counters>>
 
 \* ensureRevisionsCapacity: zeros up to the new end, forced, before the record is written.
@@ -227,7 +235,7 @@ Stage ==
          evict == e >= 0 /\ e # rev /\ mem.hd < e
      IN /\ mem' = [mem EXCEPT !.ring[i] = <<rev, att>>, !.hd = IF evict THEN rev - 1 ELSE @]
         /\ IF evict THEN ForceRevs(cache, dirty.rc) ELSE UNCHANGED <<cache, disk, dirty>>
-  /\ Go("hRing")
+  /\ Go("hPages")
   /\ UNCHANGED <<marker, op, head, hist, doubt, counters>>
 
 (* Phase 2: ring into the slots, barrier, beacons, one force.                                        *)
@@ -266,6 +274,18 @@ Cleanup ==
         /\ mem' = [mem EXCEPT !.need = TRUE]
   /\ Go("idle")
   /\ UNCHANGED <<cache, disk, dirty, op, hist, doubt, nAtt, nCrash, nTrunc>>
+
+\* A writer that ends without a commit removes the marker (rollback); what it wrote or cut is forced when
+\* it closes.
+EndWithoutCommit ==
+  /\ pc = "ready" /\ marker' = [marker EXCEPT !.c = FALSE] /\ Go("idle")
+  /\ UNCHANGED <<cache, disk, dirty, mem, op, head, hist, doubt, counters>>
+CloseForcesData ==
+  /\ pc \in {"idle", "ready"} /\ dirty # Clean /\ ForceData
+  /\ UNCHANGED <<pc, marker, mem, op, head, hist, doubt, counters>>
+CloseForcesRevs ==
+  /\ pc \in {"idle", "ready"} /\ dirty.rc # {} /\ ForceRevs(cache, dirty.rc)
+  /\ UNCHANGED <<pc, marker, mem, op, head, hist, doubt, counters>>
 
 -----------------------------------------------------------------------------
 (* Explicit truncation: beacons first, then the files.                                               *)
@@ -343,16 +363,15 @@ RevForceFails ==
 
 \* An ordinary failure of phase 1 (TXN-305): the same writer tries again, or it rolls back.
 OrdinaryFailure ==
-  /\ pc \in {"cPages", "cRecord", "cRingInit", "cStage"} /\ nFail < MaxFail /\ nFail' = nFail + 1
-  /\ \/ Go("ready") /\ UNCHANGED mem
-     \/ Go("idle") /\ mem' = [mem EXCEPT !.need = TRUE]
+  /\ pc \in {"cPages", "cRecord", "cRingInit", "cStage", "hPages"} /\ nFail < MaxFail /\ nFail' = nFail + 1
+  /\ mem' = [mem EXCEPT !.need = TRUE] /\ \/ Go("ready") \/ Go("idle")
   /\ UNCHANGED <<cache, disk, dirty, marker, op, head, hist, doubt, nAtt, nCrash, nTrunc>>
 
 \* The process ends or the database is reopened: the cache of the operating system stays.
 Reopen ==
   /\ \/ pc = "fenced"
-     \/ pc \notin {"down", "idle", "ready"} /\ nCrash < MaxCrash
-  /\ mem' = Mem0 /\ Go("down")
+     \/ pc # "down" /\ nCrash < MaxCrash
+  /\ mem' = [Mem0 EXCEPT !.pre = mem.pre] /\ Go("down")
   /\ nCrash' = IF pc = "fenced" THEN nCrash ELSE nCrash + 1
   /\ UNCHANGED <<cache, disk, dirty, marker, op, head, hist, doubt, nAtt, nFail, nTrunc>>
 
@@ -377,7 +396,9 @@ Crash ==
                     rc |-> [r \in Rev |-> IF r \in DOMAIN rc THEN Pick(disk.rc[r], cache.rc[r], rc[r]) ELSE disk.rc[r]]]
           IN cache' = f /\ disk' = f
        /\ marker' = [c |-> mk, d |-> mk]
-  /\ dirty' = Clean /\ mem' = Mem0 /\ Go("down")
+  \* The cut of the revisions file may be lost, then the file is as long as before.
+  /\ \E pre \in {mem.pre, MaxRev} : mem' = [Mem0 EXCEPT !.pre = pre]
+  /\ dirty' = Clean /\ Go("down")
   /\ UNCHANGED <<op, head, hist, doubt, nAtt, nFail, nTrunc>>
 
 \* The open reads the root; the session publishes what the beacons name. Loading the revision index
@@ -395,8 +416,9 @@ Open ==
 Next ==
   \/ RecoverStart \/ RecoverOther \/ RecoverOtherForce \/ RecoverSource \/ RecoverSourceForce
   \/ RecoverRecords \/ RecoverCutData \/ RecoverCutRevs \/ Admit
-  \/ Begin \/ Frontier \/ Align \/ AlignForce \/ Pages \/ Extend \/ WriteRecord \/ RingInit \/ Stage
+  \/ Begin \/ Frontier \/ Align \/ AlignForce \/ EarlyPages \/ Pages \/ Extend \/ WriteRecord \/ RingInit \/ Stage
   \/ RingToSlots \/ ShadowForce \/ Barrier \/ Secondary \/ Primary \/ Acknowledge \/ Cleanup
+  \/ EndWithoutCommit \/ CloseForcesData \/ CloseForcesRevs
   \/ TruncStart \/ TruncAlign \/ TruncAlignForce \/ TruncRevs \/ TruncBarrier \/ TruncSecondary \/ TruncPrimary \/ TruncForce
   \/ TruncCutData \/ TruncCutRevs
   \/ ForceFails \/ RevForceFails \/ OrdinaryFailure \/ Reopen \/ Crash \/ Open
@@ -433,6 +455,6 @@ WriteAhead ==
 Settled == pc = "ready" /\ mem.settled /\ mem.fr = -1 =>
              disk.bc["P"] = head /\ disk.bc["S"] = head
 \* TXN-601: a commit whose outcome is open has a marker.
-MarkerHeld == pc \in {"cFrontier", "cAlign", "cPages", "cRecord", "cRingInit", "cStage", "hRing", "hShadow",
+MarkerHeld == pc \in {"cFrontier", "cAlign", "cPages", "cRecord", "cRingInit", "cStage", "hPages", "hRing", "hShadow",
                       "hBarrier", "hSecondary", "hPrimary", "hForce", "fenced"} => marker.c
 =============================================================================
