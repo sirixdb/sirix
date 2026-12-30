@@ -794,6 +794,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
 
       rejectBareChildUnderObjectField(kind, "object");
@@ -859,6 +860,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
 
       rejectBareChildUnderObjectField(kind, "object");
@@ -924,6 +926,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
@@ -976,6 +979,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
@@ -1075,6 +1079,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       // OBJECT_NAMED_OBJECT IS the parent OBJECT under fusion — accept it as valid cursor.
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
@@ -1144,6 +1149,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
@@ -1413,6 +1419,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object key node!");
@@ -1659,6 +1666,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object key node!");
@@ -1720,6 +1728,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
 
       // P2: OBJECT_NAMED_OBJECT (fused structural) acts as an object for child-insertion. The
@@ -1782,6 +1791,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
 
       // Accept any record that plays the OBJECT_KEY role (legacy OBJECT_KEY OR any fused
@@ -1926,6 +1936,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
@@ -1961,6 +1972,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException(
@@ -2081,6 +2093,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       // OBJECT_NAMED_ARRAY plays the ARRAY role under fusion — its
       // first/last-child slot is the array body, exactly like ARRAY. Accept it.
@@ -2141,6 +2154,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       // OBJECT_NAMED_ARRAY plays the ARRAY role under fusion — its
       // first/last-child slot is the array body, exactly like ARRAY. Accept it.
@@ -2204,6 +2218,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
@@ -2251,6 +2266,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
@@ -2300,6 +2316,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
 
       if (!kind.playsObjectKeyRole())
@@ -2725,6 +2742,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
 
       if (kind == NodeKind.OBJECT_NAMED_OBJECT) {
@@ -2816,6 +2834,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
@@ -3018,6 +3037,7 @@ final class JsonNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
+      assertNotTerminal();
       if (fromKey < 0 || fromKey > getMaxNodeKey()) {
         throw new IllegalArgumentException("Argument must be a valid node key!");
       }
@@ -3151,6 +3171,7 @@ final class JsonNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
+      assertNotTerminal();
       if (fromKey < 0 || fromKey > getMaxNodeKey()) {
         throw new IllegalArgumentException("Argument must be a valid node key!");
       }
@@ -3276,6 +3297,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (fromKey < 0 || fromKey > getMaxNodeKey() || fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Argument must identify a different existing node!");
       }
@@ -3572,6 +3594,7 @@ final class JsonNodeTrxImpl extends
 
     boolean countedOperationStarted = false;
     try {
+      assertNotTerminal();
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062). Must also run BEFORE the page
       // guard below — an auto-commit re-instantiates the page transaction, and the guard has to
@@ -4034,6 +4057,7 @@ final class JsonNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean renameStarted = false;
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (!currentKind.playsObjectKeyRole()) {
         throw new SirixUsageException("Not allowed if current node is not an object key node!");
@@ -4206,6 +4230,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (kind != NodeKind.STRING_VALUE && kind != NodeKind.OBJECT_NAMED_STRING) {
         throw new SirixUsageException("Not allowed if current node is not a string value node!");
@@ -4268,6 +4293,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (kind != NodeKind.BOOLEAN_VALUE && kind != NodeKind.OBJECT_NAMED_BOOLEAN) {
         throw new SirixUsageException("Not allowed if current node is not a boolean value node!");
@@ -4331,6 +4357,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (kind != NodeKind.NUMBER_VALUE && kind != NodeKind.OBJECT_NAMED_NUMBER) {
         throw new SirixUsageException("Not allowed if current node is not a number value node!");
@@ -5038,6 +5065,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       final long anchor = getNodeKey();
       if (key <= getMaxNodeKey() && moveTo(key)) {
         moveTo(anchor);
@@ -5084,6 +5112,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_FIRST_CHILD);
       moveTo(nodeKey);
@@ -5104,6 +5133,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_LEFT_SIBLING);
       // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
@@ -5127,6 +5157,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
       moveTo(nodeKey);
