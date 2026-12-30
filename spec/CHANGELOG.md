@@ -2,7 +2,7 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [VER-207](VER-versioning-bitemporal.md#ver-207--commit-metadata-belongs-to-its-own-revision).
+- Add [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision).
   The message, author and timestamp of a revision describe the commit that published it. A commit
   without a message has none, also after a revert, a truncate, an automatic commit or a failed
   attempt. No stored byte changes its form.

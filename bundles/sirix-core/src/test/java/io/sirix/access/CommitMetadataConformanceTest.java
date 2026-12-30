@@ -33,9 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * VER-207: message and author of a revision describe the commit that published it, and no other.
+ * VER-209: message and author of a revision describe the commit that published it, and no other.
  */
-@Verifies("VER-207")
+@Verifies("VER-209")
 final class CommitMetadataConformanceTest {
 
   private static final String RESOURCE = "resource";

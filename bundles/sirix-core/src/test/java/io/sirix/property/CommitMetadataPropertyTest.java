@@ -33,10 +33,10 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * VER-207 against a list: whatever sequence of commits, reverts and truncates a resource sees, its
+ * VER-209 against a list: whatever sequence of commits, reverts and truncates a resource sees, its
  * history is the list of what each surviving commit was given.
  */
-@Verifies("VER-207")
+@Verifies("VER-209")
 class CommitMetadataPropertyTest {
 
   private static final String RESOURCE = "resource";

@@ -144,7 +144,7 @@ MUST reuse its existing page-heap space. [LeafRevisionRepresentationTest](../bun
 budget for boolean, null and namespace records with and without Dewey IDs, alongside exact
 values through widening, shrinking and materialization.
 
-### VER-207 — Commit metadata belongs to its own revision
+### VER-209 — Commit metadata belongs to its own revision
 
 - **Level:** MUST
 - **Status:** partial
@@ -466,7 +466,7 @@ without a VALIDTIME index MUST NOT do more work per node than before.
 | VER-204 | [RevisionIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexTest.java) **Planned:** StrictTimestampLookupConformance: constant/regressing live clocks; imported equal/decreasing/increasing sequences and cascades; exact/between-timestamp floor lookup for adjusted times, separate original metadata queries, search threshold/tail/cold-rebuild and both overloads; independent strict-sequence oracle with the stated four-revision example. | designed |
 | VER-205 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`restoresJsonAndXmlAndPreservesHistoryAfterColdReopen` **Planned:** HistoryMetadataConformance: range/limit/invalid bounds, author/message escaping, microsecond-separated timestamps and tombstones; adjusted imports expose original and effective timestamps separately after cold reopen and backup/restore; timestamp-only history matches effective full-history values. | partial |
 | VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
-| VER-207 | See [VER-207 verification](#ver-207--commit-metadata-belongs-to-its-own-revision). | partial |
+| VER-209 | See [VER-209 verification](#ver-209--commit-metadata-belongs-to-its-own-revision). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
 | VER-302 | See [VER-302 verification](#ver-302--restore-window-is-not-retention) above. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |

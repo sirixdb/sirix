@@ -4691,7 +4691,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * VER-207: describes this commit in its revision root. The root starts as a copy of an older one,
+   * VER-209: describes this commit in its revision root. The root starts as a copy of an older one,
    * so the author and the message are assigned even when they are absent; what is not assigned here
    * is a statement about the older revision.
    */

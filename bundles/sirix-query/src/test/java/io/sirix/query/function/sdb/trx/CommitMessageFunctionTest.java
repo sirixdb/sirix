@@ -19,7 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-/** VER-207 through the query functions: an updating query without a message leaves none. */
+/** VER-209 through the query functions: an updating query without a message leaves none. */
 final class CommitMessageFunctionTest {
   private static final List<String> EXPECTED = List.of("first", "-", "-", "fourth", "-");
 
@@ -27,7 +27,7 @@ final class CommitMessageFunctionTest {
   Path directory;
 
   @Test
-  @Verifies("VER-207")
+  @Verifies("VER-209")
   void jsonUpdatesWithoutAMessageHaveNone() {
     final String document = "jn:doc('db','r')";
     json("jn:store('db','r','{\"a\":1}',{\"commitMessage\":\"first\"})");
@@ -43,7 +43,7 @@ final class CommitMessageFunctionTest {
   }
 
   @Test
-  @Verifies("VER-207")
+  @Verifies("VER-209")
   void xmlUpdatesWithoutAMessageHaveNone() {
     final String document = "xn:doc('db','r')";
     xml("xn:store('db','r',<a><b/></a>,'first')");

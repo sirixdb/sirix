@@ -179,7 +179,7 @@ class ToolHandlersIntegrationTest {
       assertThat(resultText(result)).contains("\"revision\"").contains("\"timestamp\"");
     }
 
-    /** VER-207: an update without a message shows none, not the one of the revision before it. */
+    /** VER-209: an update without a message shows none, not the one of the revision before it. */
     @Test
     void showsAMessageOnlyForTheCommitThatGaveIt() {
       final var target = Map.<String, Object>of("database", DB_NAME, "resource", RESOURCE_NAME, "nodeKey", 2);
