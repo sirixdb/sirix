@@ -278,6 +278,28 @@ final class ImportIdentityConformanceTest {
     assertSame(identity, "court person", "court person shall");
   }
 
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void repeatedWordsDoNotDisplaceTheMostSimilarCandidate(final Format format) {
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT,
+        list(format, List.of("court person duty", "court court", "court court", "court court", "court court")),
+        list(format, List.of("court person")));
+
+    assertSame(identity, "court person duty", "court person");
+  }
+
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aWordRepeatedInOneTextIsNotCommonAcrossManyNodes(final Format format) {
+    final String stored = "court ".repeat(80) + "fee";
+    final String imported = "court ".repeat(79) + "duty";
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT,
+        list(format, List.of("court person duty", "court person duty", "court person duty", "court person duty",
+            stored)), list(format, List.of(imported)));
+
+    assertSame(identity, stored, imported);
+  }
+
   @Test
   void aRenamedChildDoesNotHideTheOnlyRemainingChildOfAName() {
     final Identity identity = load(Format.XML, VersioningType.SLIDING_SNAPSHOT,

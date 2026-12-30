@@ -14,7 +14,8 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>
  * An index of the words of the stored nodes proposes the candidates, so nodes that share no word
- * are never compared. A word that many nodes have proposes only a few of them: the work grows with
+ * are never compared. Words shared by very many nodes are left out of candidate selection unless
+ * a node has only such words, when its rarest word proposes at most 64 nodes. The work grows with
  * the number of words and not with the product of the two sets.
  */
 final class SimilarPairs {
@@ -65,6 +66,8 @@ final class SimilarPairs {
 
   /** Word in the upper half, index of the stored node in the lower half, sorted. */
   private long[] postings = new long[256];
+
+  private int[] occurrences = new int[256];
 
   private int[] scores = new int[16];
 
@@ -149,15 +152,33 @@ final class SimilarPairs {
       }
     }
     Arrays.sort(postings, 0, size);
-    return size;
+    occurrences = IntArrays.grow(occurrences, size, 0);
+    int distinct = 0;
+    for (int i = 0; i < size;) {
+      final long posting = postings[i];
+      final int start = i++;
+      while (i < size && postings[i] == posting) {
+        i++;
+      }
+      postings[distinct] = posting;
+      occurrences[distinct++] = i - start;
+    }
+    return distinct;
   }
 
   private void propose(final int item, final int size) {
     // The number of nodes with the word in the upper half, its first posting in the lower half.
     long rarest = Long.MAX_VALUE;
     boolean proposed = false;
-    for (int i = newBags.start(item); i < newBags.end(item); i++) {
+    int rarestCount = 0;
+    final int end = newBags.end(item);
+    for (int i = newBags.start(item); i < end;) {
       final int word = newBags.words.getInt(i);
+      final int start = i++;
+      while (i < end && newBags.words.getInt(i) == word) {
+        i++;
+      }
+      final int count = i - start;
       final int from = lowerBound((long) word << 32, size);
       final int to = lowerBound((long) word << 32 | 0xFFFFFFFFL, size);
       if (to == from) {
@@ -165,13 +186,18 @@ final class SimilarPairs {
       }
       if (to - from <= COMMON_WORD) {
         proposed = true;
-        score(from, to, WordHashes.weight(word));
+        score(from, to, WordHashes.weight(word), count);
       } else {
-        rarest = Math.min(rarest, (long) (to - from) << 32 | from);
+        final long candidate = (long) (to - from) << 32 | from;
+        if (candidate < rarest) {
+          rarest = candidate;
+          rarestCount = count;
+        }
       }
     }
     if (!proposed && rarest != Long.MAX_VALUE) {
-      score((int) rarest, (int) rarest + COMMON_WORD, 1);
+      score((int) rarest, (int) rarest + COMMON_WORD,
+          WordHashes.weight((int) (postings[(int) rarest] >> 32)), rarestCount);
     }
   }
 
@@ -182,29 +208,30 @@ final class SimilarPairs {
         : -found - 1;
   }
 
-  private void score(final int from, final int to, final int weight) {
+  private void score(final int from, final int to, final int weight, final int count) {
     for (int i = from; i < to; i++) {
       final int oldItem = (int) postings[i];
       if (scores[oldItem] == 0) {
         touched.add(oldItem);
       }
-      scores[oldItem] += weight;
+      scores[oldItem] += weight * Math.min(occurrences[i], count);
     }
   }
 
   /** Puts the candidates with the highest scores into {@link #best}. */
   private int selectBest(final IntArrayList oldNodes, final int newItem, final int newNode) {
     int count = 0;
+    final int newWeight = newBags.weight(newItem);
     for (int i = 0; i < touched.size(); i++) {
       final int oldItem = touched.getInt(i);
-      if (count == CANDIDATES && !better(oldItem, best[count - 1], newItem)
+      if (count == CANDIDATES && !better(oldItem, best[count - 1], newWeight)
           || !filter.mayMatch(oldNodes.getInt(oldItem), newNode)) {
         continue;
       }
       int position = count < CANDIDATES
           ? count++
           : count - 1;
-      while (position > 0 && better(oldItem, best[position - 1], newItem)) {
+      while (position > 0 && better(oldItem, best[position - 1], newWeight)) {
         best[position] = best[position - 1];
         position--;
       }
@@ -213,12 +240,9 @@ final class SimilarPairs {
     return count;
   }
 
-  private boolean better(final int first, final int second, final int newItem) {
-    final int newWeight = newBags.weight(newItem);
-    final long firstScore = (long) Math.min(scores[first], Math.min(oldBags.weight(first), newWeight))
-        * (oldBags.weight(second) + newWeight);
-    final long secondScore = (long) Math.min(scores[second], Math.min(oldBags.weight(second), newWeight))
-        * (oldBags.weight(first) + newWeight);
+  private boolean better(final int first, final int second, final int newWeight) {
+    final long firstScore = (long) scores[first] * (oldBags.weight(second) + newWeight);
+    final long secondScore = (long) scores[second] * (oldBags.weight(first) + newWeight);
     return firstScore > secondScore || firstScore == secondScore && first < second;
   }
 

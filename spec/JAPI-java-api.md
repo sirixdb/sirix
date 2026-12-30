@@ -494,7 +494,7 @@ The identity of a node is its node key; the history of a node is what its key he
 5. The values read, the memory and the allocated bytes MUST grow with the number of nodes and not with the product of the two documents: a value is read at most four times in each document for a list of entries, and in nested parts once more for each level above it that equality does not decide, and the import of such a list over an equal one allocates at most 1,024 bytes for each node of the two documents.
 6. In JSON, a name decides about the members of an object that is kept, before their content does: rule 2 of [JAPI-308](#japi-308--a-new-version-keeps-the-identity-of-its-fields).
 
-What is not promised: which one of several equal small texts is which when their context changed too (a unique small subtree follows rule 1), and the identity of a text of which most words changed. A reader of the history MUST NOT take a kept key as proof that a person changed this very node.
+Words that very many nodes share may be left out when partners are looked for. What is not promised: which one of several equal small texts is which when their context changed too (a unique small subtree follows rule 1), and the identity of a text of which most words changed. A reader of the history MUST NOT take a kept key as proof that a person changed this very node.
 
 ### JAPI-310 — An import ends and holds exactly the imported document
 

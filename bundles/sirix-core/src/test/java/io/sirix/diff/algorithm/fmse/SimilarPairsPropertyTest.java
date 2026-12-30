@@ -66,6 +66,16 @@ final class SimilarPairsPropertyTest {
     }
   }
 
+  @Property(tries = 160)
+  void theBestSinglePartnerAmongRepeatedWordTextsMatchesTheExhaustiveOracle(@ForAll final long seed)
+      throws IOException {
+    final Random random = new Random(seed);
+    final List<String> stored = texts(random, 1 + random.nextInt(40));
+    final List<String> imported = texts(random, 1);
+
+    assertEquals(model(stored, imported, Set.of(), 0), find(stored, imported, Set.of(), 0));
+  }
+
   /** Three of ten words, and one word less. */
   @Example
   void theThresholdIsPartOfTheSimilarTexts() throws IOException {
@@ -110,6 +120,14 @@ final class SimilarPairsPropertyTest {
   @Example
   void aTextOfOneWordThatAllHaveFindsAPartner() throws IOException {
     assertEquals(List.of(new Pair(0, 0)), find(Collections.nCopies(100, "yes"), List.of("yes sir"), Set.of(), 50));
+  }
+
+  @Example
+  void theCommonWordFallbackCountsRepeatedOccurrences() throws IOException {
+    final List<String> stored = new ArrayList<>(Collections.nCopies(100, "court duty"));
+    stored.set(1, "court court");
+
+    assertEquals(List.of(new Pair(1, 0)), find(stored, List.of("court court"), Set.of(), 50));
   }
 
   /** A word of 64 texts still proposes all of them, also when a rarer word proposes another text. */
