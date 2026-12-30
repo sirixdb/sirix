@@ -46,6 +46,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.FutureTask;
 import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -202,10 +203,11 @@ final class OlderFragmentChecksumsColumnReadTest {
 
   /**
    * Where nothing is verified, a scan reads the front of a page and its column table, and not its
-   * records. A long list in front of the page does not change that.
+   * records. A long list in front of the page does not change that. The workers of a scan are new
+   * threads.
    */
   @Test
-  void aLongListDoesNotMakeAScanReadTheRecords() {
+  void aLongListDoesNotMakeAScanReadTheRecords() throws Exception {
     final Path path = directory.resolve("store");
     ParentPageStores.create(path, VersioningType.SLIDING_SNAPSHOT, 32, OBJECTS, false);
     ParentPageStores.run(path, OBJECTS, 34, Transactions.ONE, 0, 0);
@@ -214,7 +216,11 @@ final class OlderFragmentChecksumsColumnReadTest {
 
     final long bounded = AbstractReader.regionChunkHits();
     final long whole = AbstractReader.regionChunkFallbacks();
-    assertEquals(32, columns(path, head));
+    final FutureTask<Integer> scan = new FutureTask<>(() -> columns(path, head));
+    final Thread worker = new Thread(scan, "scan");
+    worker.start();
+    assertEquals(32, scan.get());
+    worker.join();
 
     assertEquals(0, AbstractReader.regionChunkFallbacks() - whole, "pages read as a whole");
     assertEquals(32, AbstractReader.regionChunkHits() - bounded);

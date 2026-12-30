@@ -112,7 +112,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEnc
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
-tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
+tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.io.ChunkedRegionReadTest"]
 
 [[association]]
 class = "io.sirix.access.InMemoryResources"
