@@ -20,8 +20,9 @@
   requires that no comparison starts and no record is read, for the diff-annotated read and the flat
   diff. `ConcurrentXmlDiffTest` holds one XML diff and requires diffs of another and of the same
   resource to finish.
-- Before-fix execution: recorded with `.github/scripts/fail_before.py` in
-  `.github/evidence/diff-tree-server.json`; both tests fail on the merge base and pass with the fix.
+- Before-fix execution: with `.github/scripts/fail_before.py` on the branch of
+  [#1717](https://github.com/sirixdb/sirix/pull/1717); both tests fail on its merge base `c51e8e77bc` and
+  pass with the fix.
 - Lesson: a close handler reports only a close that happens after it is set. Code that registers one
   must also ask whether the connection is closed already, after registering. When a lock is
   removed from one entry point of a family, check the other entry points in the same change.
