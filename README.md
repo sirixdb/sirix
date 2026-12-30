@@ -565,7 +565,8 @@ are converted as UTC, independently of the query's implicit timezone.
 
 The query context captures `current-dateTime()` on first use with the JVM's timezone
 offset at that instant. `current-date()`, `current-time()`, and `implicit-timezone()`
-derive from that same snapshot, which remains stable for the context's lifetime. In `sirix-shell` each query takes its own.
+derive from that same snapshot, which remains stable for the context's lifetime. In `sirix-shell`
+each query takes its own snapshot; it follows the system clock, including any clock adjustments.
 
 ### Temporal Axis Functions
 

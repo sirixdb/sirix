@@ -47,9 +47,7 @@ lifetimes and result values are unchanged. No new commands are introduced.
 10. When a query has failed and one of its reads does not end, one line for each such read follows the
     report of the failure on standard error, in the same colour: `Still running: ` and what it reads,
     the revision and the resource (QRY-806). Tests: `ShellOutputTest`, `StalledTaskReleaseTest`.
-11. Each query of a session or script reads the clock anew: `current-dateTime()` and the functions
-    derived from it stand still within one query and never go back to an earlier query's instant, so
-    that `jn:open(..., current-dateTime())` finds what the session has just committed.
+11. Query clock snapshots follow the [time-travel usage reference](../README.md#access-by-revision-number-or-timestamp).
     Test: `ShellCommandLineTest`.
 
 Verification includes adversarial chunk boundaries, unterminated input, supplementary
