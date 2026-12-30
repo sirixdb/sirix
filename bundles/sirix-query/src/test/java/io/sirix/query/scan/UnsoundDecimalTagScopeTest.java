@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -86,6 +87,7 @@ final class UnsoundDecimalTagScopeTest {
 
   @Test
   @DisplayName("the sound neighbour keeps its column on the page that holds the unsound field")
+  @SlottedPages("the columns that the slotted form stores")
   void theSoundNeighbourKeepsItsColumn() throws Exception {
     final String predicate = "$u.rate gt 45.5";
     final long viaRecords = count(predicate, false);
