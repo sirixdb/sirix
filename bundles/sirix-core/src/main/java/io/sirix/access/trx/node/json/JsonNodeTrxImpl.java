@@ -794,6 +794,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
 
       rejectBareChildUnderObjectField(kind, "object");
@@ -801,11 +802,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException(
             "Insert is not allowed if current node is not the document-, an object key- or a json array node!");
 
-      if (nodeHashing.isBulkInsert()) {
-        checkAccessAndCommitBulk();
-      } else {
-        checkAccessAndCommit();
-      }
+      accountMutation();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
       final long parentPathNodeKey = indexController.hasAnyPrimitiveIndex()
@@ -859,6 +856,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
 
       rejectBareChildUnderObjectField(kind, "object");
@@ -866,11 +864,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException(
             "Insert is not allowed if current node is not the document-, an object key- or a json array node!");
 
-      if (nodeHashing.isBulkInsert()) {
-        checkAccessAndCommitBulk();
-      } else {
-        checkAccessAndCommit();
-      }
+      accountMutation();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
       final long parentPathNodeKey = indexController.hasAnyPrimitiveIndex()
@@ -927,8 +921,9 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkMutationAccess();
         checkPrecondition();
-        checkAccessAndCommit();
+        accountMutation();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -979,8 +974,9 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkMutationAccess();
         checkPrecondition();
-        checkAccessAndCommit();
+        accountMutation();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1075,13 +1071,14 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       // OBJECT_NAMED_OBJECT IS the parent OBJECT under fusion — accept it as valid cursor.
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
       }
       final QNm name = nameToQNm.qNmFor(key);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
       final long parentKey = structNode.getNodeKey();
@@ -1144,6 +1141,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
@@ -1413,12 +1411,13 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object key node!");
       }
       final QNm name = nameToQNm.qNmFor(key);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
       final long parentKey = currentNode.getParentKey();
@@ -1659,12 +1658,13 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object key node!");
       }
       final QNm name = nameToQNm.qNmFor(key);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
       final long parentKey = currentNode.getParentKey();
@@ -1720,6 +1720,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
 
       // P2: OBJECT_NAMED_OBJECT (fused structural) acts as an object for child-insertion. The
@@ -1731,7 +1732,7 @@ final class JsonNodeTrxImpl extends
 
       final byte[] text = preparePrimitiveText(value);
       final QNm name = nameToQNm.qNmFor(key);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
 
@@ -1782,6 +1783,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
 
       // Accept any record that plays the OBJECT_KEY role (legacy OBJECT_KEY OR any fused
@@ -1794,7 +1796,7 @@ final class JsonNodeTrxImpl extends
 
       final byte[] text = preparePrimitiveText(value);
       final QNm name = nameToQNm.qNmFor(key);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
 
@@ -1926,6 +1928,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       if (kind != NodeKind.OBJECT && kind != NodeKind.OBJECT_NAMED_OBJECT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
@@ -1961,6 +1964,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       if (!kind.playsObjectKeyRole()) {
         throw new SirixUsageException(
@@ -1969,7 +1973,7 @@ final class JsonNodeTrxImpl extends
 
       final byte[] text = preparePrimitiveText(value);
       final QNm name = nameToQNm.qNmFor(key);
-      checkAccessAndCommitForInsert();
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
       final long parentKey = currentNode.getParentKey();
@@ -2081,6 +2085,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       // OBJECT_NAMED_ARRAY plays the ARRAY role under fusion — its
       // first/last-child slot is the array body, exactly like ARRAY. Accept it.
@@ -2089,11 +2094,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException(
             "Insert is not allowed if current node is not the document node or an object key node!");
 
-      if (nodeHashing.isBulkInsert()) {
-        checkAccessAndCommitBulk();
-      } else {
-        checkAccessAndCommit();
-      }
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
 
@@ -2141,6 +2142,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
       // OBJECT_NAMED_ARRAY plays the ARRAY role under fusion — its
       // first/last-child slot is the array body, exactly like ARRAY. Accept it.
@@ -2149,11 +2151,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException(
             "Insert is not allowed if current node is not the document node or an object key node!");
 
-      if (nodeHashing.isBulkInsert()) {
-        checkAccessAndCommitBulk();
-      } else {
-        checkAccessAndCommit();
-      }
+      accountMutation();
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
 
@@ -2207,8 +2205,9 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkMutationAccess();
         checkPrecondition();
-        checkAccessAndCommit();
+        accountMutation();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -2254,8 +2253,9 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkMutationAccess();
         checkPrecondition();
-        checkAccessAndCommit();
+        accountMutation();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -2300,6 +2300,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final NodeKind kind = getKind();
 
       if (!kind.playsObjectKeyRole())
@@ -2325,7 +2326,7 @@ final class JsonNodeTrxImpl extends
       final ObjectRecordValue<?> newValue = text == null
           ? value
           : new ByteStringValue(text);
-      checkAccessAndCommit();
+      accountMutation();
       final long nodeKey = getNodeKey();
       final String keyName = getName().getLocalName();
       final DiffTuple pending = updateOperationsUnordered.get(nodeKey);
@@ -2379,7 +2380,7 @@ final class JsonNodeTrxImpl extends
       return true;
     }
     if (kind == NodeKind.OBJECT_NAMED_NULL && value instanceof NullValue) {
-      checkAccessAndCommit();
+      accountMutation();
       return true;
     }
     return false;
@@ -2725,6 +2726,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccessForInsert();
       final NodeKind kind = getKind();
 
       if (kind == NodeKind.OBJECT_NAMED_OBJECT) {
@@ -2737,11 +2739,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException("Insert is not allowed if current node is not an array-node!");
       }
 
-      if (nodeHashing.isBulkInsert()) {
-        checkAccessAndCommitBulk();
-      } else {
-        checkAccessAndCommit();
-      }
+      accountMutation();
 
       final StructNode structNode = nodeReadOnlyTrx.getStructuralNodeView();
       final boolean pathStatsEnabled = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
@@ -2819,8 +2817,9 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkMutationAccess();
         checkPrecondition();
-        checkAccessAndCommit();
+        accountMutation();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -3018,6 +3017,7 @@ final class JsonNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
+      checkMutationAccess();
       if (fromKey < 0 || fromKey > getMaxNodeKey()) {
         throw new IllegalArgumentException("Argument must be a valid node key!");
       }
@@ -3052,7 +3052,7 @@ final class JsonNodeTrxImpl extends
         if (getFirstChildKey() != fromKey) {
           indexController.validateStructuralChange();
         }
-        checkAccessAndCommit();
+        accountMutation();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
@@ -3151,6 +3151,7 @@ final class JsonNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
+      checkMutationAccess();
       if (fromKey < 0 || fromKey > getMaxNodeKey()) {
         throw new IllegalArgumentException("Argument must be a valid node key!");
       }
@@ -3178,7 +3179,7 @@ final class JsonNodeTrxImpl extends
         if (getRightSiblingKey() != fromKey) {
           indexController.validateStructuralChange();
         }
-        checkAccessAndCommit();
+        accountMutation();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
 
@@ -3276,6 +3277,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       if (fromKey < 0 || fromKey > getMaxNodeKey() || fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Argument must identify a different existing node!");
       }
@@ -3572,12 +3574,13 @@ final class JsonNodeTrxImpl extends
 
     boolean countedOperationStarted = false;
     try {
+      checkMutationAccess();
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062). Must also run BEFORE the page
       // guard below — an auto-commit re-instantiates the page transaction, and the guard has to
       // come from the current one.
       validateRemoval();
-      checkAccessAndCommit();
+      accountMutation();
 
       // CRITICAL FIX: Acquire a separate guard on the current node's page
       // to prevent it from being modified/evicted during the PostOrderAxis traversal
@@ -4034,6 +4037,7 @@ final class JsonNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean renameStarted = false;
     try {
+      checkMutationAccess();
       final NodeKind currentKind = getKind();
       if (!currentKind.playsObjectKeyRole()) {
         throw new SirixUsageException("Not allowed if current node is not an object key node!");
@@ -4042,11 +4046,11 @@ final class JsonNodeTrxImpl extends
       if (renamed.equals(nodeReadOnlyTrx.getName())) {
         // No-op rename: nothing changes, so no listener may observe a structural episode —
         // notifying here would (correctly) reject the call during an append-only bulk load.
-        checkAccessAndCommit();
+        accountMutation();
         return this;
       }
       indexController.validateStructuralChange();
-      checkAccessAndCommit();
+      accountMutation();
       final JsonHashingMutation hashes = ((JsonNodeHashing) nodeHashing).mutation();
       final boolean updateHashes = (!nodeHashing.isBulkInsert() || nodeHashing.isAutoCommit()) && hashes.begin();
       final ImmutableJsonNode node = (ImmutableJsonNode) nodeReadOnlyTrx.getStructuralNode();
@@ -4206,6 +4210,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final NodeKind kind = getKind();
       if (kind != NodeKind.STRING_VALUE && kind != NodeKind.OBJECT_NAMED_STRING) {
         throw new SirixUsageException("Not allowed if current node is not a string value node!");
@@ -4218,7 +4223,7 @@ final class JsonNodeTrxImpl extends
       }
 
       final byte[] byteVal = getBytes(value);
-      checkAccessAndCommit();
+      accountMutation();
 
       final long nodeKey = getNodeKey();
       moveToParent();
@@ -4268,6 +4273,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final NodeKind kind = getKind();
       if (kind != NodeKind.BOOLEAN_VALUE && kind != NodeKind.OBJECT_NAMED_BOOLEAN) {
         throw new SirixUsageException("Not allowed if current node is not a boolean value node!");
@@ -4277,7 +4283,7 @@ final class JsonNodeTrxImpl extends
         return setBooleanValueFused(value);
       }
 
-      checkAccessAndCommit();
+      accountMutation();
 
       final long nodeKey = getNodeKey();
       final boolean statsOn = pathSummaryWriter != null && pathSummaryWriter.isPathStatisticsEnabled();
@@ -4331,6 +4337,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final NodeKind kind = getKind();
       if (kind != NodeKind.NUMBER_VALUE && kind != NodeKind.OBJECT_NAMED_NUMBER) {
         throw new SirixUsageException("Not allowed if current node is not a number value node!");
@@ -4339,7 +4346,7 @@ final class JsonNodeTrxImpl extends
         // In-place number update on fused record — see setStringValueFused comment.
         return setNumberValueFused(value);
       }
-      checkAccessAndCommit();
+      accountMutation();
 
       final long nodeKey = getNodeKey();
       moveToParent();
@@ -4395,7 +4402,7 @@ final class JsonNodeTrxImpl extends
 
   private JsonNodeTrx setStringValueFused(final String value) {
     final byte[] byteVal = getBytes(value);
-    checkAccessAndCommit();
+    accountMutation();
 
     final long nodeKey = getNodeKey();
     ObjectNamedStringNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
@@ -4434,7 +4441,7 @@ final class JsonNodeTrxImpl extends
   }
 
   private JsonNodeTrx setBooleanValueFused(final boolean value) {
-    checkAccessAndCommit();
+    accountMutation();
 
     final long nodeKey = getNodeKey();
     ObjectNamedBooleanNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
@@ -4469,7 +4476,7 @@ final class JsonNodeTrxImpl extends
   }
 
   private JsonNodeTrx setNumberValueFused(final Number value) {
-    checkAccessAndCommit();
+    accountMutation();
 
     final long nodeKey = getNodeKey();
     ObjectNamedNumberNode node = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
@@ -5038,6 +5045,7 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
+      checkMutationAccess();
       final long anchor = getNodeKey();
       if (key <= getMaxNodeKey() && moveTo(key)) {
         moveTo(anchor);
@@ -5054,7 +5062,7 @@ final class JsonNodeTrxImpl extends
         }
       }
       validateCopyPosition(copyKind, position);
-      checkAccessAndCommit();
+      accountMutation();
       final var revisionRoot = storageEngineWriter.getActualRevisionRootPage();
       final long maxNodeKey = revisionRoot.getMaxNodeKeyInDocumentIndex();
       beginCompoundOperation();
@@ -5084,6 +5092,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_FIRST_CHILD);
       moveTo(nodeKey);
@@ -5104,6 +5113,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_LEFT_SIBLING);
       // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
@@ -5127,6 +5137,7 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
+      checkMutationAccess();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
       moveTo(nodeKey);
@@ -5159,7 +5170,7 @@ final class JsonNodeTrxImpl extends
         rtx.moveToFirstChild();
       }
       validateCopyPosition(rtx.getKind(), insert);
-      checkAccessAndCommit();
+      accountMutation();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time,
       // so an automatic commit between them would publish half the copied subtree (TXN-902).

@@ -1222,8 +1222,10 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    storage-level writer, and the admission of a node writer or a page writer through any session
    and any database handle, whether the failed writer is still open or closed, and for a request
    that was waiting for it when the commit failed. A refused operation MUST leave the data and
-   revisions files as they are: it writes, truncates and recovers nothing. No force and no write-through write may be
-   issued on that resource's data or revisions file in that instance, by the failed writer, its
+   revisions files as they are: it writes, truncates and recovers nothing. A node mutation MUST check
+   the writer fence before inspecting its cursor, records or indexes to validate the proposed change;
+   a healthy writer then validates the change before accounting for it or rotating an epoch. No
+   force and no write-through write may be issued on that resource's data or revisions file in that instance, by the failed writer, its
    close, the session close, the shared channel pool or anything else. A later failure, a cleanup
    failure included, MUST NOT replace the first cause. Published revisions stay readable; N MUST
    NOT be published in that instance, whatever its beacons hold: a lookup by time, the timestamp of

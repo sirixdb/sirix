@@ -4,12 +4,19 @@
 
 package io.sirix.access.trx.node;
 
+import io.brackit.query.atomic.QNm;
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountModel;
 import io.sirix.counts.CountSeam;
 import io.sirix.exception.CommitOutcomeUnknownException;
@@ -32,15 +39,18 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.LongStream;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -332,30 +342,65 @@ final class AbstractNodeTrxImplTest {
   }
 
   /**
-   * Clauses 2 and 3: a wait for the commit, a mutation and a second commit all name the first
-   * failure, and as the transaction's own commit. The close has nothing left to report.
+   * Clauses 2 and 3: every use names the first failure, including mutations whose refusal
+   * preflight would ordinarily inspect the cursor or its neighbours before accounting for a change.
    */
-  @Test
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
   @Verifies("TXN-705")
-  void everyUseOfAWriterWhoseCommitIsUncertainRepeatsItsReport() throws Exception {
+  void everyUseOfAWriterWhoseCommitIsUncertainRepeatsItsReport(final Flavor flavor) throws Exception {
     final Path root = temporary.toRealPath();
+    final Path database = root.resolve("store");
     try (final ForceFaults faults = ForceFaults.install(root)) {
-      final Path database = createStore(root);
-      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
-          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      FaultedStore.create(database, flavor, StorageType.FILE_CHANNEL);
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+          final NodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
         final NodeTrx writer = session.beginNodeTrx();
         FaultedStore.insert(writer, 1);
+        assertTrue(((NodeCursor) source).moveToFirstChild());
         faults.arm(1, Loss.KEPT);
-        final int candidate = assertThrows(CommitOutcomeUnknownException.class, writer::commit).getRevision();
+        final CommitOutcomeUnknownException first = assertThrows(CommitOutcomeUnknownException.class, writer::commit);
 
-        for (final Executable use : List.<Executable>of(writer::awaitPendingAsyncCommit,
-            () -> FaultedStore.mutateInPlace(writer), writer::commit)) {
-          final CommitOutcomeUnknownException again = assertThrows(CommitOutcomeUnknownException.class, use);
-          assertEquals(candidate, again.getRevision());
-          assertFalse(again.isRefusal(), "it is the transaction's own commit");
+        try {
+          final List<Executable> uses = new ArrayList<>();
+          uses.add(writer::awaitPendingAsyncCommit);
+          uses.add(writer::commit);
+          if (writer instanceof final JsonNodeTrx json) {
+            uses.add(() -> json.insertNumberValueAsRightSibling(2));
+            uses.add(() -> json.insertNumberValueAsFirstChild(2));
+            uses.add(() -> json.insertObjectRecordWithPrimitiveAsFirstChild("field", new StringValue("value")));
+            uses.add(() -> json.insertObjectRecordAsLastChild("field", new StringValue("value")));
+            uses.add(() -> json.insertObjectRecordAsLastChild("field", ObjectValue.INSTANCE));
+            uses.add(() -> json.replaceObjectRecordValue(new StringValue("value")));
+            uses.add(() -> json.setStringValue("value"));
+            uses.add(() -> json.setNumberValue(2));
+            uses.add(() -> json.insertObjectAsLeftSibling());
+            uses.add(() -> json.copySubtreeAsRightSibling((JsonNodeReadOnlyTrx) source));
+            uses.add(() -> json.moveSubtreeToFirstChild(1));
+            uses.add(() -> json.setObjectKeyName("refused"));
+          } else {
+            final XmlNodeTrx xml = (XmlNodeTrx) writer;
+            uses.add(() -> xml.insertNamespace(new QNm("urn:example", "ex", "")));
+            uses.add(() -> xml.copySubtreeAsFirstChild((XmlNodeReadOnlyTrx) source));
+            uses.add(() -> xml.replaceNode((XmlNodeReadOnlyTrx) source));
+            uses.add(() -> xml.setName(new QNm("refused")));
+            uses.add(() -> xml.setValue("refused"));
+            uses.add(() -> xml.insertElementAsFirstChild(new QNm("refused")));
+            uses.add(() -> xml.moveSubtreeToFirstChild(1));
+          }
+          uses.add(() -> FaultedStore.mutateInPlace(writer));
+          assertAll(uses.stream().map(use -> (Executable) () -> {
+            final CommitOutcomeUnknownException again = assertThrows(CommitOutcomeUnknownException.class, use);
+            assertEquals(first.getRevision(), again.getRevision());
+            assertEquals(first.getCommitTimestamp(), again.getCommitTimestamp());
+            assertSame(first.getCause(), again.getCause());
+            assertFalse(again.isRefusal(), "it is the transaction's own commit");
+          }));
+        } finally {
+          assertDoesNotThrow(writer::close);
+          assertTrue(writer.isClosed());
         }
-        assertDoesNotThrow(writer::close);
-        assertTrue(writer.isClosed());
       }
     }
   }
