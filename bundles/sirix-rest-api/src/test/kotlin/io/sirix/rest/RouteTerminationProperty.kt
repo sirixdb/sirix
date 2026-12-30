@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import net.jqwik.api.Arbitraries
 import net.jqwik.api.Arbitrary
 import net.jqwik.api.Combinators
+import net.jqwik.api.Example
 import net.jqwik.api.ForAll
 import net.jqwik.api.Property
 import net.jqwik.api.Provide
@@ -42,6 +43,12 @@ internal class RouteTerminationProperty {
         assertNull(probe.failure(request)) { request.toString() }
     }
 
+    @Example
+    fun aFreshContainerServesRequests() = runBlocking {
+        val operation = DocumentedOperation.all.first { it.id == "health" }
+        assertNull(probe.await().failure(RouteProbe.Request(operation, "/health")))
+    }
+
     @Provide
     fun requests(): Arbitrary<RouteProbe.Request> = Arbitraries.of(DocumentedOperation.all).flatMap { operation ->
         val segments = Arbitraries.of(RouteProbe.STORED.keys + RouteProbe.SEGMENTS)
@@ -69,8 +76,8 @@ internal class RouteTerminationProperty {
             "", "*", "abc", ";;", "*/*", "text/csv", RouteProbe.JSON, RouteProbe.XML, "Bearer abc", "\"0000000000000001.1\""
         )
 
-        val probe = CompletableDeferred<RouteProbe>()
-        val finished = CompletableDeferred<Unit>()
+        lateinit var probe: CompletableDeferred<RouteProbe>
+        lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
         lateinit var server: Deferred<Unit>
 
@@ -78,6 +85,8 @@ internal class RouteTerminationProperty {
         @JvmStatic
         @BeforeContainer
         fun startServer() {
+            probe = CompletableDeferred()
+            finished = CompletableDeferred()
             directory = Files.createTempDirectory("route-termination")
             server = CoroutineScope(Dispatchers.IO).async {
                 OfflineIdentityProvider.running { provider ->

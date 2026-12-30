@@ -6,6 +6,7 @@ import io.sirix.access.ResourceConfiguration
 import io.sirix.api.Database
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.io.StorageType
+import io.sirix.rest.RouteProbe
 import io.sirix.service.xml.shredder.XmlShredder
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
@@ -18,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import net.jqwik.api.Arbitraries
 import net.jqwik.api.Arbitrary
 import net.jqwik.api.Combinators
+import net.jqwik.api.Example
 import net.jqwik.api.ForAll
 import net.jqwik.api.Property
 import net.jqwik.api.Provide
@@ -85,6 +87,13 @@ class XmlLimitedReadProperty {
                 writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document))
             }
         }
+    }
+
+    @Example
+    fun aFreshContainerServesRequests() = runBlocking {
+        val (client, port) = endpoint.await()
+        val response = client.get(port, RouteProbe.HOST, "/health").timeout(RouteProbe.LIMIT_MS).send().coAwait()
+        assertEquals(200, response.statusCode())
     }
 
     @Provide
@@ -156,7 +165,6 @@ class XmlLimitedReadProperty {
     }
 
     private companion object {
-        // Set in startServer(): one JVM can run this class more than once, as the mutation lane does.
         lateinit var endpoint: CompletableDeferred<Pair<WebClient, Int>>
         lateinit var finished: CompletableDeferred<Unit>
         lateinit var directory: Path
