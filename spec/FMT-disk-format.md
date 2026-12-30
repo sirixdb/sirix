@@ -3033,8 +3033,10 @@ name or a path, not for one node key.
    that comes back to a page after another one was opened in between has all places written, so that no scan after it looks for one.
 
 *Work.* A scan of a store with row pages reads the pages that it reads in a store without, and expands none. The
-reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). A scan knows from the
-reference that the store has row pages, and does not ask such a page for columns first. For a page and a path,
+reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). The form of a page is known
+when its image is read, and one read has to do: a scan that can do with the columns of a slotted page MUST NOT read such a page
+whole because the store also has pages of rows, and MUST NOT read a page of rows a second time because it asked for its columns first.
+A page with several fragments MAY be taken for one of rows when the one in front of it was. For a page and a path,
 with *S* shapes on the page and lanes of *R* rows, it reads at most
 
 | Part | Cache lines of 64 bytes |

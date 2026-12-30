@@ -5,7 +5,9 @@ package io.sirix.query.scan;
 
 import io.brackit.query.Query;
 import io.brackit.query.util.serialize.StringSerializer;
+import io.sirix.access.Databases;
 import io.sirix.budget.EngineWorkCounters;
+import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -104,5 +108,46 @@ final class RowScanWorkBudgetTest {
           query + " reads " + ofRows.warm + " pages of rows warm, and " + today.warm + " today");
     }
     assertEquals(expanded, ForcedForms.expandedPages(), "a scan made the slotted form of a page");
+  }
+
+  /** How many slotted pages of records the last scan left in memory, which are those that it read whole. */
+  private static long wholeSlottedPages() {
+    return Databases.getGlobalBufferManager().getRecordPageCache().asMap().values().stream()
+        .filter(page -> page.getIndexType() == IndexType.DOCUMENT && !page.holdsRows())
+        .count();
+  }
+
+  private long wholeSlottedPagesAfter(final Path location, final String query) {
+    RowScanStores.clearCaches();
+    try (var store = BasicJsonDBStore.newBuilder().location(location).storageType(StorageType.FILE_CHANNEL).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store);
+        PrintWriter out = new PrintWriter(new StringWriter())) {
+      new StringSerializer(out).serialize(new Query(chain, query).execute(context));
+      return wholeSlottedPages();
+    }
+  }
+
+  /** A writer chooses the form of each page, so most stores with rows have slotted pages too, and those are not read whole. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 5})
+  void aSlottedPageBesideRowsIsReadForItsColumnsOnly(final int others) {
+    final Path slotted = directory.resolve("slotted");
+    final Path mixed = directory.resolve("mixed");
+    RowScanStores.writeSlotted(slotted, RECORDS);
+    RowScanStores.writeMixed(mixed, RECORDS, others);
+    for (final String query : List.of("sum(for $u in " + RECORD + " return $u.id)",
+        "max(for $u in " + RECORD + " return $u.id)",
+        "count(for $u in " + RECORD + " where $u.id gt 700 return $u)")) {
+      final Work today = scan(slotted, query);
+      final Work ofBoth = scan(mixed, query);
+      assertEquals(today.answer, ofBoth.answer, query);
+      assertTrue(ofBoth.cold <= today.cold + READS_OF_THE_SHAPE_TABLE,
+          query + " reads " + ofBoth.cold + " pages of both forms cold, and " + today.cold + " today");
+      final long whole = wholeSlottedPagesAfter(slotted, query);
+      final long wholeBesideRows = wholeSlottedPagesAfter(mixed, query);
+      assertTrue(wholeBesideRows <= whole,
+          query + " reads " + wholeBesideRows + " slotted pages beside rows whole, and " + whole + " of a store without rows");
+    }
   }
 }
