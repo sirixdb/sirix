@@ -75,7 +75,6 @@ import io.sirix.node.Bytes;
 import org.jspecify.annotations.Nullable;
 
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLStreamException;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import io.sirix.access.trx.node.TransactionExecutionLock;
@@ -951,14 +950,6 @@ final class XmlNodeTrxImpl extends
     requireNonNull(reader);
     assert insertionPosition != null;
 
-    try {
-      if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
-        reader.next();
-      }
-    } catch (XMLStreamException e) {
-      throw new IllegalArgumentException(e);
-    }
-
     if (lock != null) {
       lock.lock();
     }
@@ -990,26 +981,13 @@ final class XmlNodeTrxImpl extends
         } finally {
           endCountedOperation();
         }
+        final long loadedKey = getNodeKey();
         xmlHashing().finishImport();
-        moveTo(nodeKey);
         if (countImported) {
-          storeImportedCounts(insertionPosition, frontier);
           moveTo(nodeKey);
+          storeImportedCounts(insertionPosition, frontier);
         }
-
-        switch (insertionPosition) {
-          case AS_FIRST_CHILD -> {
-            moveToFirstChild();
-            while (getKind() != NodeKind.ELEMENT && moveToRightSibling()) {
-              // Skip the leading non-element records.
-            }
-          }
-          case AS_RIGHT_SIBLING -> moveToRightSibling();
-          case AS_LEFT_SIBLING -> moveToLeftSibling();
-          default -> {
-          }
-          // May not happen.
-        }
+        moveTo(loadedKey);
 
         nodeHashing.setBulkInsert(false);
 
@@ -1036,19 +1014,9 @@ final class XmlNodeTrxImpl extends
   /**
    * Counts without hashes: counts every top-level record the import added next to the cursor's anchor
    * (keys above {@code frontier}) and reports the sum to their parent's chain once.
-   *
-   * <p>
-   * An import asked for a sibling position lands below the anchor instead of beside it when its text
-   * starts with a comment, a processing instruction or a text: the shredder inserts such a leading
-   * record as the anchor's first child and the root element as that record's right sibling. Counts
-   * follow the records, so a second walk takes the anchor's leading children above {@code frontier}
-   * and reports their sum to the chain that starts at the anchor. Each walk reports only what it
-   * found.
    */
   private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
-    final long anchorKey = getNodeKey();
     final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
-    final boolean beside = leftwards || insertionPosition == InsertPosition.AS_RIGHT_SIBLING;
     boolean found = switch (insertionPosition) {
       case AS_FIRST_CHILD -> moveToFirstChild();
       case AS_RIGHT_SIBLING -> moveToRightSibling();
@@ -1065,17 +1033,6 @@ final class XmlNodeTrxImpl extends
           : moveToRightSibling();
     }
     countMaintenance.add(storageEngineWriter, parentKey, counted);
-    if (!beside) {
-      return;
-    }
-    moveTo(anchorKey);
-    boolean below = moveToFirstChild();
-    long countedBelow = 0;
-    while (below && getNodeKey() > frontier) {
-      countedBelow += storeImportedSubtreeCounts();
-      below = moveToRightSibling();
-    }
-    countMaintenance.add(storageEngineWriter, anchorKey, countedBelow);
   }
 
   @Override
@@ -2366,12 +2323,17 @@ final class XmlNodeTrxImpl extends
       assert rtx.getRevisionNumber() == trx.getRevisionNumber();
       rtx.moveTo(trx.getNodeKey());
       assert rtx.getNodeKey() == trx.getNodeKey();
-      if (rtx.getKind() == NodeKind.XML_DOCUMENT) {
-        rtx.moveToFirstChild();
-      }
       if (!(rtx.isStructuralNode())) {
         throw new IllegalStateException(
             "Node to insert must be a structural node (Text, PI, Comment, Document root or Element)!");
+      }
+      // A document node stands for all of its children.
+      final boolean wholeDocument = rtx.getKind() == NodeKind.XML_DOCUMENT;
+      if (wholeDocument && !rtx.moveToFirstChild()) {
+        return;
+      }
+      if (insert != InsertPosition.AS_FIRST_CHILD) {
+        requireNoElementBesideRoot(rtx, wholeDocument);
       }
 
       // One publication scope and one count bracket: the copy inserts its records one at a time, and
@@ -2383,6 +2345,9 @@ final class XmlNodeTrxImpl extends
         beginCountedOperation();
         try {
           copyNode(rtx, insert);
+          while (wholeDocument && rtx.moveToRightSibling()) {
+            copyNode(rtx, InsertPosition.AS_RIGHT_SIBLING);
+          }
         } finally {
           endCountedOperation();
         }
@@ -2395,20 +2360,35 @@ final class XmlNodeTrxImpl extends
   }
 
   /**
-   * Copies the subtree the source cursor stands on, node by node (JAPI-303). The import parser must
-   * not take part: it trims texts and drops empty ones, as an import needs and a copy must not. The
-   * two cursors walk in step, so the walk keeps no state per level and a deep subtree needs no deep
-   * stack.
+   * Refuses to copy an element beside the document node or the root element. The source cursor ends
+   * where it was.
+   *
+   * @param rtx the source, on the node to copy or on the first of several
+   * @param siblings whether the nodes behind it are copied too
+   */
+  private void requireNoElementBesideRoot(final XmlNodeReadOnlyTrx rtx, final boolean siblings) {
+    if (getKind() != NodeKind.XML_DOCUMENT && getParentKey() != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+      return;
+    }
+    final long firstKey = rtx.getNodeKey();
+    boolean element = rtx.getKind() == NodeKind.ELEMENT;
+    while (!element && siblings && rtx.moveToRightSibling()) {
+      element = rtx.getKind() == NodeKind.ELEMENT;
+    }
+    if (element) {
+      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
+    }
+    rtx.moveTo(firstKey);
+  }
+
+  /**
+   * Copies the subtree the source cursor stands on, node by node (JAPI-303). The two cursors walk in
+   * step, so the walk keeps no state per level and a deep subtree needs no deep stack.
    *
    * @param rtx the source, on the root of the subtree
    * @param insert where to insert the root relative to this transaction's cursor
    */
   private void copyNode(final XmlNodeReadOnlyTrx rtx, final InsertPosition insert) {
-    if (rtx.getKind() == NodeKind.ELEMENT && insert != InsertPosition.AS_FIRST_CHILD
-        && (getKind() == NodeKind.XML_DOCUMENT || getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
-      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
-    }
-
     final long rootKey = rtx.getNodeKey();
     copyRecord(rtx, insert);
     while (true) {
@@ -2449,9 +2429,7 @@ final class XmlNodeTrxImpl extends
       case PROCESSING_INSTRUCTION -> pi(rtx.getName().getLocalName(), rtx.getValue(), insert);
       case COMMENT -> comment(rtx.getValue(), insert);
       // $CASES-OMITTED$
-      default -> {
-        // The document node of an empty document: there is nothing to copy.
-      }
+      default -> throw new IllegalStateException("No node below a document node: " + rtx.getKind());
     }
   }
 

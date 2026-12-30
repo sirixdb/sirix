@@ -43,6 +43,7 @@ import org.xml.sax.SAXException;
 import org.xml.sax.SAXNotRecognizedException;
 import org.xml.sax.SAXNotSupportedException;
 import org.xml.sax.XMLReader;
+import org.xml.sax.ext.LexicalHandler;
 import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
 
@@ -151,14 +152,18 @@ public final class SAXSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
   }
 
   /**
-   * Generates a comment event.
+   * Generates a comment event. SAX reports comments to a {@link LexicalHandler} only; to a handler
+   * that is none a comment is never reported as text (JAPI-314).
    *
    * @param rtx {@link XmlNodeReadOnlyTrx} implementation
    */
   private void generateComment(final XmlNodeReadOnlyTrx rtx) {
+    if (!(contentHandler instanceof LexicalHandler lexicalHandler)) {
+      return;
+    }
     try {
       final char[] content = rtx.getValue().toCharArray();
-      contentHandler.characters(content, 0, content.length);
+      lexicalHandler.comment(content, 0, content.length);
     } catch (final SAXException e) {
       LOGGER.error(e.getMessage(), e);
     }

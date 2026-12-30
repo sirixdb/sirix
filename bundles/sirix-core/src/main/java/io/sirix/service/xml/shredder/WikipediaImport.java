@@ -208,7 +208,9 @@ public final class WikipediaImport implements Import<StartElement> {
   private static XMLEventReader createReader(final FileInputStream input) throws XMLStreamException {
     final XMLInputFactory xmlif = XMLInputFactory.newInstance();
     xmlif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    return xmlif.createXMLEventReader(input);
+    // The pages are found by their tags, so the import leaves out the indentation; it is an importer of
+    // records, and no text loses a character.
+    return XmlShredder.dropWhitespaceOnlyText(xmlif.createXMLEventReader(input));
   }
 
   /**
@@ -273,12 +275,7 @@ public final class WikipediaImport implements Import<StartElement> {
       while (mReader.hasNext()) {
         final XMLEvent event = mReader.nextEvent();
 
-        if (isWhitespace(event)) {
-          continue;
-        }
-
-        // Add event to page or revision metadata list if it's not a
-        // whitespace.
+        // Add event to page or revision metadata list.
         mPageEvents.add(event);
 
         switch (event.getEventType()) {
@@ -494,16 +491,6 @@ public final class WikipediaImport implements Import<StartElement> {
     }
 
     return sb.toString();
-  }
-
-  /**
-   * Determines if the current event is a whitespace event.
-   *
-   * @param event {@link XMLEvent} to check.
-   * @return true if it is whitespace, otherwise false.
-   */
-  private boolean isWhitespace(final XMLEvent event) {
-    return event.isCharacters() && event.asCharacters().isWhiteSpace();
   }
 
   /**

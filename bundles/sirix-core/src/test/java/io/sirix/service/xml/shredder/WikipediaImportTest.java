@@ -22,7 +22,10 @@
 package io.sirix.service.xml.shredder;
 
 import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixException;
+import io.sirix.service.xml.content.XmlContent;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import org.junit.After;
@@ -45,6 +48,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Test WikipediaImport.
@@ -86,6 +90,34 @@ public class WikipediaImportTest {
       Databases.removeDatabase(target);
       Files.delete(input);
       Files.delete(other);
+      Files.delete(directory);
+    }
+  }
+
+  /** A parser may report one text in parts; a part of white space only is no text of its own. */
+  @Test
+  public void testATextInPartsKeepsEachPart() throws Exception {
+    final Path directory = Files.createTempDirectory("wikipedia");
+    final Path input = Files.writeString(directory.resolve("input.xml"), """
+        <m xmlns="http://www.mediawiki.org/xml/export-0.5/">
+          <page><title> a<![CDATA[ ]]>b </title><id>1</id>
+            <revision><timestamp>2001-01-21T02:12:21Z</timestamp><text xml:space="preserve"> </text></revision>
+          </page>
+        </m>
+        """);
+    final Path target = directory.resolve("target");
+    try {
+      WikipediaImport.main(new String[] {input.toString(), target.toString()});
+      try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(target);
+          final XmlResourceSession session = database.beginResourceSession("shredded")) {
+        final List<String> stored = XmlContent.of(session);
+        assertTrue(stored.toString(), stored.contains("text | a b |"));
+        assertTrue(stored.toString(), stored.contains("text | |"));
+        assertFalse(stored.toString(), stored.stream().anyMatch(item -> item.contains("\\n")));
+      }
+    } finally {
+      Databases.removeDatabase(target);
+      Files.delete(input);
       Files.delete(directory);
     }
   }

@@ -110,11 +110,11 @@ public class XmlShredderTest {
   }
 
   /**
-   * The tool's third argument asks for comments and processing instructions; without it they are left
-   * out.
+   * Comments and processing instructions are stored (JAPI-313), unless the tool's third argument
+   * leaves them out.
    */
   @Test
-  public void testCommentsAndProcessingInstructionsAreStoredOnRequest() throws Exception {
+  public void testCommentsAndProcessingInstructionsAreLeftOutOnRequest() throws Exception {
     final Path input =
         Files.writeString(PATHS.PATH3.getFile().resolveSibling("comments.xml"), "<a><!--c--><?p x?><b/></a>");
     final Path target = PATHS.PATH2.getFile();
@@ -127,9 +127,9 @@ public class XmlShredderTest {
             var session = database.beginResourceSession("shredded");
             var rtx = session.beginNodeReadOnlyTrx()) {
           rtx.moveToFirstChild();
-          Assert.assertEquals(String.join(" ", options), options.length == 1 && options[0].equals("true")
-              ? 3
-              : 1, rtx.getChildCount());
+          Assert.assertEquals(String.join(" ", options), options.length == 1 && options[0].equals("false")
+              ? 1
+              : 3, rtx.getChildCount());
         }
         Databases.removeDatabase(target);
       }
@@ -138,20 +138,21 @@ public class XmlShredderTest {
     }
   }
 
+  /**
+   * The document {@link XmlDocumentCreator} builds, as text; the file of the same name is indented.
+   */
   @SuppressWarnings("ResultOfMethodCallIgnored")
   @Test
   public void testShredIntoExisting() throws Exception {
-    try (final XmlNodeTrx wtx = holder.getXmlNodeTrx();
-        final FileInputStream fis1 = new FileInputStream(XML.toFile());
-        final FileInputStream fis2 = new FileInputStream(XML.toFile())) {
-      final XmlShredder shredder = new XmlShredder.Builder(wtx, XmlShredder.createFileReader(fis1),
+    try (final XmlNodeTrx wtx = holder.getXmlNodeTrx()) {
+      final XmlShredder shredder = new XmlShredder.Builder(wtx, XmlShredder.createStringReader(XmlDocumentCreator.XML),
           InsertPosition.AS_FIRST_CHILD).includeComments(true).commitAfterwards().build();
       shredder.call();
       Assert.assertEquals(2, wtx.getRevisionNumber());
       wtx.moveToDocumentRoot();
       wtx.moveToFirstChild();
       wtx.remove();
-      final XmlShredder shredder2 = new XmlShredder.Builder(wtx, XmlShredder.createFileReader(fis2),
+      final XmlShredder shredder2 = new XmlShredder.Builder(wtx, XmlShredder.createStringReader(XmlDocumentCreator.XML),
           InsertPosition.AS_FIRST_CHILD).includeComments(true).commitAfterwards().build();
       shredder2.call();
       Assert.assertEquals(3, wtx.getRevisionNumber());
@@ -259,10 +260,7 @@ public class XmlShredderTest {
       while (validater.hasNext()) {
         final XMLEvent event = validater.nextEvent();
         if (event.getEventType() == XMLStreamConstants.CHARACTERS) {
-          final String text = event.asCharacters().getData().trim();
-          if (text.length() > 0) {
-            xmlBuilder.append(text);
-          }
+          xmlBuilder.append(event.asCharacters().getData());
         }
       }
 

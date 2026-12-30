@@ -12,6 +12,7 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.node.NodeKind;
+import io.sirix.service.xml.content.XmlContent;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -37,7 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * JAPI-303: a subtree copy equals its source node by node. The sources are written through the
- * update API, which stores white space that a document import trims.
+ * update API.
  */
 final class XmlSubtreeCopyTest {
 
@@ -220,7 +221,7 @@ final class XmlSubtreeCopyTest {
     }
   }
 
-  /** The document node of the source stands for the first node below it. */
+  /** A document node stands for its children; here it has one. */
   @Test
   void copyOfADocumentNodeCopiesTheNodeBelowIt() {
     try (final XmlResourceSession session = database.beginResourceSession(SOURCE);
@@ -234,6 +235,69 @@ final class XmlSubtreeCopyTest {
         assertTrue(reader.moveToFirstChild());
         assertEquals(describe(reader, reader.getNodeKey()), describe(writer, copy));
         assertEquals(0L, writer.getParentKey());
+        writer.rollback();
+      }
+    }
+  }
+
+  /** Comments and processing instructions around the root element belong to the document too. */
+  @ParameterizedTest
+  @EnumSource(Position.class)
+  void copyOfADocumentNodeCopiesEveryNodeBelowIt(final Position position) {
+    try (final XmlResourceSession source = database.beginResourceSession(SOURCE);
+        final XmlResourceSession other = database.beginResourceSession(OTHER)) {
+      try (final XmlNodeTrx writer = source.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<!--a--><?b c?><r> <s/> </r><!--d--><?e?>"));
+      }
+      try (final XmlNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = other.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<root><v/><anchor><w/></anchor><x/></root>"),
+            XmlNodeTrx.Commit.No);
+        writer.moveToFirstChild();
+        writer.moveToRightSibling();
+        assertEquals("anchor", writer.getName().getLocalName());
+        position.copy(writer, reader);
+        final long cursor = writer.getNodeKey();
+        writer.moveToDocumentRoot();
+        final String copy = "<!--a--><?b c?><r> <s/> </r><!--d--><?e?>";
+        final String expected = switch (position) {
+          case FIRST_CHILD -> "<root><v/><anchor>" + copy + "<w/></anchor><x/></root>";
+          case LEFT_SIBLING -> "<root><v/>" + copy + "<anchor><w/></anchor><x/></root>";
+          case RIGHT_SIBLING -> "<root><v/><anchor><w/></anchor>" + copy + "<x/></root>";
+        };
+        assertEquals(XmlContent.of(expected), XmlContent.childrenOf(writer));
+        writer.moveTo(cursor);
+        assertEquals(position == Position.LEFT_SIBLING
+            ? NodeKind.PROCESSING_INSTRUCTION
+            : NodeKind.COMMENT, writer.getKind(), "the cursor stands on the item next to the anchor");
+        writer.rollback();
+      }
+    }
+  }
+
+  /**
+   * An element behind a comment is refused beside the root as one that comes first, before anything
+   * is written.
+   */
+  @ParameterizedTest
+  @EnumSource(value = Position.class, names = "FIRST_CHILD", mode = EnumSource.Mode.EXCLUDE)
+  void aWholeDocumentIsNotCopiedBesideTheRootElement(final Position position) {
+    try (final XmlResourceSession source = database.beginResourceSession(SOURCE);
+        final XmlResourceSession other = database.beginResourceSession(OTHER)) {
+      try (final XmlNodeTrx writer = source.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<!--a--><r/><!--b-->"));
+      }
+      try (final XmlNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = other.beginNodeTrx()) {
+        final long root = writer.insertElementAsFirstChild(new QNm("root")).getNodeKey();
+        final List<String> document = describe(writer, 0L);
+        writer.moveTo(root);
+        assertThrows(IllegalStateException.class, () -> position.copy(writer, reader));
+        assertEquals(document, describe(writer, 0L), "a refused copy inserts nothing");
+        writer.moveTo(root);
+        reader.moveToFirstChild();
+        position.copy(writer, reader);
+        assertEquals("a", writer.getValue(), "the comment alone may stand beside the root");
         writer.rollback();
       }
     }
@@ -393,19 +457,17 @@ final class XmlSubtreeCopyTest {
     }
   }
 
-  /**
-   * Imports still trim: the same text goes in through the parser and through a copy, and only the
-   * copy keeps its white space.
-   */
+  /** A load keeps the white space as a copy does (JAPI-313). */
   @Test
-  void importStillTrims() {
+  void aLoadKeepsTheWhiteSpaceToo() {
     try (final XmlResourceSession session = database.beginResourceSession(SOURCE);
         final XmlNodeTrx writer = session.beginNodeTrx()) {
       writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<a>  x  <b>   </b><!----></a>"),
           XmlNodeTrx.Commit.No);
       final long root = writer.getNodeKey();
-      assertEquals(List.of("0 ELEMENT :a{} children=2 descendants=2", "1 TEXT [x] children=0 descendants=0",
-          "1 ELEMENT :b{} children=0 descendants=0"), describe(writer, root));
+      assertEquals(List.of("0 ELEMENT :a{} children=3 descendants=4", "1 TEXT [  x  ] children=0 descendants=0",
+          "1 ELEMENT :b{} children=1 descendants=1", "2 TEXT [   ] children=0 descendants=0",
+          "1 COMMENT [] children=0 descendants=0"), describe(writer, root));
       writer.rollback();
     }
   }
