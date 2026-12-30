@@ -9,12 +9,16 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.row.ShapeFixture;
@@ -36,7 +40,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.io.IOException;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -73,18 +79,26 @@ final class RowFormShapeLifeConformanceTest {
   }
 
   private void open() {
+    open(RESOURCE);
+  }
+
+  private void open(final String resource) {
     database = Databases.openJsonDatabase(directory.resolve("db"));
-    if (!database.existsResource(RESOURCE)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+    if (!database.existsResource(resource)) {
+      database.createResource(ResourceConfiguration.newBuilder(resource).build());
     }
-    session = database.beginResourceSession(RESOURCE);
+    session = database.beginResourceSession(resource);
   }
 
   private void reopen() {
+    reopen(RESOURCE);
+  }
+
+  private void reopen(final String resource) {
     session.close();
     database.close();
     Databases.clearGlobalCaches();
-    open();
+    open(resource);
   }
 
   @AfterEach
@@ -243,6 +257,85 @@ final class RowFormShapeLifeConformanceTest {
     assertEquals(document, read(1));
     assertEquals(document.replaceFirst("\"f0\":0", "\"f0\":4711"), read(2));
     assertEquals(nodes(1), nodes(2));
+  }
+
+  /**
+   * A commit that adds shapes fails at each of its durability barriers, so that nobody knows whether it is stored. After
+   * the reopen its revision is there with all of its shapes or it is not there with any, and the shapes of the commit
+   * after it, whose table may lie where the other one was, are those of its own pages.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("TXN-705")
+  void theShapesOfACommitWithAnUnknownOutcomeStayOrGoWithIt(final VersioningType versioning) throws IOException {
+    final Set<CommitOutcome> seen = EnumSet.noneOf(CommitOutcome.class);
+    try (final ForceFaults faults = ForceFaults.install(directory.toRealPath())) {
+      reopen();
+      openAnother("reference-" + versioning, versioning);
+      insertAndCommit(3);
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        insert(writer, 7);
+        faults.arm(0, Loss.KEPT);
+        writer.commit();
+      }
+      final int barriers = faults.barriers();
+      final List<Integer> atClose = faults.closeBarriers();
+      assertTrue(barriers > atClose.size(), "a commit has a durability barrier");
+      for (int barrier = 1; barrier <= barriers; barrier++) {
+        if (atClose.contains(barrier)) {
+          continue;
+        }
+        for (final Loss loss : Loss.values()) {
+          openAnother("failed-" + versioning + barrier + loss, versioning);
+          seen.add(failAt(barrier, loss, faults));
+        }
+      }
+    }
+    assertEquals(EnumSet.of(CommitOutcome.COMMITTED, CommitOutcome.NOT_COMMITTED), seen);
+  }
+
+  private void openAnother(final String resource, final VersioningType versioning) {
+    session.close();
+    database.createResource(ResourceConfiguration.newBuilder(resource).versioningApproach(versioning).build());
+    session = database.beginResourceSession(resource);
+  }
+
+  private CommitOutcome failAt(final int barrier, final Loss loss, final ForceFaults faults) throws IOException {
+    insertAndCommit(3);
+    final List<Shape> first = shapes(1);
+    final String document = read(1);
+    final CommitOutcomeUnknownException unknown;
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      insert(writer, 7);
+      faults.arm(barrier, loss);
+      unknown = assertThrows(CommitOutcomeUnknownException.class, writer::commit);
+    }
+    faults.arm(0, Loss.KEPT);
+    final String resource = session.getResourceConfig().getName();
+    reopen(resource);
+    insertAndCommit(5);
+    final CommitOutcome outcome = session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp());
+    final boolean stored = outcome == CommitOutcome.COMMITTED;
+    final int newest = session.getMostRecentRevisionNumber();
+    assertEquals(stored
+        ? 3
+        : 2, newest);
+    for (int opened = 0; opened < 2; opened++) {
+      final String where = "barrier " + barrier + ", " + loss + ", opened " + opened;
+      assertEquals(first, shapes(1), where);
+      assertEquals(document, read(1), where);
+      final List<Shape> last = shapes(newest);
+      assertEquals(first, last.subList(0, first.size()), where);
+      assertTrue(hasObject(last, 5), where);
+      assertEquals(stored, hasObject(last, 7), where);
+      if (stored) {
+        assertEquals(shapes(2), last.subList(0, shapes(2).size()), where);
+        assertEquals(nodes(1) + OBJECTS * 8L + 1, nodes(2), where);
+      }
+      assertEquals(nodes(newest - 1) + OBJECTS * 6L + 1, nodes(newest), where);
+      reopen(resource);
+    }
+    return outcome;
   }
 
   /** A commit fails at its first row page, in the middle, and at a late one. */
