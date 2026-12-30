@@ -10,6 +10,7 @@ import io.sirix.budget.EngineWorkCounters;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -33,6 +34,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -163,7 +165,7 @@ final class RowScanWorkBudgetTest {
     final Path other = directory.resolve("other");
     RowScanStores.writeChains(slotted, RECORDS, versioning, commits, _ -> false);
     RowScanStores.writeChains(both, RECORDS, versioning, commits, revision -> revision > 1);
-    RowScanStores.writeChains(other, RECORDS, versioning, commits, revision -> revision == 1);
+    RowScanStores.writeChains(other, RECORDS, versioning, commits, revision -> revision < 2);
     for (final String query : List.of("count(for $u in " + RECORD + " where $u.id gt 700 return $u)",
         "count(for $u in " + RECORD + " where $u.name eq \"name 3\" return $u)",
         "count(for $u in " + RECORD + " where $u.id lt 900 and $u.name ne \"name 3\" return $u)",
@@ -198,7 +200,7 @@ final class RowScanWorkBudgetTest {
     final Path rows = directory.resolve("rows");
     RowScanStores.writeChains(rows, RECORDS, versioning, commits, _ -> true);
     final Path rowsFirst = directory.resolve("first");
-    RowScanStores.writeChains(rowsFirst, RECORDS, versioning, commits, revision -> revision == 1);
+    RowScanStores.writeChains(rowsFirst, RECORDS, versioning, commits, revision -> revision < 2);
     final Path byTurns = directory.resolve("turns");
     RowScanStores.writeChains(byTurns, RECORDS, versioning, commits, revision -> (revision & 1) == 0);
     for (final String query : List.of("count(for $u in " + RECORD + " where $u.id gt 700 return $u)",
@@ -215,6 +217,47 @@ final class RowScanWorkBudgetTest {
         assertTrue(together <= whole + 1,
             store.getFileName() + ": " + query + " puts " + together + " pages together, and " + whole + " today");
       }
+    }
+  }
+
+  /**
+   * A fragment that is damaged though its checksum is right fails the filter, which says what page it is. It fails again when somebody asks
+   * again. The damage is in the last commit, because a transaction that comes later refuses the page itself.
+   */
+  @Test
+  void aDamagedFragmentOfRowsFailsTheFilter() {
+    final Path location = directory.resolve("damaged");
+    RowScanStores.writeChains(location, RECORDS, VersioningType.INCREMENTAL, 2, new ForcedForms.Choice() {
+      @Override
+      public boolean takesRows(final long pageKey, final int revision) {
+        return true;
+      }
+
+      @Override
+      public byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable shapes) {
+        return pageKey == 5 && revision == 3
+            ? ForcedForms.withDamagedLink(pageKey, image, shapes)
+            : image;
+      }
+    });
+    final String query = "count(for $u in " + RECORD + " where $u.id gt 700 return $u)";
+    try (var store = BasicJsonDBStore.newBuilder().location(location).build();
+        var context = SirixQueryContext.createWithJsonStore(store)) {
+      for (int run = 0; run < 3; run++) {
+        try (var chain = SirixCompileChain.createWithJsonStore(store)) {
+          final RuntimeException refused =
+              assertThrows(RuntimeException.class, () -> new Query(chain, query).evaluate(context));
+          Throwable cause = refused;
+          while (cause.getCause() != null) {
+            cause = cause.getCause();
+          }
+          assertTrue(String.valueOf(cause.getMessage()).startsWith("Damaged row page 5: a link leads to node key -"),
+              String.valueOf(cause));
+        }
+      }
+      assertEquals(0, Databases.getGlobalBufferManager().getRecordPageCache().asMap().values().stream()
+          .filter(page -> page.getPageKey() == 5 && page.getIndexType() == IndexType.DOCUMENT)
+          .count(), "a damaged page stays in memory");
     }
   }
 

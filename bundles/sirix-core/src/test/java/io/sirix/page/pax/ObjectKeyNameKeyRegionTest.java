@@ -3,6 +3,7 @@
  */
 package io.sirix.page.pax;
 
+import io.sirix.exception.SirixIOException;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import org.junit.jupiter.api.DisplayName;
@@ -72,6 +73,18 @@ final class ObjectKeyNameKeyRegionTest {
       assertEquals(expected.length, ObjectKeyNameKeyRegion.findMatchingSlots(payload, nameKey, found));
       assertArrayEquals(expected, Arrays.copyOf(found, expected.length));
     }
+  }
+
+  @Test
+  void aNameWithoutASlotIsRefused() {
+    final byte[] wire = ObjectKeyNameKeyRegion.encode(NAME_KEYS, SLOTS, SLOTS.length);
+    assertNotNull(wire);
+    final int bitmap = 1 + (wire[0] & 0xFF) * 4 + 2;
+    wire[bitmap + 1_023 / 8] = 0; // the last of the five, which has the name 11
+    final MemorySegment payload = PaxTestSegments.of(wire);
+    final int[] found = new int[SLOTS.length];
+    assertEquals(3, ObjectKeyNameKeyRegion.findMatchingSlots(payload, 7, found));
+    assertThrows(SirixIOException.class, () -> ObjectKeyNameKeyRegion.findMatchingSlots(payload, 11, found));
   }
 
   @Test

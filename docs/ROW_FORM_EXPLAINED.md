@@ -335,7 +335,7 @@ While a page is being changed, it has the slotted form in memory, because single
 Pages keep the slotted form in these cases:
 
 - Nothing repeats, so shapes would cost more than they save.
-- Almost everything is long text. Rows would save only 0.8 % on such test data.
+- Almost everything is long text that cannot be packed. Rows save 3 % on such test data (events of GitHub).
 - The resource holds XML, or stores a hash or a sortable label for every node.
 - The resource already has 65,536 shapes and the page would need another one.
 - A record has an unusual form that the row form could not give back byte for byte.
@@ -409,9 +409,9 @@ The gain depends on the data: large where objects repeat and hold numbers and da
 | --- | --- | --- | --- |
 | 100,000 contracts with history (SH1) | 124.7 MB | 25.6 MB | 79 % |
 | 200,000 web analytics entries (ClickBench) | 88.9 MB | 60.8 MB | 32 % |
-| 1 million social media posts (JSONBench) | 244.4 MB | 242.5 MB | 0.8 %, so it keeps the slotted form |
+| 500,000 social media posts (JSONBench), whole store, texts packed | 203.8 MB | 116.4 MB | 43 % |
 
-These are document pages only, without indexes, and before any further compression. Posts and web entries hold a lot of text. For them a second step is planned: compressing the whole page with Zstandard. In the prototype that brought the posts to about 143 MB.
+The first two lines are document pages only, without indexes, and before any further compression. Posts and web entries hold a lot of text. Without packed text columns the posts would save 0.8 % and stay in the slotted form.
 
 ## Sources
 

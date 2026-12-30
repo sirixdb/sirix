@@ -104,9 +104,15 @@ final class RowScanStores {
   /** A revision with all records and some that change a number on each page and remove a record, with the pages of a revision in one form. */
   static void writeChains(final Path location, final int records, final VersioningType versioning,
       final int commits, final IntPredicate rows) {
+    writeChains(location, records, versioning, commits, (_, revision) -> rows.test(revision));
+  }
+
+  /** The same with the form of each page, or with other bytes than the writer made. */
+  static void writeChains(final Path location, final int records, final VersioningType versioning, final int commits,
+      final ForcedForms.Choice choice) {
     final Path database = location.resolve("db");
     Databases.createJsonDatabase(new DatabaseConfiguration(database));
-    try (final ForcedForms _ = ForcedForms.on((_, revision) -> rows.test(revision));
+    try (final ForcedForms _ = ForcedForms.on(choice);
         final Database<JsonResourceSession> open = Databases.openJsonDatabase(database)) {
       open.createResource(ResourceConfiguration.newBuilder("r")
                                                .versioningApproach(versioning)
