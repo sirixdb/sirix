@@ -142,6 +142,28 @@ final class OlderFragmentChecksumsWireTest {
     refusedInEveryWay(kind, Arrays.copyOf(listed, BEHIND_THE_FLAGS + 1), "end behind the page image");
   }
 
+  /** Nothing has to follow a list: one that ends with its image is whole. */
+  @Property(tries = 100)
+  void aListIsReadOrSteppedOverToItsEnd(@ForAll("lists") final long[] checksums, @ForAll final boolean followed) {
+    final int end = 1 + checksums.length * Long.BYTES;
+    final byte[] list;
+    try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
+      OlderFragmentChecksums.write(sink, checksums);
+      assertEquals(end, sink.writePosition());
+      if (followed) {
+        sink.writeByte((byte) 77);
+      }
+      list = sink.toByteArray();
+    }
+
+    final BytesIn<?> read = Bytes.wrapForRead(list);
+    assertArrayEquals(checksums, OlderFragmentChecksums.read(read, LIST_FLAG));
+    assertEquals(end, read.position());
+    final BytesIn<?> skipped = Bytes.wrapForRead(list);
+    assertEquals(checksums.length, OlderFragmentChecksums.skip(skipped, LIST_FLAG));
+    assertEquals(end, skipped.position());
+  }
+
   /** The writer takes 1 to 255 checksums. */
   @Property(tries = 3)
   void aListOfNothingOrOfMoreThan255IsNotWritten(@ForAll final Kind kind) {
