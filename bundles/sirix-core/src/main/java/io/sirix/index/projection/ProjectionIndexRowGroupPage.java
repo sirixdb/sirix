@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 
@@ -662,6 +663,30 @@ public final class ProjectionIndexRowGroupPage {
     return Arrays.copyOfRange(orderLabelBytes, orderLabelOffsets[row], orderLabelOffsets[row + 1]);
   }
 
+  /** Reserve one lane for the known slice. The append checks still decide where to split. */
+  static ProjectionIndexRowGroupPage forRewrite(final byte[] kinds, final List<byte[]> labels, final int from,
+      final int count) {
+    Objects.checkFromIndexSize(from, count, labels.size());
+    final int end = from + Math.min(count, MAX_ROWS);
+    int used = 0;
+    int capacity = 0;
+    for (int row = from; row < end; row++) {
+      final byte[] label = labels.get(row);
+      final int required = orderLabelAppendBytes(label);
+      if (required > MAX_ORDER_LABEL_BYTES - used) {
+        break;
+      }
+      // Only the current row needs room for its temporary four-byte ordinal.
+      capacity = used + required;
+      used += label.length;
+    }
+    final var page = new ProjectionIndexRowGroupPage(kinds);
+    if (capacity > 0) {
+      page.orderLabelBytes = new byte[capacity];
+    }
+    return page;
+  }
+
   /** The label bytes one appended row adds to {@link #orderLabelBytes()}. */
   static int orderLabelAppendBytes(final byte[] label) {
     return Math.max(label.length, Integer.BYTES);
@@ -1152,7 +1177,9 @@ public final class ProjectionIndexRowGroupPage {
   private void ensureCapacity(final boolean allocateBuilderDictionaries) {
     if (recordKeys == null) {
       recordKeys = new long[MAX_ROWS];
-      orderLabelBytes = new byte[4096];
+      if (orderLabelBytes == null) {
+        orderLabelBytes = new byte[4096];
+      }
       orderLabelOffsets = new int[MAX_ROWS + 1];
       for (int c = 0; c < columnCount; c++) {
         presenceCols[c] = new long[(MAX_ROWS + 63) >>> 6];

@@ -499,14 +499,11 @@ final class CorpusMembers {
       history.insert(40, JsonHistory.record("{\"id\":2000,\"group\":\"between\"}")).commit();
     }));
     members.add(json("json-projection-of-inserts", settings -> settings, history -> {
-      // Nearly every record lies between two others, so that the labels of their order have no pattern.
-      final SplittableRandom random = new SplittableRandom(SEED);
+      // The initial run has synthesized labels. Split the same gap in separate revisions so
+      // the writer cannot spread the whole batch evenly and front coding wins in later revisions.
       history.load(codes(3)).index(codeProjection()).commit();
-      for (int i = 1; i <= 150; i++) {
-        history.insert(random.nextInt(8 + i), codes(i).get(0));
-        if (i % 50 == 0) {
-          history.commit();
-        }
+      for (int i = 0; i < 16; i++) {
+        history.insert(1, codes(1).get(0)).commit();
       }
     }));
     members.add(json("json-sorted-projection", settings -> settings, history -> {

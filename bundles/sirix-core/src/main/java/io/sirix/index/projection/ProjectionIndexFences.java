@@ -547,17 +547,28 @@ public final class ProjectionIndexFences {
     }
 
     DocumentPosition documentPosition(final byte[] orderLabel, final ProjectionPersistedRecordLookup lookup) {
+      final DocumentPosition splice = new DocumentPosition(new int[SKIP_LEVELS], new int[SKIP_LEVELS]);
+      routeDocument(orderLabel, lookup, splice);
+      return splice;
+    }
+
+    /** Ordinary placement needs only the level-zero predecessor, never the two splice towers. */
+    int documentPredecessor(final byte[] orderLabel, final ProjectionPersistedRecordLookup lookup) {
+      return routeDocument(orderLabel, lookup, null);
+    }
+
+    private int routeDocument(final byte[] orderLabel, final ProjectionPersistedRecordLookup lookup,
+        final @Nullable DocumentPosition splice) {
       Objects.requireNonNull(orderLabel, "orderLabel must not be null");
       Objects.requireNonNull(lookup, "lookup must not be null");
       if (orderLabel.length == 0) {
         throw new IllegalArgumentException("projection Dewey order label must not be empty");
       }
-      final int[] predecessors = new int[SKIP_LEVELS];
-      final int[] successors = new int[SKIP_LEVELS];
+      int cursor = 0;
       int successor = 0;
       int traversed = 0;
       for (int level = SKIP_LEVELS - 1; level >= 0; level--) {
-        int cursor = successor == 0
+        cursor = successor == 0
             ? documentSkipTails[level]
             : successor;
         while (cursor != 0 && compareFirstOrderLabel(cursor, orderLabel, lookup) >= 0) {
@@ -567,10 +578,12 @@ public final class ProjectionIndexFences {
             throw new IllegalStateException("projection document skip routing did not advance");
           }
         }
-        predecessors[level] = cursor;
-        successors[level] = successor;
+        if (splice != null) {
+          splice.predecessors()[level] = cursor;
+          splice.successors()[level] = successor;
+        }
       }
-      return new DocumentPosition(predecessors, successors);
+      return cursor;
     }
 
     DocumentPosition documentTailPosition() {
