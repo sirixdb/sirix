@@ -17,7 +17,8 @@ import static java.util.Objects.requireNonNull;
  * <p>
  * Iteration semantics match {@link AllTimeAxis} byte-for-byte:
  * <ul>
- * <li>Walks revisions 1 through the most-recent revision in ascending order.</li>
+ * <li>Walks the revisions up to the most-recent one in ascending order, from the one that created
+ * the node when the resource stores node histories, else from revision 1.</li>
  * <li>Yields the rtx for each revision in which {@code moveTo(nodeKey)} succeeds.</li>
  * <li>A revision without the node after one with it does not end the axis when a later revision
  * published a revert: the axis continues at that revision (VER-208). Without one it ends there; the
@@ -38,6 +39,7 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
   private final int maxRevision;
   private RevisionPrefetcher<R, W> prefetcher;
   private boolean hasMoved;
+  private final RevertRevisions reverts = new RevertRevisions();
   private boolean drained;
 
   public PrefetchedAllTimeAxis(final ResourceSession<R, W> resourceSession, final R rtx) {
@@ -51,7 +53,9 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
     this.resourceSession = requireNonNull(resourceSession);
     this.nodeKey = rtx.getNodeKey();
     this.maxRevision = maxRevision;
-    this.prefetcher = ascendingFrom(1);
+    // VER-207: the stored history names the revision that created the node, in one lookup. Opening
+    // the revisions before it costs a transaction each and finds nothing.
+    this.prefetcher = ascendingFrom(RecordRevisionsLookup.firstRevisionOf(rtx, nodeKey, 1));
   }
 
   /** A prefetcher over {@code startRevision}, {@code startRevision + 1}, ... up to the bound. */
@@ -86,19 +90,19 @@ public final class PrefetchedAllTimeAxis<R extends NodeReadOnlyTrx & NodeCursor,
       // VER-208: the node was there and is gone. Only a revert can bring it back, so the walk
       // continues at the next revision that published one; without a revert it ends here.
       final int next;
-      try (R rtx = result.rtx) {
-        next = RevertRevisions.nextAfter(rtx, rtx.getRevisionNumber(), maxRevision);
+      try (result.rtx) {
+        // What was fetched ahead lies inside the gap or past the end: release it first, so that a
+        // failure below leaves nothing open.
+        prefetcher.close();
+        next = reverts.nextAfter(result.rtx, result.rtx.getRevisionNumber(), maxRevision);
       }
       if (next == RevertRevisions.NONE) {
         break;
       }
-      // Release what was fetched ahead inside the gap, then fetch from the revert on.
-      prefetcher.close();
       prefetcher = ascendingFrom(next);
     }
-    // The end: release what was fetched ahead and not consumed.
+    // The end: nothing is fetched ahead any more, or it was released at the gap.
     drained = true;
-    prefetcher.close();
     return endOfData();
   }
 

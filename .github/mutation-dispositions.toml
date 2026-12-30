@@ -1190,28 +1190,6 @@ kind = "equivalent"
 checked_at = "35eb6ff90acdd385d9e555d1a9c33808483f1c0d"
 justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA counter that the compare-and-set only compares for equality. Stepping it down by 2^32 instead of up changes it on every push and pop just the same and wraps after the same 2^32 operations, while the low word naming the top block is unchanged. Results, errors and allocation are identical; concurrentLeasesAreExclusive exercises the stack under contention."""
 
-# QRY-801: jn:last-existing reads the record's revision list at the resolved revision.
-[[mutant]]
-class = "io.sirix.query.function.jn.temporal.LastExisting"
-method = "execute"
-descriptor = "(Lio/brackit/query/module/StaticContext;Lio/brackit/query/QueryContext;[Lio/brackit/query/jdm/Sequence;)Lio/brackit/query/jdm/Sequence;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [108]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "2b988a51527929444948b66693e93d93b1a839e8"
-justification = """Boundary exception of CONV-201. The revision list is read through a
-storage reader opened at the resolved revision, so its last entry is never above it: the
-mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
-single boundary input revision == mostRecent. There the original answers
-itemIn(item, revision), or itemIn(item, revision - 1) when that revision does not hold the
-node. The mutant asks `exists` whether the revision holds the node and then answers
-itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
-answer the same node of the same revision with the same collection and hand out one reader;
-no error or persisted state differs. The only difference is one extra read-only transaction
-opened and closed at that one boundary input when the node is there, which reads the
-revision root and costs the same at any data size: one extra constant-time step."""
-
 # TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
 # formatter joined when computeHash of the record changed; the layout constant they add is zero and
 # was not changed.
@@ -2027,6 +2005,22 @@ meets equal values, and < and <= take the same branch at each step: same result,
 steps, no other effect. JsonNetOperationsTest and JsonDiffReplayPropertyTest run the search over
 several groups and orders."""
 
+# VER-208: the one exit of a ranged axis that yields no transaction.
+[[mutant]]
+class = "io.sirix.axis.temporal.FutureAxis"
+method = "computeNext"
+descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [114]
+description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
+kind = "equivalent"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
+justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
+computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
+iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
+returned value with null, the value it already is. State, result, the transactions closed before
+the statement and the work done are identical for every input."""
+
 # FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
 [[mutant]]
 class = "io.sirix.rest.crud.DiffHandler"
@@ -2343,10 +2337,10 @@ class = "io.sirix.axis.temporal.PastAxis"
 method = "computeNext"
 descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [63]
+indexes = [101]
 description = "replaced return value with null for io/sirix/axis/temporal/PastAxis::computeNext"
 kind = "equivalent"
-checked_at = "d6f21b53fbd8ca7d8fc89d18299f1dd3247a6837"
+checked_at = "52aacc02ea3b735ea87a0edd6d4da98e8fba9ef5"
 justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of
 computeNext that yields no transaction. AbstractComputingIterator.endOfData() is final, sets the
 iterator state to DONE and always returns null. The mutant keeps that call and replaces only the
@@ -3345,20 +3339,6 @@ description = "changed conditional boundary"
 kind = "equivalent"
 checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
 justification = """RevisionListCodec.count returns at least 1 or -1, never 0, so "> 0" and ">= 0" decode the same lists."""
-
-[[mutant]]
-class = "io.sirix.axis.temporal.FutureAxis"
-method = "computeNext"
-descriptor = "()Lio/sirix/api/NodeReadOnlyTrx;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [104]
-description = "replaced return value with null for io/sirix/axis/temporal/FutureAxis::computeNext"
-kind = "equivalent"
-checked_at = "4aa577204a30214d1300b7d2465c4c14fa643590"
-justification = """VER-208: the mutated statement is `return endOfData();`, the only exit of computeNext that yields no
-transaction. AbstractComputingIterator.endOfData() is final, sets the iterator state to DONE and always returns
-null. The mutant keeps that call and replaces only the returned value with null, the value it already is. State,
-result, the transactions closed before the statement and the work done are identical for every input."""
 
 [[mutant]]
 class = "io.sirix.page.NodeHistoryEncoder"
