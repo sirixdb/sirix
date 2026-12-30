@@ -77,6 +77,13 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
     return startNodeKey;
   }
 
+  private void noteStart() {
+    if (first) {
+      first = false;
+      startNodeKey = wtx.getNodeKey();
+    }
+  }
+
   @Override
   public void begin() throws DocumentException {
     try {
@@ -156,10 +163,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void comment(final Atomic content) throws DocumentException {
     try {
       processComment(content.asStr().stringValue());
-      if (first) {
-        first = false;
-        startNodeKey = wtx.getNodeKey();
-      }
+      noteStart();
       subtreeProcessor.notifyComment(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
@@ -170,6 +174,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void processingInstruction(final QNm target, final Atomic content) throws DocumentException {
     try {
       processPI(content.asStr().stringValue(), target.getLocalName());
+      noteStart();
       subtreeProcessor.notifyProcessingInstruction(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
@@ -184,10 +189,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       while (!namespaces.isEmpty()) {
         wtx.insertNamespace(namespaces.pop()).moveToParent();
       }
-      if (first) {
-        first = false;
-        startNodeKey = wtx.getNodeKey();
-      }
+      noteStart();
       final XmlDBNode node = new XmlDBNode(wtx, collection);
       parents.push(node);
       subtreeProcessor.notifyStartElement(node);
@@ -207,6 +209,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void text(final Atomic content) throws DocumentException {
     try {
       processText(content.stringValue());
+      noteStart();
       subtreeProcessor.notifyText(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);

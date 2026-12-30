@@ -28,6 +28,7 @@ import io.sirix.query.function.xml.trx.GetAttributeCount;
 import io.sirix.query.function.xml.trx.GetNamespaceCount;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Signature;
+import io.brackit.query.jdm.type.AnyItemType;
 import io.brackit.query.jdm.type.AnyJsonItemType;
 import io.brackit.query.jdm.type.AnyNodeType;
 import io.brackit.query.jdm.type.ElementType;
@@ -122,11 +123,11 @@ public final class XMLFun {
     Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
         new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One))));
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AnyItemType.ANY, Cardinality.One))));
     Functions.predefine(new ReplaceResourceFrom(ReplaceResourceFrom.REPLACE_RESOURCE_FROM,
         new Signature(new SequenceType(ElementType.ELEMENT, Cardinality.ZeroOrOne),
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
-            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AnyItemType.ANY, Cardinality.One),
             new SequenceType(AtomicType.DATI, Cardinality.One))));
 
     // drop-resource: the XML counterpart of jn:drop-resource, named by the migration message.
@@ -230,5 +231,9 @@ public final class XMLFun {
     Functions.predefine(
         new Import(Import.IMPORT, new Signature(SequenceType.NODE, new SequenceType(AtomicType.STR, Cardinality.One),
             new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One))));
+    Functions.predefine(new Import(Import.IMPORT,
+        new Signature(SequenceType.NODE, new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AtomicType.STR, Cardinality.One), new SequenceType(AtomicType.STR, Cardinality.One),
+            new SequenceType(AnyItemType.ANY, Cardinality.ZeroOrOne))));
   }
 }
