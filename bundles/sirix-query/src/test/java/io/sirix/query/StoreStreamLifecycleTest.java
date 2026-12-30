@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -179,7 +180,7 @@ final class StoreStreamLifecycleTest {
           () -> store.createFromPaths("failed", new ArrayStream<>(new Path[] {valid, malformed})));
     }
     try (final BasicJsonDBStore store = jsonStore(versioning)) {
-      assertEquals(0, store.lookup("failed").getDatabase().listResources().size());
+      assertNull(store.lookup("failed"), "a failed creation keeps neither the malformed nor the valid input");
     }
   }
 

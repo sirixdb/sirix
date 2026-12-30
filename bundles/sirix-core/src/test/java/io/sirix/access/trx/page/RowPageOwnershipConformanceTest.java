@@ -203,7 +203,7 @@ final class RowPageOwnershipConformanceTest {
   }
 
   /**
-   * FMT-274, <em>Work</em>: who asks a page of rows for its columns gets none, and the read that found this out is the only one
+   * FMT-279, <em>Work</em>: who asks a page of rows for its columns gets none, and the read that found this out is the only one
    * when the page itself is loaded next. A page that nobody loads then is given back.
    */
   @ParameterizedTest

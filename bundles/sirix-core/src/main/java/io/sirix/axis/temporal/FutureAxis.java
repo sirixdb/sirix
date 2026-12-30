@@ -29,6 +29,8 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
   /** Node key to lookup and retrieve. */
   private final long nodeKey;
 
+  private final RevertRevisions reverts = new RevertRevisions();
+
   /**
    * Constructor.
    *
@@ -57,8 +59,10 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
 
   @Override
   protected R computeNext() {
-    // One revision per pass; without a revert there is one pass.
-    while (revision <= resourceSession.getMostRecentRevisionNumber()) {
+    // One revision per pass; without a revert there is one pass. The bound is fixed before the
+    // revision is opened, so that the transaction knows every revert up to it.
+    int maxRevision = resourceSession.getMostRecentRevisionNumber();
+    while (revision <= maxRevision) {
       final R rtx = resourceSession.beginNodeReadOnlyTrx(revision);
       if (movedTo(rtx, nodeKey)) {
         revision++;
@@ -68,12 +72,13 @@ public final class FutureAxis<R extends NodeReadOnlyTrx & NodeCursor, W extends 
       // that published one. A resource without a revert ends here, as it always did.
       final int next;
       try (rtx) {
-        next = RevertRevisions.nextAfter(rtx, revision, resourceSession.getMostRecentRevisionNumber());
+        next = reverts.nextAfter(rtx, revision, maxRevision);
       }
       if (next == RevertRevisions.NONE) {
         break;
       }
       revision = next;
+      maxRevision = resourceSession.getMostRecentRevisionNumber();
     }
     return endOfData();
   }

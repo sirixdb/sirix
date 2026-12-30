@@ -1174,7 +1174,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final int slotOffset) {
     final KeyValueLeafPage rest = page.slottedRest();
     if (rest == null || !rest.hasSlot(slotOffset)) {
-      // The merged page is whole, so only an overflow page can still have the record.
       return page.getPageReference(nodeKey) == null
           ? RECORD_ABSENT
           : RECORD_NOT_INLINE;

@@ -37,11 +37,7 @@ final class RowPageDirectory {
   private static final int WORD_WIDTH = 0xFF;
   private static final int WORD_OWN_TEXTS = 1 << 8;
   private static final int WORD_IN_USE = 1 << 9;
-  private static final int WORD_PACKED = 1 << 10;
-  /** The texts of a packed column, or for one with a dictionary all of them, are on the page. */
-  private static final int WORD_WRITTEN = 1 << 11;
-  // 20 bits: a list of 32,767 values of 10 bytes and 1,024 descriptors end far below 1 MB, in a damaged body too.
-  private static final int WORD_DESCRIPTOR_SHIFT = 12;
+  private static final int WORD_DESCRIPTOR_SHIFT = 10;
   /** A text start, a text end and an offset of a dictionary have at most this many bits. */
   private static final int MAX_POSITION_BITS = Integer.SIZE - 1;
   private static final int REVISION_BITS = Integer.SIZE;
@@ -107,26 +103,27 @@ final class RowPageDirectory {
   private final int[] different = new int[RowRecords.SLOTS];
   private final int[] textsAt = new int[RowRecords.SLOTS];
 
-  /** Where the first group of each shape is. */
-  private final int[] groupsAt = new int[MAX_SHAPES];
-  private int groupEnd;
-  private int groupWidth;
-
-  /** In which way a text column is packed, for those with {@link #WORD_PACKED}. */
+  /** Whether a text column is packed, and in which way; 0 for every other. */
   private final int[] packedAs = new int[RowRecords.SLOTS];
-  /** For a packed column the bits of a number or a letter, which {@link #widthOfColumn} does not say. */
+  /** For a packed column the bits of a number or a letter, which the word of the column does not say. */
   private final int[] packedWidth = new int[RowRecords.SLOTS];
   private final int[] baseSize = new int[RowRecords.SLOTS];
   private final int[] largestScale = new int[RowRecords.SLOTS];
   private final int[] scaleBits = new int[RowRecords.SLOTS];
   private final int[] headAt = new int[RowRecords.SLOTS];
   private final int[] bitsOfText = new int[RowRecords.SLOTS];
-  /** So many bytes suffice for all values of the packed columns; 0 without such columns. */
+  /** So many bytes suffice for all values of the packed columns. */
   int bytesOfPacked;
   /** For a packed column of texts, where a page has them written out: the first one, from the body on. */
   private final int[] writtenAt = new int[RowRecords.SLOTS];
   private final int[] writtenDistance = new int[RowRecords.SLOTS];
+  private final boolean[] dictionaryWritten = new boolean[RowRecords.SLOTS];
   private byte[] texts = new byte[0];
+
+  /** Where the first group of each shape is. */
+  private final int[] groupsAt = new int[MAX_SHAPES];
+  private int groupEnd;
+  private int groupWidth;
 
   // Where the values of a place are, of those that were asked for.
   private final long[] placeBit = new long[RowRecords.SLOTS];
@@ -183,9 +180,6 @@ final class RowPageDirectory {
     }
     bytesOfPacked = 0;
     readDictionaries();
-    if (bytesOfPacked != 0) {
-      columns.numberValues(rowsOfShape);
-    }
     if (has(RowPageLayout.FLAG_OWN_TEXTS)) {
       ownAt = at;
       ownBytes = end - at;
@@ -542,8 +536,9 @@ final class RowPageDirectory {
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     final int form = descriptor & (1 << RowPageLayout.COLUMN_WIDTH_SHIFT) - 1;
     require(descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT == width, "a text column has an unknown form");
+    packedAs[column] = 0;
     if ((form & (RowPageLayout.TEXT_NUMBERS | RowPageLayout.TEXT_LETTERS)) != 0) {
-      return WORD_PACKED | readPackedColumn(column, form, width);
+      return readPackedColumn(column, form, width);
     }
     require((form & ~RowPageLayout.TEXT_OWN) == 0, "a text column has an unknown form");
     if ((descriptor & RowPageLayout.TEXT_OWN) != 0) {
@@ -558,7 +553,7 @@ final class RowPageDirectory {
     return width;
   }
 
-  /** Read the descriptor of a packed column, and return the width of its values. What belongs to its lane is read with it. */
+  /** Read the descriptor of a packed column, and return the width of what the values have in their words. */
   private int readPackedColumn(final int column, final int form, final int width) {
     final boolean numbers = (form & RowPageLayout.TEXT_NUMBERS) != 0;
     final boolean inDictionary = (form & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
@@ -582,16 +577,16 @@ final class RowPageDirectory {
       return bits(different[column] - 1L);
     }
     different[column] = values;
-    if (numbers) {
-      readNumberHead(column, decimals, "columns");
-      if (divided) {
-        divisorOfColumn[column] = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
-        require(divisorOfColumn[column] > 1 && divisorOfColumn[column] <= RowPageLayout.MAX_TEXT_DIVISOR,
-            "a packed column has an impossible divisor");
-      }
-      return width;
+    if (!numbers) {
+      return 0;
     }
-    return 0;
+    readNumberHead(column, decimals, "columns");
+    if (divided) {
+      divisorOfColumn[column] = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
+      require(divisorOfColumn[column] > 1 && divisorOfColumn[column] <= RowPageLayout.MAX_TEXT_DIVISOR,
+          "a packed column has an impossible divisor");
+    }
+    return width;
   }
 
   private void readNumberHead(final int column, final boolean decimals, final String field) {
@@ -764,7 +759,7 @@ final class RowPageDirectory {
       if (!ValueClass.isBytes(columns.classOfColumn[column]) || hasOwnTexts(column)) {
         continue;
       }
-      if (isPackedColumn(column)) {
+      if (packedAs[column] != 0) {
         readPackedLane(column);
         continue;
       }
@@ -903,16 +898,17 @@ final class RowPageDirectory {
   }
 
   /**
-   * Write the places of the values of a shape as a {@link RowPage} has them.
+   * Write the places of the values of a shape as a {@link RowPage} has them, and the texts of its packed columns.
    *
-   * @param offset where the first of them belongs
+   * @param offset where the first place belongs
    */
   void writeValues(final int shape, final MemorySegment target, final long offset) {
     placeValues(shape, ALL_PLACES);
     final int first = columns.firstPlace[shape];
     final int last = columns.firstPlace[shape + 1];
     for (int place = first; place < last; place++) {
-      writeValue(shape, place, target, offset + (long) (place - first) * RowPage.VALUE_BYTES);
+      writeTexts(shape, place);
+      writeValue(place, target, offset + (long) (place - first) * RowPage.VALUE_BYTES);
     }
   }
 
@@ -927,8 +923,8 @@ final class RowPageDirectory {
     return values;
   }
 
-  /** Write the two longs that a {@link RowPage} has for a value whose place was found, and before them the texts that they lead to. */
-  void writeValue(final int shape, final int place, final MemorySegment target, final long offset) {
+  /** Write the two longs that a {@link RowPage} has for a value whose place was found. */
+  void writeValue(final int place, final MemorySegment target, final long offset) {
     RowFormDiagnostics.placeOfValue();
     final int column = columns.columnOfPlace[place];
     long base = 0;
@@ -942,10 +938,9 @@ final class RowPageDirectory {
           where |= divisor << RowPage.VALUE_DIVISOR_SHIFT;
         }
       } else if (hasTexts(column)) {
-        writeTexts(shape, place, column, target);
         base = firstOfWritten(place, column, where);
         where = secondOfWritten(place, column, where);
-      } else if (isPackedColumn(column)) {
+      } else if (packedAs[column] != 0) {
         base = firstOfPacked(place, column);
         where = secondOfPacked(column, where);
       } else if (hasOwnTexts(column)) {
@@ -967,8 +962,7 @@ final class RowPageDirectory {
   }
 
   /**
-   * Find a place behind the body for the texts of the packed columns, which a page has written out once somebody asks for
-   * them (FMT-278).
+   * Find a place behind the body for the texts of the packed columns, which a held page has written out.
    *
    * @param from where the body ends
    * @return where the texts end, {@code from} for a page without such columns
@@ -976,6 +970,7 @@ final class RowPageDirectory {
   int placeTexts(final int from) {
     int next = from;
     if (bytesOfPacked != 0) {
+      Arrays.fill(dictionaryWritten, 0, columns.columns, false);
       for (int column = 0; column < columns.columns; column++) {
         if (hasTexts(column)) {
           if (!isLetters(column)) {
@@ -990,12 +985,8 @@ final class RowPageDirectory {
     return next;
   }
 
-  private boolean isPackedColumn(final int column) {
-    return (wordOfColumn[column] & WORD_PACKED) != 0;
-  }
-
   private boolean hasTexts(final int column) {
-    return isPackedColumn(column) && columns.classOfColumn[column] == ValueClass.TEXT;
+    return packedAs[column] != 0 && columns.classOfColumn[column] == ValueClass.TEXT;
   }
 
   private boolean isLetters(final int column) {
@@ -1017,52 +1008,53 @@ final class RowPageDirectory {
   }
 
   /**
-   * Write the texts of a place of a packed column to where {@link #placeTexts} put them: with a dictionary those of the whole
-   * column, once for each opening of the body, else those of the rows of the shape. Other threads may do the same, and
-   * may read what is there already: every byte that is written gets its last value at once.
+   * Write out the texts that the rows of a shape have in a place of a packed column, or all of the column if they stand in a
+   * dictionary, which is done once for each page that {@link #open} has read. The place was found before ({@link #placeValues}). Two threads may do this at the same time: both write the same.
    *
-   * @param target has the body at the same place as the directory
    * @throws SirixIOException if a number is none
    */
-  private void writeTexts(final int shape, final int place, final int column, final MemorySegment target) {
+  void writeTexts(final int shape, final int place) {
+    final int column = columns.columnOfPlace[place];
+    if (bytesOfPacked == 0 || column == RowColumns.NO_COLUMN || !hasTexts(column)) {
+      return;
+    }
     final boolean inDictionary = (packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
-    final boolean first = (wordOfColumn[column] & WORD_WRITTEN) == 0;
-    if (inDictionary && !first) {
+    if (inDictionary && dictionaryWritten[column]) {
       return;
     }
     final int distance = writtenDistance[column];
-    final int before = inDictionary
-        ? 0
-        : columns.firstValueOfPlace[place];
     final int count = inDictionary
         ? different[column]
         : rowsOfShape[shape];
+    final int first = inDictionary
+        ? 0
+        : columns.firstValueOfPlace[place];
     final int bytes = count * distance;
+    // On the side, because letters are written over what stands behind them.
     texts = ScratchBytes.withRoom(texts, bytes + Long.BYTES);
-    final long to = bodyAt + writtenAt[column];
     if (isLetters(column)) {
-      long bit = (bodyAt + textsAt[column] << 3) + (long) before * bitsOfText[column];
-      for (int at = 0; at < bytes; at += distance, bit += bitsOfText[column]) {
-        PackedLetters.write(memory, bodyAt + headAt[column], bit, packedWidth[column], texts, at);
+      long bit = (bodyAt + textsAt[column] << 3) + (long) first * bitsOfText[column];
+      for (int text = 0, to = 0; text < count; text++, to += distance, bit += bitsOfText[column]) {
+        PackedLetters.write(memory, bodyAt + headAt[column], bit, packedWidth[column], texts, to);
       }
     } else {
-      if (first) {
-        target.set(LE.LONG, to - 2 * Long.BYTES, inDictionary
-            ? numbersOf(column)
-            : baseOfColumn[column]);
-        target.set(LE.LONG, to - Long.BYTES, divisorOfColumn[column]);
-      }
+      final long head = bodyAt + writtenAt[column] - PackedTexts.NUMBERS_BYTES;
+      memory.set(LE.LONG, head, inDictionary
+          ? numbersOf(column)
+          : baseOfColumn[column]);
+      memory.set(LE.LONG, head + Long.BYTES, divisorOfColumn[column]);
       if (inDictionary) {
-        makeNumbers(column, textsAt[column] * 8L, packedWidth[column], count);
+        writeNumbers(column, bodyAt + textsAt[column] << 3, packedWidth[column], count, texts);
       } else {
-        makeNumbers(column, placeBit[place], placeStride[place], count);
+        writeNumbers(column, (bodyAt << 3) + placeBit[place], placeStride[place], count, texts);
       }
     }
-    MemorySegment.copy(texts, 0, target, ValueLayout.JAVA_BYTE, to + (long) before * distance, bytes);
-    wordOfColumn[column] |= WORD_WRITTEN;
+    MemorySegment.copy(texts, 0, memory, ValueLayout.JAVA_BYTE, bodyAt + writtenAt[column] + (long) first * distance, bytes);
+    dictionaryWritten[column] = inDictionary; // last, so that a damaged one is refused each time
   }
 
-  private void makeNumbers(final int column, final long firstBit, final int stride, final int count) {
+  private void writeNumbers(final int column, final long firstBit, final int stride,
+      final int count, final byte[] target) {
     final int width = packedWidth[column];
     final long base = baseOfColumn[column];
     final long divisor = divisorOfColumn[column];
@@ -1070,8 +1062,7 @@ final class RowPageDirectory {
         ? -1
         : Long.MAX_VALUE, divisor);
     final int distance = writtenDistance[column];
-    final byte[] target = texts;
-    long bit = (bodyAt << 3) + firstBit;
+    long bit = firstBit;
     int to = 0;
     for (int i = 0; i < count; i++, bit += stride, to += distance) {
       final long code = PackedTexts.bits(memory, bit, width);
@@ -1081,7 +1072,6 @@ final class RowPageDirectory {
       final long number = PackedTexts.sum(base, code * divisor, pageKey);
       final int length = WholeNumberText.length(number);
       WholeNumberText.write(number, length, target, to);
-      Arrays.fill(target, to + length, to + distance - 1, (byte) 0); // what a page before left there
       target[to + distance - 1] = (byte) length;
     }
   }
@@ -1137,19 +1127,18 @@ final class RowPageDirectory {
 
   /** Whether the texts of a place are packed, so that {@link #writePacked} gives them. */
   boolean isPacked(final int place) {
-    return isPackedColumn(columns.columnOfPlace[place]);
+    return packedAs[columns.columnOfPlace[place]] != 0;
   }
 
   /**
    * Write the bytes of a value of a packed column.
    *
-   * @param memory has the body from its first byte on, and eight bytes behind it
    * @param target gets them from index 0 on
    * @return how many
    */
-  int writePacked(final MemorySegment memory, final int place, final int rank, final byte[] target) {
+  int writePacked(final int place, final int rank, final byte[] target) {
     final int column = columns.columnOfPlace[place];
-    return PackedTexts.write(memory, 0, firstOfPacked(place, column), secondOfPacked(column, field(place)), rank,
+    return PackedTexts.write(memory, bodyAt, firstOfPacked(place, column), secondOfPacked(column, field(place)), rank,
         columns.classOfColumn[column] == ValueClass.NUMBER_BYTES, target, pageKey);
   }
 

@@ -2,12 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
-- Add [FMT-274](FMT-disk-format.md#fmt-274--scans-read-rows) and amend rules 11 and 12 of
-  [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place): a scan reads the values of a path from the
-  rows of a page, in lanes, and no longer from the slotted form of the page. The requirement bounds its work.
 - Add [FMT-278](FMT-disk-format.md#fmt-278--packed-text-columns): a text column of a row page can have the numbers or the
   letters of its texts in bits. Bits 1 and 6 of a text descriptor, which FMT-262 and FMT-269 kept free, say so. Amend FMT-272, rule 3: every thread can read and
   release a page that another one opened, whatever its size.
+- Add [FMT-279](FMT-disk-format.md#fmt-279--scans-read-rows) and amend rules 11 and 12 of
+  [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place): a scan reads the values of a path from the
+  rows of a page, in lanes, and no longer from the slotted form of the page. The requirement bounds its work.
 - Add [FMT-260](FMT-disk-format.md#fmt-260--row-page) to
   [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
@@ -24,6 +24,12 @@
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
 - Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
   path summary stays consistent also after a transaction has written pages before its commit.
+- Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
+  was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
+  checked the place of every byte of every word.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). What the process keeps in memory under
+  a revision number does not answer for the revision that a later commit publishes under a number a truncate freed.
+  The names of a revision did.
 - Add [FMT-227](FMT-disk-format.md#fmt-227--where-a-later-release-puts-a-new-structure). The dictionaries of the name
   page are closed. A structure that a later release adds has a reference slot of its own in the revision root,
   an index type or page kind of its own and an `incompat` bit. An unknown slot is refused and never dropped.
@@ -231,11 +237,16 @@
   The history of a node lists every revision in which the node changed, also the revisions between
   a revert's target and the revert, and the revert itself; a reader completes the stored
   record-to-revisions entry from the last-revert revisions and does the work of one lookup when
-  there was no revert. A temporal axis yields every revision of its range that holds the node; a
+  there was no revert, or when the node was created after the last one. A prepared reader on a
+  store whose revision before a revert was pruned reads exactly only the nodes that need that
+  revision. A temporal axis yields every revision of its range that holds the node; a
   gap that a revert opened or closed does not end it. The maintainer decided VER-208 on
   2026-12-24; it replaces the rule of 2026-11-16 in `docs/TEMPORAL_FUNCTIONS_SPEC.md` that
   `jn:past`, `jn:future` and `jn:all-times` stop at the first revision without the node. A history copy publishes the last-revert revision of every
-  copied revert. No stored byte changes.
+  copied revert, and a copy that starts after source revision 1 names the revision in which a
+  copied revert brings back a state from before its start. `sdb:item-history` on a resource without
+  a stored history reports the revisions a revert changed; the first revision of a node costs one
+  lookup, also after a revert. No stored byte changes.
 - Amend [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
   Its note no longer lists the two history defects as open; VER-207 and VER-208 own them.
 - Add [VER-104](VER-versioning-bitemporal.md#ver-104--node-keys-are-allocated-once).
@@ -265,7 +276,7 @@
   [FMT-230](FMT-disk-format.md#fmt-230--size-of-a-stored-reference-block): one compact block for
   the child references of every page that stores them, the refusals of its reader, and a bound on
   its bytes. Add [VER-305](VER-versioning-bitemporal.md#ver-305--fragment-chain-rules) and
-  [TXN-617](TXN-transactions-durability.md#txn-617--stored-references-point-backward), which state
+  [TXN-619](TXN-transactions-durability.md#txn-619--stored-references-point-backward), which state
   what the four versioning types and the commit already do and what the block relies on. All five
   are proposed for issue 1395 and not decided: a paired timing against the fixed-width form
   decides which form is frozen. Add four open requirements that choose no behavior:
@@ -284,6 +295,15 @@
   a failed open of a read transaction, a path summary or a storage reader releases everything it
   acquired and leaves the session usable, also after an interrupted read closed a shared file
   channel or a grown file could not be mapped.
+- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
+  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
+  of a removed database or resource is free when the removal returns.
+- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
+  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
+  with its path and cause, and a store no longer removes a database because of one.
+- Add [TXN-618](TXN-transactions-durability.md#txn-618--a-close-gives-up-only-on-a-worker-that-has-not-ended).
+  Closing a database fails for the sake of its derived-index worker only if that worker has not
+  ended within 30 seconds or the closing thread is interrupted, and can then be repeated.
 - Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
   sirix-query the database handle owns a resource session, and the code that opens a reader closes
   it on success, refusal and exception unless the value it returns reads through it. Closing one
@@ -306,6 +326,10 @@
   down what a column's string dictionary promises in every revision. The second bounds what a
   transaction writes for it: the values added count, the number of flushes does not. No stored byte
   changes its form.
+- Add [FMT-310](FMT-disk-format.md#fmt-310--order-labels-of-projection-rows): the rows of a projection
+  are in document order in every revision, and its maintenance does not fail however many commits
+  insert or move records, however many each of them holds and wherever they are placed. States the
+  label length, amortized relabelling budget and scratch space reuse. The stored form is unchanged.
 
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
@@ -326,6 +350,9 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
+  Every `create` of the library stores refuses the name of an existing database, before it reads its
+  input. It used to remove that database first. A creation that fails leaves its name free.
 - Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
   [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
   [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML

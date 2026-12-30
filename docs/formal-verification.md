@@ -210,7 +210,7 @@ while (revision <= maxRevision) {
     revision++; hasMoved = true; return rtx;
   }
   if (hasMoved) {                                    // a gap, or the end (VER-208)
-    int next = RevertRevisions.nextAfter(rtx, revision, maxRevision);
+    int next = reverts.nextAfter(rtx, revision, maxRevision);
     rtx.close();                                     // (B) closed locally
     if (next == RevertRevisions.NONE) break;
     revision = next;

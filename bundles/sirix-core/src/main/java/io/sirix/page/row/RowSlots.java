@@ -3,17 +3,18 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.node.NumberTypeTag;
 import io.sirix.page.KeyValueLeafPage;
 import it.unimi.dsi.fastutil.ints.IntArrays;
 import org.jspecify.annotations.Nullable;
 
-import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.math.BigDecimal;
 import java.util.Arrays;
 
 /**
  * What a page of rows says of one slot, for a scan that goes from slot to slot and stands on none
- * (FMT-274, rule 1). A caller asks for the run of a slot once and then for as much of the record as
+ * (FMT-279, rule 1). A caller asks for the run of a slot once and then for as much of the record as
  * it needs; nothing is allocated but a text that is handed out. The answers are those of the
  * slotted form, also where a record has not what is asked for: a slot with a removed marker is
  * there and has kind 0.
@@ -22,9 +23,6 @@ public final class RowSlots {
 
   /** The value is no 64-bit integer, or it is not on the page. */
   public static final long NO_INTEGER = Long.MIN_VALUE;
-
-  /** What {@link #placeOfBytes} answers for a number without bytes. */
-  public static final long PACKED = PackedTexts.PACKED;
 
   private static final int NOT_YET = 0;
   private static final int NOWHERE = -1;
@@ -147,38 +145,32 @@ public final class RowSlots {
     return page.number(valueReference(page, run, slot));
   }
 
-  /** The memory of the page, for {@link #placeOfBytes}. */
-  public static MemorySegment memory(final RowPage page) {
-    return page.frame();
+  /** Whether the value of class {@link ValueClass#NUMBER_BYTES} of a record is a decimal number. */
+  public static boolean isDecimal(final RowPage page, final long run, final int slot) {
+    final long found = page.findText(valueReference(page, run, slot));
+    return found == PackedTexts.PACKED || page.frame().get(ValueLayout.JAVA_BYTE, (int) found) == NumberTypeTag.BIG_DECIMAL;
   }
 
   /**
-   * Where the bytes of a value start in {@link #memory}: of a text, or of a number that is stored as
-   * its tag and what stands behind it. In the high 32 bits their number. {@link #PACKED} for a decimal number that the page
-   * has only as a number (FMT-278), which {@link #decimal} and {@link #number} give.
+   * The value of class {@link ValueClass#NUMBER_BYTES} of a record as {@link KeyValueLeafPage#decimalAt} gives it.
+   *
+   * @param scale gets the digits behind the point
    */
-  public static long placeOfBytes(final RowPage page, final long run, final int slot) {
-    return page.findText(valueReference(page, run, slot));
-  }
-
-  /** A number that {@link #placeOfBytes} answered {@link #PACKED} for; makes an object. */
-  public static BigDecimal number(final RowPage page, final long run, final int slot) {
-    return (BigDecimal) page.numberValue(valueReference(page, run, slot));
-  }
-
-  /** A number that is stored as its tag and its bytes, or packed, as {@link KeyValueLeafPage#decimalAt} gives it. */
-  public static long decimal(final RowPage page, final long run, final int slot, final int[] scaleOut) {
+  public static long decimalValue(final RowPage page, final long run, final int slot, final int[] scale) {
     final long reference = valueReference(page, run, slot);
     final long found = page.findText(reference);
-    if (found != PACKED) {
-      return KeyValueLeafPage.decimalAt(page.frame(), (int) found, scaleOut);
-    }
-    final long at = RowPage.valueOf(reference);
-    final long body = RowPage.bodyOf(reference);
-    final long first = page.word(at);
-    final long where = page.word(at + Long.BYTES);
-    return PackedTexts.decimal(page.frame(), body, first, where,
-        PackedTexts.raw(page.frame(), body, first, where, RowPage.rankOf(reference), page.pageKey()), page.pageKey(), scaleOut);
+    return found == PackedTexts.PACKED
+        ? page.packedDecimal(reference, scale)
+        : KeyValueLeafPage.decimalAt(page.frame(), (int) found, scale);
+  }
+
+  /** The value of class {@link ValueClass#NUMBER_BYTES} of a record as {@link KeyValueLeafPage#doubleAt} gives it. */
+  public static double doubleValue(final RowPage page, final long run, final int slot) {
+    final long reference = valueReference(page, run, slot);
+    final long found = page.findText(reference);
+    return found == PackedTexts.PACKED
+        ? KeyValueLeafPage.exactDouble((BigDecimal) page.numberValue(reference))
+        : KeyValueLeafPage.doubleAt(page.frame(), (int) found);
   }
 
   /** The bytes of a text, or {@code null} when they are in an overflow page. */

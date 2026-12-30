@@ -5,7 +5,6 @@ import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
-import io.sirix.node.NumberTypeTag;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPage;
@@ -281,7 +280,7 @@ final class RowLeaf {
     return page;
   }
 
-  // ==================== THE SLOTS WITHOUT THE SLOTTED FORM (FMT-274) ====================
+  // ==================== THE SLOTS WITHOUT THE SLOTTED FORM (FMT-279) ====================
 
   /*
    * Each answer is that of the slotted form of the page for the same slot. A slot that no row covers is
@@ -452,22 +451,16 @@ final class RowLeaf {
   boolean isDecimal(final int slot) {
     final RowPage page = open();
     final long run = RowSlots.run(page, slot);
-    if (run >= 0) {
-      return rest != null && rest.isFusedObjectNamedNumberDecimalSlot(slot);
-    }
-    if (RowSlots.valueClass(page, run, slot) != ValueClass.NUMBER_BYTES) {
-      return false;
-    }
-    final long place = RowSlots.placeOfBytes(page, run, slot);
-    return place == RowSlots.PACKED
-        || RowSlots.memory(page).get(ValueLayout.JAVA_BYTE, (int) place) == NumberTypeTag.BIG_DECIMAL;
+    return run < 0
+        ? RowSlots.valueClass(page, run, slot) == ValueClass.NUMBER_BYTES && RowSlots.isDecimal(page, run, slot)
+        : rest != null && rest.isFusedObjectNamedNumberDecimalSlot(slot);
   }
 
   long decimalValue(final int slot, final int[] scaleOut) {
     final RowPage page = open();
     final long run = RowSlots.run(page, slot);
     if (run < 0 && RowSlots.valueClass(page, run, slot) == ValueClass.NUMBER_BYTES) {
-      return RowSlots.decimal(page, run, slot, scaleOut);
+      return RowSlots.decimalValue(page, run, slot, scaleOut);
     }
     if (run >= 0 && rest != null) {
       return rest.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scaleOut);
@@ -486,12 +479,7 @@ final class RowLeaf {
     }
     return switch (RowSlots.valueClass(page, run, slot)) {
       case ValueClass.DOUBLE -> Double.longBitsToDouble(RowSlots.doubleBits(page, run, slot));
-      case ValueClass.NUMBER_BYTES -> {
-        final long place = RowSlots.placeOfBytes(page, run, slot);
-        yield place == RowSlots.PACKED
-            ? KeyValueLeafPage.exactDouble(RowSlots.number(page, run, slot))
-            : KeyValueLeafPage.doubleAt(RowSlots.memory(page), (int) place);
-      }
+      case ValueClass.NUMBER_BYTES -> RowSlots.doubleValue(page, run, slot);
       default -> Double.NaN;
     };
   }

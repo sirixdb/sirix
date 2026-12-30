@@ -30,9 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-263: which texts are stored as numbers, which numbers, and the way back, against java.time. FMT-274, rule 5: bounds. */
+/** FMT-263: which texts are stored as numbers, which numbers, and the way back, against java.time. FMT-279, rule 5: bounds. */
 @Verifies("FMT-263")
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class TimestampTextConformanceTest {
 
   private static final LocalDate FIRST = LocalDate.of(1, 1, 1);

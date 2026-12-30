@@ -49,11 +49,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rules 10 to 12, and FMT-274, rule 1: whoever reads slots of a page of rows gets those of the slotted
+ * FMT-272, rules 10 to 12, and FMT-279, rule 1: whoever reads slots of a page of rows gets those of the slotted
  * form, whichever method of the page is the first that is asked, and a scan gets them without that form.
  */
 @Verifies("FMT-272")
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowLeafConformanceTest {
 
   private static final int REVISION = 5;
@@ -96,7 +96,10 @@ final class RowLeafConformanceTest {
       "deepCopy", "forEachPopulatedSlot", "getFusedObjectNamedNumberValueDecimalFromSlot",
       "getObjectKeySlotsForNameKey", "readNodeHistory", "refuseUnresolvedGlobalTags", "regionPayload");
 
-  /** FMT-274, rule 1: a scan asks these of a page of rows, and the page does not make its slots for it. */
+  /** Overloads that get an address in the slotted form. Only who has asked for that form knows one. */
+  private static final Set<String> WITH_AN_ADDRESS = Set.of(
+      "public boolean io.sirix.page.KeyValueLeafPage.isFusedOverflowDescriptor(int,long,boolean)");
+  /** FMT-279, rule 1: a scan asks these of a page of rows, and the page does not make its slots for it. */
   private static final Set<String> FOR_SCANS = Set.of("bulkDecodeObjectKeyColumns",
       "bulkDecodeObjectKeyParentAndChildKeys", "forEachPopulatedSlot", "getCachedPopulatedCount",
       "getDistinctObjectKeyNameKeys", "getFusedObjectNamedBooleanValueFromSlot", "getFusedObjectNamedNameKeyFromSlot",
@@ -110,9 +113,6 @@ final class RowLeafConformanceTest {
       "isFusedObjectNamedStringOverflowDescriptor", "isFusedObjectNamedStringValueCompressed",
       "isFusedOverflowDescriptor", "isSlotSet", "logicalSlotBitmapWord", "populatedSlotCount", "populatedSlots",
       "readFusedObjectNamedStringBytes", "readFusedObjectNamedStringStoredBytes", "readStringValueBytes", "size");
-  /** Overloads that get an address in the slotted form. Only who has asked for that form knows one. */
-  private static final Set<String> WITH_AN_ADDRESS = Set.of(
-      "public boolean io.sirix.page.KeyValueLeafPage.isFusedOverflowDescriptor(int,long,boolean)");
 
   /** Methods that read a field which only these kinds have. For another one they say nothing. */
   private static final Map<String, Set<Integer>> KINDS = kinds();
@@ -155,8 +155,8 @@ final class RowLeafConformanceTest {
     return Stream.of(KeyValueLeafPage.class.getMethods())
                  .filter(method -> !Modifier.isStatic(method.getModifiers()) && !method.isBridge()
                      && !CHANGES.contains(method.getName()) && !ABOUT_THE_FORM.contains(method.getName())
-                     && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName())
-                     && !WITH_AN_ADDRESS.contains(method.toString()))
+                      && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName())
+                      && !WITH_AN_ADDRESS.contains(method.toString()))
                  .sorted(Comparator.comparing(Method::getName));
   }
 

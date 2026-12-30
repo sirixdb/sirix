@@ -217,6 +217,16 @@ public final class RowGroupDescriptor {
     }
   }
 
+  /** Replace the length and hash of the mandatory first entry in a validated, sealed descriptor. */
+  static byte[] withKeysSegment(final byte[] prior, final byte[] keys) {
+    final byte[] next = prior.clone();
+    final int entry = entriesOffset(next);
+    putIntLE(next, entry + 2, keys.length);
+    putLongLE(next, entry + 6, ProjectionIndexColumnSegmentCodec.contentHash(keys));
+    validate(next);
+    return next;
+  }
+
   // ==================== positional readers (allocation-free) ====================
 
   /** {@code true} iff {@code value} starts with the descriptor magic. */

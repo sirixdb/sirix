@@ -96,8 +96,8 @@ public final class HOTLeafBody {
   private byte @Nullable [] array;
   private long base;
   /**
-   * Last offset with eight bytes of a retained image from it on; negative before {@link #retainIn}
-   * and for a heap image, whose words are read with a check of their own.
+   * Last offset with eight bytes of the native image from it on, so that a word up to there is one
+   * load; negative for a heap image, whose words are read with a check of their own.
    */
   private int lastWord = -1;
   private int count;
@@ -238,8 +238,11 @@ public final class HOTLeafBody {
     image = null;
     array = null;
     base = start;
+    lastWord = -1;
     if (source instanceof MemorySegmentBytesIn nativeSource) {
       image = nativeSource.getSource();
+      // A leaf is read where it was decompressed, without a copy, so most bodies never see retainIn.
+      lastWord = lastWordOf(image, start);
     } else if (source instanceof ByteArrayBytesIn arraySource) {
       array = arraySource.getSource();
     } else {
@@ -437,8 +440,15 @@ public final class HOTLeafBody {
     image = destination;
     array = null;
     base = 0;
-    lastWord = (int) Math.min(destination.byteSize() - Long.BYTES, Integer.MAX_VALUE);
+    lastWord = lastWordOf(destination, 0);
     return this;
+  }
+
+  /**
+   * The last offset behind {@code base} from which {@code image} has eight bytes; negative if none.
+   */
+  private static int lastWordOf(final MemorySegment image, final long base) {
+    return (int) Math.max(-1, Math.min(image.byteSize() - base - Long.BYTES, Integer.MAX_VALUE));
   }
 
   /** The bytes of both sections; refs without {@link #POSTING_REF} address them. */
@@ -1308,9 +1318,11 @@ public final class HOTLeafBody {
   }
 
   private long otherWordLE(final int at) {
-    return array == null
-        ? BitUnpackSimd.readWordSafe(image, base + at)
-        : HeapBits.wordAt(array, (int) base + at);
+    if (array != null) {
+      return HeapBits.wordAt(array, (int) base + at);
+    }
+    HOTLeafPage.countCheckedWordLoad();
+    return BitUnpackSimd.readWordSafe(image, base + at);
   }
 
   private void copyRange(final int start, final MemorySegment to, final long offset, final int length) {

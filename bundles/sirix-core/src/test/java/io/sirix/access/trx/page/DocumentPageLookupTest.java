@@ -13,6 +13,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
+import io.sirix.page.SlottedPages;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -191,6 +192,7 @@ final class DocumentPageLookupTest {
   @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
+  @SlottedPages("only a slotted page has compressed strings")
   void theFirstLookupOfAReaderFindsAPageOfCompressedStrings(final VersioningType versioning) throws Exception {
     final StringBuilder document = new StringBuilder("[");
     for (int i = 0; i < 3 * CursorStore.PAGE_SPAN; i++) {

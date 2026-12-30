@@ -109,7 +109,7 @@ final class RowColumns {
 
   /**
    * Take the next shape of the page as the shape table has it: the same columns as with {@link #addShape(long[], int, int, int)}
-   * for a fraction of the work. It does not number the values and gives no path and no class of a place, which a reader does not need.
+   * for a fraction of the work. It gives no path and no class of a place, which a reader does not need.
    *
    * @param fields has the {@linkplain ShapeStore#fieldOfValue fields} of the values of the shape
    * @param from the first of them
@@ -132,25 +132,12 @@ final class RowColumns {
         classOfColumn[column] = field & ShapeStore.CLASS_MASK;
         valuesOfColumn[column] = 0;
       }
+      firstValueOfPlace[place] = valuesOfColumn[column];
       columnOfPlace[place++] = (char) column;
       valuesOfColumn[column] += rows;
     }
     places = place;
     firstPlace[++shapes] = place;
-  }
-
-  /** Number the values of each column by themselves, for a reader of a page with packed columns, behind the last shape. */
-  void numberValues(final int[] rowsOfShape) {
-    Arrays.fill(firstValue, 0, columns, 0);
-    for (int shape = 0; shape < shapes; shape++) {
-      for (int place = firstPlace[shape]; place < firstPlace[shape + 1]; place++) {
-        final int column = columnOfPlace[place];
-        if (column != NO_COLUMN) {
-          firstValueOfPlace[place] = firstValue[column];
-          firstValue[column] += rowsOfShape[shape];
-        }
-      }
-    }
   }
 
   /** Where the search for a column starts. */

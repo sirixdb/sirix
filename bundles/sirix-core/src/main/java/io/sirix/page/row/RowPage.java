@@ -5,6 +5,7 @@ import io.sirix.node.LE;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
+import io.sirix.page.KeyValueLeafPage;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -131,15 +132,15 @@ public final class RowPage {
   final int blockShift;
   final int shapesAt;
   private boolean closed;
-  /** Whether the places of the values are in the table (FMT-272, rule 3). Who sees this sees them. */
-  private volatile boolean valuesWritten;
-  /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
-  private boolean scanned;
   /** What the page owns, to read it. */
   final MemorySegment frame;
   final long[] entries;
   private final ShapeTable table;
   private final MemorySegment owned;
+  /** Whether the places of the values are in the table (FMT-272, rule 3). Who sees this sees them. */
+  private volatile boolean valuesWritten;
+  /** Whether a scan has come to the page. It decides what is done and not what is answered, so it may be lost. */
+  private boolean scanned;
 
   /**
    * @param frame has the bodies and the table; the page owns it from here on
@@ -274,9 +275,13 @@ public final class RowPage {
 
   /** The number of a shape in the shape table. The frame has something behind each body, so four bytes can be read. */
   int shapeNumber(final int shape) {
-    final int bodyAt = (int) (word(shapeAt(shape) + (long) Long.BYTES) >>> 32);
-    return frame.get(LE.INT, bodyAt + RowPageLayout.HEADER_BYTES
+    return frame.get(LE.INT, bodyOfShape(shape) + RowPageLayout.HEADER_BYTES
         + (long) shapeInBody(shape) * RowPageLayout.SHAPE_NUMBER_BYTES) & NUMBER_OF_SHAPE;
+  }
+
+  /** Where the page has the body with the rows of a shape. */
+  int bodyOfShape(final int shape) {
+    return (int) (word(shapeAt(shape) + (long) Long.BYTES) >>> 32);
   }
 
   /** Where the places of the values of a shape are. */
@@ -399,10 +404,6 @@ public final class RowPage {
 
   static int last(final long run) {
     return (int) (run >>> RUN_LAST_SHIFT) & TEN_BITS;
-  }
-
-  static boolean isOfOneShape(final long run, final long other) {
-    return ((run ^ other) & (long) TEN_BITS << RUN_SHAPE_SHIFT) == 0;
   }
 
   static int shape(final long run) {
@@ -1026,7 +1027,7 @@ public final class RowPage {
     return (reference >>> REFERENCE_BODY_SHIFT & (1L << REFERENCE_CLASS_SHIFT - REFERENCE_BODY_SHIFT) - 1) << BODY_ALIGNMENT_SHIFT;
   }
 
-  static int rankOf(final long reference) {
+  private static int rankOf(final long reference) {
     return (int) reference & TEN_BITS;
   }
 
@@ -1090,9 +1091,15 @@ public final class RowPage {
   }
 
   private long findText(final long at, final long body, final int rank) {
+    return findText(word(at), word(at + Long.BYTES), body, rank);
+  }
+
+  /**
+   * @param texts the first long of the value
+   * @param where the second one
+   */
+  long findText(final long texts, final long where, final long body, final int rank) {
     final MemorySegment here = frame; // the checks of the segment are made once then
-    final long texts = load(here, at);
-    final long where = load(here, at + Long.BYTES);
     if (where < 0) {
       return PackedTexts.find(here, body, texts, where, rank, pageKey());
     }
@@ -1138,7 +1145,10 @@ public final class RowPage {
       TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, text, 0);
       return text;
     }
-    final long found = findText(at, body, rank);
+    return textOfPlace(findText(at, body, rank));
+  }
+
+  byte[] textOfPlace(final long found) {
     final byte[] text = new byte[(int) (found >>> 32)];
     copy((int) found, text, text.length);
     return text;
@@ -1176,7 +1186,10 @@ public final class RowPage {
           ? -1 - length
           : TimestampText.writeChecked(number(valueClass, at, body, rank), valueClass, target, 0);
     }
-    final long found = findText(at, body, rank);
+    return copyTextOfPlace(findText(at, body, rank), target);
+  }
+
+  int copyTextOfPlace(final long found, final byte[] target) {
     final int length = (int) (found >>> 32);
     if (length > target.length) {
       return -1 - length;
@@ -1195,7 +1208,10 @@ public final class RowPage {
       return TimestampText.length(valueClass) == expected.length
           && Arrays.equals(text(valueClass, at, body, rank), expected);
     }
-    final long found = findText(at, body, rank);
+    return isTextOfPlace(findText(at, body, rank), expected);
+  }
+
+  boolean isTextOfPlace(final long found, final byte[] expected) {
     return (int) (found >>> 32) == expected.length && hasBytes((int) found, expected);
   }
 
@@ -1241,24 +1257,36 @@ public final class RowPage {
   /** A number that is stored as its tag and its bytes. */
   private Number bytesNumber(final long at, final long body, final int rank) {
     final long found = findText(at, body, rank);
-    return found == PackedTexts.PACKED
-        ? PackedTexts.decimalNumber(frame, body, load(frame, at), load(frame, at + Long.BYTES), rank, pageKey())
-        : numberAt(found);
+    if (found == PackedTexts.PACKED) {
+      return PackedTexts.decimalNumber(frame, body, load(frame, at), load(frame, at + Long.BYTES), rank, pageKey());
+    }
+    return numberAt(found);
   }
 
   /**
-   * Write the tag and the bytes of a number for which {@link #findText} gave {@link PackedTexts#PACKED}.
+   * The decimal number of a value for which {@link #findText} answers {@link PackedTexts#PACKED}, without its point.
    *
-   * @param target gets them from index 0 on, at most {@link DecimalBytes#MOST_LENGTH}
-   * @return how many
+   * @param scale gets the digits behind the point, or {@link KeyValueLeafPage#DECIMAL_SCALE_UNAVAILABLE} as
+   *        {@link KeyValueLeafPage#decimalAt} says it
    */
-  int writePacked(final long reference, final byte[] target) {
+  long packedDecimal(final long reference, final int[] scale) {
     final long at = valueOf(reference);
-    return PackedTexts.write(frame, bodyOf(reference), load(frame, at), load(frame, at + Long.BYTES), rankOf(reference),
-        true, target, pageKey());
+    final long body = bodyOf(reference);
+    final long first = load(frame, at);
+    final long where = load(frame, at + Long.BYTES);
+    final long raw = PackedTexts.raw(frame, body, first, where, rankOf(reference), pageKey());
+    return PackedTexts.decimal(raw, PackedTexts.base(frame, body, first, where), PackedTexts.largestScale(first, where),
+        PackedTexts.scaleBits(first, where), scale, pageKey());
   }
 
-  /** The number whose tag and bytes are at a place that {@link #findText} gave. */
+  /** Write the bytes of such a value, as they were stored, and return how many. */
+  int writePackedNumber(final long reference, final byte[] target) {
+    final long at = valueOf(reference);
+    return PackedTexts.write(frame, bodyOf(reference), load(frame, at), load(frame, at + Long.BYTES), rankOf(reference), true,
+        target, pageKey());
+  }
+
+  /** The number whose tag and bytes are at a place that {@link #findText} gave, which is not {@link PackedTexts#PACKED}. */
   Number numberAt(final long found) {
     final int length = (int) (found >>> 32);
     if (!RowRecords.isNumberOfBytes(frame, (int) found, length)) {

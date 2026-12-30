@@ -27,6 +27,7 @@ import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -48,7 +49,9 @@ class JsonCollectionResourceConfigurationTest {
     try (final BasicJsonDBStore store = configuredStore(directory, VersioningType.SLIDING_SNAPSHOT, false)) {
       for (final boolean malformed : new boolean[] {false, true}) {
         final String name = "collection" + malformed;
-        final JsonDBCollection collection = store.create(name);
+        final JsonDBCollection collection = operation == 0
+            ? store.create(name)
+            : null;
         final Path file = Files.writeString(directory.resolve("input.json"), malformed
             ? "[\"one\""
             : "[\"one\"]");
@@ -58,13 +61,13 @@ class JsonCollectionResourceConfigurationTest {
           if (malformed) {
             assertThrows(SirixIOException.class, () -> {
               if (operation == 0) {
-                collection.add(file);
+                requireNonNull(collection).add(file);
               } else {
                 createFromPath(store, name, file, operation);
               }
             });
           } else if (operation == 0) {
-            assertNotNull(collection.add(file));
+            assertNotNull(requireNonNull(collection).add(file));
           } else {
             assertEquals(1, createFromPath(store, name, file, operation).getDocumentCount());
           }
@@ -200,7 +203,7 @@ class JsonCollectionResourceConfigurationTest {
     final DocumentException failure = assertThrows(DocumentException.class, () -> store.create("collection"));
     final String message = failure.getMessage();
     assertNotNull(message);
-    assertTrue(message.contains("Document with name collection exists!"));
+    assertTrue(message.contains("Database collection already exists"));
   }
 
   private static BasicJsonDBStore configuredStore(final Path location, final VersioningType versioning,

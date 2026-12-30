@@ -38,11 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, <em>Work</em>: a scan of loaded row pages allocates 0 bytes for a page, a lane and a
+ * FMT-279, <em>Work</em>: a scan of loaded row pages allocates 0 bytes for a page, a lane and a
  * value, and it looks at a text of a dictionary once in a page, however many shapes share the
  * dictionary.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 @Isolated
 final class RowScanAllocationBudgetTest {
 

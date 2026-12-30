@@ -160,7 +160,7 @@ final class PackedTexts {
     final long at = body + placeOfRow0(where) + (long) rank * distance;
     return at | (long) ((where & ROW_LENGTHS) == 0
         ? distance
-        : memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)) << 32;
+        : lengthAt(memory, at + distance - 1)) << 32;
   }
 
   /** The field of a value whose text {@link #findOfRow} finds. */
@@ -185,6 +185,13 @@ final class PackedTexts {
     return isOfRows(where)
         ? placeOfRow0(where) - (first >>> FIRST_VALUE_SHIFT) * distanceOfRows(where)
         : first & WRITTEN_PLACE_MASK;
+  }
+
+  /** Where a dictionary starts: that of texts behind the body, that of numbers in it. */
+  static long placeOfDictionary(final long first, final int valueClass) {
+    return first & (valueClass == ValueClass.TEXT
+        ? WRITTEN_PLACE_MASK
+        : PLACE_MASK);
   }
 
   /** The bytes from one text of a dictionary behind the body to the next; the length of each if they have no lengths. */
@@ -217,12 +224,12 @@ final class PackedTexts {
   /** Find a text that the page has behind its body, as {@link RowPage} does for others, or answer {@link #PACKED}. */
   static long find(final MemorySegment memory, final long body, final long first, final long where, final int rank,
       final long pageKey) {
-    if ((where & WRITTEN) == 0) {
-      return PACKED;
+    if (isOfRows(where)) {
+      return findOfRow(memory, body, where, rank);
     }
-    return isInDictionary(where)
-        ? findPlace(memory, body, first, requirePlace(field(memory, body, where, rank), differentTexts(first), pageKey))
-        : findOfRow(memory, body, where, rank);
+    return (where & WRITTEN) == 0
+        ? PACKED
+        : findPlace(memory, body, first, requirePlace(field(memory, body, where, rank), differentTexts(first), pageKey));
   }
 
   /** Find a text behind the body by its place in the dictionary. */
@@ -230,8 +237,13 @@ final class PackedTexts {
     final int distance = distance(first);
     final long at = body + (first & WRITTEN_PLACE_MASK) + place * distance;
     return at | (hasLengths(first)
-        ? (long) memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)
+        ? (long) lengthAt(memory, at + distance - 1)
         : distance) << 32;
+  }
+
+  private static int lengthAt(final MemorySegment memory, final long at) {
+    RowFormDiagnostics.pageLongs(1);
+    return memory.get(ValueLayout.JAVA_BYTE, at);
   }
 
   static boolean isLetters(final long where) {
@@ -243,6 +255,7 @@ final class PackedTexts {
   }
 
   static long bits(final MemorySegment memory, final long bit, final int width) {
+    RowFormDiagnostics.pageLongs(1);
     // A value of 64 bits starts at a whole byte, every other has at most 56.
     return memory.get(LE.LONG, bit >>> 3) >>> (bit & 7) & ((1L << width) - 1 | -(long) (width >>> 6));
   }
@@ -294,7 +307,7 @@ final class PackedTexts {
     return rawOfPlace(memory, body, first, requirePlace(field, differentNumbers(first), pageKey));
   }
 
-  /** The bits of a number of a dictionary, which has more than {@code place}. */
+  /** What {@link #raw} gives for a row that names this place of the dictionary. */
   static long rawOfPlace(final MemorySegment memory, final long body, final long first, final long place) {
     final int width = (int) (first >>> NUMBERS_WIDTH_SHIFT) & SEVEN_BITS;
     return bits(memory, (body + (first & PLACE_MASK) << 3) + place * width, width);
@@ -307,6 +320,7 @@ final class PackedTexts {
     }
     // It ends where the lane starts, and a head stands in front of it.
     final int free = Long.SIZE - (Byte.SIZE << ((int) (first >>> NUMBERS_BASE_SHIFT) & 3));
+    RowFormDiagnostics.pageLongs(1);
     return memory.get(LE.LONG, body + (first & PLACE_MASK) - Long.BYTES) >> free;
   }
 
@@ -355,28 +369,31 @@ final class PackedTexts {
     return scale;
   }
 
+  /**
+   * The decimal number of what {@link #raw} gave, without its point.
+   *
+   * @param scale gets the digits behind the point, or {@link KeyValueLeafPage#DECIMAL_SCALE_UNAVAILABLE} as
+   *        {@link KeyValueLeafPage#decimalAt} says it
+   */
+  static long decimal(final long raw, final long base, final int largestScale, final int scaleBits, final int[] scale,
+      final long pageKey) {
+    final int digits = scale(raw, largestScale, scaleBits, pageKey);
+    scale[0] = digits <= DoubleRegion.MAX_DECIMAL_SCALE
+        ? digits
+        : KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE;
+    return sum(base, raw >>> scaleBits, pageKey);
+  }
+
   static BigDecimal decimalNumber(final MemorySegment memory, final long body, final long first, final long where,
       final int rank, final long pageKey) {
-    return decimalOf(memory, body, first, where, raw(memory, body, first, where, rank, pageKey), pageKey);
+    return decimalNumber(raw(memory, body, first, where, rank, pageKey), base(memory, body, first, where),
+        largestScale(first, where), scaleBits(first, where), pageKey);
   }
 
-  /** The decimal number that {@link #raw} is. */
-  static BigDecimal decimalOf(final MemorySegment memory, final long body, final long first, final long where, final long raw,
+  /** The decimal number of what {@link #raw} gave. */
+  static BigDecimal decimalNumber(final long raw, final long base, final int largestScale, final int scaleBits,
       final long pageKey) {
-    final int scaleBits = scaleBits(first, where);
-    return BigDecimal.valueOf(sum(base(memory, body, first, where), raw >>> scaleBits, pageKey),
-        scale(raw, largestScale(first, where), scaleBits, pageKey));
-  }
-
-  /** The decimal number that {@link #raw} is, without its point, as {@link KeyValueLeafPage#decimalAt} gives one. */
-  static long decimal(final MemorySegment memory, final long body, final long first, final long where, final long raw,
-      final long pageKey, final int[] scaleOut) {
-    final int scaleBits = scaleBits(first, where);
-    final int scale = scale(raw, largestScale(first, where), scaleBits, pageKey);
-    scaleOut[0] = scale <= DoubleRegion.MAX_DECIMAL_SCALE
-        ? scale
-        : KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE;
-    return sum(base(memory, body, first, where), raw >>> scaleBits, pageKey);
+    return BigDecimal.valueOf(sum(base, raw >>> scaleBits, pageKey), scale(raw, largestScale, scaleBits, pageKey));
   }
 
   // ==================== BYTES ====================

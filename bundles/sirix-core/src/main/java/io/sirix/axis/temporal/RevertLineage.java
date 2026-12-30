@@ -1,9 +1,12 @@
 package io.sirix.axis.temporal;
 
 import io.sirix.api.StorageEngineReader;
+import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.index.IndexType;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jspecify.annotations.Nullable;
+
+import java.util.Arrays;
 
 import static java.util.Objects.requireNonNull;
 
@@ -16,42 +19,67 @@ import static java.util.Objects.requireNonNull;
  * revert's target and the revert and the revert itself. This class walks the reverts at or before
  * the pin, newest first. For each revert {@code L} it keeps the stored entries after {@code L},
  * decides from the entry just before the revert whether {@code L} changed the node, and continues
- * with the history of revision {@code L - 1}, which the same step completes in turn.
+ * with the history of revision {@code L - 1}, which the same step completes in turn. It ends at the
+ * revision that created the node, which is the first entry stored: older reverts cost nothing.
  *
  * <p>
  * It exists only for a pin whose revision root carries a last-revert revision; {@link #of} returns
  * {@code null} otherwise and the stored entry is the history. An instance opens one reader per
- * revert it walks and keeps it until {@link #close()}, so that many keys of one pin share them. Not
- * thread-safe.
+ * revert it walks; one for many keys keeps them until {@link #close()}, so that the keys share
+ * them. A revision that retention has pruned is asked for once. Not thread-safe.
  */
 public final class RevertLineage implements AutoCloseable {
 
   /** The caller's reader; never closed here. */
   private final StorageEngineReader pin;
 
+  /** Whether the readers stay open for further keys, or each is closed once it has been read. */
+  private final boolean shared;
+
   /**
    * Readers this lineage opened. {@code readers[i]} reads the revision just before the revert that is
    * the last one of the revision read by {@code readers[i - 1]}, or by the pin for {@code i == 0}.
    */
-  private StorageEngineReader[] readers = new StorageEngineReader[4];
+  private @Nullable StorageEngineReader[] readers = new StorageEngineReader[4];
 
   private int opened;
+
+  /**
+   * The refusal of the revision that the next reader would read, once retention has pruned it
+   * (VER-303). It holds for every key, so a key that needs the revision is refused without asking the
+   * session again.
+   */
+  private @Nullable SirixRevisionPrunedException refused;
 
   /** The history under construction, newest revision first; reused across keys. */
   private final IntArrayList descending = new IntArrayList();
 
-  private RevertLineage(final StorageEngineReader pin) {
+  private RevertLineage(final StorageEngineReader pin, final boolean shared) {
     this.pin = pin;
+    this.shared = shared;
   }
 
   /**
-   * The lineage of the revision {@code pin} reads, or {@code null} when no revert was published at or
-   * before it. The check reads one field of the revision root the reader already holds.
+   * The lineage of the revision {@code pin} reads, for many keys, or {@code null} when no revert was
+   * published at or before it. The check reads one field of the revision root the reader already
+   * holds.
    */
   public static @Nullable RevertLineage of(final StorageEngineReader pin) {
+    return of(pin, true);
+  }
+
+  /**
+   * As {@link #of}, for a single {@link #complete}: it holds at most two readers at a time, because
+   * an open reader takes one of a limited number of slots and there can be many reverts.
+   */
+  static @Nullable RevertLineage forOneKey(final StorageEngineReader pin) {
+    return of(pin, false);
+  }
+
+  private static @Nullable RevertLineage of(final StorageEngineReader pin, final boolean shared) {
     return requireNonNull(pin).getActualRevisionRootPage().getLastRevertRevision() == 0
         ? null
-        : new RevertLineage(pin);
+        : new RevertLineage(pin, shared);
   }
 
   /**
@@ -84,6 +112,13 @@ public final class RevertLineage implements AutoCloseable {
         descending.add(entries[index--]);
       }
       final boolean writtenLater = entries != null && index < entries.length - 1;
+      if (entries != null && entries[0] >= revert) {
+        // The first entry created the node (VER-104), here or later: no older revision held it.
+        if (index >= 0 && (writtenLater || exists(reader, nodeKey))) {
+          descending.add(revert);
+        }
+        break;
+      }
       // The write the revert republished, or its own; 0 when the node has none at the revert.
       final int republished = index >= 0
           ? entries[index]
@@ -108,6 +143,11 @@ public final class RevertLineage implements AutoCloseable {
       if (before == null) {
         break;
       }
+      if (!shared && level > 1) {
+        // The reader above has been read for the last time.
+        reader.close();
+        readers[level - 2] = null;
+      }
       reader = before;
       entries = entriesBefore;
     }
@@ -128,14 +168,21 @@ public final class RevertLineage implements AutoCloseable {
 
   private StorageEngineReader readerOf(final int level, final int revision) {
     if (level < opened) {
-      return readers[level];
+      return requireNonNull(readers[level]);
     }
     if (level == readers.length) {
-      final StorageEngineReader[] grown = new StorageEngineReader[level << 1];
-      System.arraycopy(readers, 0, grown, 0, level);
-      readers = grown;
+      readers = Arrays.copyOf(readers, level << 1);
     }
-    final StorageEngineReader reader = pin.getResourceSession().beginStorageEngineReader(revision);
+    if (refused != null) {
+      throw refused;
+    }
+    final StorageEngineReader reader;
+    try {
+      reader = pin.getResourceSession().beginStorageEngineReader(revision);
+    } catch (final SirixRevisionPrunedException pruned) {
+      refused = pruned;
+      throw pruned;
+    }
     readers[opened++] = reader;
     return reader;
   }
@@ -145,7 +192,9 @@ public final class RevertLineage implements AutoCloseable {
     while (opened > 0) {
       final StorageEngineReader reader = readers[--opened];
       readers[opened] = null;
-      reader.close();
+      if (reader != null) {
+        reader.close();
+      }
     }
   }
 }

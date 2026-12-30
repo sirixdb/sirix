@@ -47,7 +47,7 @@ import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Counts what a query costs over a store of today's pages and over one of row pages (FMT-274,
+ * Counts what a query costs over a store of today's pages and over one of row pages (FMT-279,
  * <em>Work</em>): the tables of docs/ROW_FORM_BUILD.md.
  *
  * <pre>

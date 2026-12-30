@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Walks the data file of a store and compares every key a page stores for a child with the offset
  * of the page that stores it (invariant I3 of the reference layout).
  */
-@Verifies("TXN-617")
+@Verifies("TXN-619")
 final class BackwardReferenceFileWalkTest {
 
   /** Enough numbers for a CAS index of more than one leaf, so the store holds HOT indirect pages. */

@@ -2325,31 +2325,62 @@ def read_part(root, directory, expected, part, selected, scopes):
                       **{name: record[name] for name in ANALYSIS_FIELDS if name in record}}
             index = changed_line_index(root / 'bundles' / DIRECTORIES[module], part[module])
             result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
+            result['_part_lines'] = index
             results.append(attach_evidence(result, directory / module, index, restrict=True))
         return results
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f'the evidence of the part is unusable: {reason(error)}') from error
 
 
+def empty_part_violation(owner, parts):
+    """A missing report and a part with only filtered equivalents look alike. Fail both
+    when another part saw a mutant on a line assigned to the empty part (CONV-207).
+    """
+    if owner['_mutants'] or owner['_generated']:
+        return None
+    for other in parts:
+        if other is owner:
+            continue
+        for identity, record in other['_census'].items():
+            key = identity[0].rpartition('.')[0], record['source']
+            if record['line'] in owner['_part_lines'].get(key, ()):
+                return (f"part {owner['part']} reported nothing for its lines "
+                        f"({identity[0]}:{record['line']})")
+    return None
+
+
 def unmeasured_mutants(root, results, changed):
-    """Mutants on a changed line that every part removed as another part's (CONV-205, CONV-207).
+    """Lost reports and changed-line mutants removed by every part (CONV-205, CONV-207).
 
     Only a complete division can say so; an incomplete one fails without it.
     """
     if any(result['state'] != 'complete' for result in results):
         return
-    index = global_changed_index(root, {result['module']: {
-        source: changed[result['module']][source] for source in result['sources']}
-        for result in results})
-    judged = {mutant['identity'] for result in results for mutant in result['_mutants']}
-    judged.update(identity for result in results for identity in result['_generated'])
+    by_module = {}
     for result in results:
-        for identity, record in result['_census'].items():
-            package = identity[0].rpartition('.')[0]
-            if identity not in judged and record['line'] in index.get((package, record['source']), ()):
-                judged.add(identity)
-                yield result, (f"{identity[0]}:{record['line']} ({identity[3]}) is on a changed "
-                               'line and no part measured it')
+        by_module.setdefault(result['module'], []).append(result)
+    for module, parts in by_module.items():
+        # PIT can filter equivalents after line selection. Only a removal recorded by every
+        # part of this module proves that the restriction itself left the mutant out.
+        removed = set(parts[0]['_census'])
+        for part in parts[1:]:
+            removed.intersection_update(part['_census'])
+        for part in parts:
+            violation = empty_part_violation(part, parts)
+            if violation:
+                yield part, violation
+            removed.difference_update(mutant['identity'] for mutant in part['_mutants'])
+            removed.difference_update(part['_generated'])
+        index = changed_line_index(root / 'bundles' / DIRECTORIES[module], changed[module])
+        for part in parts:
+            for identity, record in part['_census'].items():
+                if identity not in removed:
+                    continue
+                package = identity[0].rpartition('.')[0]
+                if record['line'] in index.get((package, record['source']), ()):
+                    removed.remove(identity)
+                    yield part, (f"{identity[0]}:{record['line']} ({identity[3]}) is on a changed "
+                                 'line and no part measured it')
 
 
 def judge(root, output, evidence, blocking, only=(), skip=()):

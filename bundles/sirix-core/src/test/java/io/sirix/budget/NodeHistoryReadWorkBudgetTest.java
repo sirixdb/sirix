@@ -14,8 +14,10 @@ import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.temporal.AllTimeAxis;
 import io.sirix.axis.temporal.FutureAxis;
 import io.sirix.axis.temporal.PastAxis;
+import io.sirix.axis.temporal.PrefetchedAllTimeAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.index.IndexType;
+import io.sirix.node.interfaces.DataRecord;
 import io.sirix.io.StorageType;
 import io.sirix.node.RevisionReferencesNode;
 import io.sirix.spec.Verifies;
@@ -24,8 +26,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
 
@@ -123,6 +128,119 @@ final class NodeHistoryReadWorkBudgetTest {
     looked.work()
           .assertAtLeast(PAGE_READS, stored.work().of(PAGE_READS) + 1,
               "the control: completing a history reads the revision before the revert as well");
+  }
+
+  /** VER-207: the reverts from before a node was created add nothing to the read of its history. */
+  @Test
+  void afterARevertTheHistoryOfANewNodeCostsTheStoredLookup() throws Exception {
+    final Path path = write(directory.resolve("new-node"), true);
+    final long created;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsLastChild("new", new StringValue("1"));
+      created = writer.getNodeKey();
+      writer.commit(); // 8
+    }
+
+    final WorkCapture.Captured<DataRecord> stored = cold(path, session -> {
+      try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
+        return CAPTURE.call(() -> reader.getRecord(created, IndexType.RECORD_TO_REVISIONS, 0));
+      }
+    });
+    final WorkCapture.Captured<int[]> looked = cold(path, session -> {
+      try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
+        assertEquals(7, reader.getActualRevisionRootPage().getLastRevertRevision(),
+            "fixture: revision 7 published a revert");
+        return CAPTURE.call(() -> RecordRevisionsLookup.revisionsFor(reader, created));
+      }
+    });
+    assertNotNull(stored.result());
+    assertArrayEquals(new int[] {8}, looked.result());
+    stored.work().assertAtLeast(PAGE_READS, 1, "the control must read the index from storage");
+    looked.work()
+          .assertExactly(PAGE_READS, stored.work().of(PAGE_READS),
+              "no revision from before the node was created is read");
+  }
+
+  /** VER-207: a revert does not make the first revision of a node dearer than its stored entry. */
+  @Test
+  void afterARevertTheFirstRevisionCostsTheStoredLookup() throws Exception {
+    final Path path = write(directory.resolve("first-revision"), true);
+
+    final WorkCapture.Captured<DataRecord> stored = cold(path, session -> {
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(FIRST_MEMBER));
+        return CAPTURE.call(
+            () -> at.getStorageEngineReader().getRecord(FIRST_MEMBER, IndexType.RECORD_TO_REVISIONS, 0));
+      }
+    });
+    // An all-time axis looks the first revision up when it is created and opens nothing yet.
+    final WorkCapture.Captured<AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx>> looked = cold(path, session -> {
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(FIRST_MEMBER));
+        final WorkCapture.Captured<AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx>> created =
+            CAPTURE.call(() -> new AllTimeAxis<>(session, at));
+        try (final AllTimeAxis<JsonNodeReadOnlyTrx, JsonNodeTrx> axis = created.result();
+            final JsonNodeReadOnlyTrx first = axis.next()) {
+          assertEquals(1, first.getRevisionNumber());
+        }
+        return created;
+      }
+    });
+    assertNotNull(stored.result());
+    stored.work().assertAtLeast(PAGE_READS, 1, "the control must read the index from storage");
+    looked.work()
+          .assertExactly(PAGE_READS, stored.work().of(PAGE_READS),
+              "the first revision is read from the stored entry, without the revisions before the reverts");
+  }
+
+  /**
+   * VER-207: the all-time axis that fetches ahead, which is the one the query functions create,
+   * starts at the revision that created the node as the plain one does. Opening revision 1 to the one
+   * before the creation cost a transaction for each of them.
+   */
+  @Test
+  void theAllTimeAxisThatFetchesAheadOpensNoRevisionFromBeforeTheNodeWasCreated() throws Exception {
+    final Path path = write(directory.resolve("fetch-ahead"), true);
+    final long created;
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      assertTrue(writer.moveTo(1));
+      writer.insertObjectRecordAsLastChild("new", new StringValue("1"));
+      created = writer.getNodeKey();
+      writer.commit(); // 8
+      assertTrue(writer.moveTo(created));
+      writer.setStringValue("2");
+      writer.commit(); // 9
+    }
+
+    final List<Integer> opened = Collections.synchronizedList(new ArrayList<>());
+    final List<Integer> yielded = cold(path, session -> {
+      final JsonResourceSession observing =
+          (JsonResourceSession) Proxy.newProxyInstance(NodeHistoryReadWorkBudgetTest.class.getClassLoader(),
+              new Class<?>[] {JsonResourceSession.class}, (proxy, method, arguments) -> {
+                if ("beginNodeReadOnlyTrx".equals(method.getName()) && arguments != null
+                    && arguments[0] instanceof Integer revision) {
+                  opened.add(revision);
+                }
+                try {
+                  return method.invoke(session, arguments);
+                } catch (final InvocationTargetException failure) {
+                  throw failure.getCause();
+                }
+              });
+      try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx()) {
+        assertTrue(at.moveTo(created));
+        return drain(new PrefetchedAllTimeAxis<>(observing, at));
+      }
+    });
+    assertEquals(List.of(8, 9), yielded);
+    final List<Integer> sorted = new ArrayList<>(opened);
+    Collections.sort(sorted);
+    assertEquals(List.of(8, 9), sorted, "the revisions the axis opened");
   }
 
   @Test

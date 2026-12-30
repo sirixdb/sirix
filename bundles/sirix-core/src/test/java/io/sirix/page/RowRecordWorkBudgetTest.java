@@ -115,6 +115,43 @@ final class RowRecordWorkBudgetTest {
     }
   }
 
+  /**
+   * A text that the page has written out for its row (FMT-278) needs half of its value, the loads for its bytes, and one for
+   * its length if it is a number.
+   */
+  @Test
+  void aPackedTextOfTheNextRowTakesTheLoadsOfItsBytes() {
+    for (final boolean numbers : new boolean[] {true, false}) {
+      final List<byte[]> texts = new ArrayList<>();
+      for (int row = 0; row < 200; row++) {
+        final int number = row * row * 40_009;
+        texts.add((numbers
+            ? Integer.toString(number)
+            : String.format("%012x", number * 9L)).getBytes(StandardCharsets.US_ASCII));
+      }
+      final RowPage rows = open(texts(texts));
+      reader.moveTo(rows, 1);
+      // Two more for the places of the shape.
+      assertEquals(2 + loadsOfPacked(texts.getFirst(), numbers), pageLongs(reader::text));
+      for (int row = 0; row < texts.size(); row++) {
+        reader.moveTo(rows, 2 * row + 1);
+        final byte[] text = texts.get(row);
+        final long loads = loadsOfPacked(text, numbers);
+        assertEquals(loads, pageLongs(() -> assertArrayEquals(text, reader.text())), "loads for the text of row " + row);
+        assertEquals(loads, pageLongs(() -> assertTrue(reader.isText(text))), "loads to compare the text of row " + row);
+      }
+      closePage();
+    }
+  }
+
+  private static long loadsOfPacked(final byte[] text, final boolean number) {
+    return (text.length < Long.BYTES
+        ? 0
+        : (text.length + Long.BYTES - 1) / Long.BYTES) + (number
+            ? 2
+            : 1);
+  }
+
   @Test
   void theRevisionsOfAPageThatHasOnePairAreReadOnce() {
     final RowPage rows = open(RowPageReaderConformanceTest.objects(5, 3));

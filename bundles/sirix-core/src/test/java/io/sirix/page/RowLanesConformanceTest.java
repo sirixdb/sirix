@@ -46,10 +46,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274: the lanes of a page and the records beside them are the records of the page, once each
+ * FMT-279: the lanes of a page and the records beside them are the records of the page, once each
  * and with their values.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowLanesConformanceTest {
 
   /** One view is kept for all pages of a run, as a scan does. */
@@ -372,31 +372,20 @@ final class RowLanesConformanceTest {
         continue;
       }
       final byte[] stored = records.get(slots[row]).value();
-      final byte[] expected = valueClass == ValueClass.TEXT
-          ? RowRecordFixture.textOf(stored)
-          : stored;
-      if (valueClass == ValueClass.NUMBER_BYTES) {
-        // A decimal can be packed, and then no place of the page has its bytes (FMT-278).
-        final Number number = NodeKind.deserializeNumber(Bytes.wrapForRead(stored));
-        assertEquals(number, lanes.numberValue(row));
-        assertEquals(number, lanes.numberOf(lanes.textOfRow(row)));
-        assertEquals(number, lanes.numberOf(different > 0
-            ? lanes.textOfCode((int) codes[row])
-            : codes[row]));
-        final int[] scale = new int[1];
-        final long unscaled = lanes.decimal(lanes.textOfRow(row), scale);
-        if (scale[0] != KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE) {
-          assertEquals(number, BigDecimal.valueOf(unscaled, scale[0]));
-        } else {
-          assertFalse(number instanceof BigDecimal decimal && decimal.unscaledValue().bitLength() < Long.SIZE
-              && decimal.scale() >= 0 && decimal.scale() <= DoubleRegion.MAX_DECIMAL_SCALE);
-        }
+      final long ofRow = lanes.textOfRow(row);
+      final long ofCode = different > 0
+          ? lanes.textOfCode((int) codes[row])
+          : codes[row];
+      if (valueClass == ValueClass.TEXT) {
+        final byte[] expected = RowRecordFixture.textOf(stored);
+        assertArrayEquals(expected, textAt(lanes, ofRow));
+        assertArrayEquals(expected, textAt(lanes, ofCode));
         continue;
       }
-      assertArrayEquals(expected, textAt(lanes, lanes.textOfRow(row)));
-      assertArrayEquals(expected, textAt(lanes, different > 0
-          ? lanes.textOfCode((int) codes[row])
-          : codes[row]));
+      final Number number = NodeKind.deserializeNumber(Bytes.wrapForRead(stored));
+      assertEquals(number, lanes.numberValue(row));
+      checkNumber(lanes, ofRow, number);
+      checkNumber(lanes, ofCode, number);
     }
     if (different == 0) {
       return;
@@ -424,6 +413,19 @@ final class RowLanesConformanceTest {
         assertEquals((live[row >>> 6] >>> row & 1) != 0 && (set[(int) codes[row] >>> 6] >>> codes[row] & 1) != 0,
             (bits[row >>> 6] >>> row & 1) != 0);
       }
+    }
+  }
+
+  /** What a lane of numbers that have no bytes of their own says of one: the number, and its digits if they fit. */
+  private static void checkNumber(final RowLanes lanes, final long found, final Number number) {
+    assertEquals(number, lanes.numberOf(found));
+    final int[] scale = new int[1];
+    final long unscaled = lanes.decimal(found, scale);
+    if (scale[0] != KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE) {
+      assertEquals(number, BigDecimal.valueOf(unscaled, scale[0]));
+    } else {
+      assertFalse(number instanceof BigDecimal decimal && decimal.unscaledValue().bitLength() < Long.SIZE
+          && decimal.scale() >= 0 && decimal.scale() <= DoubleRegion.MAX_DECIMAL_SCALE);
     }
   }
 

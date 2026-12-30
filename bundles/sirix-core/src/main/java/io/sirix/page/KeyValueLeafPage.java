@@ -3405,7 +3405,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Resolve scan bytes without ever binding a flyweight to sidecar-owned memory. A page of rows has none:
-   * whoever gets {@code null} asks {@link #rowsAsSlots()} (FMT-274).
+   * whoever gets {@code null} asks {@link #rowsAsSlots()} (FMT-279).
    */
   private MemorySegment scanRecordSegment(final int slotNumber) {
     final MemorySegment page = slottedPage;
@@ -3779,7 +3779,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** {@link #getFusedObjectNamedNumberValueDoubleFromSlot} of the number whose tag is at {@code payloadStart}. */
-  static double doubleAt(final MemorySegment sp, final long payloadStart) {
+  public static double doubleAt(final MemorySegment sp, final long payloadStart) {
     final byte numberType = sp.get(ValueLayout.JAVA_BYTE, payloadStart);
     if (numberType == NumberTypeTag.DOUBLE) {
       return Double.longBitsToDouble(sp.get(LE.LONG, payloadStart + 1));
@@ -3814,8 +3814,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return Double.NaN;
   }
 
-  /** The double that is exactly this number, or not a number. */
-  static double exactDouble(final BigDecimal number) {
+  /** The double that is exactly this decimal number, or NaN when there is none. */
+  public static double exactDouble(final BigDecimal number) {
     final double d = number.doubleValue();
     return Double.isFinite(d) && number.compareTo(new BigDecimal(d)) == 0
         ? d
@@ -8386,7 +8386,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * state, decided from two volatile reads and a few payload probes with no lock.
    */
   private int pendingDerivations(final int kindMask) {
-    // A page of rows has no regions and makes none: its scans read lanes (FMT-272, rule 12, and FMT-274).
+    // A page of rows has no regions and makes none: its scans read lanes (FMT-272, rule 12, and FMT-279).
     if (slottedPage == null || overflowSlotSidecar != null) {
       return 0;
     }

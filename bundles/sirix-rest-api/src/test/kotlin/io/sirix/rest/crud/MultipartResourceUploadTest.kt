@@ -514,7 +514,8 @@ class MultipartResourceUploadTest {
         }
         assertTrue(failed.get(), "the failure must occur after publishing the database settings")
         assertTrue(response.statusCode() >= 400, "failed creation must fail: ${response.statusCode()}")
-        assertEquals(emptySet<String>(), resources(xml), "readable settings do not authorize importing files")
+        // TXN-617: the failed creation is undone, so no readable settings are left to import files into.
+        assertNothingCreated()
         assertUploadsReleased(before)
     }
 

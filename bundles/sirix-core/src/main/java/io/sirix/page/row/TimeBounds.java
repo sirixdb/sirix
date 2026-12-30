@@ -6,7 +6,7 @@ package io.sirix.page.row;
 import java.util.Arrays;
 
 /**
- * Turns a text into a bound for the numbers of a class of times (FMT-274, rule 5). The numbers of a
+ * Turns a text into a bound for the numbers of a class of times (FMT-279, rule 5). The numbers of a
  * class have the order of their texts, and all texts of a class have one length, so every text,
  * also one that is no time at all, has a place among them. It is found by halving the range of the
  * class, once for each text and class of a scan.

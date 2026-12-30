@@ -20,10 +20,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274: a lane is decoded without a look at each number exactly if none of its codes can be a
+ * FMT-279: a lane is decoded without a look at each number exactly if none of its codes can be a
  * number that is refused.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowLanesPropertyTest {
 
   private static final BigInteger WRAP = BigInteger.ONE.shiftLeft(Long.SIZE - 1);

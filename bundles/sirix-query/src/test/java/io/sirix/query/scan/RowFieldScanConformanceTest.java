@@ -45,11 +45,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rules 1, 2 and 6: the values of one field of a page, from its lanes and from the records
+ * FMT-279, rules 1, 2 and 6: the values of one field of a page, from its lanes and from the records
  * beside them, against the records as the cursor gives them. The page is one of three revisions, so
  * that some rows are gone.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowFieldScanConformanceTest {
 
   private static final int RECORDS = 900;

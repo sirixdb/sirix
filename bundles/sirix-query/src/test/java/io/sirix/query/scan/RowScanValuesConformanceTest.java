@@ -32,12 +32,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rules 3 to 5, 7 and 8: a scan answers the same from rows as from the slotted form for
+ * FMT-279, rules 3 to 5, 7 and 8: a scan answers the same from rows as from the slotted form for
  * values of every class, for fields that have several, that some objects do not have, and on pages
  * of which later revisions changed and removed records. The store without row pages says what is
  * right.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 @Isolated
 final class RowScanValuesConformanceTest {
 

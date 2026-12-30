@@ -35,6 +35,9 @@ public final class RowPageDecoder {
   /** The array of the texts, made again only for another array. */
   private MemorySegment source = MemorySegment.NULL;
   private byte @Nullable [] arrayOfSource;
+  /** The same for a body that comes in an array. */
+  private MemorySegment bodyInArray = MemorySegment.NULL;
+  private byte @Nullable [] arrayOfBody;
 
   private RowPageDecoder() {}
 
@@ -56,7 +59,11 @@ public final class RowPageDecoder {
     final byte[] whole = body.length - length < Long.BYTES
         ? Arrays.copyOf(body, length + Long.BYTES)
         : body;
-    decode(MemorySegment.ofArray(whole), 0, length, pageKey, table, whole);
+    if (arrayOfBody != whole) {
+      arrayOfBody = whole;
+      bodyInArray = MemorySegment.ofArray(whole);
+    }
+    decode(bodyInArray, 0, length, pageKey, table, whole);
   }
 
   /**
@@ -77,7 +84,7 @@ public final class RowPageDecoder {
     byte[] texts = body;
     if (directory.bytesOfPacked != 0) {
       unpacked.size = 0;
-      unpacked.reserve(length + (long) directory.bytesOfPacked); // and a word, for who reads the last bits of the body
+      unpacked.reserve(length + (long) directory.bytesOfPacked);
       unpacked.appendBytes(body, 0, length);
       texts = unpacked.bytes;
     }
@@ -175,7 +182,7 @@ public final class RowPageDecoder {
       return;
     }
     if (directory.isPacked(place)) {
-      final int length = directory.writePacked(source, place, rank, oneText);
+      final int length = directory.writePacked(place, rank, oneText);
       records.textAt[record] = unpacked.size;
       records.textLength[record] = length;
       unpacked.appendBytes(oneText, 0, length);

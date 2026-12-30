@@ -30,6 +30,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -44,19 +46,22 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rules 3 to 5: which rows a predicate takes from the lanes, against a model that has the
+ * FMT-279, rules 3 to 5: which rows a predicate takes from the lanes, against a model that has the
  * records as plain values. Values and literals are few and close to each other, so that equal ones
  * and neighbours meet.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 final class RowPredicateConformanceTest {
 
   private static final int RECORDS = 1_200;
   private static final int PREDICATES = 2_000;
   private static final String DOCUMENT = "jn:doc('db','r')";
+  private static final String RECORDS_WITH_QUESTION_MARKS =
+      "jn:store('db','r','[{\"t\":\"?\"},{\"t\":\"a?b\"},{\"t\":\"z\"},{\"t\":\"\uFFFD\"}]')";
 
   /** For each field the values that it takes; no value at all is one of them. */
   private static final Map<String, String[]> VALUES =
@@ -414,6 +419,41 @@ final class RowPredicateConformanceTest {
       assertNotNull(rows);
       assertFalse(rows.open(page(cursor, 0)));
     });
+  }
+
+  /** UTF-8 writes a question mark for half of a surrogate pair, so its bytes are those of another text. */
+  @Test
+  void halfOfASurrogatePairIsNotComparedAsBytes() {
+    write(List.of(RECORDS_WITH_QUESTION_MARKS));
+    read((cursor, executor) -> {
+      for (final String half : new String[] {"\uD800", "\uDC00", "a\uD800b", "\uD83D\uD83D\uDE00"}) {
+        for (final PredicateNode leaf : new PredicateNode[] {new PredicateNode.StrEq("t", half),
+            new PredicateNode.StrNe("t", half), new PredicateNode.StrContains("t", half),
+            new PredicateNode.StrCmp("t", "lt", half)}) {
+          assertNull(RowPredicate.of(executor.compile(leaf), -1), leaf::toString);
+          assertNull(RowPredicate.of(executor.compile(new PredicateNode.And(List.of(new PredicateNode.StrEq("t", "z"),
+              new PredicateNode.Not(leaf)))), -1), leaf::toString);
+        }
+      }
+      assertNotNull(RowPredicate.of(executor.compile(new PredicateNode.StrEq("t", "\uD83D\uDE00")), -1));
+    });
+    assertAnswersWithHalvesOfPairs();
+  }
+
+  private void assertAnswersWithHalvesOfPairs() {
+    // Texts are compared by code points: half of a pair is above "z" and below U+FFFD.
+    final Object[][] answers = {{"eq \"\uD800\"", 0}, {"eq \"a\uD800b\"", 0}, {"ne \"\uDC00\"", 4},
+        {"lt \"\uD800\"", 3}, {"ge \"\uD800\"", 1}};
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      for (final Object[] answer : answers) {
+        final StringWriter written = new StringWriter();
+        new Query(chain, "count(for $r in " + DOCUMENT + "[] where $r.t " + answer[0] + " return $r)").serialize(
+            context, new PrintWriter(written));
+        assertEquals(answer[1].toString(), written.toString(), answer[0]::toString);
+      }
+    }
   }
 
   /**

@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.foreign.MemorySegment;
 
 /**
- * Whether two pages, one of rows and another of either form, have the same record at a slot (FMT-274,
+ * Whether two pages, one of rows and another of either form, have the same record at a slot (FMT-279,
  * rule 1): two revisions of one page, most of whose records did not change. Keeps its place in the
  * pages of rows, so slots are best asked for in their order. For one thread.
  */
@@ -18,11 +18,9 @@ public final class RowComparison {
   private final RowRecord right = new RowRecord();
   /** For records in the slotted form; made for the first, for most pages have the same form. */
   private @Nullable RowRecords slotted;
-  /** The bytes of a decimal number of each side, for one that its page has packed. */
-  private final byte[] oldBytes = new byte[DecimalBytes.MOST_LENGTH];
-  private final byte[] bytes = new byte[DecimalBytes.MOST_LENGTH];
-  private final MemorySegment oldNumber = MemorySegment.ofArray(oldBytes);
-  private final MemorySegment number = MemorySegment.ofArray(bytes);
+  // For numbers whose bytes a page does not have, made for the first.
+  private @Nullable MemorySegment bytesOfLeft;
+  private @Nullable MemorySegment bytesOfRight;
 
   /**
    * Compare all that the pages say of a record: what the bytes of a slotted record say of it.
@@ -85,13 +83,17 @@ public final class RowComparison {
     if (!ValueClass.isBytes(valueClass)) {
       return rows.number(reference) == records.number[0];
     }
-    final long text = rows.findText(reference);
+    long text = rows.findText(reference);
+    MemorySegment memory = rows.frame();
+    if (text == PackedTexts.PACKED) {
+      memory = bytesOfLeft = withRoom(bytesOfLeft);
+      text = written(rows, reference, memory);
+    }
+    final int from = (int) text;
+    final int length = (int) (text >>> 32);
     final long to = records.textAt[0];
-    final long end = to + records.textLength[0];
-    return text == PackedTexts.PACKED
-        ? MemorySegment.mismatch(number, 0, rows.writePacked(reference, bytes), records.texts, to, end) < 0
-        : text >>> 32 == end - to
-            && MemorySegment.mismatch(rows.frame(), (int) text, (int) text + end - to, records.texts, to, end) < 0;
+    return length == records.textLength[0]
+        && MemorySegment.mismatch(memory, from, from + length, records.texts, to, to + length) < 0;
   }
 
   private boolean hasSameValue(final RowPage before, final RowPage after) {
@@ -108,22 +110,32 @@ public final class RowComparison {
       return before.number(oldReference) == after.number(reference);
     }
     long old = before.findText(oldReference);
-    long found = after.findText(reference);
-    MemorySegment here = before.frame();
-    MemorySegment there = after.frame();
-    // The writer chooses the form of a column anew for each page, so one side can be packed alone.
+    MemorySegment oldMemory = before.frame();
     if (old == PackedTexts.PACKED) {
-      old = (long) before.writePacked(oldReference, oldBytes) << 32;
-      here = oldNumber;
+      oldMemory = bytesOfLeft = withRoom(bytesOfLeft);
+      old = written(before, oldReference, oldMemory);
     }
+    long found = after.findText(reference);
+    MemorySegment memory = after.frame();
     if (found == PackedTexts.PACKED) {
-      found = (long) after.writePacked(reference, bytes) << 32;
-      there = number;
+      memory = bytesOfRight = withRoom(bytesOfRight);
+      found = written(after, reference, memory);
     }
     final int from = (int) old;
     final int to = (int) found;
     final int length = (int) (old >>> 32);
     return length == (int) (found >>> 32)
-        && MemorySegment.mismatch(here, from, from + length, there, to, to + length) < 0;
+        && MemorySegment.mismatch(oldMemory, from, from + length, memory, to, to + length) < 0;
+  }
+
+  private static MemorySegment withRoom(final @Nullable MemorySegment bytes) {
+    return bytes == null
+        ? MemorySegment.ofArray(new byte[DecimalBytes.MOST_LENGTH])
+        : bytes;
+  }
+
+  /** Write the bytes of a packed number, and say where they are as {@link RowPage#findText} does. */
+  private static long written(final RowPage page, final long reference, final MemorySegment target) {
+    return (long) page.writePackedNumber(reference, (byte[]) target.heapBase().orElseThrow()) << 32;
   }
 }

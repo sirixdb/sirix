@@ -1051,11 +1051,12 @@ final class CursorPageGuardTest {
         assertNull(engine.getCurrentPage(), "a short number is not copied");
 
         assertFields((JsonNodeReadOnlyTrx) cursor, object, largeText, largeNumber);
-        assertEquals("largeNumber", ((JsonNodeReadOnlyTrx) cursor).getName().getLocalName());
         final KeyValueLeafPage page = store.pageOf(cursor, cursor.getNodeKey());
         assertTrue(page.isFusedOverflowDescriptor((int) (cursor.getNodeKey() % CursorStore.PAGE_SPAN)),
             "only the value left the page");
         assertEquals(1, page.getGuardCount(), "held by the reader that made the copy, not by the cursor");
+        // Last, for the first name of a reader can take it to the page of the names.
+        assertEquals("largeNumber", ((JsonNodeReadOnlyTrx) cursor).getName().getLocalName());
         assertTrue(cursor.moveTo(ON_A));
         assertEquals(0, page.getGuardCount());
       }

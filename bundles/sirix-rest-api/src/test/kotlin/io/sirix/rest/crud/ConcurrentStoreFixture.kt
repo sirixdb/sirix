@@ -92,8 +92,8 @@ internal class ConcurrentStoreFixture(private val location: Path, private val mo
             if (thread.state == Thread.State.NEW) {
                 return
             }
-            thread.join(Duration.ofMinutes(1))
-            check(!thread.isAlive) { "The caller did not finish" }
+            // The answer of join, not isAlive afterwards: a thread that has ended can look alive for a moment.
+            check(thread.join(Duration.ofMinutes(1))) { "The caller did not finish" }
         }
     }
 

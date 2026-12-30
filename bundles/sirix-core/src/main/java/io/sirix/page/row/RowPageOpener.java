@@ -142,7 +142,7 @@ public final class RowPageOpener {
     }
     pageOfDirectory = null;
     directory.open(page.frame(), page.bodyAt(fragment), page.bodyBytes(fragment), page.pageKey(), page.shapes());
-    directory.placeTexts(page.bodyBytes(fragment)); // the place that was left for them when the body was opened
+    directory.placeTexts(page.bodyBytes(fragment));
     pageOfDirectory = page;
     fragmentOfDirectory = fragment;
   }
@@ -152,20 +152,25 @@ public final class RowPageOpener {
   }
 
   /**
-   * Write the places of all values of a page (FMT-272, rule 3). Two threads may do so at the same time, as both write the
+   * Write the places of all values of a page (FMT-272, rule 3), and the texts of its packed columns (FMT-278). Two threads may do so at the same time, as both write the
    * same; the caller holds the page.
    */
   void writeValues(final RowPage page) {
     final int used = page.usedShapes();
+    int fragment = NOT_USED;
     for (int shape = 0; shape < used; shape++) {
-      read(page, page.fragmentOfShape(shape)); // the shapes of a fragment stand side by side
+      final int of = page.fragmentOfShape(shape);
+      if (of != fragment) { // the shapes of a fragment stand side by side
+        fragment = of;
+        read(page, fragment);
+      }
       directory.writeValues(page.shapeInBody(shape), page.frame(), page.valuesOfShape(shape));
     }
     page.valuesAreWritten();
   }
 
   /**
-   * Write the place of one value of a page whose places are not written.
+   * Write the place of one value of a page whose places are not written, with the texts if its column is packed.
    *
    * @param shape a shape of the page
    * @param index the number of the value in the shape
@@ -175,11 +180,12 @@ public final class RowPageOpener {
     final int inBody = page.shapeInBody(shape);
     final int place = directory.columns.firstPlace[inBody] + index;
     directory.placeValues(inBody, place);
-    directory.writeValue(inBody, place, page.frame(), page.valuesOfShape(shape) + (long) index * VALUE_BYTES);
+    directory.writeTexts(inBody, place);
+    directory.writeValue(place, page.frame(), page.valuesOfShape(shape) + (long) index * VALUE_BYTES);
   }
 
   /**
-   * A scan wants lanes of a page whose places are not written (FMT-274, rule 9). Pages that are read again and again get
+   * A scan wants lanes of a page whose places are not written (FMT-279, rule 9). Pages that are read again and again get
    * all of them the second time, but not if this is a second scan of the page that was just opened.
    */
   void beginScan(final RowPage page) {
@@ -345,7 +351,7 @@ public final class RowPageOpener {
           lanes += LANES_BYTES;
         }
         fragment = fragmentOfShape[shape];
-        MemorySegment.copy(source.frame(), 0, frame, bodyAt, source.bodyBytes(0)); // the texts are written when they are asked for
+        MemorySegment.copy(source.frame(), 0, frame, bodyAt, source.bodyBytes(0)); // the texts come with the places
         MemorySegment.copy(source.frame(), source.lanesOf(0), frame, lanes, LANES_BYTES);
         frame.set(LE.INT, lanes + (long) RowPage.LANES_BODY, bodyAt);
       }

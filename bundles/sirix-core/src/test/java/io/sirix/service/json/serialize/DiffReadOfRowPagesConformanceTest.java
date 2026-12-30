@@ -23,11 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-274, rule 1: the difference of two revisions finds the records that did not change by
+ * FMT-279, rule 1: the difference of two revisions finds the records that did not change by
  * comparing the rows of two pages, so it reads no more records than on a store in the slotted form,
  * and makes the slotted form of no page.
  */
-@Verifies("FMT-274")
+@Verifies("FMT-279")
 @Isolated
 final class DiffReadOfRowPagesConformanceTest extends CoreDiffReadFixture {
 
