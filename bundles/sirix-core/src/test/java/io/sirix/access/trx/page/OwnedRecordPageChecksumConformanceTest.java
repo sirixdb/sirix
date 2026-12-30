@@ -15,6 +15,7 @@ import io.sirix.format.StoreFrames;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
@@ -22,11 +23,11 @@ import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -54,12 +55,16 @@ final class OwnedRecordPageChecksumConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  @Test
+  @ParameterizedTest(name = "row pages: {0}")
+  @ValueSource(booleans = {false, true})
   @DisplayName("a changed byte in any fragment of a page is refused when the page is read past the caches")
-  void aDamagedFragmentIsRefused() {
+  void aDamagedFragmentIsRefused(final boolean rows) {
     final Path path = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
-    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+    try (final ForcedForms _ = rows
+        ? ForcedForms.rows()
+        : ForcedForms.slotted();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .maxNumberOfRevisionsToRestore(FRAGMENTS)
                                                    .storageType(StorageType.FILE_CHANNEL)
@@ -85,7 +90,9 @@ final class OwnedRecordPageChecksumConformanceTest {
         assertEquals(FRAGMENTS, readAndClose(reader, reference));
 
         int refused = 0;
-        for (final StoreFrames.Frame frame : documentPages(frames)) {
+        for (final StoreFrames.Frame frame : frames.ofKind((rows
+            ? PageKind.ROW_PAGE
+            : PageKind.KEYVALUELEAFPAGE).getID())) {
           final int position = frame.image() + frame.length() - 2;
           frames.damage(position, (byte) (frames.image(frame)[frame.length() - 2] ^ 1));
           if (frame.offset() == reference.getKey()
@@ -101,13 +108,6 @@ final class OwnedRecordPageChecksumConformanceTest {
         assertEquals("revision " + REVISIONS, transaction.getValue());
       }
     }
-  }
-
-  /** Of both forms, for the checksum of a reference covers either. */
-  private static List<StoreFrames.Frame> documentPages(final StoreFrames frames) {
-    final List<StoreFrames.Frame> pages = new ArrayList<>(frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID()));
-    pages.addAll(frames.ofKind(PageKind.ROW_PAGE.getID()));
-    return pages;
   }
 
   private static int readAndClose(final NodeStorageEngineReader reader, final PageReference reference) {
