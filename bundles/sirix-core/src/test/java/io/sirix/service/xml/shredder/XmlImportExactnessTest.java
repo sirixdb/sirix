@@ -178,4 +178,30 @@ final class XmlImportExactnessTest {
       assertEquals(document, print(session.getMostRecentRevisionNumber()));
     }
   }
+
+  /**
+   * The other side of the refusals: an accepted namespace is a mutation, so the boundary before it is
+   * a commit.
+   */
+  @Test
+  @Verifies("TXN-309")
+  void anAcceptedNamespacePublishesThePendingMutation() {
+    final String document = "<r xmlns:p=\"urn:p\">text</r>";
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
+      writer.commit();
+    }
+    try (final XmlNodeTrx writer = session.beginNodeTrx(1)) {
+      final int revision = session.getMostRecentRevisionNumber();
+      writer.moveToFirstChild();
+      final long root = writer.getNodeKey();
+      writer.moveToFirstChild();
+      writer.setValue("pending");
+      writer.moveTo(root);
+      writer.insertNamespace(new QNm("urn:q", "q", ""));
+      assertEquals(revision + 1, session.getMostRecentRevisionNumber());
+      assertEquals(document.replace("text", "pending"), print(revision + 1));
+      writer.rollback();
+    }
+  }
 }

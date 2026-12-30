@@ -476,6 +476,9 @@ final class ValuePageStoreConformanceTest {
       assertThrows(SirixIOException.class, () -> ValuePage.addSymbolTable(later, failed));
       assertThrows(SirixIOException.class, () -> ValuePage.reserveProjectionValueKeys(1, failed));
       assertThrows(SirixIOException.class, () -> ValuePage.putProjectionValue(entry, failed));
+      final ValueDictionaryEntryNode unreserved = new ValueDictionaryEntryNode(1_000, later);
+      assertThrows(SirixIOException.class, () -> ValuePage.putProjectionValue(unreserved, failed),
+          "the failed operation is named before a key is looked at");
       writer.rollback();
       assertEquals(1, addTable(writer, "after the rollback"));
       writer.commit();
