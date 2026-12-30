@@ -70,6 +70,7 @@
     "io.sirix.budget.TemporalAggregateCatalogueWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest",
     "io.sirix.budget.TemporalAggregatePointWorkBudgetTest",
+    "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest",
     "io.sirix.index.interval.ValidTimeScanWorkTest",
     "io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest",
     "io.sirix.budget.ValidTimeTimestampAllocationBudgetTest",

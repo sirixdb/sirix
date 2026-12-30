@@ -73,7 +73,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
   public TemporalAggregateStorage(final StorageEngineWriter writer, final int index) {
     super(writer, IndexType.TEMPORAL_AGGREGATE, index);
     initializeTemporalAggregateIndex();
-    reader = new Reader(writer, () -> rootReference);
+    reader = new Reader(writer, () -> rootReference, false);
   }
 
   static void resetForBuild(final StorageEngineWriter writer, final int index) {
@@ -311,16 +311,40 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
     private final HOTTrieReader trie;
     private long nodesRead;
     private final Supplier<@Nullable PageReference> root;
+    /** Whether no commit replaces the pages this reader sees: all of its reads have one root. */
+    private final boolean committed;
+    private @Nullable PageReference committedRoot;
 
     public Reader(final StorageEngineReader storage, final int index) {
       this(storage,
-          () -> storage.getTemporalAggregateIndexPage(storage.getActualRevisionRootPage()).getIndexReference(index));
+          () -> storage.getTemporalAggregateIndexPage(storage.getActualRevisionRootPage()).getIndexReference(index),
+          !storage.hasTrxIntentLog());
     }
 
-    private Reader(final StorageEngineReader storage, final Supplier<@Nullable PageReference> root) {
+    private Reader(final StorageEngineReader storage, final Supplier<@Nullable PageReference> root,
+        final boolean committed) {
       this.storage = storage;
       trie = new HOTTrieReader(storage);
       this.root = root;
+      this.committed = committed;
+    }
+
+    /**
+     * The root of the tree. A point read asks for it once for the head and once for every chunk of a
+     * part, and the way to it leads over the revision root and the page of the aggregate indexes. In a
+     * committed revision that way is the same every time, so it is walked once. A reader with an intent
+     * log sees pages that its transaction replaces and walks it for every read, the rule of the other
+     * index readers ({@code AbstractHOTIndexReader#getRootReference}).
+     */
+    private @Nullable PageReference root() {
+      PageReference reference = committedRoot;
+      if (reference == null) {
+        reference = root.get();
+        if (committed) {
+          committedRoot = reference;
+        }
+      }
+      return reference;
     }
 
     public long nodesRead() {
@@ -337,7 +361,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
           PART_CHUNKS_READ.increment();
         }
       }
-      final PageReference reference = root.get();
+      final PageReference reference = root();
       if (reference == null) {
         return null;
       }
@@ -367,7 +391,7 @@ public final class TemporalAggregateStorage extends AbstractHOTIndexWriter<byte[
         throw new IllegalArgumentException("Negative temporal aggregate dictionary bound");
       }
       Objects.requireNonNull(consumer);
-      final PageReference reference = root.get();
+      final PageReference reference = root();
       if (reference == null) {
         return true;
       }
