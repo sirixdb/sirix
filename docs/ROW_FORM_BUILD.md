@@ -291,13 +291,14 @@ The whole page in order:
 | a copy, a time read as text | 819 · **709** · 722 | 848 · **709** · 725 | 846 · **711** · 724 | 818 · **733** · 725 |
 | a copy that is kept | 1,087 · **769** · 959 | 1,095 · **769** · 960 | 1,094 · **904** · 960 | 1,086 · **927** · 960 |
 
-**Slotted pages now against today.** 331 of the 336 numbers are at or below today. The five others are the compiler's choice, as repeats show:
+**Slotted pages now against today.** 331 of the 336 numbers are at or below today. The five others:
 
 - *A number* has two results on a held page, in both arms, because the compiler puts the reading of a number into its caller in one process and not in the next. The same
   58 instructions are in or out for the copy of which a number is read. All processes over a whole page: today 587 to 589 seven times, 526 and 528; now 566 to 569
   six times and 504. All on 64 keys: today 545 to 551 five times, 481 and 486; now 522 to 524 five times, 465 and 466. Each result of now is about 20
   below the same one of today. The three numbers above today set the higher one of now beside the lower one of today.
-- *To a field with a text* is twice 1 instruction more, 407 for 406 and 448 for 447.
+- *To a field with a text* over a whole page with `DIFFERENTIAL` is 1 instruction more, 448 for 447, and *the links* with `SLIDING_SNAPSHOT` 4 more, 1,170 for 1,166. A
+  run before with nearly the same code had 1,161 for the links.
 
 Two things that were above today are repaired. Held text, name and time took 2 more, because the cursor asked first whether it stands on a row and then for its view. It
 asks once now: a text took 749, 744 and 749 today and 727, 726 and 726 now, a name 604, 600 and 603 today and 586, 585 and 585 now, a time 765, 759 and 764 today and 743, 742 and 743
