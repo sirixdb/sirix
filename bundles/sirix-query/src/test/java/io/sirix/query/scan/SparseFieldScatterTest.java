@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -161,6 +162,7 @@ final class SparseFieldScatterTest {
 
   @Test
   @DisplayName("those pages are SERVED from columns, not quietly reconstructed")
+  @SlottedPages("which pages the columns of the slotted form answer by scattering")
   void scatteredShapesAreServedFromColumns() throws Exception {
     for (final String predicate : SCATTERED_SHAPES) {
       SirixVectorizedExecutor.resetRegionOnlyCounters();
@@ -174,6 +176,7 @@ final class SparseFieldScatterTest {
 
   @Test
   @DisplayName("a conjunction over fields every record carries still takes the positional arm")
+  @SlottedPages("which pages the columns of the slotted form answer by scattering")
   void denseShapesDoNotScatter() throws Exception {
     for (final String predicate : DENSE_SHAPES) {
       SirixVectorizedExecutor.resetRegionOnlyCounters();
@@ -193,6 +196,7 @@ final class SparseFieldScatterTest {
 
   @Test
   @DisplayName("records whose keys are split by a nested object are refused, not misread")
+  @SlottedPages("which pages the columns of the slotted form answer by scattering")
   void interleavedRecordsAreRefused() throws Exception {
     for (final String predicate : allShapes()) {
       SirixVectorizedExecutor.resetRegionOnlyCounters();

@@ -1091,9 +1091,15 @@ public final class RowPage {
   }
 
   private long findText(final long at, final long body, final int rank) {
+    return findText(word(at), word(at + Long.BYTES), body, rank);
+  }
+
+  /**
+   * @param texts the first long of the value
+   * @param where the second one
+   */
+  long findText(final long texts, final long where, final long body, final int rank) {
     final MemorySegment here = frame; // the checks of the segment are made once then
-    final long texts = load(here, at);
-    final long where = load(here, at + Long.BYTES);
     if (where < 0) {
       return PackedTexts.find(here, body, texts, where, rank, pageKey());
     }
