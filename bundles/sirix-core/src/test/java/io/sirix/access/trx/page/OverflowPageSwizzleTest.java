@@ -46,7 +46,9 @@ final class OverflowPageSwizzleTest {
   private static final String RESOURCE_NAME = "overflowSwizzleResource";
   private static final Path DATABASE_PATH = JsonTestHelper.PATHS.PATH1.getFile();
 
-  /** Enough dictionary entries for several 64 KiB value blocks, every one an overlong VALUE record. */
+  /**
+   * Enough dictionary entries for several 64 KiB value blocks, every one an overlong VALUE record.
+   */
   private static final int ENTRIES = 3_000;
 
   /** A string value far past the inline record limit, so the DOCUMENT record is overlong too. */

@@ -5150,7 +5150,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     for (long left = slots; left != 0; left &= left - 1) {
       final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
       removeSideSlot(slot);
-      StoredOverflowPages.GLOBAL.release(references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot));
+      StoredOverflowPages.GLOBAL.release(
+          references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot));
     }
   }
 
