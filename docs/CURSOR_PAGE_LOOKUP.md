@@ -111,8 +111,8 @@ Two branches change the same places. Neither is part of this change. What a merg
 
 - `AbstractNodeReadOnlyTrx.moveToSingleton` and `moveToSingletonFromPage`, which is gone here: that
   branch calls `bindRow` there. The slot is now found in `bindRecord`, which has to ask for the page
-  form first and map the outcomes of a row to `RECORD_BOUND`, `RECORD_ABSENT` and `RECORD_NOT_INLINE`. Guards stay with
-  `moveToOtherPage`.
+  form first and map the outcomes of a row to `RECORD_BOUND`, `RECORD_ABSENT` and
+  `RECORD_NOT_INLINE`. Guards stay with `moveToOtherPage`.
 - `NodeStorageEngineReader.acquireDocumentPage`, `acquireOrLoadDocumentPage`: they take a guard and ask
   nothing else, because a page that lets itself be guarded has its memory until it is closed. A page of
   the new form has to keep that promise for its own memory; then its `isReadable` is not needed here.
@@ -182,6 +182,45 @@ Opening a cursor, one move and closing it; one commit of 64 changed texts:
 | XML FULL | 9,138 → 8,390 (-8.2 %) | 155.4 → 152.0 (-2.2 %) |
 | XML INCREMENTAL | 9,978 → 8,553 (-14.3 %) | 161.3 → 148.2 (-8.1 %) |
 | XML SLIDING_SNAPSHOT | 9,430 → 8,471 (-10.2 %) | 138.4 → 126.6 (-8.5 %) |
+
+The closest row is `name` in XML, WC RANDOM, DIFFERENTIAL: 2,816 on both sides, and +0.1 %, −0.1 %
+and −0.3 % in three repeats. It is level, not better. The move itself costs 5 % less there; what the
+row gives back is spent in the JDK's memory-segment accessors, which are compiled differently
+depending on what became hot first.
+
+### Cache lines
+
+Simulated misses per operation, main → this change, averaged over the four versioning types and, for
+moves, over the eleven operations above. The caches are callgrind's: 32 KiB for instructions, 48 KiB for
+data, no prefetching.
+
+| shape | data, JSON | instructions, JSON | data, XML | instructions, XML |
+| --- | ---: | ---: | ---: | ---: |
+| READ RANDOM | 7.7 → 3.7 | 0 → 0 | 8.9 → 4.4 | 0 → 0 |
+| READ ONE_PAGE | 0.4 → 0.3 | 0 → 0 | 0.5 → 0.3 | 0 → 0 |
+| WRITE RANDOM | 12.2 → 11.0 | 16.3 → 14.1 | 15.3 → 14.1 | 0.3 → 0.5 |
+| WRITE ONE_PAGE | 6.7 → 6.6 | 13.3 → 14.0 | 8.8 → 8.8 | 0 → 0 |
+| WC RANDOM | 11.3 → 10.0 | 0.3 → 0.2 | 13.3 → 12.3 | 0 → 0 |
+| WC ONE_PAGE | 4.8 → 4.2 | 0.1 → 0.1 | 5.4 → 5.0 | 0 → 0 |
+| open | 66 → 61 | 436 → 311 | 66 → 63 | 405 → 354 |
+| commit, thousands | 1,277 → 1,269 | 1,369 → 1,351 | 869 → 868 | 931 → 937 |
+
+- **Data:** no average is above main, and no single row of a move by more than 0.4 lines.
+- **Instructions, open item:** some rows of write cursors miss the instruction cache more often than
+  main, and do so again in three repeats. The largest are `children` in JSON, WRITE ONE_PAGE,
+  SLIDING_SNAPSHOT (90 → 124) and in XML, WRITE RANDOM, DIFFERENTIAL (5 → 23). On unchanged pages the
+  four versioning types run the same code, and the others do not agree with these two: XML falls from
+  5 to 0 under INCREMENTAL and SLIDING_SNAPSHOT, and `children` of JSON WRITE falls from 115 to 105 over
+  all eight shapes. So it is how the compiled methods share the sets of the cache, not work that the
+  change adds. Another alignment of compiled code (`-XX:CodeEntryAlignment=64`) removes the smaller
+  rises of the XML shape, such as `name` 0 → 13, but not those two. No source change follows from this;
+  whether it costs time has to be measured.
+- **XML commits, open item:** 0.7 to 0.8 % more instruction-cache misses under DIFFERENTIAL and FULL in
+  every repeat (about 7,000 per commit), with 8 % and 2 % fewer instructions. INCREMENTAL is level in the
+  repeats. The cause is not proven.
+
+Page reads are not part of this kit and were not counted. The work-budget tests of the read and load
+paths pass unchanged.
 
 ### Allocation
 
