@@ -1512,7 +1512,7 @@ rule's table; a test compares the table with the workflow.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ci_scope.py](../.github/scripts/ci_scope.py) `judge`, `format_verdict`; [gradle.yml](../.github/workflows/gradle.yml) (`Verdict`)
-- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `VerdictTest`, `RepositoryTest`
+- **Verified by:** [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `VerdictTest`, `RepositoryTest`, `RetryEvidenceTest`; [test_ci_jobs_fetch.py](../.github/scripts/tests/test_ci_jobs_fetch.py) `FetchJobsTest`
 - **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
 - **Gap/note:** GitHub reports `skipped` both for a job its condition left out and for a job whose prerequisite failed, counts either as satisfied when the check is required, and shows a matrix job that was left out once, under its name before the matrix is filled in. `DCO sign-off` is the one required check of `main`; whether `CI verdict` joins it is the maintainer's decision. The merge script is not in this repository.
 
@@ -1537,6 +1537,12 @@ mutation-part artifacts so that consumers receive the current evidence.
 Only declared check names contribute individual evidence. Skipped, unexpanded matrix names
 are not checks and may repeat; they must not prevent a verdict. A missing declared check still
 remains not judged when planned, even if an unexpanded record exists.
+
+The verdict MUST fetch all attempts in small pages, retrying only transient server errors,
+rate limits and timeouts with increasing pauses and bounded attempts per page within the job's
+time limit. A retry MUST resume the failed page. Before judging, the fetched job count MUST
+match the API's `total_count`, which MUST agree across pages. Missing pages or exhausted
+retries MUST fail the verdict.
 
 ### CONV-503 — A new push ends the older run of its pull request
 
@@ -1684,6 +1690,6 @@ remain required follow-up work.
 | CONV-405 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `BlockingTest`, `WorkflowTest`. | partial |
 | CONV-406 | [test_spec_trace.py](tools/tests/test_spec_trace.py) `SelectionTest`, `WorkflowTest`; [test_pr_mutation_requirements.py](../.github/scripts/tests/test_pr_mutation_requirements.py) `RequirementTestsTest`, `ExcludedSourceTest`. | partial |
 | CONV-501 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `RuleTest`, `RulePropertyTest`, `ReadersTest`, `RepositoryTest`. | partial |
-| CONV-502 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `VerdictTest`, `RepositoryTest`. | partial |
+| CONV-502 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `VerdictTest`, `RepositoryTest`, `RetryEvidenceTest`; [test_ci_jobs_fetch.py](../.github/scripts/tests/test_ci_jobs_fetch.py) `FetchJobsTest`. | partial |
 | CONV-503 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `SupersededRunTest`. | partial |
 | CONV-504 | [test_ci_scope.py](../.github/scripts/tests/test_ci_scope.py) `PlatformTest`. | partial |

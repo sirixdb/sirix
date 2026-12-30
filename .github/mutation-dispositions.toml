@@ -1992,3 +1992,43 @@ leading 1 or throws. Encoding that division uses at least one byte. Both writers
 positive byte count or its negative if short, bounded well below integer overflow. Invalid input
 fails before the comparison. The retry therefore runs for precisely the same rows, with identical
 results, errors, persisted bytes, work, allocation and latency."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "42bacf5262c869c4c713d973f702faa6617f53c6"
+justification = """JAPI-305. This predicate now applies only to moves. XmlDeweyIDManager and
+JsonDeweyIDManager generate each move label with newBetween, getNewChildID, getNewAttributeID
+or getNewNamespaceID. Each ends in the odd division of its level, including the final division
+of attributes and namespaces, or in a negative division after overflow. A zero final division
+can be produced by newRecordValueID, which now uses the insert guard and is not called by either
+move manager. The two forms >= 0 and > 0 therefore accept and refuse the same moves and perform
+one comparison and conditional jump each, with identical work and no allocation. Zero remains
+an encodable division, so the nonnegative test expresses the storage guard's contract."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractDeweyIDManager"
+method = "requireInsertStorable"
+descriptor = "(Lio/sirix/node/SirixDeweyID;)Lio/sirix/node/SirixDeweyID;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [14]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f750f97ee83edbdcd0b17be82e192984713a348d"
+justification = """JAPI-305. Changing the guard from >= 0 to > 0 differs only for a zero final division.
+First/last child and sibling inserts, attributes and namespaces use getNewChildID, newBetween,
+getNewAttributeID or getNewNamespaceID. The new child division is 1 or the positive even sibling
+step plus 1; newBetween rounds a final division to odd, or adds the even sibling step to an odd
+bound, including on integer overflow. Attribute and namespace prefixes may be zero but their final
+divisions are odd. JsonDeweyIDManager.newRecordValueID is the only insert generator that can append
+a final zero. Its four callers, insertObjectAsFirstChild/LastChild and insertArrayAsFirstChild/LastChild,
+all reject a bare child under an object field before the OBJECT_NAMED_OBJECT branch; fused named
+records use the structural sibling/child generators instead. Thus no admissible node insertion
+reaches the guard with a zero final division. The two comparisons execute the same branch and the
+same encoding and refusal operations, with identical persisted bytes, work and allocation. The
+protected helper is internal to the two node transaction implementations."""

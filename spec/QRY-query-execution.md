@@ -7,8 +7,9 @@ Code baseline: sirix `321a718f63929166e8bcb9ccd3ddfabc20635e83`, brackit
 requirement below remains `proposed`, except QRY-701 and QRY-702, which are `partial` since
 descendant-count step 2, QRY-801, which is `partial` since the implicit-revision resolver,
 QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804, which are
-`partial` since the reader-ownership fix, QRY-806, which is `partial` since that release is
-bounded, and QRY-910, which is `partial` on the exact scan.
+`partial` since the reader-ownership fix, QRY-805, which is `partial` since the kept-document fix,
+QRY-806, which is `partial` since that release is bounded, and QRY-910, which is `partial` on the
+exact scan.
 The named sirix tests now have sources in
 [the scan test package](../bundles/sirix-query/src/test/java/io/sirix/query/scan) and, for QRY-501
 and QRY-502, [the budget test package](../bundles/sirix-query/src/test/java/io/sirix/query/budget).
@@ -49,7 +50,8 @@ XML resources (QRY-910), whose records and paths belong to VER-402, VER-403 and 
 
 Last, it covers what a failed query releases in a session that outlives it, and what survives the
 failure for the next query (QRY-802), how long that release may wait (QRY-806), and who owns every
-reader a query opens: `jn:diff` (QRY-803) and the general rule behind it (QRY-804).
+reader a query opens: `jn:diff` (QRY-803) and the general rule behind it (QRY-804). It also says when
+a document that a collection keeps may be answered again (QRY-805).
 
 Out of scope: secondary indexes (CAS, path, name), the projection index and the question of
 giving it a membership column (a separate specification, decision D3), group-by, order-by, string or numeric literals
@@ -740,6 +742,38 @@ fails, or returns only what it read - a configuration, record keys, a count, ato
   every call, whether it succeeds, refuses or fails.
 - Releasing MUST NOT open another reader or read another page.
 
+### QRY-805 — A document a collection keeps is the one its selection names now
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `documentAt` and `CachedDocument` of [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java)
+- **Verified by:** [XmlKeptDocumentTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlKeptDocumentTest.java); [XmlKeptDocumentPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlKeptDocumentPropertyTest.java); [XmlMoveSelectionHistoryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlMoveSelectionHistoryTest.java); [XmlKeptDocumentAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/XmlKeptDocumentAllocationBudgetTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/xml-document-kept-over-truncation.md). Partial until the tests have passed in a default CI lane. Only the XML collection keeps documents; the JSON collection opens a reader for each selection. What the engine itself keeps by revision number - names, path summaries, idle readers - is not covered here. A document the caller already holds is not covered either: what it reads after its own revision was removed is TXN-404's subject.
+
+An XML collection keeps the document of a revision a query selected and answers later selections of
+the same revision with it, so that they share one reader. A selection - `xn:doc` with a revision,
+`xn:open` with an instant, `xn:open-revisions`, and the collection's `getDocument` methods - MUST
+answer the document that the named resource holds at that revision or instant when the selection is
+evaluated, exactly as a collection that kept nothing would:
+
+- After a truncation (TXN-404) a number may name another revision. A document kept from before a
+  truncation MUST NOT answer a selection made after it. The revision number alone does not identify
+  a revision across a truncation; the resource incarnation id (FMT-209) with it does. This holds
+  whichever session, database handle or thread of the process truncated.
+- An instant selects the floor revision (VER-202) of the history that exists when the selection is
+  evaluated. A later commit or a truncation may change which revision that is, so an instant MUST be
+  resolved for every selection and MUST NOT be a key under which a document is kept.
+- A kept document whose reader is closed MUST NOT be answered. The selection opens a new reader.
+- When the collection releases the session of a resource or removes the resource, it MUST let go of the
+  documents it kept for it. A store that creates and removes resources for a long time otherwise holds
+  documents that no selection can be answered with.
+
+Without a truncation and with its reader open, a kept document MUST be answered again, without
+opening another reader. A repeated selection naming a kept revision MUST allocate at most its
+existing lookup key (24 bytes on the pinned JVM layout). Replacing one MUST NOT close its reader:
+a caller may still read a retained revision through a document it was given before. That reader
+keeps its owner (QRY-802) and closes with the resource session at the latest.
+
 ### QRY-806 — The release of a failed query waits a bounded time
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
@@ -938,6 +972,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-802 | `FailedQueryReaderReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest`; `ReadTransactionReleaseFailureTest` | partial |
 | QRY-803 | `DiffReaderReleaseTest` | partial |
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
+| QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
