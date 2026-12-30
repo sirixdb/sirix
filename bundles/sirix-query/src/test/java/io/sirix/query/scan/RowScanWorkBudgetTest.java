@@ -13,6 +13,7 @@ import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
 import org.junit.jupiter.api.AfterEach;
@@ -20,11 +21,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,6 +130,91 @@ final class RowScanWorkBudgetTest {
         PrintWriter out = new PrintWriter(new StringWriter())) {
       new StringSerializer(out).serialize(new Query(chain, query).execute(context));
       return wholeSlottedPages();
+    }
+  }
+
+  private static List<Arguments> chains() {
+    final List<Arguments> all = new ArrayList<>();
+    for (final VersioningType versioning : EnumSet.complementOf(EnumSet.of(VersioningType.FULL))) {
+      for (int commits = 1; commits <= 3; commits++) {
+        all.add(Arguments.of(versioning, commits));
+      }
+    }
+    return all;
+  }
+
+  /** How many pages of records the last scan put together, from whatever they are made of. */
+  private long wholePagesAfter(final Path location, final String query) {
+    wholeSlottedPagesAfter(location, query);
+    return Databases.getGlobalBufferManager().getRecordPageCache().asMap().values().stream()
+        .filter(page -> page.getIndexType() == IndexType.DOCUMENT)
+        .count();
+  }
+
+  /**
+   * A few changed records on a page that stays slotted are often stored as rows. Such a page is counted by its columns as before,
+   * and not put together.
+   */
+  @ParameterizedTest
+  @MethodSource("chains")
+  void fewRowsOnASlottedPageLeaveItsColumnsInUse(final VersioningType versioning, final int commits) {
+    final Path slotted = directory.resolve("slotted");
+    final Path both = directory.resolve("both");
+    final Path other = directory.resolve("other");
+    RowScanStores.writeChains(slotted, RECORDS, versioning, commits, _ -> false);
+    RowScanStores.writeChains(both, RECORDS, versioning, commits, revision -> revision > 1);
+    RowScanStores.writeChains(other, RECORDS, versioning, commits, revision -> revision == 1);
+    for (final String query : List.of("count(for $u in " + RECORD + " where $u.id gt 700 return $u)",
+        "count(for $u in " + RECORD + " where $u.name eq \"name 3\" return $u)",
+        "count(for $u in " + RECORD + " where $u.id lt 900 and $u.name ne \"name 3\" return $u)",
+        "sum(for $u in " + RECORD + " return $u.id)")) {
+      final Work today = scan(slotted, query);
+      final Work ofBoth = scan(both, query);
+      final Work rowsFirst = scan(other, query);
+      assertEquals(today.answer, ofBoth.answer, query);
+      assertEquals(today.answer, rowsFirst.answer, query);
+      assertTrue(ofBoth.cold <= today.cold + commits,
+          query + " reads " + ofBoth.cold + " pages of both forms cold, and " + today.cold + " today");
+      assertTrue(rowsFirst.cold <= today.cold + READS_OF_THE_SHAPE_TABLE + 1,
+          query + " reads " + rowsFirst.cold + " pages of rows first cold, and " + today.cold + " today");
+      final long whole = wholePagesAfter(slotted, query);
+      final long wholeOfBoth = wholePagesAfter(both, query);
+      // The compiler of the query has put the first page together, so the scan reads it by records, and its last one ends on the
+      // second page.
+      assertTrue(wholeOfBoth <= whole + 1,
+          query + " puts " + wholeOfBoth + " pages of both forms together, and " + whole + " today");
+    }
+  }
+
+  /**
+   * A scan that asks one field takes it from the fragments, and what a newer one has hides what is older. The page is put together
+   * for the one that comes back, so that it is not read again and again.
+   */
+  @ParameterizedTest
+  @MethodSource("chains")
+  void theFirstScanOfOneFieldPutsNoFragmentsTogether(final VersioningType versioning, final int commits) {
+    final Path slotted = directory.resolve("slotted");
+    RowScanStores.writeChains(slotted, RECORDS, versioning, commits, _ -> false);
+    final Path rows = directory.resolve("rows");
+    RowScanStores.writeChains(rows, RECORDS, versioning, commits, _ -> true);
+    final Path rowsFirst = directory.resolve("first");
+    RowScanStores.writeChains(rowsFirst, RECORDS, versioning, commits, revision -> revision == 1);
+    final Path byTurns = directory.resolve("turns");
+    RowScanStores.writeChains(byTurns, RECORDS, versioning, commits, revision -> (revision & 1) == 0);
+    for (final String query : List.of("count(for $u in " + RECORD + " where $u.id gt 700 return $u)",
+        "count(for $u in " + RECORD + " where $u.id lt 200 return $u)",
+        "count(for $u in " + RECORD + " where $u.name eq \"name 3\" return $u)")) {
+      final Work today = scan(slotted, query);
+      final long whole = wholePagesAfter(slotted, query);
+      for (final Path store : List.of(rows, rowsFirst, byTurns)) {
+        final Work ofRows = scan(store, query);
+        assertEquals(today.answer, ofRows.answer, store.getFileName() + ": " + query);
+        assertTrue(ofRows.cold <= today.cold + commits + 1, // a segment of the shape table for each commit
+            store.getFileName() + ": " + query + " reads " + ofRows.cold + " pages, and " + today.cold + " today");
+        final long together = wholePagesAfter(store, query);
+        assertTrue(together <= whole + 1,
+            store.getFileName() + ": " + query + " puts " + together + " pages together, and " + whole + " today");
+      }
     }
   }
 

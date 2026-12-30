@@ -3152,7 +3152,13 @@ name or a path, not for one node key.
 reference to the shape table is read with the revision root, and of the table what the pages name (FMT-267). The form of a page is known
 when its image is read, and one read has to do: a scan that can do with the columns of a slotted page MUST NOT read such a page
 whole because the store also has pages of rows, and MUST NOT read a page of rows a second time because it asked for its columns first.
-A page with several fragments MAY be taken for one of rows when the one in front of it was. For a page and a path,
+Of a page with several fragments a scan that asks one field
+reads each fragment in the form that it has, newest first, and takes from it what no newer one has a slot for: from its stored columns if it is
+slotted, from its lanes if it is one of rows. It MUST NOT put the page together for that, and does so only when it is not the first that
+comes to a page whose oldest fragment is one of rows. A field that a shape has more than once,
+or with its value in an overflow page, has to be read record by record, and then the page is put together after all. A thread that meets
+the first such page may have read its fragments for nothing; on the pages after it, it MUST NOT read a fragment of rows twice, and a
+slotted one only if an older fragment is slotted as well. For a page and a path,
 with *S* shapes on the page and lanes of *R* rows, it reads at most
 
 | Part | Cache lines of 64 bytes |

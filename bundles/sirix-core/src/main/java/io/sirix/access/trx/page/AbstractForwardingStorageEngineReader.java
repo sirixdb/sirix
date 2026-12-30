@@ -199,8 +199,9 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
-  public RegionsOnlyPage[] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask) {
-    return delegate().getRecordPageFragmentRegions(indexLogKey, regionKindMask);
+  public RegionsOnlyPage[] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask,
+      boolean rowsToo) {
+    return delegate().getRecordPageFragmentRegions(indexLogKey, regionKindMask, rowsToo);
   }
 
   @Override

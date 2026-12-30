@@ -6,6 +6,7 @@ package io.sirix.query.scan;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.pax.DoubleRegion;
 import io.sirix.page.row.RowLanes;
+import io.sirix.page.row.RowPage;
 import io.sirix.page.row.TimeBounds;
 import io.sirix.page.row.TimestampText;
 import io.sirix.page.row.ValueClass;
@@ -244,7 +245,41 @@ final class RowPredicate {
    * @return false for a page that has no rows
    */
   boolean open(final KeyValueLeafPage page) {
-    if (!scan.open(page)) {
+    return open(page, null);
+  }
+
+  /** Whether it needs one field only, so that it can go through the fragments of a page one by one. */
+  boolean isOfOneField() {
+    return predicate.fieldNameKeys.length == 1;
+  }
+
+  /**
+   * Count in one fragment of a page the records that match.
+   *
+   * @param taken the slots that newer fragments have; gets those that this one has
+   * @return -1 if some have to be read one by one, which cannot be done in a fragment
+   */
+  int countFragment(final KeyValueLeafPage page, final long[] taken) {
+    final RowPage rows = page.rows();
+    if (rows == null || !open(page, taken) || scan.slotCount() != 0) {
+      return -1;
+    }
+    final int matches = count();
+    rows.addCoveredTo(taken);
+    return matches;
+  }
+
+  /** How many records of the field the opened page has. */
+  int records() {
+    int records = 0;
+    for (int group = 0; group < scan.groups(); group++) {
+      records += lanes.liveCount(group);
+    }
+    return records;
+  }
+
+  private boolean open(final KeyValueLeafPage page, final long @Nullable [] hiddenSlots) {
+    if (!scan.open(page, hiddenSlots)) {
       return false;
     }
     if (bitmaps.length == 0) {

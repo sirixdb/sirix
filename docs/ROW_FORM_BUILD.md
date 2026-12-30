@@ -634,13 +634,14 @@ The whole page in order:
 | a copy, a time read as text | 819 · **709** · 722 | 848 · **709** · 725 | 846 · **711** · 724 | 818 · **733** · 725 |
 | a copy that is kept | 1,087 · **769** · 959 | 1,095 · **769** · 960 | 1,094 · **904** · 960 | 1,086 · **927** · 960 |
 
-**Slotted pages now against today.** 331 of the 336 numbers are at or below today. The five others are the compiler's choice, as repeats show:
+**Slotted pages now against today.** 331 of the 336 numbers are at or below today. The five others:
 
 - *A number* has two results on a held page, in both arms, because the compiler puts the reading of a number into its caller in one process and not in the next. The same
   58 instructions are in or out for the copy of which a number is read. All processes over a whole page: today 587 to 589 seven times, 526 and 528; now 566 to 569
   six times and 504. All on 64 keys: today 545 to 551 five times, 481 and 486; now 522 to 524 five times, 465 and 466. Each result of now is about 20
   below the same one of today. The three numbers above today set the higher one of now beside the lower one of today.
-- *To a field with a text* is twice 1 instruction more, 407 for 406 and 448 for 447.
+- *To a field with a text* over a whole page with `DIFFERENTIAL` is 1 instruction more, 448 for 447, and *the links* with `SLIDING_SNAPSHOT` 4 more, 1,170 for 1,166. A
+  run before with nearly the same code had 1,161 for the links.
 
 Two things that were above today are repaired. Held text, name and time took 2 more, because the cursor asked first whether it stands on a row and then for its view. It
 asks once now: a text took 749, 744 and 749 today and 727, 726 and 726 now, a name 604, 600 and 603 today and 586, 585 and 585 now, a time 765, 759 and 764 today and 743, 742 and 743
@@ -1125,7 +1126,7 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`d1594c95f`), the packed columns (`f81f012ad`), the scans (`09a06d9a2`) and the
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ef473eb8e`), the scans (`0c61068f5`) and the
 joined format with main (`71826f2d8`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
@@ -1177,9 +1178,32 @@ other, so nearly every page had one form in all its revisions
 | with late copies and texts of every length, at `de26e0fa`, the last change of the code | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 15,979, 25,441 | 18 min, two processes |
 
 No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
-diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
-that can be one: about 20,000 tests, of which about 100 failed and none with a wrong answer. Those that failed ask for bytes of the slotted form, or
-that a scan is served from columns, or need options of the build. The 89 classes of `io.sirix.index.hot` did not run in this way.
+diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it.
+
+**All tests with rows.** The tests of `sirix-core` and `sirix-query` ran with a storage that writes every page as rows that can be one, for the first
+reader and again for the late copies at `de26e0fa`: 21,396 tests, of which 242 failed and none with a wrong answer. In `sirix-query` they are the same 49 as
+with the first reader. No test was told that the page of a copy was given back, so nothing in the product keeps a copy longer than its page. Those that failed
+
+- ask for bytes, counts or frames of the slotted form, or that a scan is served from columns;
+- need a process or options of their own, as the allocation tests do;
+- throw the switch for rows themselves (`ModelHistoryConformanceTest`, `RowCursorConformanceTest`). The other crash tests ran again without the first of these.
+
+One of them, `OwnedRecordPageChecksumConformanceTest`, looked for damaged fragments among slotted pages only. It takes both forms now, and a
+damaged fragment of rows is refused as well. The 89 classes of `io.sirix.index.hot` did not run in this way.
+
+**The suites as they are,** with Error Prone, on the code of `de26e0fa`:
+
+| Suite | Tests | Failures | Cause |
+|---|---:|---:|---|
+| `sirix-core` | 26,549 | 3 | two for the kinds and flags of the row form that `spec/FMT-corpus-inventory.md` did not list; one allocation test of this branch that ran beside mocks. All three are repaired and pass |
+| `sirix-query` | 6,581 | 13 | none of this branch, see below |
+
+- Ten tests of `jn:load` fail when Brackit's class `JSONFun` is initialized before the functions of SirixDB: its own `jn:load` with three
+  arguments then wins. A program of ten lines shows the same on `143e8279e` without this branch. It came up because the suite was divided into two processes here. The
+  query module belongs to another branch, so it is not repaired here.
+- Three tests of `MainTest` leave databases in `build/sirix-data` and fail when they run a second time in the same directory. They pass in a clean one.
+
+`PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` and `JacksonJsonShredderTest` need more memory than the machine has beside the suite and run alone.
 
 Scans have histories of their own (`RowScanValuesConformanceTest`): 900 objects with ten fields that hold every class of value,
 several classes in one field, overflow values and gaps; then four revisions that change, remove and append. 1,280
@@ -1315,6 +1339,9 @@ After the merge with the new reader and the repair for FSST, the lines of both g
   record. The third was the size of an array that is taken once; the code asks whether it is there.
 - Two were loads that no budget counted: the code of a dictionary and the smallest number of a column. `RowRecordWorkBudgetTest` has them. While it was written it showed that a decimal read both longs of its value twice.
 - Two, in `RowPage.findText`, change nothing that can be observed and have their entries.
+
+Since then `findText` was split and reads a text of a row with one load, and the choice of a dictionary goes by its bits. The changed methods gave 174 mutants. 171 are found; the three others are the two of `findText` and the
+direction in which the encoder searches its table, which change nothing that can be observed and had their entries before.
 
 **Scans.** The scans add `RowLanes`, `LaneKernels`, `RowPredicate`, `RowFieldScan`, `RowComparison`, `RowSlots` and `TimeBounds` with
 1,159 mutants. Eight live in the last reports. Five of them change nothing that can be observed. The other three only cost

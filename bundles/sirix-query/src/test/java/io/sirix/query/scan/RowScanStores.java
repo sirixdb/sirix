@@ -4,15 +4,23 @@
 package io.sirix.query.scan;
 
 import io.brackit.query.Query;
+import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.io.StorageType;
 import io.sirix.page.ForcedForms;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.VersioningType;
 
 import java.nio.file.Path;
+import java.util.function.IntPredicate;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -91,6 +99,49 @@ final class RowScanStores {
     }
     assertTrue(ForcedForms.rowPages() > rowPages + 2 && ForcedForms.slottedPages() > slottedPages + 2,
         "one form only: " + ForcedForms.declined());
+  }
+
+  /** A revision with all records and some that change a number on each page and remove a record, with the pages of a revision in one form. */
+  static void writeChains(final Path location, final int records, final VersioningType versioning,
+      final int commits, final IntPredicate rows) {
+    final Path database = location.resolve("db");
+    Databases.createJsonDatabase(new DatabaseConfiguration(database));
+    try (final ForcedForms _ = ForcedForms.on((_, revision) -> rows.test(revision));
+        final Database<JsonResourceSession> open = Databases.openJsonDatabase(database)) {
+      open.createResource(ResourceConfiguration.newBuilder("r")
+                                               .versioningApproach(versioning)
+                                               .maxNumberOfRevisionsToRestore(commits + 2)
+                                               .buildPathSummary(true)
+                                               .build());
+      try (final JsonResourceSession session = open.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document(records)));
+        for (int commit = 1; commit <= commits; commit++) {
+          change(writer, commit);
+          writer.commit();
+        }
+      }
+    }
+    clearCaches();
+  }
+
+  /** The first number of each hundredth record gets another value, and the record behind it goes. */
+  private static void change(final JsonNodeTrx writer, final int commit) {
+    writer.moveToDocumentRoot();
+    writer.moveToFirstChild();
+    boolean found = writer.moveToFirstChild();
+    for (int record = 0; found; record++) {
+      final long key = writer.getNodeKey();
+      if (record % 100 == commit * 9) {
+        writer.moveToFirstChild();
+        writer.setNumberValue(record * 7 % 1_400);
+        writer.moveTo(key);
+        writer.moveToRightSibling();
+        writer.remove();
+        writer.moveTo(key);
+      }
+      found = writer.moveToRightSibling();
+    }
   }
 
   static void clearCaches() {
