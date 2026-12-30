@@ -10,6 +10,7 @@ import io.sirix.budget.EngineWorkCounters;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -33,6 +34,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -215,6 +217,48 @@ final class RowScanWorkBudgetTest {
         assertTrue(together <= whole + 1,
             store.getFileName() + ": " + query + " puts " + together + " pages together, and " + whole + " today");
       }
+    }
+  }
+
+  /**
+   * A fragment that is damaged though its checksum is right fails the filter, wherever it stands in the chain, and says which page it
+   * is. It fails again when somebody asks again.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3})
+  void aDamagedFragmentOfRowsFailsTheFilter(final int damagedRevision) {
+    final Path location = directory.resolve("damaged");
+    RowScanStores.writeChains(location, RECORDS, VersioningType.INCREMENTAL, 2, new ForcedForms.Choice() {
+      @Override
+      public boolean takesRows(final long pageKey, final int revision) {
+        return true;
+      }
+
+      @Override
+      public byte[] image(final long pageKey, final int revision, final byte[] image, final ShapeTable shapes) {
+        return pageKey == 5 && revision == damagedRevision
+            ? ForcedForms.withDamagedLink(pageKey, image, shapes)
+            : image;
+      }
+    });
+    final String query = "count(for $u in " + RECORD + " where $u.id gt 700 return $u)";
+    try (var store = BasicJsonDBStore.newBuilder().location(location).build();
+        var context = SirixQueryContext.createWithJsonStore(store)) {
+      for (int run = 0; run < 3; run++) {
+        try (var chain = SirixCompileChain.createWithJsonStore(store)) {
+          final RuntimeException refused =
+              assertThrows(RuntimeException.class, () -> new Query(chain, query).evaluate(context));
+          Throwable cause = refused;
+          while (cause.getCause() != null) {
+            cause = cause.getCause();
+          }
+          assertTrue(String.valueOf(cause.getMessage()).startsWith("Damaged row page 5: a link leads to node key -"),
+              String.valueOf(cause));
+        }
+      }
+      assertEquals(0, Databases.getGlobalBufferManager().getRecordPageCache().asMap().values().stream()
+          .filter(page -> page.getPageKey() == 5 && page.getIndexType() == IndexType.DOCUMENT)
+          .count(), "a damaged page stays in memory");
     }
   }
 

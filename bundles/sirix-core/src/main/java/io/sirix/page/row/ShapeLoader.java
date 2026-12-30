@@ -49,6 +49,8 @@ final class ShapeLoader {
   /** How many bytes the shapes took that this loader has read. */
   private long bytesRead;
   private int recordsRead;
+  /** Whether somebody loads the whole table. */
+  private boolean isAllWanted;
 
   /**
    * @param known a table that may share segments with this one
@@ -182,7 +184,7 @@ final class ShapeLoader {
       throw new IllegalStateException(
           "Damaged shape table: shape " + number + " is one more than the table can have");
     }
-    final ShapeStore target = current.withRoomForLoaded(records, expected);
+    final ShapeStore target = current.withRoomForLoaded(records, expected, isAllWanted);
     target.put(number, entries, first, records);
     store = target;
   }
@@ -201,6 +203,7 @@ final class ShapeLoader {
 
   /** The table with all shapes, in the order of their numbers, for a writer that adds some. */
   synchronized ShapeTable complete() {
+    isAllWanted = true;
     try {
       final int size = size();
       for (int number = 0; number < size; number++) {

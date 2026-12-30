@@ -100,15 +100,22 @@ final class ShapeStore {
     return (long) DIRECTORY.getAcquire(directory, shape) != 0;
   }
 
-  /** This store with room for more records: a larger copy, in which every shape stands where it stands here. */
-  ShapeStore withRoomForLoaded(final int moreRecords, final int expectedRecords) {
-    if (records + moreRecords <= fieldOfValue.length) {
+  /**
+   * This store with room for more records: a larger copy, in which every shape stands where it stands here. It has twice the room, so
+   * what a reader pays grows with what it asked for, but not more than all shapes of the table need.
+   *
+   * @param expectedRecords how many records all shapes seem to have, 0 if that is not known
+   * @param isAllWanted whether every shape will be loaded, so that the room for all of them can be taken at once
+   */
+  ShapeStore withRoomForLoaded(final int moreRecords, final int expectedRecords, final boolean isAllWanted) {
+    final int room = fieldOfValue.length;
+    if (records + moreRecords <= room) {
       return this;
     }
-    final ShapeStore copy = new ShapeStore(directory.length,
-        Math.max(records + moreRecords, expectedRecords > fieldOfValue.length
-            ? expectedRecords
-            : 2 * fieldOfValue.length), false);
+    final int larger = expectedRecords > room && (isAllWanted || expectedRecords < 2 * room)
+        ? expectedRecords
+        : 2 * room;
+    final ShapeStore copy = new ShapeStore(directory.length, Math.max(records + moreRecords, larger), false);
     System.arraycopy(entries, 0, copy.entries, 0, records * ShapeEntry.LONGS);
     System.arraycopy(directory, 0, copy.directory, 0, directory.length);
     System.arraycopy(fieldOfValue, 0, copy.fieldOfValue, 0, values);

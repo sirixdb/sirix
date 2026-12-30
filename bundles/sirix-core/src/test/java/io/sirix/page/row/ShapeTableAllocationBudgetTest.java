@@ -167,9 +167,72 @@ final class ShapeTableAllocationBudgetTest {
    */
   @Test
   void aPageThatNamesOneShapeOfAThousandDoesNotPayForTheOthers() {
-    final int shapes = 1_000;
+    final long least = bytesToLoad(new int[] {0});
+    assertTrue(least <= 28_000, least + " bytes for one shape");
+  }
+
+  /**
+   * The same for pages that name some more, so that the reader has seen enough to know how many records the table has. A shape of 48 records
+   * takes 1,728 bytes, and a store that grows by doubling has copied each of them once and has room for as many again.
+   */
+  @Test
+  void whatTheReaderPaysGrowsWithTheShapesThatItWasAskedFor() {
+    for (final int named : new int[] {40, 100, 300}) {
+      final int[] numbers = new int[named];
+      for (int i = 0; i < named; i++) {
+        numbers[i] = i;
+      }
+      final long least = bytesToLoad(numbers);
+      assertTrue(least <= 28_000 + 4L * named * 1_728, least + " bytes for " + named + " shapes");
+    }
+  }
+
+  /** A reader that needs all of them does not end with a store of twice their size. */
+  @Test
+  void aStoreForAllShapesIsNotTwiceAsLarge() {
+    final int[] numbers = new int[1_000];
+    for (int i = 0; i < numbers.length; i++) {
+      numbers[i] = i;
+    }
+    final ShapeTable table = tableOfAThousand();
+    for (final int number : numbers) {
+      assertEquals(48, table.records(number));
+    }
+    assertTrue(table.entries().length <= 48_000 * ShapeEntry.LONGS * 3 / 2, table.entries().length + " longs");
+  }
+
+  private static long bytesToLoad(final int[] numbers) {
+    final ShapeAppender appender = aThousand();
+    final ShapeTablePage page = appender.page();
+    assertTrue(page.storedShapes().byteSize() > 100_000);
+    final PageReference head = new PageReference().setKey(4_096);
+    head.setHash(1);
+    final ThreadMXBean counter = ZeroAllocationBudget.counter();
+    final long thread = Thread.currentThread().threadId();
+    long least = Long.MAX_VALUE;
+    for (int i = 0; i < 20; i++) {
+      final long before = counter.getThreadAllocatedBytes(thread);
+      final ShapeTable table = ShapeTable.of(ShapeTable.EMPTY, page, head, reference -> page);
+      int records = 0;
+      for (final int number : numbers) {
+        records += table.records(number);
+      }
+      least = Math.min(least, counter.getThreadAllocatedBytes(thread) - before);
+      assertEquals(48 * numbers.length, records);
+    }
+    return least;
+  }
+
+  private static ShapeTable tableOfAThousand() {
+    final ShapeTablePage page = aThousand().page();
+    final PageReference head = new PageReference().setKey(4_096);
+    head.setHash(1);
+    return ShapeTable.of(ShapeTable.EMPTY, page, head, reference -> page);
+  }
+
+  private static ShapeAppender aThousand() {
     final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
-    for (int name = 0; name < shapes; name++) {
+    for (int name = 0; name < 1_000; name++) {
       final List<ShapeFixture.Entry> entries = new ArrayList<>();
       for (int record = 0; record < 48; record++) {
         entries.add(ShapeFixture.Entry.leaf(51, 0, record == 0
@@ -182,20 +245,6 @@ final class ShapeTableAllocationBudgetTest {
       }
       assertEquals(name, ShapeFixture.add(appender, new ShapeFixture.Shape(entries)));
     }
-    final ShapeTablePage page = appender.page();
-    assertTrue(page.storedShapes().byteSize() > 100_000);
-    final PageReference head = new PageReference().setKey(4_096);
-    head.setHash(1);
-    final ThreadMXBean counter = ZeroAllocationBudget.counter();
-    final long thread = Thread.currentThread().threadId();
-    long least = Long.MAX_VALUE;
-    for (int i = 0; i < 20; i++) {
-      final long before = counter.getThreadAllocatedBytes(thread);
-      final ShapeTable table = ShapeTable.of(ShapeTable.EMPTY, page, head, reference -> page);
-      final int records = table.records(0);
-      least = Math.min(least, counter.getThreadAllocatedBytes(thread) - before);
-      assertEquals(48, records);
-    }
-    assertTrue(least <= 28_000, least + " bytes for one shape");
+    return appender;
   }
 }

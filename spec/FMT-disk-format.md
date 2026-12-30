@@ -2647,7 +2647,8 @@ resource or a transaction reads nothing of it. The newest page of a table is rea
 revision that names a shape is opened, because it says where the other segments are. An older segment is read
 when a page names a shape of it, and never before. In a segment that was read the shapes are taken up to the
 largest number that was asked for; the others stay as they were stored. So what a cold read spends on shapes
-grows with the shapes that its pages name and not with those that the resource has.
+grows with the shapes that its pages name and not with those that the resource has. This is true of memory as well: the room for
+loaded shapes doubles when it is full, and does not grow beyond what the whole table seems to need.
 A segment that a table in memory has too is not read again. A process keeps the table with the most shapes,
 whatever older ones are read, and up to 64 others; a page of a table that it keeps is not read again, also not when
 several transactions ask for it at the same time. A reader of shapes that are loaded takes no lock and allocates
@@ -2665,7 +2666,7 @@ writer adds shapes. Count locks and allocations of a read: none.
 Count the pages read for the tables of many revisions that are asked for in turn, and by two threads at once.
 Ask tables of several segments for shapes in any order, by several threads too, and compare with the model: each
 segment is read once, and one of which no shape was asked for is not read. Open a page that names the first shape of
-a table of a thousand and bound what is allocated. Merge fragments that were opened with tables of different
+a table of a thousand, and pages that name 40, 100 and 300 of them, and bound what is allocated. Merge fragments that were opened with tables of different
 revisions, which loaded their shapes in different orders.
 
 ### FMT-268 — Refusal of a damaged row page or shape table
