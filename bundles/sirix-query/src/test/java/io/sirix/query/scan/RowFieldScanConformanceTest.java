@@ -373,6 +373,23 @@ final class RowFieldScanConformanceTest {
     }
   }
 
+  /** The first thing that a scan reads can be the numbers of a range, and it reads them without having read others. */
+  @Test
+  void theNumbersOfARangeCanBeTheFirstThatAScanReads() {
+    write(false, List.of("jn:store('db','r','[{\"id\":3},{\"id\":8},{\"id\":5}]')"));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final RowFieldScan scan = RowFieldScan.ofField(cursor.keyForName("id"), -1);
+      assertTrue(scan.open(page(cursor, 0)));
+      assertEquals(1, scan.groups());
+      scan.lanes().lane(0, 0);
+      assertEquals(2, scan.decodeRange(0, 4, 9));
+      assertTrue(scan.aggregate(2));
+      assertEquals(13, scan.sum);
+    }
+  }
+
   /** A row is taken if it is live, whichever word of the bitmap it is in. */
   @Test
   void onlyLiveRowsAreTaken() {

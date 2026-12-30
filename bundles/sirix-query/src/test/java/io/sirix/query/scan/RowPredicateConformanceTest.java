@@ -6,6 +6,7 @@ package io.sirix.query.scan;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.compiler.optimizer.PredicateNode;
+import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -22,6 +23,7 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor.CompiledPredicate;
 import io.sirix.settings.Constants;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 
 import org.junit.jupiter.api.AfterEach;
@@ -417,6 +419,92 @@ final class RowPredicateConformanceTest {
       final RowPredicate rows = RowPredicate.of(executor.compile(new PredicateNode.NumCmp("a", "eq", 1)), -1);
       assertNotNull(rows);
       assertFalse(rows.open(page(cursor, 0)));
+    });
+  }
+
+  /** The first commit and the others are fragments of the same page, all of them rows. */
+  private void writeFragments(final List<String> queries) {
+    try (final ForcedForms _ = ForcedForms.rows();
+        var store = BasicJsonDBStore.newBuilder()
+                                    .location(directory)
+                                    .storageType(StorageType.FILE_CHANNEL)
+                                    .versioningType(VersioningType.INCREMENTAL)
+                                    .build();
+        var context =
+            SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, SirixQueryContext.CommitStrategy.AUTO);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      queries.forEach(query -> new Query(chain, query).evaluate(context));
+    }
+    clearCaches();
+  }
+
+  private String answer(final String query) {
+    clearCaches();
+    final StringWriter answer = new StringWriter();
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store);
+        PrintWriter out = new PrintWriter(answer)) {
+      new StringSerializer(out).serialize(new Query(chain, query).execute(context));
+    }
+    return answer.toString();
+  }
+
+  /** The older fragment has a record without the new field, and the newer one has the field without the record's others. */
+  @Test
+  void anObjectWhoseFieldsAreInTwoFragmentsIsFound() {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 700; i++) {
+      json.append(i == 0
+          ? "{"
+          : ",{").append("\"a\":").append(i).append(",\"m\":1,\"n\":2,\"o\":3}");
+    }
+    final List<String> queries = new ArrayList<>(List.of("jn:store('db','r','" + json + "]')"));
+    for (final int recordIndex : new int[] {3, 90, 400}) {
+      queries.add("let $d := " + DOCUMENT + " return insert json {\"z\":5} into $d[" + recordIndex + ']');
+    }
+    writeFragments(queries);
+    assertEquals("3", answer("count(for $u in " + DOCUMENT + "[] where $u.a ge 0 and $u.z eq 5 return $u)"));
+    assertEquals("2", answer("count(for $u in " + DOCUMENT + "[] where $u.z eq 5 and $u.a lt 400 return $u)"));
+  }
+
+  /** A row that has the field twice is read record by record, which needs the whole page and not one fragment. */
+  @Test
+  void aFieldThatComesTwiceInARowIsCountedInAPageOfFragments() {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 400; i++) {
+      json.append(i == 0
+          ? "{"
+          : ",{").append("\"a\":").append(i).append(",\"list\":[{\"x\":1},{\"x\":2}]}");
+    }
+    writeFragments(List.of("jn:store('db','r','" + json + "]')",
+        "let $d := " + DOCUMENT + " return replace json value of $d[3].a with 9000",
+        "let $d := " + DOCUMENT + " return replace json value of $d[7].list[0].x with 2"));
+    assertEquals("401", answer("count(for $u in " + DOCUMENT + "[].list[] where $u.x eq 2 return $u)"));
+  }
+
+  /** A page of one shape after one of two: the second shape of the page in front is not counted again. */
+  @Test
+  void theRecordsOfAPageAreNotThoseOfTheOneInFront() {
+    final StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 1_500; i++) {
+      json.append(i == 0
+          ? "{"
+          : ",{").append("\"a\":").append(i).append(i < 200 && i % 2 == 0
+              ? ",\"b\":1}"
+              : "}");
+    }
+    write(List.of("jn:store('db','r','" + json + "]')"));
+    read((cursor, executor) -> {
+      final RowPredicate rows = RowPredicate.of(executor.compile(new PredicateNode.NumCmp("a", "ge", 0)), -1);
+      assertNotNull(rows);
+      final int[] shapes = new int[2];
+      for (int key = 0; key < 2; key++) {
+        assertTrue(rows.open(page(cursor, key)));
+        shapes[key] = rows.scan().groups();
+        assertEquals(rows.count(), rows.records(), "page " + key);
+      }
+      assertTrue(shapes[1] < shapes[0], shapes[0] + " shapes and then " + shapes[1]);
     });
   }
 
