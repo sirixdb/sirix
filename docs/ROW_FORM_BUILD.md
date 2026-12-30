@@ -644,9 +644,32 @@ other, so nearly every page had one form in all its revisions
 | with late copies and texts of every length, at `de26e0fa`, the last change of the code | 401 to 440 | 3,040 | 27,116 | 69,648 | 594,544 | 15,979, 25,441 | 18 min, two processes |
 
 No difference was found. The log of a long run has errors of `JsonDiffSidecar`: a power loss can leave half of a file of update
-diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it. In addition, the tests of `sirix-core` and `sirix-query` ran once with a storage that writes every page as rows
-that can be one: about 20,000 tests, of which about 100 failed and none with a wrong answer. Those that failed ask for bytes of the slotted form, or
-that a scan is served from columns, or need options of the build. The 89 classes of `io.sirix.index.hot` did not run in this way.
+diffs, and a truncation says so and goes on. Such a file is a cache next to the store, and its reader refuses it.
+
+**All tests with rows.** The tests of `sirix-core` and `sirix-query` ran with a storage that writes every page as rows that can be one, for the first
+reader and again for the late copies at `de26e0fa`: 21,396 tests, of which 242 failed and none with a wrong answer. In `sirix-query` they are the same 49 as
+with the first reader. No test was told that the page of a copy was given back, so nothing in the product keeps a copy longer than its page. Those that failed
+
+- ask for bytes, counts or frames of the slotted form, or that a scan is served from columns;
+- need a process or options of their own, as the allocation tests do;
+- throw the switch for rows themselves (`ModelHistoryConformanceTest`, `RowCursorConformanceTest`). The other crash tests ran again without the first of these.
+
+One of them, `OwnedRecordPageChecksumConformanceTest`, looked for damaged fragments among slotted pages only. It takes both forms now, and a
+damaged fragment of rows is refused as well. The 89 classes of `io.sirix.index.hot` did not run in this way.
+
+**The suites as they are,** with Error Prone, on the code of `de26e0fa`:
+
+| Suite | Tests | Failures | Cause |
+|---|---:|---:|---|
+| `sirix-core` | 26,549 | 3 | two for the kinds and flags of the row form that `spec/FMT-corpus-inventory.md` did not list; one allocation test of this branch that ran beside mocks. All three are repaired and pass |
+| `sirix-query` | 6,581 | 13 | none of this branch, see below |
+
+- Ten tests of `jn:load` fail when Brackit's class `JSONFun` is initialized before the functions of SirixDB: its own `jn:load` with three
+  arguments then wins. A program of ten lines shows the same on `143e8279e` without this branch. It came up because the suite was divided into two processes here. The
+  query module belongs to another branch, so it is not repaired here.
+- Three tests of `MainTest` leave databases in `build/sirix-data` and fail when they run a second time in the same directory. They pass in a clean one.
+
+`PartialGroupAggregationTest`, `GroupTableSpillPassPlanTest` and `JacksonJsonShredderTest` need more memory than the machine has beside the suite and run alone.
 
 ### The switch of the tests
 

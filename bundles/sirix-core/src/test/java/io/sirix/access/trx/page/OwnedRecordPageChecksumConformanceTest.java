@@ -22,8 +22,9 @@ import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -53,12 +54,14 @@ final class OwnedRecordPageChecksumConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  @Test
+  @ParameterizedTest(name = "row pages: {0}")
+  @ValueSource(booleans = {false, true})
   @DisplayName("a changed byte in any fragment of a page is refused when the page is read past the caches")
-  void aDamagedFragmentIsRefused() {
+  void aDamagedFragmentIsRefused(final boolean rows) {
     final Path path = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
-    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+    try (final RowPagesSwitch _ = RowPagesSwitch.on((_, _) -> rows);
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .maxNumberOfRevisionsToRestore(FRAGMENTS)
                                                    .storageType(StorageType.FILE_CHANNEL)
@@ -84,7 +87,9 @@ final class OwnedRecordPageChecksumConformanceTest {
         assertEquals(FRAGMENTS, readAndClose(reader, reference));
 
         int refused = 0;
-        for (final StoreFrames.Frame frame : frames.ofKind(PageKind.KEYVALUELEAFPAGE.getID())) {
+        for (final StoreFrames.Frame frame : frames.ofKind((rows
+            ? PageKind.ROW_PAGE
+            : PageKind.KEYVALUELEAFPAGE).getID())) {
           final int position = frame.image() + frame.length() - 2;
           frames.damage(position, (byte) (frames.image(frame)[frame.length() - 2] ^ 1));
           if (frame.offset() == reference.getKey()
