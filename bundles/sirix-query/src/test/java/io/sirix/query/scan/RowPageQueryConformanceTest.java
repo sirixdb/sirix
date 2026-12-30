@@ -67,6 +67,8 @@ final class RowPageQueryConformanceTest {
       "count(" + DOCUMENT + "[].list[])", "sum(" + DOCUMENT + "[].in.deep)",
       "count(for $u in " + RECORD + " where (some $t in $u.list[] satisfies $t eq \"tag 2\") return $u)",
       "count(for $v in distinct-values(for $u in " + RECORD + " return $u.at) return $v)",
+      "count(distinct-values(for $u in " + RECORD + " return $u.name))",
+      "count(distinct-values(for $u in " + RECORD + " return $u.sparse))",
       "for $r in (1, 2, 3) return count(jn:doc('db','r',$r)[])",
       "for $r in (1, 2, 3) return sum(for $u in jn:doc('db','r',$r)[] return $u.id)", "jn:diff('db','r',1,3)",
       "for $o in jn:all-times(" + DOCUMENT + "[3].name) return $o");

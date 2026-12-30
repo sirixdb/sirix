@@ -199,6 +199,7 @@ final class RowScanValuesConformanceTest {
       }
       queries.add("count(for $u in " + RECORD + " return $u." + field + ')');
       queries.add("count(for $v in distinct-values(for $u in " + RECORD + " return $u." + field + ") return $v)");
+      queries.add("count(distinct-values(for $u in " + RECORD + " return $u." + field + "))");
       queries.add("for $u in " + RECORD + " let $k := $u." + field
           + " group by $k order by count($u), $k return {\"k\":$k,\"c\":count($u)}");
       queries.add("for $u in " + RECORD + " where $u.id lt 500 let $k := $u." + field
