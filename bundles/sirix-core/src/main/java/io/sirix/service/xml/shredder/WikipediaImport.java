@@ -33,8 +33,11 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
 import io.sirix.diff.algorithm.fmse.FMSE;
 import io.sirix.exception.SirixException;
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
+import io.sirix.service.ShredderTarget;
 import io.sirix.service.xml.xpath.XPathAxis;
 import io.sirix.utils.LogWrapper;
 import org.slf4j.LoggerFactory;
@@ -51,7 +54,6 @@ import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
 import java.io.FileInputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -122,6 +124,7 @@ public final class WikipediaImport implements Import<StartElement> {
    * Sirix {@link Database}.
    */
   private final Database<XmlResourceSession> mDatabase;
+  private final FileInputStream input;
 
   /**
    * Revision-timespan by date.
@@ -157,25 +160,51 @@ public final class WikipediaImport implements Import<StartElement> {
    * Constructor.
    *
    * @param xmlFile The XML file to import.
-   * @param sirixDatabase The sirix destination storage directory.
+   * @param sirixDatabase The sirix destination storage directory, in which no database exists.
+   * @throws SirixUsageException if the destination is taken; nothing is read or changed
    */
   public WikipediaImport(final Path xmlFile, final Path sirixDatabase) throws SirixException {
-    mPageEvents = new ArrayDeque<>();
+    this(xmlFile, createTarget(sirixDatabase));
+  }
+
+  // spec: JAPI-311 -- a taken target is refused before the input is opened
+  private static Database<XmlResourceSession> createTarget(final Path target) {
+    return ShredderTarget.requireCreated(target, Databases.createAndOpenXmlDatabase(new DatabaseConfiguration(target)));
+  }
+
+  @SuppressWarnings("java:S1181")
+  private WikipediaImport(final Path xmlFile, final Database<XmlResourceSession> database) {
+    mDatabase = database;
+    FileInputStream opened = null;
+    try {
+      mPageEvents = new ArrayDeque<>();
+      try {
+        opened = new FileInputStream(requireNonNull(xmlFile.toFile()));
+        mReader = createReader(opened);
+      } catch (final XMLStreamException | IOException failure) {
+        throw new SirixIOException(failure);
+      }
+      mDatabase.createResource(new ResourceConfiguration.Builder("shredded").build());
+      mResourceSession = mDatabase.beginResourceSession("shredded");
+      mWtx = mResourceSession.beginNodeTrx();
+      input = opened;
+    } catch (final Throwable failure) {
+      if (opened != null) {
+        try {
+          opened.close();
+        } catch (final Throwable cleanupFailure) {
+          failure.addSuppressed(cleanupFailure);
+        }
+      }
+      ShredderTarget.discard(database.getDatabaseConfig().getDatabaseFile(), database, failure);
+      throw failure;
+    }
+  }
+
+  private static XMLEventReader createReader(final FileInputStream input) throws XMLStreamException {
     final XMLInputFactory xmlif = XMLInputFactory.newInstance();
     xmlif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-
-    try {
-      mReader = xmlif.createXMLEventReader(new FileInputStream(requireNonNull(xmlFile.toFile())));
-    } catch (XMLStreamException | FileNotFoundException e) {
-      LOGWRAPPER.error(e.getMessage(), e);
-    }
-
-    final DatabaseConfiguration config = new DatabaseConfiguration(sirixDatabase);
-    Databases.createXmlDatabase(config);
-    mDatabase = Databases.openXmlDatabase(sirixDatabase);
-    mDatabase.createResource(new ResourceConfiguration.Builder("shredded").build());
-    mResourceSession = mDatabase.beginResourceSession("shredded");
-    mWtx = mResourceSession.beginNodeTrx();
+    return xmlif.createXMLEventReader(input);
   }
 
   /**
@@ -219,6 +248,12 @@ public final class WikipediaImport implements Import<StartElement> {
     requireNonNull(data);
     checkArgument(data.size() == 5, "data must have 5 elements!");
 
+    // The database is this importer's own: it is closed after the import, and removed if that fails.
+    ShredderTarget.<XmlResourceSession, RuntimeException>fill(mDatabase.getDatabaseConfig().getDatabaseFile(),
+        mDatabase, database -> importPages(dateRange, data));
+  }
+
+  private void importPages(final DateBy dateRange, final List<StartElement> data) {
     final StartElement timestamp = data.get(0);
     final StartElement page = data.get(1);
     final StartElement rev = data.get(2);
@@ -230,7 +265,7 @@ public final class WikipediaImport implements Import<StartElement> {
     mIsRev = false;
     boolean isFirst = true;
 
-    try {
+    try (input) {
       while (mReader.hasNext()) {
         final XMLEvent event = mReader.nextEvent();
 
@@ -296,9 +331,8 @@ public final class WikipediaImport implements Import<StartElement> {
       mWtx.commit();
       mWtx.close();
       mResourceSession.close();
-      mDatabase.close();
-    } catch (final XMLStreamException | SirixException | IOException e) {
-      LOGWRAPPER.error(e.getMessage(), e);
+    } catch (final XMLStreamException | IOException e) {
+      throw new SirixIOException(e);
     }
   }
 
@@ -588,7 +622,6 @@ public final class WikipediaImport implements Import<StartElement> {
 
     final Path xml = Paths.get(args[0]);
     final Path resource = Paths.get(args[1]);
-    Databases.removeDatabase(resource);
 
     // Create necessary element nodes.
     final String NSP_URI = "http://www.mediawiki.org/xml/export-0.5/";

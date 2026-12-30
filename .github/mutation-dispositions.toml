@@ -24,6 +24,7 @@
 # proposes their new identities for review.
 
 # TXN-921: lines of the exact text and number routes that PIT reports as SURVIVED.
+
 [[mutant]]
 class = "io.sirix.service.json.shredder.JsonPartitioner$RecordsArrayProbe"
 method = "captureKey"
@@ -200,7 +201,6 @@ prefix advances by whole character widths, `encoded[0] & 0xFF`, or a char of a s
 AsciiKeyBytes.isAsciiPrefix accepted, which is below 0x80. 0x80 is a continuation byte and cannot
 lead a character of well-formed UTF-8, which is what String.getBytes(UTF_8) produces. Every other
 byte takes the same branch under both forms."""
-
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"
@@ -4327,3 +4327,60 @@ MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollisi
 MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
 "depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
 number of steps are the same."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "firstChildKey"
+descriptor = "(JJJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9a183c91befb8933eb3bb681faba8507e5652c90"
+justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
+parent and the siblings of the first record of a row and for no other link, and refuses the table
+otherwise, so no shape of an open table has the value here. A copy whose page was given back while it was read
+can see any value; its answer is thrown away in both programs. The same instructions run in both."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "lastChildKey"
+descriptor = "(JJJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "9a183c91befb8933eb3bb681faba8507e5652c90"
+justification = """The two differ only for a shape that stores IN_LANE for this link. ShapeReader accepts IN_LANE for the
+parent and the siblings of the first record of a row and for no other link, and refuses the table
+otherwise, so no shape of an open table has the value here. A copy whose page was given back while it was read
+can see any value; its answer is thrown away in both programs. The same instructions run in both."""
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+method = "collectIdentitySubtree"
+descriptor = "(JLit/unimi/dsi/fastutil/longs/LongOpenHashSet;Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [52]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "8a47ea1ae946c7d700c3cd345c3c1329392ecaf2"
+justification = "Changing >= 0 to > 0 differs only for key 0. That key is the document root, which has no positive path class and no parent. resolveRecordKey cannot return it for the root or any child. Projection records are XML elements, JSON records or members below an array, all with positive keys. collectIdentityRecord otherwise returns a negative sentinel or throws. The same branch runs in both versions for every admissible input, so subtree visits, writes, results, errors and allocation are identical."
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionOrderLabelPatch"
+method = "stage"
+descriptor = "(Lio/sirix/index/projection/ProjectionPersistedRecordLookup$Keys;[JLio/sirix/index/projection/ProjectionStructuralOrderDirectory$Accessor;Ljava/util/function/LongFunction;)Lio/sirix/index/projection/ProjectionOrderLabelPatch$Replacement;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [103]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2145a59695d0704d02f5100025fec62e56b61cc6"
+justification = """FMT-310.6 and .7. Changing length < 0 to length <= 0 differs only for a zero return.
+For an unchanged row the flat decoder requires strictly increasing offsets and the synthesized
+decoder requires positive anchor lengths. Every derived row has its anchor's length. For a changed
+row assemble visits at least the record and readLocal requires at least one division after the
+leading 1 or throws. Encoding that division uses at least one byte. Both writers return that
+positive byte count or its negative if short, bounded well below integer overflow. Invalid input
+fails before the comparison. The retry therefore runs for precisely the same rows, with identical
+results, errors, persisted bytes, work, allocation and latency."""

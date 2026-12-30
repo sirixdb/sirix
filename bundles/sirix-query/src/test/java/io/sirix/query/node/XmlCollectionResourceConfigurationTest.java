@@ -144,7 +144,7 @@ class XmlCollectionResourceConfigurationTest {
     final DocumentException failure = assertThrows(DocumentException.class, () -> store.create("collection"));
     final String message = failure.getMessage();
     assertNotNull(message);
-    assertTrue(message.contains("Document with name collection exists!"));
+    assertTrue(message.contains("Database collection already exists"));
   }
 
   private static BasicXmlDBStore configuredStore(final Path location, final VersioningType versioning,
