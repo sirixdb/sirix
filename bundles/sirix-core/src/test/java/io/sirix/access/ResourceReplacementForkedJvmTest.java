@@ -30,6 +30,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -70,6 +71,12 @@ final class ResourceReplacementForkedJvmTest {
 
   @TempDir
   Path directory;
+
+  @BeforeEach
+  void usePhysicalPaths() throws IOException {
+    // The database resolves aliases such as macOS /var -> /private/var before opening channels.
+    directory = directory.toRealPath();
+  }
 
   @ParameterizedTest
   @ValueSource(ints = {1, 2})
