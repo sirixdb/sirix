@@ -153,6 +153,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
    * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx copySubtreeAsFirstChild(XmlNodeReadOnlyTrx rtx);
 
@@ -170,6 +172,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
    * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx copySubtreeAsLeftSibling(XmlNodeReadOnlyTrx rtx);
 
@@ -187,6 +191,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @return the transaction instance
    * @throws SirixException if anything in sirix fails
    * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
 
@@ -236,6 +242,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *         {@code fromKey == currentNodeKey}
    * @throws NullPointerException if {@code nodeToMove} does not exist, that is the node which is
    *         denoted by it's node key {@code fromKey}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx moveSubtreeToRightSibling(long fromKey);
 
@@ -255,6 +263,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *         {@code fromKey == currentNodeKey}
    * @throws NullPointerException if {@code nodeToMove} does not exist, that is the node which is
    *         denoted by it's node key {@code fromKey}
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx moveSubtreeToLeftSibling(long fromKey);
 
@@ -335,6 +345,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @throws SirixException if element node couldn't be inserted as first child
    * @throws NullPointerException if {@code name} is {@code null}
    * @return the transaction instance
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx insertElementAsFirstChild(QNm name);
 
@@ -346,6 +358,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @throws SirixException if element node couldn't be inserted as first child
    * @throws NullPointerException if {@code name} is {@code null}
    * @return the transaction instance
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx insertElementAsLeftSibling(QNm name);
 
@@ -357,6 +371,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @throws SirixException if element node couldn't be inserted as right sibling
    * @throws NullPointerException if {@code name} is {@code null}
    * @return the transaction instance
+   * @throws IllegalStateException if the document would get a second root element; nothing is changed
+   *         then
    */
   XmlNodeTrx insertElementAsRightSibling(QNm name);
 
@@ -449,8 +465,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader);
@@ -465,8 +481,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param commit determines if a commit should be done implicitly or not
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader, Commit commit);
@@ -480,8 +496,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader);
@@ -496,8 +512,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param commit determines if a commit should be done implicitly or not
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsRightSibling(XMLEventReader reader, Commit commit);
@@ -511,8 +527,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader);
@@ -527,8 +543,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * @param commit determines if a commit should be done implicitly or not
    * @return the current transaction located at the root of the subtree which has been inserted
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if subtree is inserted as right sibling of a root-node or
-   *         document-node
+   * @throws IllegalStateException if the document would get a second root element or the cursor is on
+   *         the document node and siblings are asked for
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsLeftSibling(XMLEventReader reader, Commit commit);

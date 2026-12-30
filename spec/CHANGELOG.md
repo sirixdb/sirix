@@ -2,6 +2,16 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-313](JAPI-java-api.md#japi-313--the-cursor-after-an-xml-removal): the node the cursor is on
+  after the removal of an XML node, also when the transaction changed that node before. No stored byte
+  changes.
+- Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
+  document has at most one root element. Whether an element may become a child of the document node
+  depends on the document, not on the position the caller names, for single nodes, moves, copies,
+  imports and replacements alike. A refused element changes nothing, a replaced root element goes
+  before the new one comes, and a failed call of the node API releases its writer.
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) refers to it for the place of a
+  copied element. No stored byte changes.
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
