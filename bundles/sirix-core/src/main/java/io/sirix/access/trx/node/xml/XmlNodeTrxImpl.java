@@ -2272,6 +2272,8 @@ final class XmlNodeTrxImpl extends
     final StringBuilder builder = new StringBuilder(getValue());
     moveTo(rightKey);
     builder.append(getValue());
+    // The right text ends here: its value leaves the indexes and the path statistics with it.
+    removeValue();
     moveTo(leftKey);
     // setValue() may commit on its own: here that would publish a removed subtree that is still
     // linked, and close the writer this removal goes on with.

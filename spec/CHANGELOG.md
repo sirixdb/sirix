@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a
+  text that joins the text before it leaves the value indexes and the path statistics. No stored byte
+  changes its meaning; an index built by an older version can still hold such entries.
 - Add [JAPI-314](JAPI-java-api.md#japi-314--an-xml-replacement-is-one-change): an XML replacement is one
   change. The node is removed first and the content inserted in its place, inside one publication
   scope; nothing is inserted beside the old node, and a failed replacement is in no revision. No stored

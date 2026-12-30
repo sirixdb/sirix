@@ -197,8 +197,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
 
   /**
-   * Replaces the current node with its subtree by the content of {@code reader}, as one change that no
-   * commit splits. The cursor ends on the first new node.
+   * Replaces the current node with its subtree by the content of {@code reader}, as one change that
+   * no commit splits. The cursor ends on the first new node.
    *
    * @param reader provides the content; if it fails, the transaction must be rolled back
    * @return the transaction instance

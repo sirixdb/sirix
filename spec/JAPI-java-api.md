@@ -401,7 +401,7 @@ A copy is no import. `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`refuseSecondRootElement`, `moveSubtreeToRightSibling`, `replaceCurrentNode`; [FMSE.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/FMSE.java):`emitInsert`; [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java)
-- **Verified by:** [XmlSingleRootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSingleRootElementTest.java); [FMSERootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/algorithm/FMSERootElementTest.java); [XmlRootElementGuardBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlRootElementGuardBudgetTest.java); [XmlDBNodeRootElementTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeRootElementTest.java)
+- **Verified by:** [XmlSingleRootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSingleRootElementTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java); [FMSERootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/algorithm/FMSERootElementTest.java); [XmlRootElementGuardBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlRootElementGuardBudgetTest.java); [XmlDBNodeRootElementTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeRootElementTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
@@ -574,7 +574,7 @@ constructor or its import fails, the database MUST be gone.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [InternalXmlNodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/InternalXmlNodeTrx.java):`replaceCurrentNode`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`replaceCurrentNode`, `replaceNode`; [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java):`replaceWith`
-- **Verified by:** [XmlReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlReplacementTest.java); [XmlDBNodeReplacementTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeReplacementTest.java)
+- **Verified by:** [XmlReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlReplacementTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java); [XmlDBNodeReplacementTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeReplacementTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
@@ -601,6 +601,18 @@ Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchan
 `insertSubtreeAs…`, `XmlShredder` and the calls of `XmlDBNode` that take a node or a parser MUST put every node of the content at the place the call names, together and in the order of the content, whatever the kind of the first node is. `insertSubtreeAs…` leaves the cursor on the first element of the content. A call of `XmlDBNode` returns the first node of the content. With a text next to another text, the two become one text, and that text is the first node.
 
 **Known limit.** Content that starts with a text and goes on with other nodes, inserted in front of a text, joins its text to that text, so the other nodes stand behind both. A replacement ([JAPI-314](#japi-314--an-xml-replacement-is-one-change)) does not do this.
+
+### JAPI-316 — A text that joins its neighbour leaves the indexes
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`mergeAdjacentTexts`
+- **Verified by:** [XmlJoinedTextIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlJoinedTextIndexTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane.
+
+Where a removal, a move or a replacement takes a node from between two texts, the left text takes the value of both and the right text ends. The value of the right text MUST then leave every value index and the path statistics, as if that text had been removed, and the left text MUST be in them with the joined value only. An index MUST NOT name a node that the document does not have.
 
 ## Replacement rationale (informative)
 
@@ -654,3 +666,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-313 | [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java) | partial |
 | JAPI-314 | See [JAPI-314 verification](#japi-314--an-xml-replacement-is-one-change). | partial |
 | JAPI-315 | See [JAPI-315 verification](#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place). | partial |
+| JAPI-316 | See [JAPI-316 verification](#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes). | partial |
