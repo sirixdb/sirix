@@ -15,6 +15,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.EmptyCache;
 import io.sirix.cache.IndexLogKey;
+import io.sirix.cache.ShardedPageCache;
 import io.sirix.exception.SirixCorruptionException;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.Transactions;
@@ -24,6 +25,8 @@ import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.io.AbstractReader;
 import io.sirix.io.Reader;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NamePage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
@@ -179,6 +182,32 @@ final class OlderFragmentChecksumsColumnReadTest {
       assertNamed("missing: 0 checksums for 1", () -> reader.loadHOTPageAndGuard(chain));
     }
     assertTrue(leaf.isClosed());
+  }
+
+  /**
+   * A record page that a reference names as whole has no list. For one record and for all of them the
+   * page is refused, and the page that was read for nothing gives its memory back.
+   */
+  @ParameterizedTest
+  @CsvSource({"FULL, true", "FULL, false", "SLIDING_SNAPSHOT, true", "SLIDING_SNAPSHOT, false"})
+  void theHeadOfAChainIsNotAWholePage(final VersioningType versioning, final boolean oneRecord) {
+    final BufferManager buffers = mock(BufferManager.class);
+    when(buffers.getRecordPageCache()).thenReturn(new ShardedPageCache<>(1 << 20));
+    final ResourceConfiguration configuration =
+        ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build();
+    final KeyValueLeafPage head = new KeyValueLeafPage(2, IndexType.DOCUMENT, configuration, 1, null, null, false);
+    head.setOlderFragmentChecksums(new long[] {5, 7});
+    final Reader disk = mock(Reader.class);
+    when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenReturn(head);
+    when(disk.readRecordPageLazily(any(PageReference.class), any(ResourceConfiguration.class))).thenReturn(head);
+    final NodeStorageEngineReader reader = spy(reader(versioning, disk, buffers));
+    doReturn(mock(NamePage.class)).when(reader).getNamePage(any());
+    doReturn(new PageReference().setKey(8_192)).when(reader).getLeafPageReference(2, 0, IndexType.DOCUMENT);
+
+    assertNamed("too long: 2 checksums for 0",
+        () -> reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 2, 0, 1), oneRecord));
+
+    assertTrue(head.isClosed());
   }
 
   /** The columns of a page lie in native memory, so a head that is refused gives them back. */
