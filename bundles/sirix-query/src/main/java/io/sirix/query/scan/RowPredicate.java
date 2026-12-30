@@ -246,11 +246,6 @@ final class RowPredicate {
     return open(page, null);
   }
 
-  /** Whether it needs one field only, so that it can go through the fragments of a page one by one. */
-  boolean isOfOneField() {
-    return predicate.fieldNameKeys.length == 1;
-  }
-
   /**
    * Count in one fragment of a page the records that match.
    *

@@ -216,11 +216,14 @@ final class RowFieldScan {
    */
   int textsOfWholePage(final KeyValueLeafPage page) {
     final RowPage rows = page.rows();
-    if (rows == null || lanes == null || !rows.isWhole() || page.slottedRest() != null) {
+    if (rows == null || page.slottedRest() != null) {
       return -1;
     }
+    final RowLanes view = lanes == null
+        ? makeRoom()
+        : lanes;
     makeRoomForValues(Constants.NDP_NODE_COUNT);
-    return lanes.textsOfWholePage(rows, values);
+    return view.textsOfWholePage(rows, values);
   }
 
   private int keepLive(final int group) {
