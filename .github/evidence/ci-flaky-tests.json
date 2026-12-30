@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "id": "core-test-timeouts",
+      "kind": "command",
+      "commit": "ec78527916ab0d07690aacc3803c207feb4070e4",
+      "argv": [
+        "bash",
+        "-c",
+        "set -euo pipefail\ncheck() { local expected=\"$1\"; shift; local got; got=$(./gradlew -q :sirix-core:printCoreTestTimeout \"$@\" | tail -1); test \"$got\" = \"$expected\" || { echo \"expected $expected got $got for $*\"; exit 1; }; }\ncheck core-test-timeout=none\ncheck core-test-timeout=27m -PcoreTestLane=non-index\ncheck core-test-timeout=27m -PcoreTestLane=hot-property\ncheck core-test-timeout=50m -PcoreTestLane=non-index -PexcludeHeavyTests=true\ncheck core-test-timeout=50m -PcoreTestLane=index -PexcludeHeavyTests=true\n"
+      ],
+      "exit": 0,
+      "rerun": true
+    }
+  ]
+}
