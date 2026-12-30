@@ -23,6 +23,8 @@ gives the command and the reason. No product code was changed: each repair below
   and new revision have to begin at the same position, which is the rule for the first page after the cut.
 - **Relation to the known gap.** TXN-404 already says that a truncation does not refuse or report open readers. This is
   what follows from it; the text of the gap does not mention that wrong content is stored.
+  Two earlier repairs ([projections](../postmortems/projection-cache-after-truncate.md),
+  [names](../postmortems/names-cache-after-truncate.md)) empty more caches at the cut; this entry comes after it.
 - **On main.** Yes, the same three tests fail; the late root is answered with a `SirixIOException` there.
 - **Smallest repair.** Admission of readers and truncation exclude each other: the truncation refuses while
   a reader of a removed revision is open or is being opened, and none is admitted until the caches are
@@ -69,8 +71,8 @@ gives the command and the reason. No product code was changed: each repair below
 - **Test.** `RevisionRecordsAfterFailedForceTest.recordsOfAFailedForceSurviveTheirEvictionFromTheTailLog`.
 - **Requirements.** TXN-705 (clause 5), TXN-302, TXN-204, FMT-106.
 - **Harm.** The resource cannot be opened (`Corrupt or missing revisions record for revision 113`). It needs a failed
-  force and a later power failure. A record page that is still being filled is written again as a whole, so about
-  one such force in eight does harm.
+  force and a later power failure. A record page that is still being filled is written again as a whole, so by
+  calculation (16 records in the ring, 128 to a page of 4 KiB) about one such force in eight does harm.
 - **On main.** Yes, the test fails in the same way.
 - **Smallest repair.** Recovery writes the records that the ring still holds again and forces them, before it
   settles the frontier. No violation in `Commit.tla` with `RecordRepair`. It costs a recovery at most 16 records

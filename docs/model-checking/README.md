@@ -44,6 +44,7 @@ Seven faults and the one that was known. None is repaired here; all are on `main
 | `commit/MC_hunt_truncate_kill` | FoundIsReadable violated | 67,403 | 22,823 | 28 |
 | `commit/MC_hunt_truncate` | FrontierSafe violated | 23,246 | 7,753 | 21 |
 | `commit/MC_repaired_failed_force` | no violation | 2,086,132 | 498,617 | 74 |
+| `commit/MC_repaired_wide` | no violation | 340,030,666 | 27,498,343 | 93 |
 | `commit/MC_repaired` | no violation | 6,015,934 | 1,376,343 | 75 |
 | `commit/MC_wide` | no violation | 1,573,992 | 342,169 | 73 |
 | `commit/MC` | no violation | 173,793 | 64,285 | 68 |
@@ -76,8 +77,7 @@ Seven faults and the one that was known. None is repaired here; all are on `main
 Every run without "violated" searched all states within its bounds. A violated run stops at the first
 counterexample. The bounds are in the configurations: at most three revisions, five attempts, three crashes, one
 failed operation, two truncations, two readers and two processes.
-`commit/MC_repaired_wide` (three crashes and a truncation) is larger than the time allowed: no violation in the part that was
-searched, and no claim beyond it.
+`commit/MC_repaired_wide` took 40 minutes with four workers and a heap of 7 GB; the script runs it only with `WIDE=1`.
 
 The properties and their requirements are named in the last section of each model. Progress ("nothing waits
 for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
