@@ -139,6 +139,20 @@ final class RowColumns {
     firstPlace[++shapes] = place;
   }
 
+  /** Number the values of each column by themselves, for a reader of a page with packed columns, behind the last shape. */
+  void numberValues(final int[] rowsOfShape) {
+    Arrays.fill(firstValue, 0, columns, 0);
+    for (int shape = 0; shape < shapes; shape++) {
+      for (int place = firstPlace[shape]; place < firstPlace[shape + 1]; place++) {
+        final int column = columnOfPlace[place];
+        if (column != NO_COLUMN) {
+          firstValueOfPlace[place] = firstValue[column];
+          firstValue[column] += rowsOfShape[shape];
+        }
+      }
+    }
+  }
+
   /** Where the search for a column starts. */
   static int place(final int path, final int valueClass) {
     return (path * 31 + valueClass) * HASH_FACTOR >>> (Integer.SIZE - TABLE_BITS);

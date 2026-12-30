@@ -372,10 +372,14 @@ final class RowLanesConformanceTest {
       final byte[] expected = valueClass == ValueClass.TEXT
           ? RowRecordFixture.textOf(stored)
           : stored;
-      assertArrayEquals(expected, textAt(lanes, lanes.textOfRow(row)));
       if (valueClass == ValueClass.NUMBER_BYTES) {
+        // A decimal can be packed, and then no place of the page has its bytes (FMT-278).
         final Number number = NodeKind.deserializeNumber(Bytes.wrapForRead(stored));
         assertEquals(number, lanes.numberValue(row));
+        assertEquals(number, lanes.numberOf(lanes.textOfRow(row)));
+        assertEquals(number, lanes.numberOf(different > 0
+            ? lanes.textOfCode((int) codes[row])
+            : codes[row]));
         final int[] scale = new int[1];
         final long unscaled = lanes.decimal(lanes.textOfRow(row), scale);
         if (scale[0] != KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE) {
@@ -384,7 +388,9 @@ final class RowLanesConformanceTest {
           assertFalse(number instanceof BigDecimal decimal && decimal.unscaledValue().bitLength() < Long.SIZE
               && decimal.scale() >= 0 && decimal.scale() <= DoubleRegion.MAX_DECIMAL_SCALE);
         }
+        continue;
       }
+      assertArrayEquals(expected, textAt(lanes, lanes.textOfRow(row)));
       assertArrayEquals(expected, textAt(lanes, different > 0
           ? lanes.textOfCode((int) codes[row])
           : codes[row]));

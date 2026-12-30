@@ -29,20 +29,13 @@
 -->
 
 <configuration>
-    <timestamp key="byDay" datePattern="yyyyMMdd'T'HHmmss"/>
+    <!-- The only logback.xml of the library jars. A second one, or an appender that nothing refers to,
+         makes Logback print its whole start-up report to the standard output of the user's program. -->
 
     <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
         <target>System.err</target>
         <encoder>
             <pattern>%d{HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n</pattern>
-        </encoder>
-    </appender>
-
-    <appender name="FILE" class="ch.qos.logback.core.FileAppender">
-        <file>${user.home}/sirix-${byDay}.log</file>
-        <append>true</append>
-        <encoder>
-            <pattern>%-4relative [%thread] %-5level %logger{35} - %msg%n</pattern>
         </encoder>
     </appender>
 

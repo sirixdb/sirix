@@ -1008,6 +1008,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `DiffReadWireAllocationBudgetTest` | output of unescaped and escaped UTF-8 diff values | no top tier |
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion | no top tier |
 | `sirix-core` `OwnHashAllocationBudgetTest` | own hash of a bound XML element, text, comment and processing instruction | no top tier |
+| `sirix-core` `RuntimeRequirementsAllocationBudgetTest` | JVM option check after the first | no top tier |
 | `sirix-core` `XmlHashFoldAllocationBudgetTest` | XML rolling import fold and inverse carry on writable records | no top tier |
 | `sirix-core` `InlineSlotCopyAllocationBudgetTest` | inline slot copy with an empty reference lookup | no top tier |
 | `sirix-core` `ReferenceBlockWriteAllocationBudgetTest` (FMT-228) | write of the reference block of a full and a bitmap body | no top tier |
@@ -1017,6 +1018,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `CompactImageAllocationBudgetTest` (MEM step 3) | warm pool lease, release and decode | no top tier |
 | `sirix-core` `PressureReliefAllocationBudgetTest` | relieving a byte shortfall from the record-page cache, and from the two fragment caches, inside a clock revolution that has already started | no top tier |
 | `sirix-core` `ScratchLeaseTest` | a warm scratch borrow | no top tier |
+| `sirix-core` `CursorMoveAllocationBudgetTest` (JAPI-119) | a move of a read-only JSON or XML cursor to a random record, within one page and to its neighbours, with the structural keys read, under each versioning type | no top tier |
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
 | `sirix-core` `ProjectionIntegerFormsAllocationTest` | decoding an integer projection lane into a slab and summing it from its segment, in each of its forms | no top tier |

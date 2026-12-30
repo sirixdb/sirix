@@ -83,7 +83,7 @@ public final class RowPageForms {
     }
     for (int column = 0; column < directory.columns.columns; column++) {
       if (ValueClass.isBytes(directory.columns.classOfColumn[column])) {
-        text();
+        text(directory.columns.classOfColumn[column] == ValueClass.NUMBER_BYTES);
       } else {
         number();
       }
@@ -131,13 +131,42 @@ public final class RowPageForms {
     }
   }
 
-  private void text() {
+  private void text(final boolean decimals) {
     final int descriptor = unsignedShort();
+    if ((descriptor & (RowPageLayout.TEXT_NUMBERS | RowPageLayout.TEXT_LETTERS)) != 0) {
+      packed(descriptor, decimals);
+      return;
+    }
     if ((descriptor & RowPageLayout.TEXT_OWN) != 0) {
       forms.accept("row-text:own");
     } else {
       forms.accept("row-text:dictionary");
       at += 1 + Short.BYTES;
+    }
+  }
+
+  /** A column of FMT-278; what a dictionary has in front of its lane stands behind all descriptors. */
+  private void packed(final int descriptor, final boolean decimals) {
+    final boolean dictionary = (descriptor & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0;
+    final boolean letters = (descriptor & RowPageLayout.TEXT_LETTERS) != 0;
+    forms.accept((letters
+        ? "row-text:letters"
+        : decimals
+            ? "row-text:decimals"
+            : "row-text:numbers")
+        + (dictionary
+            ? "-in-dictionary"
+            : ""));
+    if (dictionary) {
+      at += Short.BYTES;
+    } else if (!letters) {
+      at += (decimals
+          ? 2
+          : 0) + (1 << (descriptor >>> RowPageLayout.TEXT_BASE_SHIFT & RowPageLayout.NUMBER_SIZE_MASK));
+      if ((descriptor & RowPageLayout.TEXT_DIVISOR) != 0) {
+        forms.accept("row-text:divisor");
+        at += Integer.BYTES;
+      }
     }
   }
 

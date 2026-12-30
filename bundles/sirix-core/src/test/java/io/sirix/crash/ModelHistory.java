@@ -78,6 +78,16 @@ final class ModelHistory {
     }
   }
 
+  /** Which texts and numbers a history has. */
+  enum Values {
+    /** Of every kind, and few of them alike. */
+    ANY,
+    /** Such that most columns of a page can be packed (FMT-278), and some that take a column out of its form again. */
+    PACKED,
+    /** Sentences of a few words, which a store compresses with FSST, beside decimals and numbers of every kind. */
+    WORDS
+  }
+
   /** Before one of so many changes the pages are written into the spill file. */
   private static final int CHANGES_OF_A_SPILL = 4;
 
@@ -109,6 +119,15 @@ final class ModelHistory {
       Float.MIN_VALUE, new BigDecimal("1.50"), new BigDecimal("1.5"), new BigDecimal("1E+400"), new BigDecimal("-1E-400"),
       new BigInteger("9223372036854775808"), BigInteger.TWO.pow(700).negate(), BigInteger.TEN.pow(3_000)};
 
+  /** Of so many values one does not fit the others of its field. */
+  private static final int VALUES_OF_AN_ODD_ONE = 12;
+  private static final String[] FEW = {"0f3a9c5e", "77b1d204", "c0ffee00", "deadbeef"};
+  private static final String[] WORDS = {"revision", "commit", "the page of", "a record", "stored", "is read", "again", "after"};
+  private static final String LOWER = "abcdefghijklmnopqrstuvwxyz234567";
+
+  private final Values values;
+  private @Nullable Map<String, List<String>> repeatedTexts;
+  private boolean repeatsTexts;
   private final Random random;
   private final Epochs epochs;
   /** On its own, so that a history has the same changes wherever its pages go. */
@@ -120,7 +139,9 @@ final class ModelHistory {
   private Map<Integer, Shape> shapes = new HashMap<>();
   private int nextShape;
 
-  ModelHistory(final long seed, final VersioningType versioning, final int window, final Epochs epochs) {
+  ModelHistory(final long seed, final VersioningType versioning, final int window, final Epochs epochs,
+      final Values values) {
+    this.values = values;
     random = new Random(seed * 1_000 + versioning.ordinal() * 100L + window);
     this.epochs = epochs;
     spills = new Random(seed);
@@ -304,7 +325,7 @@ final class ModelHistory {
         : TEXT.equals(node.name)
             ? key()
             : switch (node.kind) {
-              case STRING -> text();
+              case STRING -> text(node.name);
               case NUMBER -> number();
               default -> !(boolean) Objects.requireNonNull(node.value);
             };
@@ -365,7 +386,7 @@ final class ModelHistory {
       case 2 -> new Node(Kind.BOOLEAN, name, random.nextBoolean());
       case 3 -> new Node(Kind.NULL, name, null);
       case 4, 5 -> new Node(Kind.NUMBER, name, number());
-      default -> new Node(Kind.STRING, name, text());
+      default -> new Node(Kind.STRING, name, text(name));
     };
   }
 
@@ -404,6 +425,16 @@ final class ModelHistory {
 
   /** A record like many others: the form has rows of one shape only with these. */
   private void insertSubtree(final JsonNodeTrx writer, final Node array) {
+    if (values != Values.ANY) {
+      // A store has no symbol table before a transaction has 64 texts to make it from.
+      final int least = values == Values.WORDS
+          ? 17
+          : 1;
+      for (int i = least + random.nextInt(12); i > 0; i--) {
+        insertPackedRecord(writer, array);
+      }
+      return;
+    }
     final String key = key();
     final int number = random.nextInt(20);
     final String time = "2024-0" + (1 + random.nextInt(9)) + "-01T0" + random.nextInt(10) + ":00:0" + random.nextInt(10)
@@ -428,6 +459,75 @@ final class ModelHistory {
     ModelDocument.learnKeys(writer, object, writer.getFirstChildKey());
     array.add(0, object);
     log.add("insert subtree " + object.key + " into " + array);
+  }
+
+  /** A record whose fields have values as the others of their name. */
+  private void insertPackedRecord(final JsonNodeTrx writer, final Node array) {
+    final Node object = new Node(Kind.OBJECT, null, null);
+    final StringBuilder json = new StringBuilder("{\"" + TEXT + "\":\"");
+    final String key = key();
+    final int number = random.nextInt(20);
+    json.append(key).append("\",\"" + NUMBER + "\":").append(number);
+    object.add(0, new Node(Kind.STRING, TEXT, key));
+    object.add(1, new Node(Kind.NUMBER, NUMBER, number));
+    for (final String name : new String[] {"a", "b", "c", "d"}) {
+      final String text = values == Values.WORDS
+          ? sentence()
+          : fitting(name);
+      json.append(",\"").append(name).append("\":\"").append(text).append('"');
+      object.add(object.children.size(), new Node(Kind.STRING, name, text));
+    }
+    final BigDecimal price = price();
+    json.append(",\"e\":").append(price.toPlainString()).append('}');
+    object.add(object.children.size(), new Node(Kind.NUMBER, "e", price));
+    moveTo(writer, array);
+    writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.toString()), JsonNodeTrx.Commit.NO);
+    moveTo(writer, array);
+    ModelDocument.learnKeys(writer, object, writer.getFirstChildKey());
+    array.add(0, object);
+    log.add("insert packed record " + object.key + " into " + array);
+  }
+
+  /**
+   * A text like the others of a field with this name. In half of the histories three of the fields have one of
+   * three texts each, so that their columns are shorter with a dictionary.
+   */
+  private String fitting(final @Nullable String name) {
+    if (repeatedTexts == null) {
+      repeatedTexts = new HashMap<>();
+      repeatsTexts = random.nextBoolean();
+    }
+    if (repeatsTexts && name != null && !name.equals("d")) {
+      final List<String> texts =
+          repeatedTexts.computeIfAbsent(name, field -> List.of(newFitting(field), newFitting(field), newFitting(field)));
+      return texts.get(random.nextInt(texts.size()));
+    }
+    return newFitting(name);
+  }
+
+  private String newFitting(final @Nullable String name) {
+    return switch (name == null
+        ? "f"
+        : name) {
+      case "a" -> letters("0123456789abcdef", 24);
+      case "b" -> Long.toString(random.nextLong() >> random.nextInt(64));
+      case "c" -> Long.toString(5_000_000_000L + 1_000L * random.nextInt(1_000_000));
+      case "d" -> "did:plc:" + letters(LOWER, 9) + "/app.feed.post/" + letters(LOWER, 13);
+      default -> FEW[random.nextInt(FEW.length)];
+    };
+  }
+
+  private String letters(final String alphabet, final int count) {
+    final StringBuilder text = new StringBuilder(count);
+    for (int i = 0; i < count; i++) {
+      text.append(alphabet.charAt(random.nextInt(alphabet.length())));
+    }
+    return text.toString();
+  }
+
+  /** The scale is never one that a document could write in another way. */
+  private BigDecimal price() {
+    return BigDecimal.valueOf((random.nextInt(200_000) - 100_000L) * 10 + 1 + random.nextInt(9), 1 + random.nextInt(3));
   }
 
   /** Move a node as first child of the target, or as its sibling. */
@@ -459,7 +559,24 @@ final class ModelHistory {
             : 0), node);
   }
 
-  private String text() {
+  private String text(final @Nullable String name) {
+    if (values == Values.ANY || random.nextInt(VALUES_OF_AN_ODD_ONE) == 0) {
+      return anyText();
+    }
+    return values == Values.WORDS
+        ? sentence()
+        : fitting(name);
+  }
+
+  private String sentence() {
+    final StringBuilder text = new StringBuilder();
+    while (text.length() < 40 || random.nextInt(4) != 0) {
+      text.append(WORDS[random.nextInt(WORDS.length)]).append(' ');
+    }
+    return text.toString();
+  }
+
+  private String anyText() {
     return switch (random.nextInt(8)) {
       case 0, 1 -> ODD_TEXTS[random.nextInt(ODD_TEXTS.length)];
       case 2 -> "x".repeat(random.nextInt(20_000));
@@ -475,6 +592,12 @@ final class ModelHistory {
   }
 
   private Number number() {
+    return values == Values.PACKED && random.nextInt(VALUES_OF_AN_ODD_ONE) != 0
+        ? price()
+        : anyNumber();
+  }
+
+  private Number anyNumber() {
     return switch (random.nextInt(4)) {
       case 0 -> random.nextInt();
       case 1 -> random.nextLong() >> random.nextInt(64);

@@ -1,13 +1,13 @@
 package io.sirix.page;
 
 import io.sirix.api.StorageEngineReader;
-import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NumberTypeTag;
 import io.sirix.page.interfaces.KeyValuePage;
+import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageOpener;
@@ -69,6 +69,11 @@ final class RowLeaf {
 
   boolean isOpen() {
     return rows != null;
+  }
+
+  /** The rows, {@code null} as long as the page is not opened. */
+  @Nullable RowPage openRows() {
+    return rows;
   }
 
   RowPage rows(final long pageKey) {
@@ -145,7 +150,7 @@ final class RowLeaf {
     }
     final MemorySegment body = image;
     if (body != null) {
-      Allocators.getInstance().release(body);
+      RowFrames.release(body);
       image = null;
     }
     if (rest != null) {
@@ -447,17 +452,22 @@ final class RowLeaf {
   boolean isDecimal(final int slot) {
     final RowPage page = open();
     final long run = RowSlots.run(page, slot);
-    return run < 0
-        ? RowSlots.valueClass(page, run, slot) == ValueClass.NUMBER_BYTES && RowSlots.memory(page).get(
-            ValueLayout.JAVA_BYTE, (int) RowSlots.placeOfBytes(page, run, slot)) == NumberTypeTag.BIG_DECIMAL
-        : rest != null && rest.isFusedObjectNamedNumberDecimalSlot(slot);
+    if (run >= 0) {
+      return rest != null && rest.isFusedObjectNamedNumberDecimalSlot(slot);
+    }
+    if (RowSlots.valueClass(page, run, slot) != ValueClass.NUMBER_BYTES) {
+      return false;
+    }
+    final long place = RowSlots.placeOfBytes(page, run, slot);
+    return place == RowSlots.PACKED
+        || RowSlots.memory(page).get(ValueLayout.JAVA_BYTE, (int) place) == NumberTypeTag.BIG_DECIMAL;
   }
 
   long decimalValue(final int slot, final int[] scaleOut) {
     final RowPage page = open();
     final long run = RowSlots.run(page, slot);
     if (run < 0 && RowSlots.valueClass(page, run, slot) == ValueClass.NUMBER_BYTES) {
-      return KeyValueLeafPage.decimalAt(RowSlots.memory(page), (int) RowSlots.placeOfBytes(page, run, slot), scaleOut);
+      return RowSlots.decimal(page, run, slot, scaleOut);
     }
     if (run >= 0 && rest != null) {
       return rest.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scaleOut);
@@ -476,8 +486,12 @@ final class RowLeaf {
     }
     return switch (RowSlots.valueClass(page, run, slot)) {
       case ValueClass.DOUBLE -> Double.longBitsToDouble(RowSlots.doubleBits(page, run, slot));
-      case ValueClass.NUMBER_BYTES ->
-        KeyValueLeafPage.doubleAt(RowSlots.memory(page), (int) RowSlots.placeOfBytes(page, run, slot));
+      case ValueClass.NUMBER_BYTES -> {
+        final long place = RowSlots.placeOfBytes(page, run, slot);
+        yield place == RowSlots.PACKED
+            ? KeyValueLeafPage.exactDouble(RowSlots.number(page, run, slot))
+            : KeyValueLeafPage.doubleAt(RowSlots.memory(page), (int) place);
+      }
       default -> Double.NaN;
     };
   }

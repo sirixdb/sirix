@@ -278,7 +278,7 @@ public final class RowReadCounts {
   }
 
   /** By name, for this class is also compiled against commits that have no rows. All their pages are slotted. */
-  private static AutoCloseable form(final String form) throws ReflectiveOperationException {
+  static AutoCloseable form(final String form) throws ReflectiveOperationException {
     final Class<?> forms;
     try {
       forms = Class.forName("io.sirix.page.ForcedForms");

@@ -157,14 +157,17 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private NodeKind currentNodeKind;
 
   /**
-   * Page guard protecting the current page from eviction. MUST be released when moving to a different
-   * node or closing the transaction.
+   * The page a read-only cursor holds one guard on, or {@code null}. The guard has no object: this
+   * field is its holder. It keeps the page of the current record from eviction and MUST be released
+   * when the cursor leaves the page, takes a detached record or closes. A write cursor holds none,
+   * the transaction-intent log keeps its pages.
    */
-  private PageGuard currentPageGuard;
+  private @Nullable KeyValueLeafPage guardedPage;
 
   /**
-   * The page key of the currently held page guard. Used to detect same-page moves and avoid guard
-   * release/reacquire overhead. A page of rows has {@link #ROWS} here, which is the key of no page: a move on a
+   * The key of the page a read-only cursor holds, or -1. Used to detect same-page moves and avoid
+   * guard release/reacquire overhead. A write cursor asks its writer for the page on every move and
+   * leaves this alone. A page of rows has {@link #ROWS} here, which is the key of no page: a move on a
    * slotted page then never asks for rows, and a move on a page of rows does not ask what only slots need.
    */
   private long currentPageKey = -1;
@@ -173,8 +176,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private static final long ROWS = -2;
 
   /**
-   * The current page reference (same page as currentPageGuard). Cached to avoid re-lookup when moving
-   * within the same page.
+   * The page of the current record. Cached to avoid re-lookup when moving within the same page.
    */
   private KeyValueLeafPage currentPage;
 
@@ -247,6 +249,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   protected final ResourceConfiguration resourceConfig;
 
+  /** Whether records have a DeweyID, which every move has to know. */
+  private final boolean storesDeweyIds;
+
   /**
    * Cached {@link NodeStorageEngineReader} resolved once from {@link #storageEngineReader}. For
    * read-only transactions, this is the reader itself. For write transactions, this is the delegate
@@ -257,7 +262,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * Cached {@link StorageEngineWriter} reference, non-null only for write transactions. Used by
-   * {@link #moveToSingletonSlowPath} to resolve TIL modified pages.
+   * {@link #moveToSingletonWrite} to resolve pages the transaction modified.
    */
   private StorageEngineWriter cachedWriter;
 
@@ -280,6 +285,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     this.currentNode = requireNonNull(documentNode);
     this.isClosed = false;
     this.resourceConfig = resourceSession.getResourceConfig();
+    this.storesDeweyIds = resourceConfig.areDeweyIDsStored;
     this.cachedNodeReader = resolveNodeReader(pageReadTransaction);
     this.cachedWriter = (pageReadTransaction instanceof StorageEngineWriter w)
         ? w
@@ -289,6 +295,40 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // Initialize cursor state from document node.
     this.currentNodeKey = documentNode.getNodeKey();
     this.currentNodeKind = documentNode.getKind();
+    if (cachedWriter == null && cachedNodeReader != null) {
+      holdPageOfFirstRecord(documentNode, cachedNodeReader);
+    }
+  }
+
+  /**
+   * Stand on the document root as a move would leave the cursor there: on a singleton bound to a page
+   * this cursor holds (JAPI-119). The reader has just read the record and holds its page, but only
+   * until it reads anything else, so that guard is taken over; the record itself belongs to nobody
+   * else yet and becomes the singleton of its kind. A record that is a copy needs no page.
+   */
+  private void holdPageOfFirstRecord(final N documentNode, final NodeStorageEngineReader reader) {
+    final KeyValueLeafPage page = reader.getCurrentPage();
+    if (page == null || !(documentNode instanceof FlyweightNode root) || !root.isBound()) {
+      return;
+    }
+    final RowPage rows = page.rows();
+    if (rows != null) {
+      // The record is a late copy of a row. The cursor stands on that row itself, as after a move.
+      rowRecord = new RowRecord();
+      if (!rows.isPageOf(currentNodeKey) || moveOnRows(currentNodeKey, page, rows) != RECORD_BOUND) {
+        return;
+      }
+    } else {
+      if (!root.isBoundTo(page.getSlottedPage())) {
+        return;
+      }
+      singletonByKindId[currentNodeKind.getId() & 0xFF] = documentNode;
+      currentSingleton = documentNode;
+      currentNode = null;
+      singletonMode = true;
+    }
+    reader.handOverCurrentPageGuard();
+    holdPage(page, rows, page.getPageKey());
   }
 
   final void setScope(final ReadTransactionScope scope) {
@@ -667,7 +707,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     // resolving the page through the TIL again. The slot binder below rereads the directory entry,
     // so parent/sibling updates that resized the same page's heap cannot leave a stale offset.
     prepareForMove();
-    return bindWritePageSlot(nodeKey, page, slotOffset, false, writer);
+    return bindWritePageSlot(nodeKey, page, writer);
   }
 
   private void prepareForMove() {
@@ -689,39 +729,40 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       return moveToItemList(nodeKey);
     }
 
-    // Self-move: the cursor already sits on this node, so re-resolving it would repeat the whole
-    // singleton bind -- page lookup, slot lookup, kind decode, flyweight rebind -- to arrive back
-    // where it already is. Re-anchoring at a known node key is how the query layer keeps its place
-    // (JsonDBObject.moveRtx does it on entry to every field access, and a scan does that once per
-    // record), which put moveRtx at 71.8% inclusive of a warm filter scan.
+    // A write transaction must resolve through its transaction-intent log on EVERY move, also to the
+    // node it stands on: after an async epoch rotation the TIL container is copied on write to a NEW
+    // modified-page instance while the superseded frozen instance stays OPEN for the background flush,
+    // so a cursor that reuses its page keeps serving the frozen one for the rest of the epoch --
+    // splitting reads from writes and durably corrupting the sibling chain (#1077). See the same
+    // warning in moveToSingletonWrite. Skipping a self-move of a writer broke DiffFileCreationTest,
+    // HashTest and OverallTest exactly that way.
+    //
+    // Asked first, so that a writer passes none of the tests of a reader.
+    final StorageEngineWriter writer = cachedWriter;
+    if (writer != null) {
+      return SINGLETON_ENABLED && cachedNodeReader != null
+          ? moveToSingletonWrite(nodeKey, writer)
+          : moveToLegacy(nodeKey);
+    }
+
+    // Self-move of a READ-ONLY transaction: the cursor already sits on this node, so re-resolving it
+    // would repeat the whole singleton bind -- page lookup, slot lookup, kind decode, flyweight rebind
+    // -- to arrive back where it already is. Re-anchoring at a known node key is how the query layer
+    // keeps its place (JsonDBObject.moveRtx does it on entry to every field access, and a scan does
+    // that once per record), which put moveRtx at 71.8% inclusive of a warm filter scan.
     //
     // Placed AFTER the fused-synthetic-child reset and invalidateStructKeys() above, so the
     // observable side effects of a moveTo still happen -- only the redundant re-bind is skipped.
-    //
-    // READ-ONLY transactions only (cachedWriter == null). A write transaction must resolve through
-    // its transaction-intent log on EVERY move: after an async epoch rotation the TIL container is
-    // copied on write to a NEW modified-page instance while the superseded frozen instance stays
-    // OPEN for the background flush, so an isClosed()-based reuse check keeps serving the frozen
-    // page for the rest of the epoch -- splitting reads from writes and durably corrupting the
-    // sibling chain (#1077). See the same warning in moveToSingletonWrite. Applying this
-    // short-circuit to writers broke DiffFileCreationTest, HashTest and OverallTest exactly that
-    // way. A read-only transaction has no TIL, and its guard keeps the bound page alive, so
-    // reusing the binding is sound there.
-    if (cachedWriter == null && nodeKey == currentNodeKey && currentPage != null && !currentPage.isClosed()
-        && (currentSingleton != null || currentNode != null)) {
+    // There is no TIL here, and the guard keeps the bound page alive, so reusing the binding is sound
+    // and nobody has to ask whether the page is closed. A reader that holds a page has a record on it.
+    if (nodeKey == currentNodeKey && currentPage != null) {
+      assert currentSingleton != null || currentNode != null || currentPageKey == ROWS : "no record at " + nodeKey;
       return true;
     }
 
-    // Use singleton mode for READ-ONLY transactions (cachedWriter == null).
-    // Write transactions fall through to moveToLegacy for now — the writer's overridden
-    // getRecord() provides TIL-aware page resolution that moveToSingleton needs.
-    if (SINGLETON_ENABLED && cachedNodeReader != null && cachedWriter == null) {
-      return moveToSingleton(nodeKey, cachedNodeReader);
-    }
-
-    // Write path: use moveToSingletonWrite for TIL-aware singleton mode
-    if (SINGLETON_ENABLED && cachedWriter != null && cachedNodeReader != null) {
-      return moveToSingletonWrite(nodeKey, cachedWriter);
+    final NodeStorageEngineReader reader = cachedNodeReader;
+    if (SINGLETON_ENABLED && reader != null) {
+      return moveToSingleton(nodeKey, reader);
     }
 
     // Fallback to traditional object mode
@@ -786,177 +827,118 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @return true if the move was successful
    */
   private boolean moveToSingleton(final long nodeKey, final NodeStorageEngineReader reader) {
-    // Inline pageKey: all index types use exponent 10, avoids assertNotClosed + switch overhead
-    final long targetPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
-    final int slotOffset = (int) (nodeKey & ((1 << Constants.NDP_NODE_COUNT_EXPONENT) - 1));
-
-    final KeyValueLeafPage page;
-
-    // OPTIMIZATION: Check if we're moving within the same page
-    if (currentPageKey == targetPageKey && currentPage != null && !currentPage.isClosed()) {
-      // Same page! Skip guard management entirely
-      page = currentPage;
-
-      // Check records[] first: Java objects are authoritative during write transactions
-      // (modifications via prepareRecordForModification are NOT synced back to page heap)
-      final DataRecord fromRecords = page.getRecord(slotOffset);
-      if (fromRecords != null) {
-        if (fromRecords.getKind() == NodeKind.DELETE) {
-          return false;
-        }
-        @SuppressWarnings("unchecked")
-        final N node = (N) fromRecords;
-        this.currentNode = node;
-        this.currentNodeKind = (NodeKind) fromRecords.getKind();
-        this.currentNodeKey = nodeKey;
-        this.currentSingleton = null;
-        this.singletonMode = false;
-        return true;
-      }
-    } else {
-      // A page of rows is held under no key of a page, so a move on slots does not ask for it.
-      if (currentPageKey == ROWS) {
-        return moveFromRows(nodeKey);
-      }
-      // Different page - use the slow path with guard management
-      return moveToSingletonSlowPath(nodeKey, reader);
+    final KeyValueLeafPage page = currentPage;
+    // No page is held when the key of the held page is -1, and no node key belongs to page -1. A page of rows is held
+    // under no key of a page either, so a move on slots does not ask for it.
+    if (currentPageKey != nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT) {
+      return currentPageKey == ROWS
+          ? moveFromRows(nodeKey)
+          : moveToOtherPage(nodeKey, reader);
     }
+    // Not asked on each move: a page that is held refuses to be closed, and only closing frees it.
+    assert !page.isClosed() : "page " + currentPageKey + " was closed under the cursor that holds it";
+    // Same page: the guard this cursor holds covers the new record as well. The page is the complete
+    // one of this revision, so a slot it does not have is settled without a second lookup.
+    final int outcome = bindRecord(nodeKey, page);
+    return outcome == RECORD_BOUND || outcome == RECORD_NOT_INLINE && moveToLegacy(nodeKey);
+  }
 
-    // A page of rows has no slots, and the questions about slots below would make them. It is not held under its
-    // own key, so this is null only if somebody has closed the page.
-    final MemorySegment slottedPage = page.slottedPageIfPresent();
-    if (slottedPage == null) {
-      return moveToSingletonSlowPath(nodeKey, reader);
-    }
-
-    if (page.isFusedOverflowDescriptor(slotOffset)) {
-      return moveToSingletonSlowPath(nodeKey, reader);
-    }
-
-    // Inline slot lookup instead of KeyValueLeafPage.getSlot, which builds a MemorySegment VIEW
-    // (asSlice) per call — one allocation on the single hottest step of a read-only traversal,
-    // for a view the flyweight path never even looks at: it reads one kind byte and then binds
-    // the singleton straight to the page. The write-side move (moveToSingletonWrite) already
-    // reads the slot in place; this is the same treatment on the read side.
-    if (!PageLayout.isSlotPopulated(slottedPage, slotOffset)) {
-      // Slot not found on current page - try overflow or fail
-      return moveToSingletonSlowPath(nodeKey, reader);
-    }
-    // A page loaded to answer one point lookup holds its records compressed until read. This is
-    // the door that bypasses getSlot, so it is also the one that has to open the chunk itself; a
-    // no-op branch on any eagerly decoded page.
-    page.ensureChunkFor(slotOffset);
-    // ONE 8-byte directory read for both halves. The heap offset and the packed length+kind sit in
-    // adjacent ints of the same entry, so fetching them separately cost two bounds-checked segment
-    // accesses on the hottest step of a traversal: profiled warm, this method is 48.9 % of scan CPU
-    // and MemorySegment bounds checking a further 7.5 %.
-    final long dirEntry = PageLayout.getDirEntry(slottedPage, slotOffset);
-    final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
-    final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
-
-    // The kind is already in the directory entry for a flyweight slot, so the byte does not have to
-    // be fetched from the heap as well. That read is the scattered one -- the directory is dense and
-    // sequentially walked, the heap offset is wherever the record happens to live -- so skipping it
-    // removes a likely cache miss per move, not just an access. A zero id means "not a flyweight
-    // slot", where the heap byte remains authoritative.
-    final NodeKind kind = nodeKindId > 0
-        ? NodeKind.getKind((byte) nodeKindId)
-        : NodeKind.getKind(slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset));
-
-    // Check for deleted node
-    if (kind == NodeKind.DELETE) {
+  /**
+   * Move a read-only cursor to a record of a page it does not hold.
+   *
+   * <p>
+   * The page comes from the reader with one guard on it, and that guard becomes the cursor's. The
+   * page the cursor stood on is given up last, after the cursor is bound to the new record, so a move
+   * that finds nothing or throws leaves the cursor on its old record with the page of that record
+   * held, and gives the new guard back (JAPI-119).
+   * </p>
+   */
+  private boolean moveToOtherPage(final long nodeKey, final NodeStorageEngineReader reader) {
+    RowFormDiagnostics.pageLookup();
+    final KeyValueLeafPage page = reader.acquireDocumentPage(nodeKey);
+    if (page == null) {
       return false;
     }
-
-    // Get singleton instance for this node type
-    final ImmutableNode singleton = getSingletonForKind(kind);
-    if (singleton == null) {
-      // No singleton for this type (e.g., document root), fall back to legacy
-      return moveToLegacy(nodeKey);
-    }
-
-    final boolean isFlyweightSlot = nodeKindId > 0 && singleton instanceof FlyweightNode;
-    if (isFlyweightSlot) {
-      final FlyweightNode fn = (FlyweightNode) singleton;
-      // Bind flyweight directly to slotted page (zero-copy, no legacy parsing)
-      final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
-      fn.bind(slottedPage, recordBase, nodeKey, slotOffset);
-      // Propagate FSST symbol table for compressed string nodes
-      propagateFsstToFlyweight(fn, page, reader);
-      // Propagate DeweyID from page to flyweight node (stored inline after record data).
-      // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() called.
-      // MUST always set (even null) to clear stale DeweyID from previous singleton reuse.
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
-        node.setDeweyIDBytes(page.getDeweyIdAsByteArray(slotOffset));
+    final RowPage rows;
+    final int outcome;
+    try {
+      rows = page.rows();
+      if (rows == null) {
+        outcome = bindRecord(nodeKey, page);
+      } else {
+        if (rowRecord == null) {
+          rowRecord = new RowRecord();
+        }
+        outcome = moveOnRows(nodeKey, page, rows);
       }
-    } else {
-      // Legacy format: populate from serialized data (NO ALLOCATION beyond the view the parser
-      // needs). Size the view from the record length, as getSlot did; a non-positive length is
-      // the empty-slot case getSlot reported as null, which the slow path resolves.
-      final int recordLength = PageLayout.getRecordOnlyLength(slottedPage, slotOffset);
-      if (recordLength <= 0) {
-        return moveToSingletonSlowPath(nodeKey, reader);
-      }
-      // Reuse BytesIn instance - just reset to new segment and offset (skip kind byte)
-      reusableBytesIn.reset(slottedPage.asSlice(PageLayout.HEAP_START + heapOffset, recordLength), 1);
-      // Only fetch DeweyID if actually stored (avoids byte[] allocation)
-      final byte[] deweyId = resourceConfig.areDeweyIDsStored
-          ? page.getDeweyIdAsByteArray(slotOffset)
-          : null;
-      populateSingleton(singleton, reusableBytesIn, nodeKey, deweyId, kind, page);
+    } catch (final RuntimeException | Error failure) {
+      PageGuard.release(page);
+      throw failure;
     }
-
-    // Update state - we're in singleton mode now (page guard unchanged)
-    this.currentSingleton = singleton;
-    this.currentNodeKind = kind;
-    this.currentNodeKey = nodeKey;
-    this.currentNode = null; // Clear - will be created lazily by getCurrentNode()
-    this.singletonMode = true;
-
+    if (outcome != RECORD_BOUND) {
+      PageGuard.release(page);
+      return outcome == RECORD_NOT_INLINE && moveToLegacy(nodeKey);
+    }
+    final KeyValueLeafPage previous = guardedPage;
+    holdPage(page, rows, nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT);
+    if (previous != null) {
+      PageGuard.release(previous);
+    }
     return true;
   }
 
-  /**
-   * Slow path for moveToSingleton when moving to a different page (read-only transactions only). Uses
-   * the reader's lookupSlotWithGuard with guard management.
-   */
-  private boolean moveToSingletonSlowPath(final long nodeKey, final NodeStorageEngineReader reader) {
-    RowFormDiagnostics.pageLookup();
-    var slotLocation = reader.lookupSlotWithGuard(nodeKey, IndexType.DOCUMENT, -1);
-    if (slotLocation == null) {
-      return false;
+  /** The guard on the page is the cursor's from here on. On a page of rows it is in singleton mode until it leaves it. */
+  private void holdPage(final KeyValueLeafPage page, final @Nullable RowPage rows, final long pageKey) {
+    guardedPage = page;
+    currentPage = page;
+    if (rows == null) {
+      currentPageKey = pageKey;
+    } else {
+      currentPageKey = ROWS;
+      currentRows = rows;
+      singletonMode = true;
     }
-
-    return moveToSingletonFromPage(nodeKey, slotLocation.page(), reader, nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT,
-        slotLocation.guard());
   }
 
+  /** {@link #bindRecord}: the cursor stands on the record. */
+  private static final int RECORD_BOUND = 0;
+
+  /** {@link #bindRecord}: the page has no such record; the cursor is where it was. */
+  private static final int RECORD_ABSENT = 1;
+
   /**
-   * Move to a node on a given page using singleton mode. Shared logic for both write (TIL modified
-   * page) and read (guarded page) paths.
+   * {@link #bindRecord}: the record is not complete on its page and has to be read as an object; the
+   * cursor is where it was.
+   */
+  private static final int RECORD_NOT_INLINE = 2;
+
+  /**
+   * Put the cursor on a record of a page that stays readable while this method runs. The one place
+   * that finds a slot and binds a singleton to it, for read and for write transactions; which page
+   * the cursor holds afterwards is the caller's business. A read-only cursor comes here with a page of
+   * slots only ({@link #moveOnRows} is for rows); for a write cursor a page of rows makes its slots.
+   *
+   * <p>
+   * Everything that can fail on damaged or missing data (expanding a chunk, decoding the kind,
+   * resolving the symbol table, reading the DeweyID) happens before the first field of the cursor or
+   * of the singleton changes, because the singleton of the new record is the one the cursor stands on
+   * whenever both have the same kind.
+   * </p>
    *
    * @param nodeKey the node key
-   * @param page the page to read from
-   * @param reader the storage engine reader (for pageKey calculation)
-   * @param pageKey the pre-calculated page key
-   * @param newGuard the new page guard (null for TIL pages which don't need guarding)
-   * @return true if move succeeded
+   * @param page the page of that key
+   * @return {@link #RECORD_BOUND}, {@link #RECORD_ABSENT} or {@link #RECORD_NOT_INLINE}
    */
-  private boolean moveToSingletonFromPage(final long nodeKey, final KeyValueLeafPage page,
-      final NodeStorageEngineReader reader, final long pageKey, final @Nullable PageGuard newGuard) {
-    final int slotOff = (int) (nodeKey & ((1 << Constants.NDP_NODE_COUNT_EXPONENT) - 1));
+  private int bindRecord(final long nodeKey, final KeyValueLeafPage page) {
+    final int slotOffset = (int) (nodeKey & ((1 << Constants.NDP_NODE_COUNT_EXPONENT) - 1));
 
     // Check records[] first: Java objects are authoritative during write transactions
     // (modifications via prepareRecordForModification are NOT synced back to page heap)
-    final DataRecord fromRecords = page.getRecord(slotOff);
+    final DataRecord fromRecords = page.getRecord(slotOffset);
     if (fromRecords != null) {
       if (fromRecords.getKind() == NodeKind.DELETE) {
-        if (newGuard != null) {
-          newGuard.close();
-        }
-        return false;
+        return RECORD_ABSENT;
       }
-      releaseCurrentPageGuard();
       @SuppressWarnings("unchecked")
       final N node = (N) fromRecords;
       this.currentNode = node;
@@ -964,142 +946,156 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       this.currentNodeKey = nodeKey;
       this.currentSingleton = null;
       this.singletonMode = false;
-      this.currentPageGuard = newGuard;
-      this.currentPage = page;
-      this.currentPageKey = pageKey;
-      return true;
-    }
-
-    final MemorySegment slottedPage = page.slottedPageIfPresent();
-    if (slottedPage == null) {
-      return moveToRowFromPage(nodeKey, page, slotOff, newGuard);
-    }
-
-    if (page.isFusedOverflowDescriptor(slotOff)) {
-      if (newGuard != null) {
-        newGuard.close();
-      }
-      return moveToLegacy(nodeKey);
+      return RECORD_BOUND;
     }
 
     // Locate the slot in place rather than through KeyValueLeafPage.getSlot, which materializes a
-    // MemorySegment view per call; see the same inlining in moveToSingleton. An unpopulated slot
-    // is what getSlot reported as null, and is handled identically below.
-    if (!PageLayout.isSlotPopulated(slottedPage, slotOff)) {
-      if (newGuard != null) {
-        newGuard.close();
-      }
-      // Large-value overflow record (#1076): no slot, but the page carries an overflow
-      // reference. Resolve through the object path — its record-persister deserialization
-      // matches the overflow byte format for every node kind, whereas the singleton readFrom
-      // parsers expect the legacy slot layout (which e.g. carries a hash field for
-      // STRING_VALUE that the persister format does not). Without this, moveTo of an overflow
-      // record returned false and hasLeftSibling()/moveToLeftSibling() loops spun forever.
-      if (page.getPageReference(nodeKey) != null) {
-        return moveToLegacy(nodeKey);
-      }
-      return false;
+    // MemorySegment view per call. The bitmap decides whether there is a slot: the directory entry of
+    // an empty slot is not cleared when a page is read from the store.
+    final MemorySegment slottedPage = page.getSlottedPage();
+    if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotOffset)) {
+      // Large-value overflow record (#1076): no slot, but the page carries an overflow reference.
+      // Resolve through the object path — its record-persister deserialization matches the overflow
+      // byte format for every node kind, whereas the singleton readFrom parsers expect the legacy
+      // slot layout. Without this, moveTo of an overflow record returned false and
+      // hasLeftSibling()/moveToLeftSibling() loops spun forever.
+      return page.getPageReference(nodeKey) != null
+          ? RECORD_NOT_INLINE
+          : RECORD_ABSENT;
     }
-    page.ensureChunkFor(slotOff);
-    final int heapOffset = PageLayout.getDirHeapOffset(slottedPage, slotOff);
-    final int recordAbsOffset = PageLayout.HEAP_START + heapOffset;
+    // A page loaded to answer one point lookup holds its records compressed until read. This is
+    // the door that bypasses getSlot, so it is also the one that has to open the chunk itself; a
+    // no-op branch on any eagerly decoded page.
+    page.ensureChunkFor(slotOffset);
+    // ONE 8-byte directory read for heap offset, length and kind. The kind of a flyweight slot is in
+    // the entry, so the scattered heap byte is not fetched for it. A zero id means "not a flyweight
+    // slot", where the heap byte remains authoritative.
+    final long dirEntry = PageLayout.getDirEntry(slottedPage, slotOffset);
+    final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
+    final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
+    final int kindId = nodeKindId > 0
+        ? nodeKindId
+        : slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset) & 0xFF;
+    final NodeKind kind = NodeKind.getKind((byte) kindId);
 
-    // Read node kind from first byte
-    final byte kindByte = slottedPage.get(ValueLayout.JAVA_BYTE, recordAbsOffset);
-    final NodeKind kind = NodeKind.getKind(kindByte);
-
-    // Check for deleted node
-    if (kind == NodeKind.DELETE) {
-      if (newGuard != null) {
-        newGuard.close();
-      }
-      return false;
-    }
-
-    // Get singleton instance for this node type
-    final ImmutableNode singleton = getSingletonForKind(kind);
+    final ImmutableNode singleton = getSingletonForKind(kindId, kind);
     if (singleton == null) {
-      // No singleton for this type (e.g., document root), fall back to legacy
-      if (newGuard != null) {
-        newGuard.close();
+      if (kind == NodeKind.DELETE) {
+        return RECORD_ABSENT;
       }
-      return moveToLegacy(nodeKey);
+      throw new IllegalStateException("Record " + nodeKey + " has the kind " + kind + ", which no document node has");
     }
 
-    // Check if this is a flyweight record in slotted page. Read the directory entry directly:
-    // page.getSlotNodeKindId would re-null-check the page and re-test the population bitmap.
-    final boolean isFlyweight =
-        PageLayout.getDirNodeKindId(slottedPage, slotOff) > 0 && singleton instanceof FlyweightNode;
+    // MUST always be set on the singleton (even null) to clear what its previous record left.
+    // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() is called.
+    final byte[] deweyId = storesDeweyIds
+        ? page.getDeweyIdAsByteArray(slotOffset)
+        : null;
 
-    // The legacy parser needs the record's length, and a non-positive one is the empty-slot case
-    // getSlot used to report as null — decided here, while the new guard can still be released on
-    // the way out.
-    final int recordLength = isFlyweight
-        ? 0
-        : PageLayout.getRecordOnlyLength(slottedPage, slotOff);
-    if (!isFlyweight && recordLength <= 0) {
-      if (newGuard != null) {
-        newGuard.close();
-      }
-      if (page.getPageReference(nodeKey) != null) {
-        return moveToLegacy(nodeKey);
-      }
-      return false;
-    }
-
-    // Release previous page guard ONLY NOW (after we know the new page is valid)
-    releaseCurrentPageGuard();
-
-    if (isFlyweight) {
-      final FlyweightNode fn = (FlyweightNode) singleton;
-      // Bind flyweight directly to slotted page (zero-copy, no legacy parsing)
+    // Kind 0 marks a record inline in its generic form, because its flyweight form is too long for a
+    // slot: those bytes have no offset table to bind to.
+    if (nodeKindId > 0) {
       final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
-      fn.bind(slottedPage, recordBase, nodeKey, slotOff);
-      // Propagate FSST symbol table for compressed string nodes
-      propagateFsstToFlyweight(fn, page, reader);
-      // Propagate DeweyID from page to flyweight node (stored inline after record data).
-      // setDeweyIDBytes stores raw bytes lazily — no SirixDeweyID parsing until getDeweyID() called.
-      // MUST always set (even null) to clear stale DeweyID from previous singleton reuse.
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
-        node.setDeweyIDBytes(page.getDeweyIdAsByteArray(slotOff));
+      // Bind to the slotted page (zero-copy, no parsing). A switch and not one call through
+      // FlyweightNode: every move of every cursor comes through here, so that call would see all kinds
+      // and could not be inlined. The kinds a document is made of have a call of their own. The switch
+      // stands in this method because a method that holds it is too large to be inlined itself.
+      //
+      // Two checks belong to single kinds. A named string or number can keep metadata in its slot
+      // while its value is on another page. A string needs the symbol table of its page, resolved
+      // before the bind because that can fail; null is meaningful and clears the previous table.
+      switch (kind) {
+        case OBJECT -> ((ObjectNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case ARRAY -> ((ArrayNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case STRING_VALUE -> {
+          final byte[] fsstTable = resolvedFsstSymbolTable(page, storageEngineReader);
+          final StringNode node = (StringNode) singleton;
+          node.bind(slottedPage, recordBase, nodeKey, slotOffset);
+          node.setFsstSymbolTable(fsstTable);
+        }
+        case NUMBER_VALUE -> ((NumberNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case BOOLEAN_VALUE -> ((BooleanNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case OBJECT_NAMED_BOOLEAN ->
+          ((ObjectNamedBooleanNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case OBJECT_NAMED_NUMBER -> {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, false)) {
+            return RECORD_NOT_INLINE;
+          }
+          ((ObjectNamedNumberNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        }
+        case OBJECT_NAMED_STRING -> {
+          if (page.isFusedOverflowDescriptor(slotOffset, recordBase, true)) {
+            return RECORD_NOT_INLINE;
+          }
+          final byte[] fsstTable = resolvedFsstSymbolTable(page, storageEngineReader);
+          final ObjectNamedStringNode node = (ObjectNamedStringNode) singleton;
+          node.bind(slottedPage, recordBase, nodeKey, slotOffset);
+          node.setFsstSymbolTable(fsstTable);
+        }
+        case OBJECT_NAMED_OBJECT ->
+          ((ObjectNamedObjectNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case OBJECT_NAMED_ARRAY ->
+          ((ObjectNamedArrayNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case ELEMENT -> ((ElementNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case ATTRIBUTE -> ((AttributeNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        case TEXT -> ((TextNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+        default -> ((FlyweightNode) singleton).bind(slottedPage, recordBase, nodeKey, slotOffset);
+      }
+      if (storesDeweyIds && singleton instanceof Node node) {
+        node.setDeweyIDBytes(deweyId);
       }
     } else {
-      // Legacy format: populate from serialized data (NO ALLOCATION)
-      reusableBytesIn.reset(slottedPage.asSlice(recordAbsOffset, recordLength), 1);
-      final byte[] deweyId = resourceConfig.areDeweyIDsStored
-          ? page.getDeweyIdAsByteArray(slotOff)
-          : null;
-      populateSingleton(singleton, reusableBytesIn, nodeKey, deweyId, kind, page);
+      final int recordLength = PageLayout.getRecordOnlyLength(slottedPage, slotOffset);
+      if (recordLength <= 0) {
+        return page.getPageReference(nodeKey) != null
+            ? RECORD_NOT_INLINE
+            : RECORD_ABSENT;
+      }
+      populateFromGenericForm(singleton, slottedPage.asSlice(PageLayout.HEAP_START + heapOffset, recordLength), nodeKey,
+          deweyId, kind, page);
     }
 
-    // Update state - we're in singleton mode now with new page
-    this.currentPageGuard = newGuard;
-    this.currentPage = page;
-    this.currentPageKey = pageKey;
     this.currentSingleton = singleton;
     this.currentNodeKind = kind;
     this.currentNodeKey = nodeKey;
     this.currentNode = null; // Clear - will be created lazily by getCurrentNode()
     this.singletonMode = true;
-
-    return true;
+    return RECORD_BOUND;
   }
 
-  /** {@link #moveOnRows} has put the cursor on the record. */
-  private static final int ROW_BOUND = 0;
-  /** The page has no record there: the newest thing that it says is that it was removed, or it says nothing. */
-  private static final int ROW_REMOVED = 1;
-  /** The page itself does not have the record; an overflow page may. */
-  private static final int ROW_ELSEWHERE = 2;
+  /**
+   * Fill a singleton from a record in its generic form, whose parser writes field by field: damaged
+   * bytes stop it half way. If the cursor stands on that very singleton, it is bound to its own
+   * record again before the failure is passed on.
+   */
+  private void populateFromGenericForm(final ImmutableNode singleton, final MemorySegment record, final long nodeKey,
+      final byte @Nullable [] deweyId, final NodeKind kind, final KeyValueLeafPage page) {
+    // Reuse BytesIn instance - just reset to new segment and offset (skip kind byte)
+    reusableBytesIn.reset(record, 1);
+    try {
+      populateSingleton(singleton, reusableBytesIn, nodeKey, deweyId, kind, page);
+    } catch (final RuntimeException | Error failure) {
+      if (singletonMode && singleton == currentSingleton && nodeKey != currentNodeKey && currentPage != null
+          && !currentPage.isClosed()) {
+        try {
+          if (currentPageKey == ROWS) {
+            moveOnRows(currentNodeKey, currentPage, currentRows); // a view of the row is made again when it is asked for
+          } else {
+            bindRecord(currentNodeKey, currentPage);
+          }
+        } catch (final RuntimeException | Error rebindFailure) {
+          failure.addSuppressed(rebindFailure);
+        }
+      }
+      throw failure;
+    }
+  }
 
   /**
    * Move from a page of rows, which the cursor holds: nobody can close it, and it keeps its rows when somebody
    * else makes slots of them. So a move inside the row asks nothing about the page (FMT-272, rule 5).
    */
   private boolean moveFromRows(final long nodeKey) {
-    if (nodeKey == currentNodeKey) {
-      return true; // and the view stays, for a query comes back to its record for each field
-    }
     final RowRecord record = rowRecord;
     final int kindId = record.isInRow(nodeKey)
         ? record.moveInRow(nodeKey)
@@ -1117,10 +1113,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private boolean moveBesideRows(final long nodeKey, final int kindId) {
     return switch (kindId) {
       case RowRecord.GONE -> false;
-      case RowRecord.NO_ROW -> switch (bindSlotBesideRows(nodeKey, currentPage, currentRows,
-          StorageEngineReader.recordPageOffset(nodeKey), null)) {
-        case ROW_BOUND -> true;
-        case ROW_REMOVED -> false;
+      case RowRecord.NO_ROW -> switch (bindSlotBesideRows(nodeKey, currentPage,
+          StorageEngineReader.recordPageOffset(nodeKey))) {
+        case RECORD_BOUND -> true;
+        case RECORD_ABSENT -> false;
         default -> leaveRows(nodeKey);
       };
       default -> leaveRows(nodeKey);
@@ -1131,7 +1127,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private boolean leaveRows(final long nodeKey) {
     final RowRecord record = rowRecord;
     final RowPage left = currentRows;
-    final boolean moved = moveToSingletonSlowPath(nodeKey, cachedNodeReader);
+    // This is the complete page of the revision: what it does not have itself is settled without a second lookup.
+    final boolean moved = left.isPageOf(nodeKey)
+        ? moveToLegacy(nodeKey)
+        : moveToOtherPage(nodeKey, cachedNodeReader);
     if (moved && (currentPageKey != ROWS || currentRows != left) && record.isOn(left)) {
       record.leave(); // a view of it must not read what is not held any more
     }
@@ -1140,23 +1139,22 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /**
    * Put the cursor on a record of a page of rows (FMT-272, rules 2 and 8). There is no view of it before somebody
-   * needs one: the cursor answers from the row.
+   * needs one: the cursor answers from the row. Which page the cursor holds afterwards is the caller's business.
    *
-   * @param newGuard the guard of {@code page}; it takes the place of the old one only when the record is bound
-   * @return one of {@link #ROW_BOUND}, {@link #ROW_REMOVED} and {@link #ROW_ELSEWHERE}
+   * @return {@link #RECORD_BOUND}, {@link #RECORD_ABSENT} or {@link #RECORD_NOT_INLINE}
    */
-  private int moveOnRows(final long nodeKey, final KeyValueLeafPage page, final RowPage rows, final int slotOffset,
-      final PageGuard newGuard) {
+  private int moveOnRows(final long nodeKey, final KeyValueLeafPage page, final RowPage rows) {
+    final int slotOffset = StorageEngineReader.recordPageOffset(nodeKey);
+    assert page.getRecord(slotOffset) == null : "a page of rows keeps an object of record " + nodeKey;
     final int kindId = rowRecord.moveTo(rows, slotOffset);
     if (kindId > 0 && kindId != RowRecord.REMOVED) {
-      holdRows(rows, newGuard);
       standOnRow(nodeKey, kindId);
-      return ROW_BOUND;
+      return RECORD_BOUND;
     }
     return switch (kindId) {
-      case RowRecord.NO_ROW -> bindSlotBesideRows(nodeKey, page, rows, slotOffset, newGuard);
-      case RowRecord.REMOVED -> ROW_REMOVED;
-      default -> ROW_ELSEWHERE;
+      case RowRecord.NO_ROW -> bindSlotBesideRows(nodeKey, page, slotOffset);
+      case RowRecord.REMOVED -> RECORD_ABSENT;
+      default -> RECORD_NOT_INLINE;
     };
   }
 
@@ -1172,50 +1170,37 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
   }
 
-  /** From here on the cursor is in singleton mode until it leaves the page. */
-  private void holdRows(final RowPage rows, final PageGuard newGuard) {
-    releaseCurrentPageGuard();
-    currentPageGuard = newGuard;
-    currentPage = newGuard.page();
-    currentPageKey = ROWS;
-    currentRows = rows;
-    singletonMode = true;
-  }
-
-  /** A slot that a page of rows has from a fragment in the slotted form. The guard is that of the page. */
-  private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final RowPage rows,
-      final int slotOffset, final @Nullable PageGuard newGuard) {
+  /** A slot that a page of rows has from a fragment in the slotted form. */
+  private int bindSlotBesideRows(final long nodeKey, final KeyValueLeafPage page, final int slotOffset) {
     final KeyValueLeafPage rest = page.slottedRest();
     if (rest == null || !rest.hasSlot(slotOffset)) {
+      // The merged page is whole, so only an overflow page can still have the record.
       return page.getPageReference(nodeKey) == null
-          ? ROW_REMOVED
-          : ROW_ELSEWHERE;
+          ? RECORD_ABSENT
+          : RECORD_NOT_INLINE;
     }
     if (rest.isFusedOverflowDescriptor(slotOffset)) {
-      return ROW_ELSEWHERE;
+      return RECORD_NOT_INLINE;
     }
     final int kindId = rest.getSlotNodeKindId(slotOffset);
     if (kindId == 0) {
       // Stored without a directory kind, as a removed marker is. The object path parses what is none.
       return rest.isRemovedMarker(slotOffset)
-          ? ROW_REMOVED
-          : ROW_ELSEWHERE;
+          ? RECORD_ABSENT
+          : RECORD_NOT_INLINE;
     }
     final NodeKind kind = NodeKind.getKind((byte) kindId);
-    final ImmutableNode singleton = getSingletonForKind(kind);
+    final ImmutableNode singleton = getSingletonForKind(kindId, kind);
     final MemorySegment slots = rest.getSlottedPage();
     ((FlyweightNode) singleton).bind(slots,
         PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slotOffset)), nodeKey, slotOffset);
     // The merge has decompressed the texts, so there is no symbol table to hand on.
-    if (newGuard != null) {
-      holdRows(rows, newGuard); // and leaveRows forgets the row that the cursor comes from
-    }
     currentSingleton = singleton;
     currentNodeKind = kind;
     currentNodeKey = nodeKey;
     currentNode = null;
     singletonMode = true;
-    return ROW_BOUND;
+    return RECORD_BOUND;
   }
 
   /** Whether the cursor stands on a record of a row of which nobody has asked for a view yet. */
@@ -1257,37 +1242,10 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /** Make the view of the record of a row, for whoever needs a node. It stays that of the cursor until it moves. */
   protected final ImmutableNode bindViewOfRow() {
-    final ImmutableNode singleton = getSingletonForKind(currentNodeKind);
+    final ImmutableNode singleton = getSingletonForKind(currentNodeKind.getId() & 0xFF, currentNodeKind);
     ((FlyweightNode) singleton).bindRow(rowRecord);
     currentSingleton = singleton;
     return singleton;
-  }
-
-  /** {@link #moveToSingletonFromPage} for a page of rows. */
-  private boolean moveToRowFromPage(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
-      final @Nullable PageGuard newGuard) {
-    if (rowRecord == null) {
-      rowRecord = new RowRecord();
-    }
-    final int bound;
-    try {
-      final RowPage rows = page.rows();
-      bound = rows == null || newGuard == null
-          ? ROW_ELSEWHERE // the page has nothing to read any more; the object path asks for it again
-          : moveOnRows(nodeKey, page, rows, slotOffset, newGuard);
-    } catch (final RuntimeException | Error failure) {
-      if (newGuard != null) {
-        newGuard.close();
-      }
-      throw failure;
-    }
-    if (bound == ROW_BOUND) {
-      return true;
-    }
-    if (newGuard != null) {
-      newGuard.close();
-    }
-    return bound == ROW_ELSEWHERE && moveToLegacy(nodeKey);
   }
 
   /**
@@ -1301,9 +1259,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private boolean moveToSingletonWrite(final long nodeKey, final StorageEngineWriter writer) {
     // Inline pageKey: all index types use exponent 10, avoids assertNotClosed + switch overhead
     final long targetPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
-    final int slotOffset = (int) (nodeKey & ((1 << Constants.NDP_NODE_COUNT_EXPONENT) - 1));
     final KeyValueLeafPage previousPage = currentPage;
-    final long previousPageKey = currentPageKey;
     KeyValueLeafPage page;
 
     // Resolve through the writer's TIL on EVERY move (getModifiedPageForRead has an O(1)
@@ -1322,7 +1278,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       if (moved) {
         writer.releasePageForRead(previousPage);
         currentPage = null;
-        currentPageKey = -1;
       }
       return moved;
     }
@@ -1336,7 +1291,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
           writer.releasePageForRead(page);
         }
         currentPage = previousPage;
-        currentPageKey = previousPageKey;
         throw failure;
       }
       if (moved) {
@@ -1344,18 +1298,16 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
           writer.releasePageForRead(previousPage);
         }
         currentPage = page;
-        currentPageKey = targetPageKey;
       } else {
         if (page != previousPage) {
           writer.releasePageForRead(page);
         }
         currentPage = previousPage;
-        currentPageKey = previousPageKey;
       }
       return moved;
     }
 
-    boolean moved = bindWritePageSlot(nodeKey, page, slotOffset, false, writer);
+    boolean moved = bindWritePageSlot(nodeKey, page, writer);
     if (!moved) {
       moved = moveToLegacyWrite(nodeKey, writer);
     }
@@ -1368,14 +1320,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         writer.releasePageForRead(previousPage);
         writer.releasePageForRead(page);
         currentPage = null;
-        currentPageKey = -1;
       }
     } else {
       if (page != previousPage) {
         writer.releasePageForRead(page);
       }
       currentPage = previousPage;
-      currentPageKey = previousPageKey;
     }
     return moved;
   }
@@ -1415,127 +1365,20 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * exactly like the ordinary TIL-aware write move.
    * </p>
    */
-  private boolean bindWritePageSlot(final long nodeKey, final KeyValueLeafPage page, final int slotOffset,
-      final boolean fallbackToLegacy, final StorageEngineWriter writer) {
-    final long targetPageKey = nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT;
-
-    // Check records[] first: authoritative for writes (prepareRecordForModification stores here)
-    final DataRecord fromRecords = page.getRecord(slotOffset);
-    if (fromRecords != null) {
-      if (fromRecords.getKind() == NodeKind.DELETE) {
-        return false;
-      }
-      @SuppressWarnings("unchecked")
-      final N node = (N) fromRecords;
-      this.currentNode = node;
-      this.currentNodeKind = (NodeKind) fromRecords.getKind();
-      this.currentNodeKey = nodeKey;
-      this.currentSingleton = null;
-      this.singletonMode = false;
-      replaceCurrentWritePage(page, targetPageKey, writer);
-      return true;
-    }
-
-    if (page.isFusedOverflowDescriptor(slotOffset)) {
+  private boolean bindWritePageSlot(final long nodeKey, final KeyValueLeafPage page, final StorageEngineWriter writer) {
+    if (bindRecord(nodeKey, page) != RECORD_BOUND) {
       return false;
     }
-
-    // Inline slot lookup: avoid KeyValueLeafPage.getSlot's asSlice allocation,
-    // which is hot on shred (every moveTo allocates a MemorySegment view just
-    // to read one byte). Read the kind byte directly from the slotted page.
-    final MemorySegment sp = page.getSlottedPage();
-    if (sp == null) {
-      return fallbackToLegacy && moveToLegacy(nodeKey);
-    }
-    // One dense 8-byte directory load replaces three foreign-memory accesses (bitmap word, heap
-    // offset, and scattered heap kind byte). Every populated record is at least its one-byte kind,
-    // so dataLength==0 is an unambiguous empty-slot sentinel. The directory belongs to the eagerly
-    // decoded META section; only the heap payload needs lazy-chunk materialization afterwards.
-    final long dirEntry = PageLayout.getDirEntry(sp, slotOffset);
-    if (PageLayout.dirEntryDataLength(dirEntry) == 0) {
-      return fallbackToLegacy && moveToLegacy(nodeKey);
-    }
-    page.ensureChunkFor(slotOffset);
-    final int heapOffset = PageLayout.dirEntryHeapOffset(dirEntry);
-    final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
-    final NodeKind kind = nodeKindId > 0
-        ? NodeKind.getKind((byte) nodeKindId)
-        : NodeKind.getKind(sp.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset));
-
-    if (kind == NodeKind.DELETE) {
-      return false;
-    }
-
-    // Get singleton instance for this node type
-    final ImmutableNode singleton = getSingletonForKind(kind);
-    if (singleton == null) {
-      return fallbackToLegacy && moveToLegacy(nodeKey);
-    }
-
-    // Bind singleton to page data (zero allocation). Kind 0 marks a record inline in its generic form,
-    // because its flyweight form is too long for a slot: those bytes have no offset table to bind to.
-    if (nodeKindId > 0 && singleton instanceof FlyweightNode fn) {
-      final long recordBase = PageLayout.heapAbsoluteOffset(heapOffset);
-      fn.bind(sp, recordBase, nodeKey, slotOffset);
-      // Fresh strings may already be FSST-compressed in the page. The cursor singleton is distinct
-      // from the factory singleton that performed the write, so propagate the page table again.
-      propagateFsstToFlyweight(fn, page, storageEngineReader);
-      // Propagate DeweyID lazily — no SirixDeweyID parsing until getDeweyID() called.
-      // MUST always set (even null) to clear stale DeweyID from previous singleton reuse.
-      if (resourceConfig.areDeweyIDsStored && fn instanceof Node node) {
-        node.setDeweyIDBytes(page.getDeweyIdAsByteArray(slotOffset));
-      }
-    } else {
-      // Legacy format: populate singleton from serialized data (NO ALLOCATION)
-      // Size the view from the record length (skip kind byte).
-      final int recordLength = PageLayout.getRecordOnlyLength(sp, slotOffset);
-      if (recordLength <= 0) {
-        return fallbackToLegacy && moveToLegacy(nodeKey);
-      }
-      reusableBytesIn.reset(sp.asSlice(PageLayout.HEAP_START + heapOffset, recordLength), 1);
-      final byte[] deweyId = resourceConfig.areDeweyIDsStored
-          ? page.getDeweyIdAsByteArray(slotOffset)
-          : null;
-      populateSingleton(singleton, reusableBytesIn, nodeKey, deweyId, kind, page);
-    }
-
-    // Update state — singleton mode, no guard needed for TIL pages
-    this.currentSingleton = singleton;
-    this.currentNodeKind = kind;
-    this.currentNodeKey = nodeKey;
-    this.currentNode = null;
-    this.singletonMode = true;
-    replaceCurrentWritePage(page, targetPageKey, writer);
-
+    // No guard: the transaction-intent log, or the writer's own lease, keeps this page.
+    replaceCurrentWritePage(page, writer);
     return true;
   }
 
-  private void replaceCurrentWritePage(final KeyValueLeafPage page, final long pageKey,
-      final StorageEngineWriter writer) {
+  private void replaceCurrentWritePage(final KeyValueLeafPage page, final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
-      if (currentPageGuard != null) {
-        currentPageGuard.close();
-        currentPageGuard = null;
-      }
       currentPage = page;
       writer.releasePageForRead(previousPage);
-    }
-    currentPageKey = pageKey;
-  }
-
-  /**
-   * Propagate FSST symbol table from page to a flyweight string node. Required for lazy decompression
-   * of FSST-compressed strings in singleton mode.
-   */
-  private static void propagateFsstToFlyweight(final FlyweightNode fn, final KeyValueLeafPage page,
-      final StorageEngineReader reader) {
-    if (fn instanceof StringNode sn) {
-      final byte[] fsstTable = resolvedFsstSymbolTable(page, reader);
-      // Null is meaningful: clear the table retained from this singleton's previous binding.
-      sn.setFsstSymbolTable(fsstTable);
-    } else if (fn instanceof ObjectNamedStringNode ons) {
-      ons.setFsstSymbolTable(resolvedFsstSymbolTable(page, reader));
     }
   }
 
@@ -1562,11 +1405,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   /**
    * Get the singleton instance for a given node kind. Lazily creates singletons on first use.
    *
+   * @param id the id of the kind, not negative
    * @param kind the node kind
    * @return the singleton instance, or null if not supported
    */
-  private ImmutableNode getSingletonForKind(NodeKind kind) {
-    final int id = kind.getId() & 0xFF;
+  private ImmutableNode getSingletonForKind(final int id, final NodeKind kind) {
     if (id >= singletonByKindId.length) {
       return null;
     }
@@ -1728,11 +1571,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * Release the current page guard if one is held. This allows the page to be evicted if needed.
    */
   protected void releaseCurrentPageGuard() {
-    if (currentPageGuard != null) {
-      currentPageGuard.close();
-      currentPageGuard = null;
+    final KeyValueLeafPage guarded = guardedPage;
+    if (guarded != null) {
+      guardedPage = null;
       currentPage = null;
       currentPageKey = -1;
+      PageGuard.release(guarded);
     }
   }
 
@@ -2254,7 +2098,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     } catch (final RuntimeException | Error e) {
       failure = e;
     } finally {
-      currentPageGuard = null;
+      guardedPage = null;
       currentPage = null;
       currentPageKey = -1;
     }

@@ -319,13 +319,13 @@ On a page that is already at hand the reader gains most. It keeps the shape in m
 
 All links of a page are checked when it is opened. A link can therefore be computed when somebody asks for it, and most are never asked for.
 
-These are counts. A timing on a quiet machine has to confirm them before the row form is switched on. The complete tables, with the cases that gain least, are in the [build notes](ROW_FORM_BUILD.md#counts).
+These are counts. A timing on a quiet machine has to confirm them before the format is frozen. The complete tables, with the cases that gain least, are in the [build notes](ROW_FORM_BUILD.md#counts).
 
 ## Writing, and when a page keeps the slotted form
 
-This part tells what the specification asks of the code that saves pages. That code is not built yet.
+SirixDB chooses the form by itself. There is no option for it.
 
-While a page is being changed, it has the slotted form in memory, because single records are easy to change there. The form for the disk is chosen when the page is saved. This choice is never final: the next save of the page decides again.
+While a page is being changed, it has the slotted form in memory, because single records are easy to change there. The form for the disk is chosen when the page is saved. This choice is never final: the next save of the page decides again. The first change of a page of rows copies its records into the slotted form, once in a transaction.
 
 **The rule:** a page gets the row form only if that makes it at least 10 % smaller, including the new shapes it would need. Otherwise it keeps the slotted form. Both forms can stand side by side in one resource, and every reader understands both.
 

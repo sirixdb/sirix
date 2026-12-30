@@ -167,9 +167,7 @@ final class RowAxisCounts {
     final Path file = directory.resolve("db");
     final Path lines = Path.of(arguments[3]);
     final int records = Integer.parseInt(arguments[4]);
-    try (final ForcedForms _ = arguments[0].equals("ROWS")
-        ? ForcedForms.rows()
-        : ForcedForms.slotted()) {
+    try (final AutoCloseable _ = RowReadCounts.form(arguments[0])) {
       write(file, lines, records);
     }
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);

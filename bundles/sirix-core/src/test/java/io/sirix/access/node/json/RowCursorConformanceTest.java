@@ -376,6 +376,15 @@ final class RowCursorConformanceTest {
     requireSameInBuffersOfTheCaller((InternalJsonNodeReadOnlyTrx) expected, (InternalJsonNodeReadOnlyTrx) cursor,
         () -> {
         });
+    // The first question for a value goes to the row and the next ones to the view.
+    for (int question = 0; question < 3; question++) {
+      assertEquals(expected.getValue(), cursor.getValue(), where);
+    }
+    final byte[] bytes = expected.getValueBytes();
+    assertArrayEquals(bytes, cursor.getValueBytes(), where);
+    assertArrayEquals(expected.getValue().getBytes(StandardCharsets.UTF_8), bytes, where);
+    assertTrue(cursor.valueEquals(bytes), where);
+    assertFalse(cursor.valueEquals(null), where);
     if (expected.isStringValue()) {
       final byte[] value = expected.getValue().getBytes(StandardCharsets.UTF_8);
       assertTrue(cursor.valueEquals(value), where);
@@ -456,6 +465,20 @@ final class RowCursorConformanceTest {
               askEverything(cursor, other);
               cursor.moveTo(asKey);
             });
+        if (expected.isStringValue()) {
+          final byte[] value = expected.getValue().getBytes(StandardCharsets.UTF_8);
+          for (final boolean isSame : new boolean[] {true, false}) {
+            final byte[] text = isSame
+                ? value
+                : Arrays.copyOf(value, value.length + 1);
+            for (final JsonNodeReadOnlyTrx each : List.of(expected, cursor)) {
+              askEverything(each, other);
+              assertTrue(each.moveTo(key));
+              assertEquals(isSame, each.valueEquals(text), where);
+            }
+          }
+          expected.moveTo(key);
+        }
         final Object expectedView = view(expected);
         for (final Method accessor : accessorsOf(expectedView.getClass())) {
           if (!isValue(accessor)) {

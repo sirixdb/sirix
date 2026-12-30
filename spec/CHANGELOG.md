@@ -5,6 +5,9 @@
 - Add [FMT-274](FMT-disk-format.md#fmt-274--scans-read-rows) and amend rules 11 and 12 of
   [FMT-272](FMT-disk-format.md#fmt-272--row-pages-are-read-in-place): a scan reads the values of a path from the
   rows of a page, in lanes, and no longer from the slotted form of the page. The requirement bounds its work.
+- Add [FMT-278](FMT-disk-format.md#fmt-278--packed-text-columns): a text column of a row page can have the numbers or the
+  letters of its texts in bits. Bits 1 and 6 of a text descriptor, which FMT-262 and FMT-269 kept free, say so. Amend FMT-272, rule 3: every thread can read and
+  release a page that another one opened, whatever its size.
 - Add [FMT-260](FMT-disk-format.md#fmt-260--row-page) to
   [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
@@ -74,6 +77,22 @@
 - Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
   FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
   that one stored image describes stays encoded in a cache (FMT-236).
+- Add [JAPI-119](JAPI-java-api.md#japi-119--a-cursor-holds-the-page-of-its-record): a read-only cursor
+  holds the page of its record exactly once and from the moment it is opened, a page that disappears before it is held is looked up
+  again and never read as an absent node, a move that fails or throws leaves the cursor as it was,
+  a move to a record in memory allocates nothing, and a move to the record the cursor stands on
+  reads nothing again. No stored byte changes its form.
+- Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
+  [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
+  a complete new JSON document as the next revision and returns the difference. In an import, a field
+  that keeps its name and its JSON type keeps its node key, so its history goes on when the value
+  changes. This changes the difference and the node keys after `jn:import`, not its document, and no
+  stored byte changes its form.
+- Add [JAPI-114](JAPI-java-api.md#japi-114--one-jvm-option) to
+  [JAPI-117](JAPI-java-api.md#japi-117--one-dependency-is-enough-to-compile). A program needs one JVM
+  option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
+  library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
+  byte changes.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

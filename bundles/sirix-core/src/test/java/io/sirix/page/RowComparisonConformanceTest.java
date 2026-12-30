@@ -13,6 +13,8 @@ import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.statistics.Statistics;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -22,6 +24,7 @@ import java.util.Map;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * FMT-274, rule 1: two row pages have the same record at a slot when the slotted records would have
@@ -85,6 +88,51 @@ final class RowComparisonConformanceTest {
     final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
     slotted.close();
     return RowPageReaderPropertyTest.read(image);
+  }
+
+  /** One decimal of scale 64 keeps a whole column from being packed (FMT-278), and the others stay what they were. */
+  @Test
+  void aDecimalIsTheSameWhetherItsPageHasItPackedOrNot() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<byte @Nullable []> packed = new ArrayList<>();
+    final List<byte @Nullable []> plain = new ArrayList<>();
+    for (int row = 0; row < 50; row++) {
+      final byte[] number = PackedColumnFixture.decimals(row * row + ".25").getFirst();
+      packed.add(row == 7
+          ? PackedColumnFixture.decimals("0.25").getFirst()
+          : number);
+      plain.add(row == 9
+          ? PackedColumnFixture.decimals("1E-64").getFirst()
+          : number);
+    }
+    final List<RowRecordFixture> before = PackedColumnFixture.rows(PackedColumnFixture.NUMBER, packed);
+    final List<RowRecordFixture> after = PackedColumnFixture.rows(PackedColumnFixture.NUMBER, plain);
+    final KeyValueLeafPage oldPage = page(before, shapes);
+    final KeyValueLeafPage newPage = page(after, shapes);
+    try (oldPage; newPage) {
+      oldPage.openRows(shapes.table());
+      newPage.openRows(shapes.table());
+      int different = 0;
+      for (int i = 0; i < before.size(); i++) {
+        final int slot = before.get(i).slot();
+        final boolean expected = Arrays.equals(before.get(i).image(0), after.get(i).image(0));
+        different += expected
+            ? 0
+            : 1;
+        assertEquals(expected, comparison.isSame(oldPage.rows(), newPage.rows(), slot), "slot " + slot);
+        assertEquals(expected, comparison.isSame(newPage.rows(), oldPage.rows(), slot), "slot " + slot);
+        assertTrue(comparison.isSame(oldPage.rows(), oldPage.rows(), slot), "slot " + slot);
+        assertTrue(comparison.isSame(newPage.rows(), newPage.rows(), slot), "slot " + slot);
+      }
+      assertEquals(2, different);
+      final KeyValueLeafPage slotted = RowPageFixture.page(0, 1, after);
+      try (slotted) {
+        for (int i = 0; i < before.size(); i++) {
+          assertEquals(Arrays.equals(before.get(i).image(0), after.get(i).image(0)),
+              comparison.isSame(oldPage.rows(), slotted.getSlottedPage(), before.get(i).slot()));
+        }
+      }
+    }
   }
 
   @Property(tries = 1_000)

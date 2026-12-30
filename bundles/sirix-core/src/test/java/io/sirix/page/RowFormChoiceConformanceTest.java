@@ -227,6 +227,49 @@ final class RowFormChoiceConformanceTest {
     }
   }
 
+  /**
+   * Numbers that are stored as bytes, among texts that are compressed. The texts before a number are longer or shorter
+   * than the records before it, so its place in the page is inside and outside of the texts without their compression.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 12})
+  void numbersOfAPageWithASymbolTableAreAsTheyWere(final int repeats) {
+    final List<byte[]> texts = new ArrayList<>();
+    for (int i = 0; i < 150; i++) {
+      texts.add(("text " + i + " of a page has the same words as others").repeat(repeats).getBytes(StandardCharsets.UTF_8));
+    }
+    final byte[] symbols = FSSTCompressor.buildSymbolTable(texts);
+    final List<byte[]> numbers = PackedColumnFixture.decimals("1.50", "-7E-3", "12345678901234567890.123", "0.10", "99.99");
+    numbers.add(new byte[] {1, 0, 0, -64, 63}); // the float 1.5
+    numbers.add(new byte[] {4, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9}); // a whole number of nine bytes
+    final List<RowRecordFixture> stored = new ArrayList<>();
+    final List<byte[]> plain = new ArrayList<>();
+    final long[] links = {5_000, -1, -1, -1, -1};
+    for (int slot = 0; slot < 2 * texts.size(); slot += 2) {
+      final byte[] text = texts.get(slot / 2);
+      plain.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, RowRecordFixture.text(text)).image(0));
+      final byte[] value = RowRecordFixture.text(FSSTCompressor.encode(text, FSSTCompressor.parseSymbolTable(symbols)));
+      value[0] = 1;
+      stored.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, value));
+      final RowRecordFixture number =
+          new RowRecordFixture(slot + 1, 49, links, 0, 0, 2, 2, -1, 1, numbers.get(slot / 2 % numbers.size()));
+      plain.add(number.image(0));
+      stored.add(number);
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, stored)) {
+      page.setFsstSymbolTable(symbols);
+      page.setFsstSymbolTableId(1);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      final RowPageDecoder decoder = RowPageCheck.check(image, shapes.table()).decode(shapes.table());
+      assertEquals(stored.size(), decoder.records());
+      for (int slot = 0; slot < stored.size(); slot++) {
+        final byte[] record = new byte[decoder.maxBytes(slot)];
+        assertArrayEquals(plain.get(slot), Arrays.copyOf(record, decoder.writeRecord(slot, record)), "slot " + slot);
+      }
+    }
+  }
+
   /** The image of a record with a text, its payload flag changed. */
   private static byte[] changed(final RowRecordFixture record, final int flag, final int expected) {
     final byte[] image = record.image(0);

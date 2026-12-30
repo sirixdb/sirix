@@ -162,6 +162,27 @@ final class RowPageConformanceTest {
     assertEquals(14, model.rows.size());
   }
 
+  /** An optional extension that nobody knows is skipped (FMT-203), and the page has its salt and its references still. */
+  @Test
+  void anExtensionInFrontOfTheOtherFieldsIsSkipped() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = encode(1, 9, 0x0102030405060708L, everySection(), shapes);
+    // Behind the kind, the version and the flags: two bytes of entries, tag 1 without a value.
+    final byte[] extended = new byte[image.length + 3];
+    System.arraycopy(image, 0, extended, 0, 3);
+    extended[2] |= (byte) PageExtensions.FLAG_EXTENSION_BLOCK;
+    extended[3] = 2;
+    extended[4] = 1;
+    System.arraycopy(image, 3, extended, 6, image.length - 3);
+    try (final KeyValueLeafPage page = RowPageFixture.page(1, 9, everySection());
+        final KeyValueLeafPage read = RowPageReaderPropertyTest.open(extended, shapes.table())) {
+      assertEquals(1, read.getPageKey());
+      assertEquals(9, read.getRevision());
+      assertEquals(page.getReferencesMap().keySet(), read.getReferencesMap().keySet());
+      RowPageReaderPropertyTest.requireSlots(page, read);
+    }
+  }
+
   /**
    * The records of a list of contracts, each with a number, a customer, a day and a flag, as {@code
    * docs/ROW_FORM_EXPLAINED.md} has them: the document root, the array, and five records for each contract.
@@ -239,27 +260,6 @@ final class RowPageConformanceTest {
         contracts(200, i -> customers.get(i % 5), i -> first.plusDays(i / 2).toString(), i -> i % 3 != 1);
     assertEquals(1_002, records.size());
     assertEquals(671, encode(0, 1, 0, records, new ShapeAppender(ShapeTable.EMPTY)).length);
-  }
-
-  /** An optional extension that nobody knows is skipped (FMT-203), and the page has its salt and its references still. */
-  @Test
-  void anExtensionInFrontOfTheOtherFieldsIsSkipped() {
-    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] image = encode(1, 9, 0x0102030405060708L, everySection(), shapes);
-    // Behind the kind, the version and the flags: two bytes of entries, tag 1 without a value.
-    final byte[] extended = new byte[image.length + 3];
-    System.arraycopy(image, 0, extended, 0, 3);
-    extended[2] |= (byte) PageExtensions.FLAG_EXTENSION_BLOCK;
-    extended[3] = 2;
-    extended[4] = 1;
-    System.arraycopy(image, 3, extended, 6, image.length - 3);
-    try (final KeyValueLeafPage page = RowPageFixture.page(1, 9, everySection());
-        final KeyValueLeafPage read = RowPageReaderPropertyTest.open(extended, shapes.table())) {
-      assertEquals(1, read.getPageKey());
-      assertEquals(9, read.getRevision());
-      assertEquals(page.getReferencesMap().keySet(), read.getReferencesMap().keySet());
-      RowPageReaderPropertyTest.requireSlots(page, read);
-    }
   }
 
   @Test
@@ -534,7 +534,8 @@ final class RowPageConformanceTest {
     }
     assertEquals(new TreeSet<>(Arrays.asList("64 bits", "absolute links", "class 1", "class 11", "class 12", "class 2",
         "class 4", "class 5", "class 6", "class 7", "class 8", "dictionary", "divisor", "gap lane", "gap list",
-        "listed", "no link", "outliers", "own texts", "relative links", "revision dictionary")), reached);
+        "letters", "listed", "no link", "numbers", "numbers of decimals", "outliers", "own", "own of decimals", "own texts",
+        "relative links", "revision dictionary")), reached);
   }
 
   /** Rows of one object each whose links and revisions lie together, but for some. */

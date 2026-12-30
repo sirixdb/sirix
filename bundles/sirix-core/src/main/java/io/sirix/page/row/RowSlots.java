@@ -3,10 +3,12 @@
  */
 package io.sirix.page.row;
 
+import io.sirix.page.KeyValueLeafPage;
 import it.unimi.dsi.fastutil.ints.IntArrays;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
+import java.math.BigDecimal;
 import java.util.Arrays;
 
 /**
@@ -20,6 +22,9 @@ public final class RowSlots {
 
   /** The value is no 64-bit integer, or it is not on the page. */
   public static final long NO_INTEGER = Long.MIN_VALUE;
+
+  /** What {@link #placeOfBytes} answers for a number without bytes. */
+  public static final long PACKED = PackedTexts.PACKED;
 
   private static final int NOT_YET = 0;
   private static final int NOWHERE = -1;
@@ -149,10 +154,31 @@ public final class RowSlots {
 
   /**
    * Where the bytes of a value start in {@link #memory}: of a text, or of a number that is stored as
-   * its tag and what stands behind it. In the high 32 bits their number.
+   * its tag and what stands behind it. In the high 32 bits their number. {@link #PACKED} for a decimal number that the page
+   * has only as a number (FMT-278), which {@link #decimal} and {@link #number} give.
    */
   public static long placeOfBytes(final RowPage page, final long run, final int slot) {
     return page.findText(valueReference(page, run, slot));
+  }
+
+  /** A number that {@link #placeOfBytes} answered {@link #PACKED} for; makes an object. */
+  public static BigDecimal number(final RowPage page, final long run, final int slot) {
+    return (BigDecimal) page.numberValue(valueReference(page, run, slot));
+  }
+
+  /** A number that is stored as its tag and its bytes, or packed, as {@link KeyValueLeafPage#decimalAt} gives it. */
+  public static long decimal(final RowPage page, final long run, final int slot, final int[] scaleOut) {
+    final long reference = valueReference(page, run, slot);
+    final long found = page.findText(reference);
+    if (found != PACKED) {
+      return KeyValueLeafPage.decimalAt(page.frame(), (int) found, scaleOut);
+    }
+    final long at = RowPage.valueOf(reference);
+    final long body = RowPage.bodyOf(reference);
+    final long first = page.word(at);
+    final long where = page.word(at + Long.BYTES);
+    return PackedTexts.decimal(page.frame(), body, first, where,
+        PackedTexts.raw(page.frame(), body, first, where, RowPage.rankOf(reference), page.pageKey()), page.pageKey(), scaleOut);
   }
 
   /** The bytes of a text, or {@code null} when they are in an overflow page. */

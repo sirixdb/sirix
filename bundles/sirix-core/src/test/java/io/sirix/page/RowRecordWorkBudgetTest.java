@@ -203,6 +203,25 @@ final class RowRecordWorkBudgetTest {
     assertEquals(direct, pageLongs(() -> assertEquals(FAR, reader.lastChildKey())));
   }
 
+  /** A copy keeps no place in the list. It asks where its shape is, where the list is, looks for the key and takes the value. */
+  @Test
+  void aCopyFindsTheFirstListedValueWithoutASearch() {
+    final int count = 200;
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < count; slot++) {
+      records.add(new RowRecordFixture(slot, 25, new long[] {-1, -1, -1, FAR + 3L * slot, FAR + 7L * slot}, 2, 9, 0, 1,
+          -1, 1, null));
+    }
+    final RowPage rows = open(records);
+    reader.moveTo(rows, 0);
+    final long first = reader.run();
+    assertEquals(1 + 2 + 1 + 1, pageLongs(() -> assertEquals(FAR, rows.firstChildKeyOfCopy(first, 0))));
+    reader.moveTo(rows, count - 1);
+    final long last = reader.run();
+    assertEquals(1 + 2 + 1 + 9 + 1,
+        pageLongs(() -> assertEquals(FAR + 3L * (count - 1), rows.firstChildKeyOfCopy(last, count - 1))));
+  }
+
   @Test
   void aLinkInsideTheRowIsOneLongOfItsShape() throws Exception {
     final RowPage rows = open(RowPageReaderConformanceTest.objects(5, 3));

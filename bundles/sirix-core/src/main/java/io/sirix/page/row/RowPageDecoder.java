@@ -29,6 +29,9 @@ public final class RowPageDecoder {
   final RowPageDirectory directory = new RowPageDirectory();
   final RowRecords records = new RowRecords();
   private int nextListed;
+  /** The body and behind it the texts that it has packed, for a page with such ones. */
+  private final RowBytes unpacked = new RowBytes(0);
+  private final byte[] oneText = new byte[Math.max(PackedLetters.MOST_LENGTH, WholeNumberText.MOST_LENGTH) + Long.BYTES];
   /** The array of the texts, made again only for another array. */
   private MemorySegment source = MemorySegment.NULL;
   private byte @Nullable [] arrayOfSource;
@@ -71,10 +74,17 @@ public final class RowPageDecoder {
     records.count = 0;
     directory.open(memory, from, length, pageKey, table);
     records.firstKey = directory.firstKey;
-    records.textArray = body;
-    if (arrayOfSource != body) {
-      arrayOfSource = body;
-      source = MemorySegment.ofArray(body);
+    byte[] texts = body;
+    if (directory.bytesOfPacked != 0) {
+      unpacked.size = 0;
+      unpacked.reserve(length + (long) directory.bytesOfPacked); // and a word, for who reads the last bits of the body
+      unpacked.appendBytes(body, 0, length);
+      texts = unpacked.bytes;
+    }
+    records.textArray = texts;
+    if (arrayOfSource != texts) {
+      arrayOfSource = texts;
+      source = MemorySegment.ofArray(texts);
     }
     for (int shape = 0; shape < directory.shapes; shape++) {
       directory.placeValues(shape, RowPageDirectory.ALL_PLACES);
@@ -162,6 +172,13 @@ public final class RowPageDecoder {
     }
     if (!ValueClass.isBytes(valueClass)) {
       records.number[record] = directory.number(place, rank);
+      return;
+    }
+    if (directory.isPacked(place)) {
+      final int length = directory.writePacked(source, place, rank, oneText);
+      records.textAt[record] = unpacked.size;
+      records.textLength[record] = length;
+      unpacked.appendBytes(oneText, 0, length);
       return;
     }
     directory.findText(place, rank);

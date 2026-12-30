@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -16,6 +18,7 @@ public final class RowFormDiagnostics {
   public static final boolean ENABLED = Boolean.getBoolean("sirix.rowform.workDiag");
 
   private static final LongAdder PAGE_LOOKUPS = new LongAdder();
+  private static final LongAdder LONG_WAYS_TO_PAGES = new LongAdder();
   private static final LongAdder ROW_LOOKUPS = new LongAdder();
   private static final LongAdder LONG_WAYS = new LongAdder();
   private static final LongAdder SHAPE_LONGS = new LongAdder();
@@ -23,6 +26,9 @@ public final class RowFormDiagnostics {
   private static final LongAdder LANE_WIDTHS = new LongAdder();
   private static final LongAdder LINKS_CHECKED = new LongAdder();
   private static final LongAdder PLACES_OF_VALUES = new LongAdder();
+
+  /** What a test does in the middle of a read. */
+  private static volatile @Nullable Runnable atPageRead;
 
   private RowFormDiagnostics() {
     throw new AssertionError("no instances");
@@ -32,6 +38,13 @@ public final class RowFormDiagnostics {
   public static void pageLookup() {
     if (ENABLED) {
       PAGE_LOOKUPS.increment();
+    }
+  }
+
+  /** The document page of a record is not found in memory at once, but on the way that all indexes and all states of a page share. */
+  public static void longWayToPage() {
+    if (ENABLED) {
+      LONG_WAYS_TO_PAGES.increment();
     }
   }
 
@@ -56,8 +69,24 @@ public final class RowFormDiagnostics {
 
   static void pageLongs(final int count) {
     if (ENABLED) {
-      PAGE_LONGS.add(count);
+      pageRead(count);
     }
+  }
+
+  private static void pageRead(final int count) {
+    PAGE_LONGS.add(count);
+    final Runnable action = atPageRead;
+    if (action != null) {
+      action.run();
+    }
+  }
+
+  /**
+   * Run this wherever {@link #pageLongs()} counts, just before the page memory is read, or {@code null} for nothing. A test
+   * gives a page back there, which another thread does at any time. Without the counters nothing runs.
+   */
+  public static void atPageRead(final @Nullable Runnable action) {
+    atPageRead = action;
   }
 
   static void laneWidth() {
@@ -91,6 +120,11 @@ public final class RowFormDiagnostics {
   /** Document pages that were asked for by a cursor or for a record. */
   public static long pageLookups() {
     return PAGE_LOOKUPS.sum();
+  }
+
+  /** Document pages of a record that were looked for on the way that all indexes share. */
+  public static long longWaysToPages() {
+    return LONG_WAYS_TO_PAGES.sum();
   }
 
   /** Searches for the row of a slot in the table of an opened page. */

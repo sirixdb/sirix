@@ -196,19 +196,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private final AtomicInteger guardCount = new AtomicInteger(0);
 
-  /**
-   * DIAGNOSTIC: Stack trace of where this page was created (only captured when
-   * DEBUG_MEMORY_LEAKS=true). Used to trace where leaked pages come from.
-   */
-  private final StackTraceElement[] creationStackTrace;
-
-  /**
-   * DIAGNOSTIC: Where and on which thread this page was closed (only captured when
-   * DEBUG_MEMORY_LEAKS=true). Lets a reader that observes a closed page report WHO freed it out from
-   * under it (use-after-free triage).
-   */
-  private volatile Throwable closeSite;
-
   /** Diagnostic accessor for the close-site capture (null unless DEBUG_MEMORY_LEAKS). */
   public Throwable getCloseSite() {
     return closeSite;
@@ -271,12 +258,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
     }
   }
-
-  /**
-   * Non-null only when {@link #DEBUG_MEMORY_LEAKS} is on; the page sets {@code .closed} on this state
-   * in {@link #close()} so the Cleaner action skips the leak log.
-   */
-  private final LeakDetectorState leakDetectorState;
 
   /**
    * Get the creation stack trace for leak diagnostics.
@@ -586,6 +567,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * no slotted frame until somebody needs one, see {@link #slottedForm()}.
    */
   private @Nullable RowLeaf rowLeaf;
+
+  /** The rows of {@link #rowLeaf} once they can be read. A move to a record asks for them, so they are one step away. */
+  private @Nullable RowPage readableRows;
 
   // ==================== CACHED PAGE HEADER VALUES ====================
   // Mirror of header fields from slottedPage MemorySegment.
@@ -1854,7 +1838,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalStateException("Source slot has invalid length " + srcTotalLen + ": " + slotIndex);
     }
     final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotIndex;
-    final boolean sourceOverflowDescriptor = sourcePage.isFusedOverflowDescriptor(slotIndex);
+    // With what is read above: the check that reads the entry again takes so much of the inlining
+    // budget of this method that the small calls below it are no longer inlined.
+    final boolean sourceOverflowDescriptor =
+        (srcNodeKindId == FUSED_OBJECT_NAMED_STRING_KIND_ID || srcNodeKindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID)
+            && sourcePage.isFusedOverflowDescriptor(slotIndex, srcAbs,
+                srcNodeKindId == FUSED_OBJECT_NAMED_STRING_KIND_ID);
     final PageReference sourceCompanion;
     if (sourceOverflowDescriptor) {
       sourceCompanion = sourcePage.getPageReference(recordKey);
@@ -3127,6 +3116,42 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         || kindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID && isFusedObjectNamedNumberOverflowDescriptor(slotNumber);
   }
 
+  /**
+   * The same question for a named string or a named number whose chunk is expanded and whose
+   * directory entry the caller has read already: neither the bitmap nor the entry is read again. The
+   * two methods above keep their own code, because a shared step makes them dearer for compiled
+   * callers.
+   *
+   * @param slotNumber the slot
+   * @param recordBase absolute offset of the record in the slotted page
+   * @param namedString whether the record is a named string; it is a named number otherwise
+   */
+  public boolean isFusedOverflowDescriptor(final int slotNumber, final long recordBase, final boolean namedString) {
+    final MemorySegment page = slottedPage;
+    final int fieldCount;
+    final int payloadField;
+    final byte overflow;
+    if (namedString) {
+      fieldCount = NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT;
+      payloadField = NodeFieldLayout.OBJNAMEDSTR_PAYLOAD;
+      overflow = ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW;
+    } else {
+      fieldCount = NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT;
+      payloadField = NodeFieldLayout.OBJNAMEDNUM_PAYLOAD;
+      overflow = ObjectNamedNumberNode.PAYLOAD_TYPE_OVERFLOW;
+    }
+    final int fieldOffset = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + payloadField) & 0xFF;
+    if (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldCount + fieldOffset) != overflow) {
+      return false;
+    }
+    final long recordKey = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber;
+    if (references.get(recordKey) == null) {
+      throw new IllegalStateException(
+          "Overflow descriptor for record " + recordKey + " has no same-page companion reference");
+    }
+    return true;
+  }
+
   private static boolean isFusedObjectNamedStringOverflowDescriptor(final MemorySegment record, final long recordBase,
       final long recordLength, final int nodeKindId) {
     if (nodeKindId != FUSED_OBJECT_NAMED_STRING_KIND_ID
@@ -3784,13 +3809,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       final byte[] unscaled = new byte[(int) len];
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, pos, unscaled, 0, (int) len);
       final int scale = DeltaVarIntCodec.decodeSignedFromSegment(sp, pos + len);
-      final BigDecimal bd = new BigDecimal(new BigInteger(unscaled), scale);
-      final double d = bd.doubleValue();
-      return Double.isFinite(d) && bd.compareTo(new BigDecimal(d)) == 0
-          ? d
-          : Double.NaN;
+      return exactDouble(new BigDecimal(new BigInteger(unscaled), scale));
     }
     return Double.NaN;
+  }
+
+  /** The double that is exactly this number, or not a number. */
+  static double exactDouble(final BigDecimal number) {
+    final double d = number.doubleValue();
+    return Double.isFinite(d) && number.compareTo(new BigDecimal(d)) == 0
+        ? d
+        : Double.NaN;
   }
 
   /**
@@ -5024,6 +5053,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final KeyValueLeafPage page = new KeyValueLeafPage(recordPageKey, revision, IndexType.DOCUMENT, resourceConfig,
         resourceConfig.areDeweyIDsStored, resourceConfig.recordPersister, references, null, null, -1);
     page.rowLeaf = rowLeaf;
+    page.readableRows = rowLeaf.openRows();
     return page;
   }
 
@@ -5057,6 +5087,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     try {
       leaf.open(recordPageKey, shapes, references);
+      readableRows = leaf.openRows();
     } catch (final RuntimeException | Error failure) {
       close();
       throw failure;
@@ -5070,10 +5101,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * overflow page.
    */
   public @Nullable RowPage rows() {
-    final RowLeaf leaf = rowLeaf;
-    return slottedPage != null || leaf == null
-        ? null
-        : leaf.rows(recordPageKey);
+    if (slottedPage != null) {
+      return null;
+    }
+    final RowPage readable = readableRows;
+    if (readable == null) {
+      final RowLeaf leaf = rowLeaf;
+      if (leaf != null) {
+        leaf.rows(recordPageKey); // says that the page was not opened
+      }
+    }
+    return readable;
   }
 
   /**
@@ -6690,6 +6728,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       slottedPageCapacity = 0;
     }
     if (rowLeaf != null) {
+      readableRows = null;
       rowLeaf.close();
       rowLeaf = null;
     }
@@ -7671,6 +7710,28 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * </p>
    */
   private volatile @Nullable ResolvedGlobalStrings resolvedGlobalStrings;
+
+  // The diagnostic fields come last: the JVM lays references out in this order, and in front they would push what every
+  // move reads (the frame, the rows) onto another cache line than the counters.
+
+  /**
+   * DIAGNOSTIC: Stack trace of where this page was created (only captured when
+   * DEBUG_MEMORY_LEAKS=true). Used to trace where leaked pages come from.
+   */
+  private final StackTraceElement[] creationStackTrace;
+
+  /**
+   * DIAGNOSTIC: Where and on which thread this page was closed (only captured when
+   * DEBUG_MEMORY_LEAKS=true). Lets a reader that observes a closed page report WHO freed it out from
+   * under it (use-after-free triage).
+   */
+  private volatile Throwable closeSite;
+
+  /**
+   * Non-null only when {@link #DEBUG_MEMORY_LEAKS} is on; the page sets {@code .closed} on this state
+   * in {@link #close()} so the Cleaner action skips the leak log.
+   */
+  private final LeakDetectorState leakDetectorState;
 
   /**
    * Drop the cached string-region parsed header and payload so the next reader rebuilds. Called from

@@ -59,6 +59,6 @@ final class ConsoleLoggingTest {
         configurations++;
       }
     }
-    assertTrue(configurations >= 4, "exercise the core/query main and test configurations");
+    assertTrue(configurations >= 3, "exercise the core main and the core/query test configurations");
   }
 }

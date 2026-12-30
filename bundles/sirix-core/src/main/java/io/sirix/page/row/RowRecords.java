@@ -83,7 +83,10 @@ final class RowRecords {
   final long[] lastRevision = new long[SLOTS];
   /** The value of a number class. */
   final long[] number = new long[SLOTS];
-  /** Where the bytes of a value of a text class are: in {@link #texts}, or in {@link #textArray} if decoded. */
+  /**
+   * Where the bytes of a text, or of a number that is stored as its bytes, are: in {@link #texts}, or in {@link #textArray} if
+   * decoded.
+   */
   final long[] textAt = new long[SLOTS];
   final int[] textLength = new int[SLOTS];
   MemorySegment texts = MemorySegment.NULL;
@@ -390,9 +393,13 @@ final class RowRecords {
       }
       case NUMBER_FLOAT, NUMBER_BIG_INTEGER, NUMBER_BIG_DECIMAL -> {
         valueClass[record] = ValueClass.NUMBER_BYTES;
-        textAt[record] = at - 1;
-        textLength[record] = (int) (end - at + 1);
-        exact &= isNumberOfBytes(source, at - 1, textLength[record]);
+        final int length = (int) (end - at + 1);
+        // Behind the texts without their compression, if there are any: all bytes of a page are in one memory.
+        textAt[record] = symbols == null
+            ? at - 1
+            : keepBytes(at - 1, length);
+        textLength[record] = length;
+        exact &= isNumberOfBytes(source, at - 1, length);
         at = end;
       }
       case NUMBER_OVERFLOW -> valueClass[record] = ValueClass.OVERFLOW_NUMBER;
@@ -468,8 +475,7 @@ final class RowRecords {
       plainTexts.reserve(FSSTCompressor.maxDecodedLength(length));
       textEnd = FSSTCompressor.decodeInto(storedText, 0, length, table, plainTexts.bytes, text);
     } else {
-      plainTexts.reserve(length);
-      MemorySegment.copy(source, ValueLayout.JAVA_BYTE, at, plainTexts.bytes, text, length);
+      keepBytes(at, length);
     }
     final int plainLength = textEnd - text;
     // A reader gives the record back in the slotted form, where it has to have a place.
@@ -477,10 +483,23 @@ final class RowRecords {
         + plainLength <= PageConstants.MAX_RECORD_SIZE;
     at = end;
     plainTexts.size = textEnd;
+    takePlainMemory();
+    readText(record, plainMemory, text, plainLength);
+  }
+
+  /** Put bytes of the record behind the others in {@link #plainTexts} as they are, and say where. */
+  private int keepBytes(final long from, final int length) {
+    final int place = plainTexts.size;
+    plainTexts.reserve(length);
+    plainTexts.appendText(source, from, length);
+    takePlainMemory();
+    return place;
+  }
+
+  private void takePlainMemory() {
     if (plainMemory.byteSize() != plainTexts.bytes.length) {
       plainMemory = MemorySegment.ofArray(plainTexts.bytes);
     }
-    readText(record, plainMemory, text, plainLength);
   }
 
   private void readText(final int record, final MemorySegment memory, final long offset, final int length) {

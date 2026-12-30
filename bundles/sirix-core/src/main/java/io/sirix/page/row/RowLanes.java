@@ -685,6 +685,13 @@ public final class RowLanes {
    * the bytes of a number.
    */
   public int different() {
+    if (where < 0) {
+      return !PackedTexts.isInDictionary(where)
+          ? 0
+          : isPackedNumber()
+              ? PackedTexts.differentNumbers(texts)
+              : PackedTexts.differentTexts(texts);
+    }
     return (texts & RowPage.TEXT_DICTIONARY) != 0
         ? (int) (texts >>> RowPage.DIFFERENT_SHIFT) & RowPage.TEN_BITS
         : 0;
@@ -695,7 +702,18 @@ public final class RowLanes {
    * one, and never 0.
    */
   public long dictionary() {
-    return body + (texts & RowPage.PLACE_MASK);
+    return body + (where < 0 && !isPackedNumber()
+        ? PackedTexts.firstText(texts, where)
+        : texts & RowPage.PLACE_MASK);
+  }
+
+  /**
+   * Whether the lane has decimal numbers that the page keeps as numbers (FMT-278). What {@link #textOfCode},
+   * {@link #textOfRow} and {@link #ownTexts} give is then no place but the bits of the number, for {@link #decimal} and
+   * {@link #numberOf}. A packed column of texts has these behind the body, and they have places as others.
+   */
+  private boolean isPackedNumber() {
+    return where < 0 && (where & PackedTexts.WRITTEN) == 0;
   }
 
   /** The memory of the texts. */
@@ -707,6 +725,11 @@ public final class RowLanes {
   /** The place of a text of the dictionary in {@link #memory}, and in the high 32 bits its length. */
   public long textOfCode(final int code) {
     final RowPage page = page();
+    if (where < 0) {
+      return isPackedNumber()
+          ? PackedTexts.rawOfPlace(page.frame(), body, texts, code)
+          : PackedTexts.findPlace(page.frame(), body, texts, code);
+    }
     final int offsetWidth = (int) (texts >>> RowPage.OFFSET_WIDTH_SHIFT) & RowPage.FIVE_BITS;
     final long offset = (body + (texts & RowPage.PLACE_MASK) << 3) + (long) code * offsetWidth;
     final long mask = LaneKernels.mask(offsetWidth);
@@ -727,6 +750,9 @@ public final class RowLanes {
    */
   public long decimal(final long text, final int[] scale) {
     final RowPage page = page();
+    if (where < 0) {
+      return PackedTexts.decimal(page.frame(), body, texts, where, text, page.pageKey(), scale);
+    }
     if (!RowRecords.isNumberOfBytes(page.frame(), (int) text, (int) (text >>> 32))) {
       throw page.damage(RowRecords.NOT_ONE_NUMBER);
     }
@@ -738,7 +764,10 @@ public final class RowLanes {
    * an object.
    */
   public Number numberOf(final long text) {
-    return page().numberAt(text);
+    final RowPage page = page();
+    return where < 0
+        ? PackedTexts.decimalOf(page.frame(), body, texts, where, text, page.pageKey())
+        : page.numberAt(text);
   }
 
   /** The number of a row, of any class of numbers; makes an object. */
@@ -749,7 +778,9 @@ public final class RowLanes {
   /** The place of the text of a row in {@link #memory}, and in the high 32 bits its length. */
   public long textOfRow(final int row) {
     final RowPage page = page();
-    return page.findText(reference | row);
+    return isPackedNumber()
+        ? PackedTexts.raw(page.frame(), body, texts, where, row, page.pageKey())
+        : page.findText(reference | row);
   }
 
   /**
@@ -762,6 +793,9 @@ public final class RowLanes {
 
   /** Put the texts of the rows of the lane into an array from an index on, and return the index behind them. */
   private int addOwnTexts(final MemorySegment frame, final int count, final long[] target, final int from) {
+    if (where < 0) {
+      return addPacked(frame, count, target, from);
+    }
     final int startBack = (int) (texts >>> RowPage.OWN_START_BACK_SHIFT) & RowPage.SIX_BITS;
     final int startWidth = (int) (where >>> RowPage.OWN_START_WIDTH_SHIFT) & RowPage.FIVE_BITS;
     final int frontBack = (int) (where >>> RowPage.OWN_FRONT_BACK_SHIFT) & RowPage.SIX_BITS;
@@ -789,6 +823,17 @@ public final class RowLanes {
     return from + count;
   }
 
+  private int addPacked(final MemorySegment frame, final int count, final long[] target, final int from) {
+    if (isPackedNumber()) {
+      LaneKernels.decode(frame, firstBit, stride, width, count, target); // of one lane, so from the first index on
+    } else {
+      for (int row = 0; row < count; row++) {
+        target[from + row] = PackedTexts.findOfRow(frame, body, where, row);
+      }
+    }
+    return from + count;
+  }
+
   /**
    * The texts of the first field in one pass over the groups, for who wants to know which texts there are: every text that a
    * row of a taken group has is among them, and no other. Pages of wide records have a shape for nearly every row, so what
@@ -806,6 +851,7 @@ public final class RowLanes {
     }
     final MemorySegment frame = page.frame();
     long dictionary = 0;
+    long whereOfDictionary = 0;
     long bodyOfDictionary = 0;
     int count = 0;
     for (int group = 0; group < groups; group++) {
@@ -821,21 +867,26 @@ public final class RowLanes {
       firstBit = (body << 3) + (where & RowPage.BIT_MASK);
       stride = (int) (where >>> RowPage.VALUE_STRIDE_SHIFT) & RowPage.SEVEN_BITS;
       width = (int) (where >>> RowPage.VALUE_WIDTH_SHIFT) & RowPage.SEVEN_BITS;
-      if ((lane & RowPage.TEXT_DICTIONARY) == 0) {
-        texts = lane;
+      texts = lane;
+      if (different() == 0) {
         count = addOwnTexts(frame, rows[group], target, count);
       } else {
         if (lane != dictionary || body != bodyOfDictionary) {
-          count = addTextsInUse(bodyOfDictionary, dictionary, target, count);
+          final long bodyOfLane = body;
+          final long whereOfLane = where;
+          count = addTextsInUse(bodyOfDictionary, dictionary, whereOfDictionary, target, count);
           dictionary = lane;
-          bodyOfDictionary = body;
+          whereOfDictionary = whereOfLane;
+          bodyOfDictionary = bodyOfLane;
+          body = bodyOfLane;
+          where = whereOfLane;
+          texts = lane;
         }
-        texts = lane;
         useTexts(frame, rows[group]);
       }
       taken[group >>> 6] |= 1L << group;
     }
-    return addTextsInUse(bodyOfDictionary, dictionary, target, count);
+    return addTextsInUse(bodyOfDictionary, dictionary, whereOfDictionary, target, count);
   }
 
   /** Mark the texts of the dictionary of the lane that its rows have. Fields of several names can share one (FMT-262). */
@@ -855,11 +906,13 @@ public final class RowLanes {
   }
 
   /** Add the marked texts of a dictionary to an array from an index on, take the marks away, and return the index behind them. */
-  private int addTextsInUse(final long bodyOfDictionary, final long dictionary, final long[] target, final int from) {
+  private int addTextsInUse(final long bodyOfDictionary, final long dictionary, final long whereOfDictionary,
+      final long[] target, final int from) {
     if (dictionary == 0) {
       return from;
     }
     body = bodyOfDictionary;
+    where = whereOfDictionary;
     texts = dictionary;
     int count = from;
     for (int word = 0; word < different() + 63 >>> 6; word++) {

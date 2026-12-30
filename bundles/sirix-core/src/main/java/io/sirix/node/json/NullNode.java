@@ -745,6 +745,7 @@ public final class NullNode extends AbstractFlyweightNode implements StructNode,
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 

@@ -4,6 +4,7 @@
 package io.sirix.budget;
 
 import io.sirix.access.Databases;
+import io.sirix.page.ForcedForms;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;

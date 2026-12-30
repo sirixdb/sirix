@@ -5,7 +5,9 @@ plugins {
 apply plugin: 'org.graalvm.buildtools.native'
 
 dependencies {
-    implementation project(':sirix-core')
+    // Types of sirix-core are part of this module's public API: whoever compiles against
+    // sirix-query needs them, so the published POM lists them in scope compile.
+    api project(':sirix-core')
     implementation implLibraries.vertxAuthOauth2
     implementation implLibraries.fastUtil
     implementation implLibraries.jline
@@ -44,9 +46,14 @@ run{
 
 tasks.withType(JavaCompile).configureEach {
     options.compilerArgs += [
-        "--enable-preview",
         "--add-modules=jdk.incubator.vector"
     ]
+}
+
+// XmlPendingUpdatePublicationTest forks a StructuredTaskScope, a preview API, because its children
+// inherit scoped values. Tests only: the published classes must not need the option (JAPI-114).
+tasks.named('compileTestJava', JavaCompile) {
+    options.compilerArgs += ['--enable-preview']
 }
 
 description = 'Sirix/Brackit binding.'
@@ -287,9 +294,7 @@ test { queryTest ->
     
     def baseArgs = [
         "-Duser.home=${layout.buildDirectory.get()}",
-        '--enable-preview',
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
+        '--enable-preview', // StructuredTaskScope in a test, see compileTestJava
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED',
         '-XX:+UnlockDiagnosticVMOptions',
@@ -943,9 +948,7 @@ tasks.register('nativeImageSmokeTest', Test) {
         includeTags 'native-image'
     }
     jvmArgs = [
-        '--enable-preview',
-        '--add-opens', 'java.base/sun.nio.ch=ALL-UNNAMED',
-        '--add-opens', 'java.base/java.nio=ALL-UNNAMED',
+        '--enable-preview', // the test classes carry the preview mark, see compileTestJava
         '--add-modules', 'jdk.incubator.vector',
         '--enable-native-access=ALL-UNNAMED'
     ]

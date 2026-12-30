@@ -426,7 +426,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     if (!valueParsed) {
       if (lazySource instanceof RowRecord record) {
         final RowRecord row = record.at(nodeKey);
-        return copiedRowText(row.page().copyText(row.valueReference(), valueOut));
+        return copiedRowText(row.copyText(valueOut));
       }
       return lazySource instanceof RowPage rows
           ? copiedRowText(rows.copyTextOfCopy(lazyOffset, nodeKey, valueOut))
@@ -1279,6 +1279,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
 
   @Override
   public void setNodeKey(final long nodeKey) {
+    leaveRow();
     this.nodeKey = nodeKey;
   }
 

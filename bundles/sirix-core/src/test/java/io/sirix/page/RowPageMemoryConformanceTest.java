@@ -3,9 +3,13 @@
  */
 package io.sirix.page;
 
+import io.sirix.node.BytesIn;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.node.BytesIn;
+import io.sirix.node.MemorySegmentBytesIn;
+import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageOpener;
 import io.sirix.page.row.RowRecord;
@@ -13,19 +17,24 @@ import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -87,6 +96,120 @@ final class RowPageMemoryConformanceTest {
     assertEquals(tableBytes(rows, fields + 1, 1, kinds, kinds * fields), opened.tableBytes());
     assertEquals(aligned(opened.bodyBytes(0)) + opened.tableBytes(), opened.usedBytes());
     page.close();
+  }
+
+  private static int bytesWithTexts(final List<List<byte @Nullable []>> columns, final IntConsumer body) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final int[] kinds = new int[columns.size()];
+    Arrays.fill(kinds, PackedColumnFixture.TEXT);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+        RowPageReaderConformanceTest.image(0, PackedColumnFixture.rows(kinds, columns), shapes), shapes.table());
+    try {
+      final RowPage opened = page.rows();
+      body.accept(opened.bodyBytes(0));
+      return opened.usedBytes() - opened.tableBytes();
+    } finally {
+      page.close();
+    }
+  }
+
+  /** FMT-278: numbers are written out at the length of the longest one that the width allows, and a byte for the length. */
+  @ParameterizedTest
+  @CsvSource({"2, 1, 8, 1", "123456, 0, 1, 6", "1000, 1000, 64, 5", "-100, 1, 64, 4"})
+  void aHeldPageHasNumbersAtTheLengthOfTheLongest(final long least, final long step, final int different,
+      final int digits) {
+    final String[] texts = new String[128];
+    for (int i = 0; i < texts.length; i++) {
+      texts[i] = Long.toString(least + i % different * step);
+    }
+    final int[] body = new int[1];
+    final int used = bytesWithTexts(List.of(PackedColumnFixture.texts(texts)), bytes -> body[0] = bytes);
+    assertEquals(aligned(body[0] + 2 * Long.BYTES + texts.length * (digits + 1)), used);
+  }
+
+  /** The largest code that the divisor leaves in the range of a number is no reason for more place. */
+  @Test
+  void aHeldPageHasTheLargestNumberOfADivisorAtItsLength() {
+    final String[] texts = new String[128];
+    for (int i = 0; i < texts.length; i++) {
+      texts[i] = i == 0
+          ? "0"
+          : Long.toString((1L << 53) - i << 10);
+    }
+    final int[] body = new int[1];
+    final int used = bytesWithTexts(List.of(PackedColumnFixture.texts(texts)), bytes -> body[0] = bytes);
+    assertEquals(aligned(body[0] + 2 * Long.BYTES + texts.length * 20), used);
+  }
+
+  /** A thread opens page after page with the same arrays; a page has no place for what only the one before it had. */
+  @Test
+  void aHeldPageHasNoPlaceForAColumnOfThePageBefore() {
+    final String[] texts = new String[128];
+    for (int i = 0; i < texts.length; i++) {
+      texts[i] = Integer.toString(1_000 + i);
+    }
+    final List<byte @Nullable []> column = PackedColumnFixture.texts(texts);
+    final int used = bytesWithTexts(List.of(column), _ -> {});
+    assertTrue(bytesWithTexts(List.of(column, column, column), _ -> {}) > used + texts.length);
+    assertEquals(used, bytesWithTexts(List.of(column), _ -> {}));
+  }
+
+  /**
+   * FMT-278: a page that is read for its numbers leaves the room for the texts of a packed column as it is, and one that is
+   * read for one column of texts leaves that of the other.
+   */
+  @Test
+  void theTextsOfAPackedColumnAreWrittenForWhoeverReadsThem() {
+    final int rows = 128;
+    final String[] letters = new String[rows];
+    final String[] others = new String[rows];
+    final List<byte @Nullable []> numbers = new ArrayList<>();
+    for (int i = 0; i < rows; i++) {
+      letters[i] = "id-" + Integer.toHexString(0x1000_0000 + i * 0x35_7913);
+      others[i] = Integer.toString(100_000 + i * 37);
+      numbers.add(RowRecordFixture.number(2, i * 11L));
+    }
+    final List<RowRecordFixture> records = PackedColumnFixture.rows(
+        new int[] {PackedColumnFixture.TEXT, PackedColumnFixture.NUMBER, PackedColumnFixture.TEXT},
+        List.of(PackedColumnFixture.texts(letters), numbers, PackedColumnFixture.texts(others)));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = RowPageReaderConformanceTest.image(0, records, shapes);
+    final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
+    try (page) {
+      final RowPage opened = page.rows();
+      final RowLanes lanes = RowLanes.ofField(2, -1);
+      assertEquals(1, lanes.open(opened));
+      final MemorySegment room =
+          lanes.memory().asSlice(opened.bodyBytes(0), opened.usedBytes() - opened.tableBytes() - opened.bodyBytes(0));
+      assertTrue(room.byteSize() >= rows * (letters[0].length() + others[0].length()));
+      room.fill((byte) 0x5A);
+      final long[] found = new long[rows];
+      lanes.lane(0, 0);
+      lanes.numbers(0, found);
+      assertEquals((rows - 1) * 11L, found[rows - 1]);
+      assertEquals(0, written(room));
+
+      final RowLanes ofLetters = RowLanes.ofField(1, -1);
+      assertEquals(1, ofLetters.open(opened));
+      ofLetters.lane(0, 0);
+      ofLetters.ownTexts(0, found);
+      for (int row = 0; row < rows; row++) {
+        assertEquals(letters[row], new String(ofLetters.memory()
+            .asSlice(found[row] & 0xFFFF_FFFFL, found[row] >>> 32)
+            .toArray(ValueLayout.JAVA_BYTE), StandardCharsets.US_ASCII));
+      }
+      assertEquals(rows * letters[0].length(), written(room));
+    }
+  }
+
+  private static int written(final MemorySegment room) {
+    int written = 0;
+    for (final byte one : room.toArray(ValueLayout.JAVA_BYTE)) {
+      written += one == 0x5A
+          ? 0
+          : 1;
+    }
+    return written;
   }
 
   /** The place where the body is read to has room for half the body, the lanes and a byte for each slot. */
@@ -181,6 +304,28 @@ final class RowPageMemoryConformanceTest {
       }
       page.close();
       assertArrayEquals(before, liveFrames(), "page " + i);
+    }
+  }
+
+  /** The bytes of a page can end before the page does, or their storage can fail while they are taken over. */
+  @Test
+  void aPageWhoseBytesCannotBeReadGivesItsFrameBack() {
+    final byte[] image = RowPageReaderConformanceTest.image(0, RowPageReaderConformanceTest.objects(40, 9),
+        new ShapeAppender(ShapeTable.EMPTY));
+    for (final Throwable failure : List.of(new IllegalStateException("the storage fails"), new OutOfMemoryError("no buffer"))) {
+      final BytesIn<MemorySegment> source = new MemorySegmentBytesIn(MemorySegment.ofArray(image)) {
+        @Override
+        public void read(final MemorySegment target, final long offset, final int length) {
+          if (failure instanceof final Error error) {
+            throw error;
+          }
+          throw (RuntimeException) failure;
+        }
+      };
+      source.readByte(); // the page kind
+      final int[] before = liveFrames();
+      assertSame(failure, assertThrows(Throwable.class, () -> RowPageImage.readPage(RowPageFixture.CONFIG, source)));
+      assertArrayEquals(before, liveFrames());
     }
   }
 

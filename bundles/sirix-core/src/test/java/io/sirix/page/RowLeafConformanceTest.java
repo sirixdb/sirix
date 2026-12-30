@@ -110,6 +110,9 @@ final class RowLeafConformanceTest {
       "isFusedObjectNamedStringOverflowDescriptor", "isFusedObjectNamedStringValueCompressed",
       "isFusedOverflowDescriptor", "isSlotSet", "logicalSlotBitmapWord", "populatedSlotCount", "populatedSlots",
       "readFusedObjectNamedStringBytes", "readFusedObjectNamedStringStoredBytes", "readStringValueBytes", "size");
+  /** Overloads that get an address in the slotted form. Only who has asked for that form knows one. */
+  private static final Set<String> WITH_AN_ADDRESS = Set.of(
+      "public boolean io.sirix.page.KeyValueLeafPage.isFusedOverflowDescriptor(int,long,boolean)");
 
   /** Methods that read a field which only these kinds have. For another one they say nothing. */
   private static final Map<String, Set<Integer>> KINDS = kinds();
@@ -152,7 +155,8 @@ final class RowLeafConformanceTest {
     return Stream.of(KeyValueLeafPage.class.getMethods())
                  .filter(method -> !Modifier.isStatic(method.getModifiers()) && !method.isBridge()
                      && !CHANGES.contains(method.getName()) && !ABOUT_THE_FORM.contains(method.getName())
-                     && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName()))
+                     && !REGIONS.contains(method.getName()) && !WITH_ARGUMENTS.contains(method.getName())
+                     && !WITH_AN_ADDRESS.contains(method.toString()))
                  .sorted(Comparator.comparing(Method::getName));
   }
 

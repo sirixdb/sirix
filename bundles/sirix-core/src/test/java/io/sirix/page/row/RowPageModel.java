@@ -198,9 +198,7 @@ public final class RowPageModel {
       from = valueGroup(places, from, columnForms, rowsOf, startWidth, placeCodes, starts);
     }
     for (int i = 0; i < columnForms.length; i++) {
-      if (columnForms[i].different > 0) {
-        columnForms[i].readDictionary(columns.get(i));
-      }
+      columnForms[i].readLane(columns.get(i));
     }
     final int ownAt = at;
     if ((flags & 8) != 0) {
@@ -246,7 +244,7 @@ public final class RowPageModel {
               ? new byte[0]
               : columnForms[where.column()].value(placeCodes[place][number], starts[place] == null
                   ? 0
-                  : ownAt + starts[place][number]);
+                  : ownAt + starts[place][number], where.first() + number);
           if (where.column() >= 0) {
             valuesOfColumn.get(where.column()).add(value);
           }
@@ -271,7 +269,13 @@ public final class RowPageModel {
     }
     for (int i = 0; i < columnForms.length; i++) {
       if (columns.get(i).valueClass() == 3 || columns.get(i).valueClass() == 9) {
-        requireChoiceOfDictionary(valuesOfColumn.get(i), columnForms[i].different);
+        final PackedColumnModel.Choice choice =
+            PackedColumnModel.choose(columns.get(i).valueClass() == 9, valuesOfColumn.get(i));
+        assertEquals(choice.form() + ' ' + choice.fields(), columnForms[i].form + ' ' + columnForms[i].statedFields(),
+            "the form of a text column");
+        sections.add(choice.form() + (columns.get(i).valueClass() == 9
+            ? " of decimals"
+            : ""));
       }
     }
   }
@@ -354,17 +358,6 @@ public final class RowPageModel {
       assertEquals(least, lane.base);
       assertEquals(width(most - least), lane.width);
     }
-  }
-
-  private static void requireChoiceOfDictionary(final List<byte[]> values, final int different) {
-    final TreeSet<byte[]> distinct = new TreeSet<>(Arrays::compare);
-    distinct.addAll(values);
-    final long all = values.stream().mapToLong(value -> value.length).sum();
-    final long kept = distinct.stream().mapToLong(value -> value.length).sum();
-    final boolean dictionary = distinct.size() < values.size() && kept * 10 <= all * 8;
-    assertEquals(dictionary
-        ? distinct.size()
-        : 0, different, "the choice between a dictionary and own texts");
   }
 
   private int[] firstSlots(final int flags, final int firstSlot, final int rowCount, final long[] codes,
@@ -592,6 +585,15 @@ public final class RowPageModel {
     private int offsetWidth;
     private int different;
     private final List<byte[]> dictionary = new ArrayList<>();
+    /** The form of a text column by its name in {@link PackedColumnModel}, and the fields of its head. */
+    private String form = "";
+    private String fields = "";
+    /** For a packed column the bits of a code. */
+    private int packedWidth;
+    private int baseBytes;
+    private int largestScale;
+    private int scaleBits;
+    private List<byte[]> packedTexts = List.of();
     private final List<BigInteger> numbers = new ArrayList<>();
 
     /** The width of a column: the smallest that holds a range, but none from 57 to 63. */
@@ -602,7 +604,7 @@ public final class RowPageModel {
     }
 
     void requireChoiceOfDivisor() {
-      if (numbers.isEmpty()) {
+      if (numbers.isEmpty() || !form.isEmpty()) {
         return;
       }
       final BigInteger least = numbers.stream().reduce(BigInteger::min).orElseThrow();
@@ -628,6 +630,100 @@ public final class RowPageModel {
           : without, width, "the width of a column");
     }
 
+    void readLane(final Column column) {
+      if (form.equals("dictionary")) {
+        readDictionary(column);
+      } else if (form.startsWith("letters")) {
+        readLetters(different > 0
+            ? different
+            : column.values().size());
+      } else if (form.equals("numbers in a dictionary")) {
+        readNumberHead();
+        packedTexts = new ArrayList<>();
+        final int lane = at;
+        for (int i = 0; i < different; i++) {
+          packedTexts.add(packedNumber(bits(lane * 8L + (long) i * packedWidth, packedWidth)));
+        }
+        skipLane(different, packedWidth);
+      }
+    }
+
+    String statedFields() {
+      return form.startsWith("numbers")
+          ? fields + divisor
+          : fields;
+    }
+
+    private void readNumberHead() {
+      if (valueClass == 9) {
+        largestScale = unsigned(1);
+        scaleBits = unsigned(1);
+      }
+      base = signed(baseBytes);
+      fields = "width " + packedWidth + " base " + base + " scale " + largestScale + "/" + scaleBits + " divisor ";
+    }
+
+    private byte[] packedNumber(final long code) {
+      final long above = scaleBits == 0
+          ? code
+          : code >>> scaleBits;
+      final BigInteger number = new BigInteger(Long.toUnsignedString(above)).multiply(BigInteger.valueOf(divisor))
+                                                                           .add(BigInteger.valueOf(base));
+      if (valueClass != 9) {
+        return number.toString().getBytes(StandardCharsets.US_ASCII);
+      }
+      final byte[] digits = number.toByteArray();
+      final ByteArrayOutputStream out = new ByteArrayOutputStream();
+      out.write(5);
+      out.write(digits.length);
+      out.writeBytes(digits);
+      out.write((int) (2 * (largestScale - (code & (1L << scaleBits) - 1))));
+      return out.toByteArray();
+    }
+
+    private void readLetters(final int texts) {
+      final int length = unsigned(1);
+      final int front = unsigned(1);
+      final int between = unsigned(1);
+      final int middle = unsigned(1);
+      final int first = unsigned(1);
+      final StringBuilder steps = new StringBuilder();
+      final char[] letterOf = new char[1 << packedWidth];
+      for (int code = 0; code < letterOf.length; code++) {
+        letterOf[code] = (char) (first + code);
+      }
+      for (int left = unsigned(1); left > 0; left--) {
+        final int from = unsigned(1);
+        final int size = unsigned(1);
+        steps.append(' ').append(from).append('+').append(size);
+        for (int code = from; code < letterOf.length; code++) {
+          letterOf[code] += (char) size;
+        }
+      }
+      fields = "width " + packedWidth + " length " + length + " front " + front + " between " + between + " middle "
+          + middle + " first " + first + " steps" + steps;
+      final byte[] constants = Arrays.copyOfRange(body, at, at + front + middle);
+      at += front + middle;
+      final int letters = length - front - middle;
+      final int lane = at;
+      packedTexts = new ArrayList<>();
+      for (int text = 0; text < texts; text++) {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(constants, 0, front);
+        for (int i = 0; i < letters; i++) {
+          if (i == between) {
+            out.write(constants, front, middle);
+          }
+          out.write(letterOf[(int) bits(lane * 8L + ((long) text * letters + i) * packedWidth, packedWidth)]);
+        }
+        if (between == letters) {
+          out.write(constants, front, middle);
+        }
+        packedTexts.add(out.toByteArray());
+      }
+      skipLane(texts, letters * packedWidth);
+    }
+
     void readDictionary(final Column column) {
       sections.add("dictionary");
       final long[] offsets = lane(different + 1, offsetWidth);
@@ -640,33 +736,41 @@ public final class RowPageModel {
     }
 
     /** The value behind its tag, as a record image has it. */
-    byte[] value(final long code, final long textAt) {
+    byte[] value(final long code, final long textAt, final int number) {
+      if (form.equals("numbers")) {
+        return packedNumber(code);
+      }
+      if (!packedTexts.isEmpty()) {
+        return packedTexts.get(different > 0
+            ? (int) code
+            : number);
+      }
       if (own) {
         return Arrays.copyOfRange(body, (int) textAt, (int) (textAt + code));
       }
       if (different > 0) {
         return dictionary.get((int) code);
       }
-      final long number = base + code * divisor;
-      numbers.add(BigInteger.valueOf(number));
+      final long value = base + code * divisor;
+      numbers.add(BigInteger.valueOf(value));
       final ByteArrayOutputStream out = new ByteArrayOutputStream();
       switch (valueClass) {
         case 1 -> {
           out.write(2);
-          ShapeFixture.varint(out, (number << 1) ^ (number >> 63));
+          ShapeFixture.varint(out, (value << 1) ^ (value >> 63));
         }
         case 8 -> {
           out.write(3);
-          ShapeFixture.varint(out, (number << 1) ^ (number >> 63));
+          ShapeFixture.varint(out, (value << 1) ^ (value >> 63));
         }
-        case 2 -> out.write((int) number);
+        case 2 -> out.write((int) value);
         case 11 -> {
           out.write(0);
           for (int i = 0; i < 8; i++) {
-            out.write((int) (number >>> (8 * i)));
+            out.write((int) (value >>> (8 * i)));
           }
         }
-        default -> out.writeBytes(time(number).getBytes(StandardCharsets.US_ASCII));
+        default -> out.writeBytes(time(value).getBytes(StandardCharsets.US_ASCII));
       }
       return out.toByteArray();
     }
@@ -697,9 +801,37 @@ public final class RowPageModel {
     form.width = descriptor >>> 8 & 127;
     if (column.valueClass() == 3 || column.valueClass() == 9) {
       form.own = (descriptor & 4) != 0;
-      if (!form.own) {
+      final boolean asNumbers = (descriptor & 2) != 0;
+      final boolean asLetters = (descriptor & 1 << 6) != 0;
+      final boolean inDictionary = (descriptor & 1 << 7) != 0;
+      if (form.own) {
+        form.form = "own";
+        assertEquals(4, descriptor & 0x80FF);
+      } else if (asNumbers || asLetters) {
+        form.packedWidth = form.width;
+        form.width = asNumbers
+            ? form.width
+            : 0;
+        form.form = (asNumbers
+            ? "numbers"
+            : "letters") + (inDictionary
+                ? " in a dictionary"
+                : "");
+        form.baseBytes = 1 << (descriptor >>> 4 & 3);
+        if (inDictionary) {
+          form.different = unsigned(2);
+          form.width = width(form.different - 1);
+        } else if (asNumbers) {
+          form.readNumberHead();
+        }
+        if ((descriptor & 8) != 0) {
+          form.divisor = unsigned(4);
+        }
+      } else {
+        form.form = "dictionary";
         form.offsetWidth = unsigned(1);
         form.different = unsigned(2);
+        assertEquals(width(form.different - 1), form.width);
       }
       return form;
     }

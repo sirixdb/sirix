@@ -2088,7 +2088,7 @@ backend; with 2^31 - 3 require that the number is no reason to refuse.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getSlottedValue`, `lookupSlotOrCached`, `lookupSlotWithGuard`, `loadHOTPage`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getSlottedValue`, `acquireDocumentPage`, `loadHOTPage`; [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`moveTo`; [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java):`moveToLegacy`
 - **Verified by:** [UnreadablePageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/UnreadablePageConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding S1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). The maintainer accepted on 2026-12-26 that such a page is reported as an error. It changes no byte. An index that declines and makes the query read the document is not covered: that is an answer, and a correct one. An advisory read-ahead may ignore an error, because the read that follows reports it.
@@ -2272,7 +2272,7 @@ fields in this order:
 | columns | descriptor each | one per column, in the order of FMT-264 |
 | row words | groups | the five lanes, packed per row (FMT-264) |
 | value words | groups | for each of the T shapes in turn, the values of its rows (FMT-264) |
-| dictionaries | see below | for each column with a page dictionary, in column order |
+| dictionaries | see below | for each column with a page dictionary or with letters in bits, in column order |
 | own texts | S | the texts that rows keep themselves: row by row, within a row in the order of the shape |
 
 Flags: `0x01` gaps as a lane, `0x02` gaps as a list, `0x04` listed values, `0x08` own texts. Flags
@@ -2321,14 +2321,16 @@ taken modulo 2^64. The width is the smallest that holds the codes; 57 to 63 beco
 is the greatest common divisor of all differences. The writer MUST use it when it lies in that range,
 the largest difference is below 2^63 and the narrower width saves more than 40 bits over all
 values of the column, and MUST NOT use one for the class *time with milliseconds*.
-A text column has a u16, bit 2 own texts, bits 8–14 the width, every other bit zero; bit 0 is reserved
-for coded texts and bit 1 for decimal numbers with a common scale (FMT-269). A column whose texts have a page dictionary has two more fields: the width of
+A text column has a u16. Bit 1: numbers. Bit 2: own texts. Bit 6: letters. Of these at most one is set; a
+column with bit 1 or bit 6 is *packed*, any other is *plain*. Bits 8–14: the width. Bits 3 to 5 and 7 belong to a
+packed column and are zero in a plain one. Bit 15 is zero, bit 0 reserved for coded texts (FMT-269).
+In a plain column without own texts, which has a page dictionary, two more fields follow: the width of
 the offsets, one byte, and the number D of different texts, 1 to 1,023, as a u16. Its code is the place
-of the text in the dictionary, in the order of first use, and its width bits(D - 1). A column has a page
+of the text in the dictionary, in the order of first use, and its width bits(D - 1). A plain column has a page
 dictionary when some text repeats and the different texts take at most 80 % of the bytes of all texts;
-otherwise its rows keep their own texts.
+otherwise its rows keep their own texts. FMT-278 says what a packed column is and which columns are packed.
 
-*Dictionaries.* A lane of D + 1 offsets of the width in the descriptor, which is that of the last offset
+*Dictionaries.* Of a plain column: a lane of D + 1 offsets of the width in the descriptor, which is that of the last offset
 but at least 1; offset 0 is 0, offset i the number of bytes of the first i texts. Then the bytes.
 
 The first use, wherever this requirement names one, is in the order of the shapes on the page, then of
@@ -2426,7 +2428,8 @@ A row keeps its own texts side by side. The field of such a text is its end, cou
 the first own text in the same group. In front of the first of these fields in a group stands that
 start, counted from the start of *own texts*, with H bits; it counts towards the 56 bits. The width of
 an own-text column is that of the largest end of its texts, counted from the first own text of their
-row, but at least 1.
+row, but at least 1. Texts of a packed column are not own texts. The field of a packed column has the width that
+FMT-278 gives it, and 0 bits for letters without a page dictionary.
 
 **Acceptance criteria.** Write by hand the words of a shape whose fields fill 56 bits exactly, of one
 that needs one more, of one with a 64-bit value between others, and of one with own texts in two groups,
@@ -2692,14 +2695,14 @@ page when one does not hold:
 5. listed values are exactly those that the shapes of the rows ask for, and a listed count is not
    negative;
 6. the groups, dictionaries and own texts end where the image ends; the offsets of a dictionary start at
-   0, do not descend and end at the number of its bytes;
+   0, do not descend and end at the number of its bytes; a packed column keeps every rule that FMT-278 lists for opening;
 7. overflow references ascend and agree with the rows (FMT-260);
 8. the target of every link is a node key, that is not negative: of each link of a root, whether it is a code of
    its lane or an outlier, of each listed link, and of each link inside a shape at the place where the row has it.
 
 *When a value is read.* A reader MUST check at the latest then that a code is within its dictionary,
 that a text lies within *own texts* and does not end before it starts,
-that a number is one that its class has (FMT-263), and that the bytes of class 9 are one number of FMT-219 from
+that a number is one that its class has (FMT-263), that a scale is not negative (FMT-278), and that the bytes of class 9 are one number of FMT-219 from
 the first to the last.
 
 *Whole check.* A tool that checks pages MUST decode every record, encode them again and compare the two
@@ -2740,7 +2743,6 @@ says what it is reserved for:
 |---|---|---|
 | flag `0x04` | envelope of a row page | a compressed body: the codec, the length and the dictionary number of FMT-260 stand behind it |
 | bit 0 of a text descriptor | columns of a row page | texts coded with a symbol table |
-| bit 1 of a text descriptor | columns of a row page | decimal numbers with a common scale |
 | value class `14` | shapes | a time with microseconds, as two fields: day and microsecond of the day |
 | value class `15` | shapes | a time with a zone offset |
 | value class `16` | shapes | a field whose class is stated for each value |
@@ -2753,7 +2755,7 @@ purpose is fixed.
 Free, and refused as unknown: flags `0x10` to `0x80`, bits 8–15 and bits 46–63 of the header, flags `0x08` to `0x40`
 of the envelope of a row page, all flags of a shape-table page, bits of descriptors described as zero,
 value classes 0 and 17 to 255. A version other than 0 is refused by the common envelope (FMT-201). A
-later release takes them under FMT-403. A compressed body changes no byte of FMT-261 to FMT-264.
+later release takes them under FMT-403. A compressed body changes no byte of FMT-261 to FMT-264 and of FMT-278.
 
 **Acceptance criteria.** Pin each value. For each value require a refusal that names its purpose, and
 for a free neighbour one that does not. For flag `0x04` require the refusal of an image that ends behind the
@@ -2826,7 +2828,7 @@ how many pages were encoded in both forms, and the allocated bytes.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RowPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPage.java); [RowPageOpener.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowPageOpener.java); [RowRecord.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java); [RowLeaf.java](../bundles/sirix-core/src/main/java/io/sirix/page/RowLeaf.java); [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java); [AbstractNodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeReadOnlyTrx.java)
-- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowRecordWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowRecordWorkBudgetTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java); [RowPageDetachedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageDetachedRecordConformanceTest.java)
+- **Verified by:** [RowPageReaderConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderConformanceTest.java); [RowRecordWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowRecordWorkBudgetTest.java); [RowPageReaderPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageReaderPropertyTest.java); [RowLeafConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowLeafConformanceTest.java); [RowFragmentMergePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowFragmentMergePropertyTest.java); [RowCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RowCursorConformanceTest.java); [RowReadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowReadAllocationBudgetTest.java); [RowPageColumnsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageColumnsConformanceTest.java); [RowPageQueryConformanceTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RowPageQueryConformanceTest.java); [RowReadWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowReadWorkBudgetTest.java); [RowAxisWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RowAxisWorkBudgetTest.java); [RowPageMemoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPageMemoryConformanceTest.java); [ScratchBytesTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/row/ScratchBytesTest.java); [RowPageOwnershipConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageOwnershipConformanceTest.java); [RowPageDetachedRecordConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/RowPageDetachedRecordConformanceTest.java); [LargeRowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LargeRowPageConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** What the scans read is FMT-274. The place where every other reader of loaded pages stands is listed in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md).
 
@@ -2849,7 +2851,8 @@ how many pages were encoded in both forms, and the allocated bytes.
    and MUST NOT build anything for a record: the table grows with the rows, with the different shapes
    and with the values of these shapes, and a page with the same rows, shapes and values has a table of the same size
    however many records a shape has. Body and table are page memory: they are in one block, are counted in the memory of the page and are released with it.
-   Opening leaves nothing on the heap that grows with the page.
+   Opening leaves nothing on the heap that grows with the page. Every thread MUST be able to read a page that another one
+   opened or merged, and to release it, whatever its size.
 
    The table has room for the place of each value, but opening a page MUST NOT write these places, nor merging one: a page is often
    read for a few columns only. They are written when a cursor, or somebody who wants a record by its key, first
@@ -2893,9 +2896,9 @@ how many pages were encoded in both forms, and the allocated bytes.
    Everything else it MAY read from the page when it is asked, wherever the reader has gone since, as a copy of a slot does. It MUST NOT hold the page for that. If the page was given back by then, the copy MUST
    fail with an error that says so, and MUST NOT answer from memory that may belong to another page. While a copy refers to a page it MUST
    say that it is bound. A copy that was unbound, changed, written or taken a snapshot of while the page was there has everything,
-   MUST NOT refer to the page any more, and answers every accessor after the page was given back. A record that a caller gets from a page that is released before the record is
-   used MUST NOT refer to the page. This holds for every record of a page of rows, also for one that comes from a
-   fragment in the slotted form (rule 6).
+   MUST NOT refer to the page any more, and answers every accessor after the page was given back.
+   A record that a caller gets from a page that is given back before the record is used MUST have everything, too. This
+   holds for every record of a page of rows, also for one that comes from a fragment in the slotted form (rule 6).
 
 9. *Values.* A number has the type of its tag and the same bits. A text has the bytes it was written with;
    a text that is stored as a time is written from the table of months (FMT-263), and as a number it is what any
@@ -3055,6 +3058,114 @@ mix both forms. Rule 9: count the places that are written for a page of many col
 and by a cursor, for pages of one and of several fragments, and compare what lanes, cursor and copies answer whichever of them comes first
 and with several threads at once. Rule 6 and the table: fill every byte of the page that is not in the table with other values
 and require the same answer. Work: budgets for page reads, expansions and allocated bytes.
+
+### FMT-278 — Packed text columns
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PackedColumnEncoder.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/PackedColumnEncoder.java); [PackedTexts.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/PackedTexts.java); [PackedLetters.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/PackedLetters.java); [WholeNumberText.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/WholeNumberText.java); [DecimalBytes.java](../bundles/sirix-core/src/main/java/io/sirix/page/row/DecimalBytes.java)
+- **Verified by:** [PackedColumnConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnConformanceTest.java); [PackedColumnPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnPropertyTest.java); [PackedColumnDamageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnDamageConformanceTest.java); [RowPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RowPagePropertyTest.java); [PackedColumnAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/PackedColumnAllocationBudgetTest.java); [LargeRowPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/LargeRowPageConformanceTest.java); [ModelHistoryConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/ModelHistoryConformanceTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** What it saves and costs is in [ROW_FORM_BUILD.md](../docs/ROW_FORM_BUILD.md#packed-text-columns). A held page has the texts of a packed column written out; the file and a scan of numbers have them packed.
+
+A column of texts (class 3) or of numbers that are stored as bytes (class 9) can hold numbers, or texts of one
+length made of few letters. Such a column is *packed*. Whatever is asked for comes back byte for byte.
+
+*Numbers.* Descriptor bit 1. A text of class 3 *is a number* when it is the shortest decimal spelling of a signed
+64-bit integer: ASCII digits, a minus sign in front of a negative one, no plus sign, no zero in front of
+another digit, not `-0`. A value of class 9 is a number when its tag is 5 (FMT-219), its unscaled number fits
+64 bits and is stored in as few bytes as it needs, and its scale is 0 to 63. A column can hold numbers only if every value is one.
+Bit 3: a divisor; only in class 3 and without a page dictionary. Bits 4–5: lg of the base. Bit 7: a page dictionary.
+Without a page dictionary the *head* follows the descriptor:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| largest scale E | 1 | only in class 9: 0 to 63 |
+| scale bits z | 1 | only in class 9: bits(E - smallest scale), at most bits(E) and at most the width |
+| base | 2^lg | the smallest number of the column, for class 9 the smallest unscaled number |
+| divisor | 4 | only with bit 3: 2 to 2^26 - 1 |
+
+The *code* of a value has E minus its scale in the low z bits, and above them the number minus the base,
+divided by the divisor. The width of the descriptor is the smallest that holds all codes; 57 to 63 become 64. A column
+whose codes need more than 64 bits cannot hold numbers. The code stands in the value words.
+With a page dictionary the number D of different values, 2 to 1,023, follows the descriptor as a u16. The value words have
+the place of the number in the dictionary, in the order of first use, in bits(D - 1) bits. Among the dictionaries stand the
+head and directly behind it a lane of D codes of the width in the descriptor.
+
+*Letters.* Descriptor bit 6, only in class 3. A column can hold letters only if it has at least two different texts, all have
+the same length L from 8 to 128, and the rules below give an alphabet. Bits 3 to 5 are zero. The width w is that of a letter,
+1 to 6. Bit 7: a page dictionary; then D follows as above and the value words have the place of the text. Without it
+the value words have nothing: the place of a text is that of its value in the column (FMT-264).
+Among the dictionaries stand the head and the lane:
+
+| Field | Bytes | Meaning and limits |
+|---|---|---|
+| L | 1 | the length of every text, 8 to 128 |
+| A | 1 | the bytes in front that all texts have in common |
+| M | 1 | the letters between the two common parts, 0 without a second one |
+| C | 1 | the bytes of the second common part, 0 or at least 8 |
+| first letter f | 1 | the letter of code 0 |
+| steps R | 1 | 0 to 4 |
+| steps | 2 each | a code c and a size j, one byte each; the codes ascend from 1 to at most 2^w - 1, a size is at least 1 |
+| common parts | A + C | their bytes |
+| letters | lane | one value of (L - A - C)·w bits for each text: the codes of its letters, the first in the lowest bits |
+
+A text is the first common part, M letters, the second common part, and the letters that are left. The letter of a
+code is f plus the code plus the sizes of all steps whose c is not above the code. Every code of w bits is a letter: f plus all sizes
+plus 2^w - 1 is at most 127.
+
+*The parts in common.* A is as large as possible. Behind it the second part is the longest run of at least 8 places at which all
+texts have the same byte, the first one among equals; it may end with the text. Every byte outside of the two parts is a letter,
+also where all texts agree.
+
+*The alphabet.* It holds every letter of the column. None is above 127 and there are at most 64. The width is the smallest that
+gives each a code, at least 1. Codes that are left over become letters too, so that no reader has to look for a code without one:
+first all letters of the smallest gap between two letters, the lowest among equal gaps, as long as a whole gap fits; then the letters
+behind the largest up to 127; then those in front of the smallest. When some are still left over, or the alphabet needs more than
+four steps, the column cannot hold letters.
+
+*Choice.* The writer MUST take the form with the fewest bits by the table below, and of equal ones the first in the order plain,
+numbers, numbers in a dictionary, letters, letters in a dictionary. A column of numbers is not asked for letters. n is the number of values, D that of the different ones,
+B the bytes of all texts, B_D those of the different ones, l the longest, W the width of the codes with, and W' without a divisor, h
+the bytes of the head, bytes(k, w) = ceil(k·w / 8). There is a dictionary only when D < n.
+
+| Form | Bits |
+|---|---|
+| plain, own texts | 8·(2 + B) + n·max(1, bits(l)) |
+| plain, page dictionary | 8·(5 + B_D + bytes(D + 1, max(1, bits(B_D)))) + n·bits(D - 1) |
+| numbers | 8·(2 + h) + n·W |
+| numbers in a dictionary | 8·(4 + h + bytes(D, W')) + n·bits(D - 1) |
+| letters | 8·(2 + h + bytes(n, (L - A - C)·w)) |
+| letters in a dictionary | 8·(4 + h + bytes(D, (L - A - C)·w)) + n·bits(D - 1) |
+
+The divisor is the greatest common divisor of all differences to the base. The writer MUST use it when it is 2 to 2^26 - 1, the
+largest difference is below 2^63 and the narrower width saves more than 40 bits over all values.
+
+*Refusal when a page is opened.* A reader MUST refuse a descriptor with more than one of bits 1, 2 and 6, with a bit
+that its form does not have, or with bit 6 in class 9; a width of numbers from 57 to 63 or above 64, a width of letters that is 0 or above
+6; D below 2 or not below n; E above 63, z above bits(E) or above the width; a divisor outside of its range; L outside of 8 to 128, A + C not below L; C from 1 to 7, M other than 0 without C, M of 0 or above L - A - C with C;
+more than four steps, codes that do not ascend, start at 0 or reach 2^w, a size of 0, a largest letter above 127; and a head or a lane
+that ends behind the body or has a bit set behind its last value.
+
+*Refusal when a value is read.* At the latest then: a place that is not below D, a code that the divisor takes above 2^63 - 1, a scale below 0.
+
+*Reading.* To make a text out of the bits of its letters, or out of a number, takes several times the instructions of copying it, so
+the texts of class 3 are not packed in a page that is held: before a value of a packed column is read, a reader writes the texts of the column
+behind the body, each different one once, all at one distance, and frees them with the page. It does so when it writes the places of the
+values (rule 3 of FMT-272), and leaves the room for them when the page is opened. A page that is read for other columns only MUST NOT pay for them. The distance is the length of the
+texts; for numbers it is that of the longest one that the width of their codes allows and one more byte, which says the length. Reading a text of a held page MUST NOT cost more
+than a text of a plain column of the same page, in instructions, cache lines and allocated bytes, on a machine without vector
+instructions too, and allocates the text and nothing else. The numbers of a column of class 9 stay packed: a number is made of its code in place.
+The body stays as it was read, so that a scan takes the numbers of a column of texts from their codes, and a fragment
+can be decoded again. A page that another process or a tool decodes to the slotted form needs none of this.
+
+**Acceptance criteria.** Pin by hand a body with each of the four forms, with every field of the heads, and check the bytes against
+the tables. For arbitrary columns compare with a plain model after decoding and require the form of the table: whole numbers of every
+number of digits and both ends of 64 bits, spellings that are no number, scales of 0, 63 and 64, texts of 7, 8, 128 and 129 bytes, alphabets
+of 1 to 65 letters and with four and five steps, common parts of 7 and 8 bytes in front, in the middle and at the end. Change each field of
+a head to every value and require the refusal, or a page that passes the whole check. Read every value through a page, a cursor and a view
+of the column, and compare each text with itself and with texts that differ in one byte. Budgets for allocated bytes of reads and of encoding.
 
 ### FMT-301 — HOT fanout legality
 
