@@ -444,10 +444,15 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     }
   }
 
-  private void assertNotTerminal() {
-    // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
-    reportUnknownCommitOutcome();
+  /**
+   * Refuses a change of a writer that ended by a failure. A call that changes the document asks this
+   * before it reads anything: such a writer has no pages any more, so that a check of the position or of
+   * the value would fail of something else, or refuse for another reason. {@code spec: TXN-705} clause 3
+   */
+  protected final void assertNotTerminal() {
     if (postDurableFailureTerminal) {
+      // spec: TXN-705 clause 3 -- every write is refused with the report of the first failure.
+      reportUnknownCommitOutcome();
       // spec: TXN-705 clause 3 -- a failed truncation refuses every write as well; the close, which
       // must succeed, does not come here.
       resourceSession.requireSettledHistory();

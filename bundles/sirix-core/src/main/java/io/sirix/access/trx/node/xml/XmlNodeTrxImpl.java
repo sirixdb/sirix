@@ -191,6 +191,7 @@ final class XmlNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
+      assertNotTerminal();
       checkArgument(fromKey >= 0 && fromKey <= getMaxNodeKey(), "Argument must be a valid node key!");
 
       checkArgument(fromKey != getNodeKey(), "Can't move itself to first child of itself!");
@@ -380,6 +381,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (fromKey < 0 || fromKey > getMaxNodeKey() || fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Argument must identify a different existing node!");
       }
@@ -419,6 +421,7 @@ final class XmlNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean structuralSurgeryStarted = false;
     try {
+      assertNotTerminal();
       if (fromKey < 0 || fromKey > getMaxNodeKey()) {
         throw new IllegalArgumentException("Argument must be a valid node key!");
       }
@@ -797,6 +800,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind kind = getKind();
       if (kind != NodeKind.ELEMENT && kind != NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
@@ -837,6 +841,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE
           || currentKind == NodeKind.NAMESPACE) {
@@ -878,6 +883,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE
           || currentKind == NodeKind.NAMESPACE) {
@@ -952,6 +958,7 @@ final class XmlNodeTrxImpl extends
 
     boolean mutationStarted = false;
     try {
+      assertNotTerminal();
       validateCopyPosition(NodeKind.ELEMENT, insertionPosition);
       try {
         if (insertionPosition != InsertPosition.AS_FIRST_CHILD && !reader.peek().isStartElement() && reader.hasNext()) {
@@ -1130,6 +1137,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       validateStructuralInsertPosition(currentKind, insert);
 
@@ -1196,6 +1204,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       validateStructuralInsertPosition(currentKind, insert);
 
@@ -1233,6 +1242,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (value.isEmpty() || currentKind != NodeKind.ELEMENT) {
         throw new SirixUsageException("Inserting text as first child requires an element and nonempty text!");
@@ -1288,6 +1298,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || value.isEmpty()) {
@@ -1367,6 +1378,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.XML_DOCUMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || value.isEmpty()) {
@@ -1510,6 +1522,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (getKind() != NodeKind.ELEMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
       }
@@ -1596,6 +1609,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       if (getKind() != NodeKind.ELEMENT) {
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
       }
@@ -1669,6 +1683,7 @@ final class XmlNodeTrxImpl extends
 
     boolean countedOperationStarted = false;
     try {
+      assertNotTerminal();
       // Inside the lock, like every other mutator: running the count/auto-commit check unlocked
       // raced against the delay-scheduled commit thread (#1062).
       final NodeKind kind = getKind();
@@ -1973,6 +1988,7 @@ final class XmlNodeTrxImpl extends
     long pendingStructuralChange = -1L;
     boolean renameStarted = false;
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.ELEMENT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
@@ -2119,6 +2135,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind == NodeKind.TEXT || currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.COMMENT
           || currentKind == NodeKind.PROCESSING_INSTRUCTION) {
@@ -2337,6 +2354,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_FIRST_CHILD);
       moveTo(nodeKey);
@@ -2357,6 +2375,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_LEFT_SIBLING);
       // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
@@ -2380,6 +2399,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
       moveTo(nodeKey);
@@ -2541,6 +2561,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       final NodeKind currentKind = getKind();
       if (currentKind != NodeKind.ATTRIBUTE && currentKind != NodeKind.NAMESPACE
           && currentKind != NodeKind.XML_DOCUMENT) {
@@ -2610,6 +2631,7 @@ final class XmlNodeTrxImpl extends
     }
 
     try {
+      assertNotTerminal();
       /*
        * #text1 <emptyElement/> #text2 | <emptyElement/> #text <emptyElement/>
        *
@@ -2675,6 +2697,7 @@ final class XmlNodeTrxImpl extends
       lock.lock();
     }
     try {
+      assertNotTerminal();
       beginCompoundOperation();
       try {
         replaceAttributeInternal(name, value);
