@@ -311,7 +311,7 @@ final class OlderFragmentChecksumsColumnReadTest {
     assertEquals(32, AbstractReader.regionChunkHits() - bounded);
   }
 
-  private static NodeStorageEngineReader reader(final VersioningType versioning, final Reader disk,
+  static NodeStorageEngineReader reader(final VersioningType versioning, final Reader disk,
       final BufferManager buffers) {
     final InternalResourceSession<?, ?> session = mock(InternalResourceSession.class);
     final RevisionEpochTracker tracker = mock(RevisionEpochTracker.class);

@@ -3,6 +3,8 @@
  */
 package io.sirix.page.row;
 
+import it.unimi.dsi.fastutil.HashCommon;
+
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.Arrays;
@@ -227,11 +229,12 @@ final class ShapeStore {
       }
     }
     if (fields == keyOfField.length) {
-      keyOfField = Arrays.copyOf(keyOfField, 2 * fields);
       slotsOfFields = new int[4 * fields];
-      for (int known = 0; known < fields; known++) {
-        slotsOfFields[freeSlot(keyOfField[known])] = known + 1;
+      int number = 0;
+      for (final long known : keyOfField) {
+        slotsOfFields[freeSlot(known)] = ++number;
       }
+      keyOfField = Arrays.copyOf(keyOfField, 2 * fields);
       slot = freeSlot(key);
     }
     keyOfField[fields] = key;
@@ -248,7 +251,7 @@ final class ShapeStore {
   }
 
   private int slotOf(final long key) {
-    return (int) (key * 0x9E37_79B9_7F4A_7C15L >>> 32) & slotsOfFields.length - 1;
+    return (int) HashCommon.mix(key) & slotsOfFields.length - 1;
   }
 
   private void index(final int shape) {

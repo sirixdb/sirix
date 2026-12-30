@@ -9,6 +9,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.FlyweightNode;
+import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowFrames;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageDecoder;
@@ -633,6 +634,61 @@ final class RowPageReaderConformanceTest {
       assertTrue(refused.getMessage().contains("slot " + slot + " "), refused.getMessage());
       page.close();
     }
+  }
+
+  /**
+   * A fragment names the overflow page of a slot that it has no row for. A scan opens the page like any other reader then, whatever page was in
+   * the same memory before.
+   */
+  @Test
+  void aReferenceOfASlotWithoutARowIsNoDamageForAScan() {
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT - 1; slot += 31) {
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      try (KeyValueLeafPage before = RowPageReaderPropertyTest.open(image(2, objects(100, 4), shapes), shapes.table())) {
+        assertNotNull(before.rows());
+      }
+      final byte[] image = image(2, List.of(new RowRecordFixture(slot, 50, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          RowRecordFixture.text("short"))), shapes);
+      try (KeyValueLeafPage page = RowPageReaderPropertyTest.read(image)) {
+        page.setPageReference(2 * 1_024L + slot + 1, new PageReference().setKey(8));
+        page.openRowsForScan(shapes.table());
+        final long[] covered = new long[PageLayout.SLOT_COUNT >>> 6];
+        page.addRowSlotsTo(covered);
+        final long[] expected = new long[PageLayout.SLOT_COUNT >>> 6];
+        expected[slot >>> 6] = 1L << slot;
+        assertArrayEquals(expected, covered, "slot " + slot);
+      }
+    }
+  }
+
+  /**
+   * A page that one scan reads gets no index of its slots, which is half of the work on a page of few rows. Which slots it has is known from
+   * the opening, without a word of the page, and after another page was opened it is found out again.
+   */
+  @Test
+  void aPageForOneScanGetsNoIndexOfItsSlots() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image = image(2, objects(3, 2), shapes);
+    final long[] expected = {(1L << 9) - 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    try (KeyValueLeafPage ofScan = RowPageReaderPropertyTest.read(image);
+        KeyValueLeafPage ofCursor = RowPageReaderPropertyTest.open(image, shapes.table())) {
+      assertTrue(longsForSlots(ofCursor, expected) > 0, "the control: a page for a cursor has the index");
+      ofScan.openRowsForScan(shapes.table());
+      assertEquals(0, longsForSlots(ofScan, expected));
+      try (KeyValueLeafPage another = RowPageReaderPropertyTest.open(image(2, objects(1, 1), shapes), shapes.table())) {
+        assertNotNull(another.rows());
+        longsForSlots(ofScan, expected);
+      }
+    }
+  }
+
+  private static long longsForSlots(final KeyValueLeafPage page, final long[] expected) {
+    final long[] covered = new long[PageLayout.SLOT_COUNT >>> 6];
+    final long before = RowFormDiagnostics.pageLongs();
+    page.addRowSlotsTo(covered);
+    final long loaded = RowFormDiagnostics.pageLongs() - before;
+    assertArrayEquals(expected, covered);
+    return loaded;
   }
 
   /**

@@ -9,6 +9,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.Databases;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.budget.EngineWorkCounters;
 import io.sirix.index.IndexType;
@@ -432,6 +433,66 @@ final class RowScanWorkBudgetTest {
           }
         }
       }
+      // The kernel for keys of any type has the texts of a dictionary from the lanes as well.
+      final long lookups = EngineWorkCounters.ROW_LOOKUPS.read();
+      final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 1, 1);
+      try {
+        final String[] name = {"name"};
+        assertNotNull(executor.executeGroupByCountMulti(null, SOURCE, name, name, "count", null));
+      } finally {
+        executor.close();
+      }
+      final long lookedFor = EngineWorkCounters.ROW_LOOKUPS.read() - lookups;
+      assertTrue(lookedFor <= pagesInMemory(KeyValueLeafPage::holdsRows), "it looks for " + lookedFor + " records");
+    }
+  }
+
+  private static long slottedPagesWithout(final Predicate<KeyValueLeafPage> column) {
+    return Databases.getGlobalBufferManager().getRecordPageCache().asMap().values().stream()
+        .filter(page -> page.getIndexType() == IndexType.DOCUMENT && !page.holdsRows() && !column.test(page))
+        .count();
+  }
+
+  /**
+   * Pages of slots are read as before there were rows. One of several fragments has no stored columns; the first scan that wants one makes it
+   * for all that follow, and who goes from record to record does not.
+   */
+  @Test
+  void aScanOfSlotsUsesTheirColumns() {
+    RowScanStores.writeChains(directory, RECORDS, VersioningType.INCREMENTAL, 2, _ -> false);
+    final Map<String, Kernel> ofTexts = Map.of("different names",
+        executor -> executor.executeCountDistinct(null, SOURCE, "name"), "groups of names",
+        executor -> executor.executeGroupByCount(null, SOURCE, "name"));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
+        final JsonResourceSession session = database.beginResourceSession("r")) {
+      ofTexts.forEach((what, kernel) -> {
+        Databases.getGlobalBufferManager().clearAllCaches();
+        ask(session, kernel, what);
+        final long pages = slottedPagesWithout(_ -> false);
+        final long without = slottedPagesWithout(page -> page.getStringRegionPayload() != null);
+        assertTrue(pages > 20, what + " left " + pages + " pages");
+        assertTrue(without <= 1, what + " did not use the column of " + without + " of " + pages + " pages");
+      });
+      // The largest number of a page says that none of its records pass, and then nobody has to look at their names.
+      Databases.getGlobalBufferManager().clearAllCaches();
+      ask(session, executor -> executor.executePredicateCount(null, SOURCE,
+          new PredicateNode.And(List.of(NOBODY, new PredicateNode.StrEq("name", "name 3")))), "a filter that nobody passes");
+      final int name;
+      try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+        name = cursor.keyForName("name");
+      }
+      final long pages = slottedPagesWithout(_ -> false);
+      final long notSearched = slottedPagesWithout(page -> ForcedForms.isSearchedByName(page, name));
+      assertTrue(pages > 20 && notSearched >= pages - 1, (pages - notSearched) + " of " + pages + " pages were searched");
+    }
+  }
+
+  private static void ask(final JsonResourceSession session, final Kernel kernel, final String what) {
+    final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 3, 1);
+    try {
+      assertNotNull(kernel.run(executor), what);
+    } finally {
+      executor.close();
     }
   }
 }

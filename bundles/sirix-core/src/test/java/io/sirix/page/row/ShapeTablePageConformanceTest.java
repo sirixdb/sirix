@@ -14,6 +14,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.ByteArrayOutputStream;
+import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -332,5 +333,40 @@ final class ShapeTablePageConformanceTest {
     if (at >= 3) {
       assertArrayEquals(damaged, ShapeFixture.image(page), "byte " + at);
     }
+  }
+
+  /**
+   * The shapes of a table that is not loaded stay as they were stored, in a page for each segment. They are outside of the heap, where no collector
+   * copies them, but for a few bytes: the objects that own memory outside would take as much.
+   */
+  @Test
+  void theBytesOfAPageAreOutsideOfTheHeapUnlessTheyAreFew() {
+    for (final int length : new int[] {4, 1_023, 1_024, 1_025, 5_000}) {
+      final byte[] shape = shapeOf(length).bytes();
+      assertEquals(length, shape.length);
+      final ShapeTablePage page = ShapeFixture.page(ShapeFixture.image(new ShapeTablePage(List.of(), new int[0], new int[0], 1, shape)));
+      assertArrayEquals(shape, page.storedShapes().toArray(ValueLayout.JAVA_BYTE));
+      assertEquals(length > 1_024, page.storedShapes().isNative(), length + " bytes");
+    }
+  }
+
+  /** A shape that takes so many bytes: as many records as fit, and names of two bytes for what is left. */
+  private static Shape shapeOf(final int length) {
+    final List<Entry> entries = new ArrayList<>();
+    entries.add(Entry.leaf(51, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, 0, 0));
+    final Entry next = Entry.leaf(51, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 0, 0);
+    while (new Shape(append(entries, next)).bytes().length <= length) {
+      entries.add(next);
+    }
+    for (int i = 1; new Shape(entries).bytes().length < length; i++) {
+      entries.set(i, Entry.leaf(51, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 1_000, 0));
+    }
+    return new Shape(entries);
+  }
+
+  private static List<Entry> append(final List<Entry> entries, final Entry next) {
+    final List<Entry> more = new ArrayList<>(entries);
+    more.add(next);
+    return more;
   }
 }
