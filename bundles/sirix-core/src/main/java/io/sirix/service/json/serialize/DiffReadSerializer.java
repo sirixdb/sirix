@@ -24,9 +24,8 @@ import static io.sirix.service.json.serialize.DiffReadTree.RETAINED;
 import static io.sirix.service.json.serialize.DiffReadTree.UPDATED;
 
 /**
- * Diff-annotated metadata read (REST-301..309) and its diff-tree form (REST-312). The caller owns
- * both immutable read transactions; an output is written only after classification and grouping
- * have succeeded. An instance writes one of the two forms, once.
+ * Diff-annotated metadata read (REST-301..309). The caller owns both immutable read transactions;
+ * an output is written only after classification and grouping have succeeded.
  */
 public final class DiffReadSerializer {
   private static final String[] CHANGE_NAMES =
@@ -104,34 +103,16 @@ public final class DiffReadSerializer {
     return config.hasDescendantCounts();
   }
 
-  /** Write the scope root's record with the {@code diff} member of REST-301. */
   public void serialize() {
     try {
-      writeRecord(0, true);
+      record(0);
       writer.flush();
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
     }
   }
 
-  /** Write the diff tree of REST-312: the same records inside the {@code sirix-diff-tree} object. */
-  public void serializeTree() {
-    try {
-      writer.object();
-      writer.field("format", "sirix-diff-tree");
-      revisions();
-      writer.name("root");
-      writeRecord(0, false);
-      totals();
-      writer.endObject();
-      writer.flush();
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
-  }
-
-  @SuppressWarnings("java:S3776") // runs for each row of the answer; splitting it would add calls
-  private void writeRecord(final int row, final boolean annotated) throws IOException {
+  private void record(final int row) throws IOException {
     final int type = display.type(row);
     writer.object();
     if (type != DiffReadDisplay.NODE) {
@@ -222,7 +203,7 @@ public final class DiffReadSerializer {
       } else {
         writer.array();
         for (int child = row + 1; child < display.end(row); child = display.end(child)) {
-          writeRecord(child, false);
+          record(child);
         }
         writer.endArray();
       }
@@ -232,13 +213,8 @@ public final class DiffReadSerializer {
       // kept on the new side.
       value(reader, kind);
     }
-    if (annotated) {
-      writer.name("diff");
-      writer.object();
-      revisions();
-      totals();
-      writer.field("hashed", hashed);
-      writer.endObject();
+    if (row == 0) {
+      envelope(source);
     }
     writer.endObject();
   }
@@ -312,18 +288,7 @@ public final class DiffReadSerializer {
     }
   }
 
-  /** The members both envelopes begin with: the version, the names and the compared revisions. */
-  private void revisions() throws IOException {
-    writer.field("version", 1);
-    writer.field("database", database);
-    writer.field("resource", resource);
-    writer.field("old-revision", oldReader.getRevisionNumber());
-    writer.field("new-revision", newReader.getRevisionNumber());
-  }
-
-  /** The members both envelopes share after them: the child range and the totals of the scope. */
-  private void totals() throws IOException {
-    final int source = (int) display.get(0, DiffReadDisplay.SOURCE);
+  private void envelope(final int source) throws IOException {
     long inserted = display.get(0, DiffReadDisplay.COUNT_INSERTED);
     long updated = display.get(0, DiffReadDisplay.COUNT_UPDATED);
     long deleted = display.get(0, DiffReadDisplay.COUNT_DELETED);
@@ -338,6 +303,13 @@ public final class DiffReadSerializer {
         }
       }
     }
+    writer.name("diff");
+    writer.object();
+    writer.field("version", 1);
+    writer.field("database", database);
+    writer.field("resource", resource);
+    writer.field("old-revision", oldReader.getRevisionNumber());
+    writer.field("new-revision", newReader.getRevisionNumber());
     if (first >= 0) {
       writer.name("childRange");
       writer.object();
@@ -351,6 +323,8 @@ public final class DiffReadSerializer {
     writer.name("totalChangeCounts");
     counts(inserted, updated, deleted, replaced);
     writer.field("grouped", display.grouped);
+    writer.field("hashed", hashed);
+    writer.endObject();
   }
 
   private static String side(final boolean old) {

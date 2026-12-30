@@ -28,14 +28,12 @@ import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.Size;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * REST-312 over REST-302 to REST-304: for generated histories of nested arrays, the diff tree of
- * every revision pair is the one a plain model predicts from the two trees alone, and its root is
- * the body of the diff-annotated read, byte for byte.
+ * REST-302 to REST-304: for generated histories of nested arrays, the diff-annotated read of every
+ * revision pair is the one a plain model predicts from the two trees alone.
  */
-final class DiffTreePropertyTest {
+final class DiffReadTreePropertyTest {
   private static final int INSERTED = 0;
   private static final int UPDATED = 1;
   private static final int DELETED = 2;
@@ -93,9 +91,9 @@ final class DiffTreePropertyTest {
   }
 
   @Property(tries = 150)
-  void theDiffTreeIsAFunctionOfTheTwoTrees(@ForAll("edits") @Size(max = 40) final List<Edit> edits,
+  void theAnswerIsAFunctionOfTheTwoTrees(@ForAll("edits") @Size(max = 40) final List<Edit> edits,
       @ForAll final boolean hashed) throws IOException {
-    final Path directory = Files.createTempDirectory("sirix-diff-tree-");
+    final Path directory = Files.createTempDirectory("sirix-diff-read-tree-");
     final Path path = directory.resolve("db");
     try {
       Databases.createJsonDatabase(new DatabaseConfiguration(path));
@@ -110,10 +108,8 @@ final class DiffTreePropertyTest {
           final List<Node> revisions = history(session, edits);
           for (int old = 1; old < revisions.size(); old++) {
             for (int recent = old + 1; recent <= revisions.size(); recent++) {
-              final String tree = answer(session, old, recent, true);
-              final String context = "revisions " + old + " and " + recent;
-              assertEquals(expected(revisions.get(old - 1), revisions.get(recent - 1)), actual(tree), context);
-              assertEquals(withoutDiff(answer(session, old, recent, false)), root(tree), context);
+              assertEquals(expected(revisions.get(old - 1), revisions.get(recent - 1)),
+                  actual(answer(session, old, recent), old, recent), "revisions " + old + " and " + recent);
             }
           }
         }
@@ -208,45 +204,26 @@ final class DiffTreePropertyTest {
     }
   }
 
-  private static String answer(final JsonResourceSession session, final int old, final int recent, final boolean tree) {
+  private static String answer(final JsonResourceSession session, final int old, final int recent) {
     final var output = new ByteArrayOutputStream();
     try (var before = session.beginNodeReadOnlyTrx(old); var after = session.beginNodeReadOnlyTrx(recent)) {
-      final var serializer = new DiffReadSerializer(before, after, "db", "r", 0, false, -1, false, -1, false,
-          Long.MAX_VALUE, 1_000_000, Integer.MAX_VALUE, false, output, new DiffReadWork(() -> false, null));
-      if (tree) {
-        // By name, so that this class also compiles, and then fails, before the form exists (CONV-308).
-        DiffReadSerializer.class.getMethod("serializeTree").invoke(serializer);
-      } else {
-        serializer.serialize();
-      }
-    } catch (final ReflectiveOperationException missing) {
-      throw new AssertionError(missing);
+      new DiffReadSerializer(before, after, "db", "r", 0, false, -1, false, -1, false, Long.MAX_VALUE, 1_000_000,
+          Integer.MAX_VALUE, false, output, new DiffReadWork(() -> false, null)).serialize();
     }
     return output.toString(StandardCharsets.UTF_8);
   }
 
-  /** The bytes of the {@code root} member: it is followed by {@code totalChanges} (REST-312). */
-  private static String root(final String tree) {
-    final int start = tree.indexOf("\"root\":") + "\"root\":".length();
-    return tree.substring(start, tree.lastIndexOf(",\"totalChanges\":"));
-  }
-
-  /** The annotated body without its last member, {@code diff} (REST-301). */
-  private static String withoutDiff(final String annotated) {
-    return annotated.substring(0, annotated.lastIndexOf(",\"diff\":")) + "}";
-  }
-
-  private static String actual(final String tree) {
-    final JsonObject answer = JsonParser.parseString(tree).getAsJsonObject();
-    assertEquals("sirix-diff-tree", answer.get("format").getAsString());
-    assertEquals(1, answer.get("version").getAsInt());
-    assertEquals("db", answer.get("database").getAsString());
-    assertEquals("r", answer.get("resource").getAsString());
-    assertTrue(answer.get("old-revision").getAsInt() < answer.get("new-revision").getAsInt());
-    final JsonObject counts = answer.getAsJsonObject("totalChangeCounts");
-    final StringBuilder text = new StringBuilder("total ").append(answer.get("totalChanges").getAsInt());
-    counts(counts, text).append('\n');
-    render(answer.getAsJsonObject("root"), 0, text);
+  private static String actual(final String answer, final int old, final int recent) {
+    final JsonObject root = JsonParser.parseString(answer).getAsJsonObject();
+    final JsonObject diff = root.getAsJsonObject("diff");
+    assertEquals(1, diff.get("version").getAsInt());
+    assertEquals("db", diff.get("database").getAsString());
+    assertEquals("r", diff.get("resource").getAsString());
+    assertEquals(old, diff.get("old-revision").getAsInt());
+    assertEquals(recent, diff.get("new-revision").getAsInt());
+    final StringBuilder text = new StringBuilder("total ").append(diff.get("totalChanges").getAsInt());
+    counts(diff.getAsJsonObject("totalChangeCounts"), text).append('\n');
+    render(root, 0, text);
     return text.toString();
   }
 

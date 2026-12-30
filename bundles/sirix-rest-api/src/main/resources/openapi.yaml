@@ -1244,19 +1244,8 @@ paths:
         Diffs of consecutive revisions are cached server-side; `include-data=true`
         additionally embeds the serialized subtree for inserts/replaces
         (default is the compact form without `data` for `jsonFragment` types).
-
-        With `format=tree` the response is the diff tree (`DiffTree`): the
-        records of the diff-annotated read of the same two revisions
-        (`GET /{database}/{resource}` with `diffAgainst`), changed paths
-        expanded and unchanged subtrees collapsed, inside one object with the
-        totals. In this form `maxDepth` and `include-data` are refused, and so
-        are the scope and budget parameters of the diff-annotated read.
       operationId: getDiff
       parameters:
-        - name: format
-          in: query
-          description: Form of the response. Absent for the flat list of update operations, `tree` for the diff tree. Any other value is refused.
-          schema: { type: string, enum: [tree] }
         - name: first-revision
           in: query
           required: true
@@ -1281,28 +1270,15 @@ paths:
           schema: { type: boolean, default: false }
       responses:
         '200':
-          description: The diff, as update operations or, with `format=tree`, as a diff tree.
-          headers:
-            Sirix-Diff-Source:
-              description: Source of a diff tree; absent on the flat diff.
-              schema: { type: string, enum: [recorded, accumulated, computed] }
+          description: The diff.
           content:
             application/json:
               schema:
-                oneOf:
-                  - $ref: '#/components/schemas/Diff'
-                  - $ref: '#/components/schemas/DiffTree'
+                $ref: '#/components/schemas/Diff'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404':
-          description: |
-            No route takes this request, because its `Accept` names no media type
-            the operation supports; or, with `format=tree`, the database or the
-            resource does not exist.
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -2034,27 +2010,6 @@ components:
           $ref: '#/components/schemas/DiffChangeCounts'
         grouped: { type: boolean }
         hashed: { type: boolean }
-
-    DiffTree:
-      type: object
-      description: The diff tree of two revisions. `root` is the record of the document's root value.
-      required: [format, version, database, resource, old-revision, new-revision, root, totalChanges, totalChangeCounts, grouped]
-      additionalProperties: false
-      properties:
-        format: { type: string, enum: [sirix-diff-tree] }
-        version: { type: integer, enum: [1] }
-        database: { type: string }
-        resource: { type: string }
-        old-revision: { type: integer, minimum: 1 }
-        new-revision: { type: integer, minimum: 2 }
-        root:
-          $ref: '#/components/schemas/DiffReadRecord'
-        childRange:
-          $ref: '#/components/schemas/DiffChildRange'
-        totalChanges: { type: integer, format: int64, minimum: 0 }
-        totalChangeCounts:
-          $ref: '#/components/schemas/DiffChangeCounts'
-        grouped: { type: boolean }
 
     DiffReadRecord:
       type: object

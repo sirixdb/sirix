@@ -108,7 +108,5 @@
     "io.sirix.mcp.BoundedQueryResultWorkBudgetTest",
     "io.sirix.mcp.BoundedSerializationAllocationBudgetTest"
   ],
-  "sirix-rest-api": [
-    "io.sirix.budget.DiffTreeWorkBudgetTest"
-  ]
+  "sirix-rest-api": []
 }

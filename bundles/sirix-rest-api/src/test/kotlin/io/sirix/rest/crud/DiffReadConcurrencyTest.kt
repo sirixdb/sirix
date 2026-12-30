@@ -31,8 +31,7 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
 
     private fun routes(name: String, target: Int) = listOf(
         "/db/$name?revision=$target&diffAgainst=1&withMetaData=all",
-        "/db/$name/diff?first-revision=1&second-revision=$target",
-        "/db/$name/diff?first-revision=1&second-revision=$target&format=tree"
+        "/db/$name/diff?first-revision=1&second-revision=$target"
     )
 
     @Test
@@ -122,7 +121,6 @@ internal class DiffReadConcurrencyTest : DiffReadFixture() {
         val probe = DiffReadObservation.binding()
         http {
             for (path in listOf("/db/recorded?revision=2&diffAgainst=1&withMetaData=all",
-                "/db/recorded/diff?first-revision=1&second-revision=2&format=tree",
                 "/db/recorded/diff?first-revision=1&second-revision=2&include-data=false",
                 "/db/recorded/diff?first-revision=1&second-revision=2&include-data=true")) {
                 // Awaiting the whole request includes the enriched cache it publishes after responding.

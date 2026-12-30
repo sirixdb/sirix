@@ -1,6 +1,6 @@
 # Diff-annotated JSON reads
 
-[REST-301 through REST-312](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope)
+[REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope)
 define the wire contract, cost bounds and acceptance tests. The diff tree is an
 opt-in extension to the resource read, not a replacement for the flat diff.
 
@@ -20,18 +20,6 @@ scope is the document root value. Select a collapsed node by `nodeId` and
 last child bounds. Include the side of **each** bound; a moved key can occur
 both as an old ghost and as a new record. Do not reuse the ordinary read's
 exclusive-start paging semantics for a diff range.
-
-The diff route answers the same tree in an envelope of its own
-([REST-312](../spec/REST-api.md#rest-312--diff-tree-form-of-the-diff-route)):
-
-```http
-GET /database/resource/diff?first-revision=6&second-revision=7&format=tree
-```
-
-Its `root` is the body of the diff-annotated read of the same pair without the
-`diff` member, byte for byte, and the totals stand beside it. Both forms run the
-same comparison and cost the same. The tree form always answers the whole
-document with the default budget and run threshold.
 
 For per-node history fields and their snapshot selection, see
 [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).

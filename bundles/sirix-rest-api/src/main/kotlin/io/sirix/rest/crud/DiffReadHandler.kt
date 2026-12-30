@@ -18,18 +18,14 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.withLock
 
-/**
- * The diff-annotated read on the resource GET route (REST-301) and its diff-tree form on the diff
- * route (REST-312). Both run the same computation; they differ in parameter names and envelope.
- */
+/** REST-301: the opt-in diff metadata mode on the existing resource GET route. */
 internal class DiffReadHandler(private val location: Path, private val accumulationLimit: Long) {
-    /** The validated question of either form. The new revision stays unresolved until a session is open. */
+    /** The validated question. The new revision stays unresolved until a session is open. */
     private class Request(
         val database: String, val resource: String, val oldRevision: Int, val newRevision: String?,
-        val newTimestamp: String? = null, val nodeId: Long = 0L, val oldSide: Boolean = false,
-        val first: Long = -1L, val firstOld: Boolean = false, val last: Long = -1L, val lastOld: Boolean = false,
-        val maxLevel: Long = Long.MAX_VALUE, val budget: Int = CHANGE_BUDGET, val runMin: Int = RUN_MIN,
-        val pretty: Boolean = false, val tree: Boolean = false
+        val newTimestamp: String?, val nodeId: Long, val oldSide: Boolean,
+        val first: Long, val firstOld: Boolean, val last: Long, val lastOld: Boolean,
+        val maxLevel: Long, val budget: Int, val runMin: Int, val pretty: Boolean
     )
 
     suspend fun handle(ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?) {
@@ -74,15 +70,6 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
             first ?: -1L, firstSide == "old", last ?: -1L, lastSide == "old", maxLevel, budget, runMin,
             ctx.queryParam("prettyPrint").isNotEmpty()
         ))
-    }
-
-    /** REST-312: `GET /{database}/{resource}/diff?format=tree`. */
-    suspend fun handleTree(ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?) {
-        for (parameter in REFUSED_ON_TREE) {
-            require(ctx.queryParam(parameter).isEmpty()) { "$parameter is not supported with format=tree" }
-        }
-        val pair = requireRevisionPair(ctx)
-        respond(ctx, observer, Request(database, resource, pair.first, pair.second.toString(), tree = true))
     }
 
     private suspend fun respond(ctx: RoutingContext, observer: DiffReadWork.Observer?, request: Request) {
@@ -156,12 +143,11 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                             val source = DiffReadSource.select(session.resourceConfig, database, resource,
                                 incarnation, oldRevision, revision, accumulationLimit, work)
                             val output = ResponseOutput()
-                            val serializer = DiffReadSerializer(
+                            DiffReadSerializer(
                                 old, new, database, resource, request.nodeId, request.oldSide,
                                 request.first, request.firstOld, request.last, request.lastOld, request.maxLevel,
                                 request.budget, request.runMin, request.pretty, output, work, source?.candidates
-                            )
-                            if (request.tree) serializer.serializeTree() else serializer.serialize()
+                            ).serialize()
                             Result(output.buffer, source?.name ?: "computed")
                         } finally {
                             new.close()
@@ -193,18 +179,6 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
             "start-revision", "end-revision", "start-revision-timestamp", "end-revision-timestamp"
         )
         private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER)
-
-        /**
-         * REST-312: parameters whose silent loss would change the question: those of the flat diff, the
-         * selections the tree does not offer yet, and those of the resource read.
-         */
-        private val REFUSED_ON_TREE = arrayOf(
-            "maxDepth", "include-data",
-            "startNodeKey", "startSide", "firstChildKey", "firstChildSide", "lastChildKey", "lastChildSide",
-            CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER,
-            "diffAgainst", "withMetaData", "revision", "revision-timestamp", "nodeId", "rootSide",
-            "startNodeSide", "maxLevel"
-        )
 
         /**
          * REST-310: a flag that turns true once the client of [ctx] is gone. The notification runs on the

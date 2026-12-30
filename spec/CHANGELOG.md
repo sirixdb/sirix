@@ -87,10 +87,6 @@
   has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
   byte changes its form.
 
-- Add [REST-312](REST-api.md#rest-312--diff-tree-form-of-the-diff-route): `format=tree` on the diff
-  route answers the tree of the diff-annotated read in an envelope of its own, from the same
-  comparison and at the same cost. [REST-208](REST-api.md) covers the flat response only, and an
-  unknown `format` is refused.
 - Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
   must not wait for each other either, a request whose client left before its worker started must not
   start its computation, and a record read counts as 16 page loads after a close.
