@@ -332,8 +332,8 @@ final class CorpusMembers {
     history.load(records(200)).commit();
     for (int revision = 2; revision < 150; revision++) {
       if (random.nextInt(3) == 0) {
-        for (int record = 0; record < together; record++) {
-          history.set(record, "id", revision);
+        for (int recordIndex = 0; recordIndex < together; recordIndex++) {
+          history.set(recordIndex, "id", revision);
         }
       } else if (random.nextInt(4) == 0) {
         history.set(random.nextInt(together), "id", -revision);
@@ -346,8 +346,8 @@ final class CorpusMembers {
       }
       history.set(always, "id", revision).commit();
     }
-    for (int record = 0; record < 200; record++) {
-      history.set(record, "amount", record + 0.5);
+    for (int recordIndex = 0; recordIndex < 200; recordIndex++) {
+      history.set(recordIndex, "amount", recordIndex + 0.5);
     }
     history.commit();
   }
@@ -550,9 +550,9 @@ final class CorpusMembers {
       final SplittableRandom random = new SplittableRandom(SEED);
       final JsonArray records = new JsonArray();
       for (int i = 0; i < 1_100; i++) {
-        final JsonObject record = new JsonObject();
-        record.addProperty("level", levels[random.nextInt(levels.length)]);
-        records.add(record);
+        final JsonObject recordObject = new JsonObject();
+        recordObject.addProperty("level", levels[random.nextInt(levels.length)]);
+        records.add(recordObject);
       }
       history.load(records)
              .index(
@@ -616,14 +616,14 @@ final class CorpusMembers {
     final SplittableRandom random = new SplittableRandom(SEED);
     final JsonArray records = new JsonArray(count);
     for (int i = 0; i < count; i++) {
-      final JsonObject record = JsonHistory.record("{\"group\":\"group-" + i % 3 + "\",\"count\":"
+      final JsonObject recordObject = JsonHistory.record("{\"group\":\"group-" + i % 3 + "\",\"count\":"
           + random.nextInt(1_000) + ",\"validFrom\":\"2020-01-01T00:00:00Z\",\"validTo\":\"2022-01-01T00:00:00Z\"}");
-      record.add(SPARSE + random.nextInt(SPARSE_COLUMNS), switch (random.nextInt(3)) {
+      recordObject.add(SPARSE + random.nextInt(SPARSE_COLUMNS), switch (random.nextInt(3)) {
         case 0 -> new JsonPrimitive("no number");
         case 1 -> new JsonPrimitive(i + 0.5);
         default -> new JsonPrimitive(i);
       });
-      records.add(record);
+      records.add(recordObject);
     }
     return records;
   }

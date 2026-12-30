@@ -902,6 +902,9 @@ public final class NodeReferencesSerializer {
       }
     }
 
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private boolean addChunkFromSlot(final HOTLeafPage leaf, final long ref, final long high,
         final @Nullable HOTTrieReader trie) {
       final int length = HOTLeafPage.refLength(ref);

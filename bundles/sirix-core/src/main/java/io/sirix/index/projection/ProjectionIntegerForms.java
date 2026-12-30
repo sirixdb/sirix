@@ -68,6 +68,9 @@ final class ProjectionIntegerForms {
     final short[] codes = new short[MAX_ENTRIES];
   }
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
   private ProjectionIntegerForms() {}
@@ -220,6 +223,9 @@ final class ProjectionIntegerForms {
   }
 
   /** The slot that holds {@code cell}, or the free one it belongs in. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static int slotOf(final Scratch scratch, final long cell) {
     final int start = (int) (cell * 0x9E3779B97F4A7C15L >>> Long.SIZE - HASH_BITS);
     int slot = start;

@@ -141,18 +141,20 @@ final class ProjectionAlpEncodingTest {
 
     final byte[] badScale = good.clone();
     badScale[9] = 19; // e > 18
-    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-        new ProjectionIndexRowGroupCodec.Cursor(badScale, 0), n));
+    final var cursor = new ProjectionIndexRowGroupCodec.Cursor(badScale, 0);
+    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursor, n));
 
     final byte[] badCount = good.clone();
     badCount[11] = (byte) 0xFF; // exceptionCount low byte → > rowCount
-    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-        new ProjectionIndexRowGroupCodec.Cursor(badCount, 0), n));
+    final var cursorValue = new ProjectionIndexRowGroupCodec.Cursor(badCount, 0);
+    assertThrows(IllegalStateException.class,
+        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursorValue, n));
 
     final byte[] reserved = good.clone();
     reserved[8] = 68; // unassigned selector
-    assertThrows(IllegalStateException.class, () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(
-        new ProjectionIndexRowGroupCodec.Cursor(reserved, 0), n));
+    final var cursorValue2 = new ProjectionIndexRowGroupCodec.Cursor(reserved, 0);
+    assertThrows(IllegalStateException.class,
+        () -> ProjectionIndexRowGroupCodec.decodeForBitPackedColumn(cursorValue2, n));
 
     final byte[] nestedEscape = good.clone();
     nestedEscape[23] = 65; // digits-stream forWidth byte — an escape INSIDE ALP is corruption

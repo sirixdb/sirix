@@ -1135,6 +1135,9 @@ public final class RegionTable implements AutoCloseable {
         : kindMask;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static RegionTable read(final BytesIn<?> source, final int requestedKindMask, final int deferMask,
       final boolean stopWhenSatisfied) {
     final int kindMask = withNumberDirectory(requestedKindMask);

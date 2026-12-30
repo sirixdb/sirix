@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -28,7 +29,7 @@ final class SuperblockOffsetsConformanceTest {
   void otherOffsetsAreRefused(final byte role, final int field, final long stored) {
     final ByteBuffer bytes = Superblock.build(role, MSB, LSB).order(ByteOrder.LITTLE_ENDIAN);
     assertDoesNotThrow(() -> Superblock.validate(bytes, role, "fixture"));
-    assertTrue(bytes.getLong(field) != stored, "the case changes the field");
+    assertNotEquals(stored, bytes.getLong(field), "the case changes the field");
     bytes.putLong(field, stored);
     bytes.putLong(56, LongHashFunction.xx3().hashBytes(bytes.array(), 0, 56));
     final SirixIOException refusal =

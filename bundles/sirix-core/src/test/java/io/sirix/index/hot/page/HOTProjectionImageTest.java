@@ -213,7 +213,8 @@ final class HOTProjectionImageTest {
     final long cold = image.retainedSizeBytes();
     assertThrows(IllegalStateException.class, image::prepareForCache);
     assertEquals(cold, image.retainedSizeBytes(), "nothing is published");
-    assertThrows(IllegalStateException.class, () -> image.select(wordKey(2), 0));
+    final var wordKeyValue = wordKey(2);
+    assertThrows(IllegalStateException.class, () -> image.select(wordKeyValue, 0));
   }
 
   @Test

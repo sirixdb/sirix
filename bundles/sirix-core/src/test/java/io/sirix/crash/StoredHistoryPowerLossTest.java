@@ -22,7 +22,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -165,7 +164,7 @@ final class StoredHistoryPowerLossTest {
             files.put(name, Arrays.equals(bytes, known)
                 ? known
                 : bytes);
-          } catch (final NoSuchFileException e) {
+          } catch (final NoSuchFileException _) {
             // Replaced by the other resource's thread while this one looked.
           }
         }

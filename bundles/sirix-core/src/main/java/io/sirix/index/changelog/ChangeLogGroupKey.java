@@ -101,6 +101,9 @@ public final class ChangeLogGroupKey {
   }
 
   /** The number of bytes that encoding the text in UTF-8 gives, without the array. */
+  // Sonar S127: the loop moves its own position by what it consumed. A second variable would add a
+  // store to every step.
+  @SuppressWarnings("java:S127")
   private static long utf8Length(final String text) {
     long length = 0;
     for (int at = 0; at < text.length(); at++) {

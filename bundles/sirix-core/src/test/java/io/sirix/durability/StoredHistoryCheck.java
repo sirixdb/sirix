@@ -223,6 +223,7 @@ public final class StoredHistoryCheck {
       }
       case BOOLEAN -> same(node.value, Boolean.toString(reader.getBooleanValue()), "truth value of " + at);
       default -> {
+        // The other kinds hold no value of their own.
       }
     }
   }
@@ -256,8 +257,8 @@ public final class StoredHistoryCheck {
 
   private static Set<Long> members(final State state, final String member, final Predicate<Node> filter) {
     final Set<Long> keys = new TreeSet<>();
-    for (final Node record : records(state)) {
-      final Node node = record.member(member);
+    for (final Node recordNode : records(state)) {
+      final Node node = recordNode.member(member);
       if (node != null && filter.test(node)) {
         keys.add(node.key);
       }
@@ -325,13 +326,13 @@ public final class StoredHistoryCheck {
     same(members(state, "num", indexed), collect(controller.openCASIndex(storage, numbers, (CASFilter) null)),
         "all numbers");
     final Set<String> asked = new TreeSet<>();
-    for (final Node record : records(state)) {
-      final String text = record.always("text").text();
+    for (final Node recordNode : records(state)) {
+      final String text = recordNode.always("text").text();
       if (asked.add(text)) {
         same(members(state, "text", node -> text.equals(node.value)),
             cas(controller, reader, texts, "text", new Str(text), SearchMode.EQUAL), "text = " + cut(text));
       }
-      final Node num = record.always("num");
+      final Node num = recordNode.always("num");
       if (asked.add("# " + num.value)) {
         same(members(state, "num", node -> node.number().compareTo(num.number()) == 0 && indexed.test(node)),
             cas(controller, reader, numbers, "num", new Dec(num.number()), SearchMode.EQUAL), "num = " + num.value);
@@ -365,15 +366,15 @@ public final class StoredHistoryCheck {
     final Set<Long> all = new TreeSet<>();
     tree.forEachRef(all::add);
     final Set<Long> records = new TreeSet<>();
-    records(state).forEach(record -> records.add(record.key));
+    records(state).forEach(recordNode -> records.add(recordNode.key));
     same(records, all, "all records with a valid time");
     for (int point = 0; point < 9; point++) {
       final Instant instant =
           Instant.ofEpochSecond(StoredHistory.START + point * (2 * StoredHistory.VALID_SPAN / 8) + point);
       final Set<Long> expected = new TreeSet<>();
-      for (final Node record : records(state)) {
-        if (validAt(record, instant)) {
-          expected.add(record.key);
+      for (final Node recordNode : records(state)) {
+        if (validAt(recordNode, instant)) {
+          expected.add(recordNode.key);
         }
       }
       final Set<Long> hits = new TreeSet<>();
@@ -382,15 +383,15 @@ public final class StoredHistoryCheck {
     }
   }
 
-  private static boolean validAt(final Node record, final Instant instant) {
-    return !Instant.parse(record.always("lo").text()).isAfter(instant)
-        && Instant.parse(record.always("hi").text()).isAfter(instant);
+  private static boolean validAt(final Node recordNode, final Instant instant) {
+    return !Instant.parse(recordNode.always("lo").text()).isAfter(instant)
+        && Instant.parse(recordNode.always("hi").text()).isAfter(instant);
   }
 
   private void paths(final JsonResourceSession session, final int revision, final State state) {
     final Map<String, Long> expected = new HashMap<>();
-    for (final Node record : records(state)) {
-      for (final Node member : record.children) {
+    for (final Node recordNode : records(state)) {
+      for (final Node member : recordNode.children) {
         expected.merge(member.name, 1L, Long::sum);
       }
     }
@@ -419,7 +420,7 @@ public final class StoredHistoryCheck {
         ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(storage, 0));
     same(true, metadata != null && !metadata.isStale(), "the projection is usable");
     final Map<Long, Node> records = new HashMap<>();
-    records(state).forEach(record -> records.put(record.key, record));
+    records(state).forEach(recordNode -> records.put(recordNode.key, recordNode));
     final List<Long> order = new ArrayList<>();
     boolean ordered = true;
     for (final byte[] payload : ProjectionIndexHOTStorage.readAllRowGroupsFromColumnSegmentSlots(storage, 0,
@@ -429,18 +430,18 @@ public final class StoredHistoryCheck {
       for (int row = 0; row < rows.getRowCount(); row++) {
         final long key = rows.recordKeys()[row];
         order.add(key);
-        final Node record = records.get(key);
-        same(true, record != null, "projection row of record " + key + " belongs to a record");
-        requireNonNull(record);
+        final Node recordNode = records.get(key);
+        same(true, recordNode != null, "projection row of record " + key + " belongs to a record");
+        requireNonNull(recordNode);
         for (int column = 0; column < StoredHistory.COLUMNS.size(); column++) {
-          projected(storage, metadata, rows, row, column, record);
+          projected(storage, metadata, rows, row, column, recordNode);
         }
       }
     }
     if (!ordered) {
       order.sort(null);
     }
-    final List<Long> expected = new ArrayList<>(records(state).stream().map(record -> record.key).toList());
+    final List<Long> expected = new ArrayList<>(records(state).stream().map(recordNode -> recordNode.key).toList());
     if (!ordered) {
       expected.sort(null);
     }
@@ -452,9 +453,9 @@ public final class StoredHistoryCheck {
    * not hold every value, and a query reads the document.
    */
   private void projected(final StorageEngineReader storage, final ProjectionIndexMetadata metadata,
-      final ProjectionIndexRowGroupPage rows, final int row, final int column, final Node record) {
-    final Node member = record.member(StoredHistory.COLUMNS.get(column));
-    final String at = "projection, record " + record.key + ", " + StoredHistory.COLUMNS.get(column);
+      final ProjectionIndexRowGroupPage rows, final int row, final int column, final Node recordNode) {
+    final Node member = recordNode.member(StoredHistory.COLUMNS.get(column));
+    final String at = "projection, record " + recordNode.key + ", " + StoredHistory.COLUMNS.get(column);
     final boolean present = (rows.presenceColumnBits(column)[row >> 6] >>> row & 1) != 0;
     final byte kind = rows.columnKind(column);
     if (!present) {
@@ -518,9 +519,9 @@ public final class StoredHistoryCheck {
     final Map<Long, Node> before = new TreeMap<>();
     final Map<Long, Node> after = new TreeMap<>();
     if (slab.baseRevision() > 0) {
-      records(history.revisions.get(slab.baseRevision())).forEach(record -> before.put(record.key, record));
+      records(history.revisions.get(slab.baseRevision())).forEach(recordNode -> before.put(recordNode.key, recordNode));
     }
-    records(history.revisions.get(revision)).forEach(record -> after.put(record.key, record));
+    records(history.revisions.get(revision)).forEach(recordNode -> after.put(recordNode.key, recordNode));
     final Set<Long> missing = new TreeSet<>(before.keySet());
     missing.addAll(after.keySet());
     missing.removeIf(key -> sameRow(before.get(key), after.get(key)));
@@ -548,15 +549,15 @@ public final class StoredHistoryCheck {
     return true;
   }
 
-  private void row(final byte[] kinds, final @Nullable Node record, final ChangeLogSlab.@Nullable Row row,
+  private void row(final byte[] kinds, final @Nullable Node recordNode, final ChangeLogSlab.@Nullable Row row,
       final String at) {
-    same(record == null, row == null, at + " exists");
-    if (record == null || row == null) {
+    same(recordNode == null, row == null, at + " exists");
+    if (recordNode == null || row == null) {
       return;
     }
     for (int column = 0; column < kinds.length; column++) {
       final String cell = at + ", " + StoredHistory.COLUMNS.get(column);
-      final Node member = record.member(StoredHistory.COLUMNS.get(column));
+      final Node member = recordNode.member(StoredHistory.COLUMNS.get(column));
       final boolean exact = (row.flags[column] & (ChangeLogSlab.UNREPRESENTABLE | ChangeLogSlab.NON_INTEGRAL)) == 0;
       if (!row.present(column)) {
         same(true, member == null || !exact, cell + " is absent and the row says so");
@@ -592,13 +593,13 @@ public final class StoredHistoryCheck {
       final Instant instant =
           Instant.ofEpochSecond(StoredHistory.START + point * (2 * StoredHistory.VALID_SPAN / 5) + 9);
       final Map<String, long[]> groups = new TreeMap<>();
-      for (final Node record : records(state)) {
-        if (validAt(record, instant)) {
-          final Node zone = record.member("zone");
+      for (final Node recordNode : records(state)) {
+        if (validAt(recordNode, instant)) {
+          final Node zone = recordNode.member("zone");
           final long[] group = groups.computeIfAbsent(zone == null
               ? ""
               : zone.value, ignored -> new long[] {0, 0, Long.MAX_VALUE, Long.MIN_VALUE});
-          final long price = record.always("price").number().longValueExact();
+          final long price = recordNode.always("price").number().longValueExact();
           group[0]++;
           group[1] += price;
           group[2] = Math.min(group[2], price);

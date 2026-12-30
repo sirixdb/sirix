@@ -205,9 +205,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     }
   }
 
-  private void changeFlags(final long record, final byte[] flags) {
+  private void changeFlags(final long recordKey, final byte[] flags) {
     final Long2ObjectOpenHashMap<byte[]> changes = flagWork().changes;
-    changes.put(record, flags);
+    changes.put(recordKey, flags);
     if (changes.size() >= FLAG_BUFFER || heldFlagBytes >= FLAG_BUFFER_BYTES) {
       writeFlagBlocks();
     }
@@ -270,20 +270,20 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     return ChangeLogFlagBlock.decodeRow(flagWork().row, 0, columns);
   }
 
-  /** The number of the flag row of {@code record}, or {@link ChangeLogFlagBlock#ABSENT}. */
-  private int locateFlags(final long record) {
-    return locateFlags(flagWork(), record >>> ChangeLogFlagBlock.SHIFT,
-        (int) record & (ChangeLogFlagBlock.RECORDS - 1));
+  /** The number of the flag row of {@code recordKey}, or {@link ChangeLogFlagBlock#ABSENT}. */
+  private int locateFlags(final long recordKey) {
+    return locateFlags(flagWork(), recordKey >>> ChangeLogFlagBlock.SHIFT,
+        (int) recordKey & (ChangeLogFlagBlock.RECORDS - 1));
   }
 
   /** Copy the row that was located last to the work area, unless it is there already. */
-  private void readFlags(final long record, final int row) {
+  private void readFlags(final long recordKey, final int row) {
     final ChangeLogFlagWork work = flagWork();
     final ChangeLogFlagBlock.Index index = work.index;
     if (index.rowsInside()) {
       return;
     }
-    final long block = record >>> ChangeLogFlagBlock.SHIFT;
+    final long block = recordKey >>> ChangeLogFlagBlock.SHIFT;
     final int stored = ChangeLogFlagBlock.groupBytes(row, index.rows(), columns);
     final int first = ChangeLogFlagBlock.partOfRow(row, columns);
     // Either the rows share one part, or a row begins its parts and fills all but the last.
@@ -395,6 +395,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
   }
 
   /** Apply the held changes block by block, in key order. */
+  // Sonar S127: the loop moves its own position by what it consumed. A second variable would add a
+  // store to every step.
+  @SuppressWarnings("java:S127")
   private void writeFlagBlocks() {
     final ChangeLogFlagWork work = flagWork;
     if (work == null || work.changes.isEmpty()) {
@@ -421,6 +424,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     heldFlagBytes = 0;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private void writeFlagBlock(final ChangeLogFlagWork work, final int from, final int to) {
     final ChangeLogFlagBlock flags = work.block;
     final long[] records = work.records;
@@ -448,6 +454,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     }
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void loadFlagBlock(final ChangeLogFlagBlock flags, final long block) {
     flags.clear();
     if (exceptionalRows == 0) {
@@ -501,6 +510,9 @@ public final class ChangeLogStorage extends AbstractHOTIndexWriter<byte[]> imple
     return ByteBuffer.allocate(9).put(SLABS).putInt(revision).putInt(chunk).array();
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static ChangeLogSlab read(final StorageEngineReader storage, final int projection, final int revision) {
     final PageReference root =
         storage.getChangeLogIndexPage(storage.getActualRevisionRootPage()).getIndexReference(projection);

@@ -308,6 +308,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    */
   private boolean addedReferences;
 
+  /** What an assertion says about a page that holds node history as runs. */
+  private static final String NO_SLOTS = "an encoded page has no slots";
   /** The frame holds the runs and lists of FMT-241 instead of a slot directory and a heap. */
   private boolean nodeHistoryRuns;
 
@@ -1856,6 +1858,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @param slotIndex the slot index to copy
    * @throws IllegalStateException if the source holds no record in that slot, in any stored form
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public void copySlotFromPage(final KeyValueLeafPage sourcePage, final int slotIndex) {
     if (sourcePage == null) {
       throw new NullPointerException("sourcePage");
@@ -3371,7 +3376,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /** Physical directory kind, intentionally ignoring the logical overflow sidecar. */
   public int getInlineSlotNodeKindId(final int slotNumber) {
-    assert !nodeHistoryRuns : "an encoded page has no slots";
+    assert !nodeHistoryRuns : NO_SLOTS;
     if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
       return 0;
     }
@@ -3410,7 +3415,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return the nodeKindId (&gt;0 for flyweight format, 0 for legacy)
    */
   public int getSlotNodeKindId(final int slotNumber) {
-    assert !nodeHistoryRuns : "an encoded page has no slots";
+    assert !nodeHistoryRuns : NO_SLOTS;
     final MemorySegment page = slottedPage;
     if (page != null && PageLayout.isSlotPopulated(page, slotNumber)) {
       return PageLayout.getDirNodeKindId(page, slotNumber);
@@ -4948,6 +4953,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return ofNodeHistory(newest.recordPageKey, revision, newest.resourceConfig, references, frame);
   }
 
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private static KeyValueLeafPage mergeIntoSlots(final List<? extends KeyValuePage<?>> fragments, final int revision,
       final Map<Long, PageReference> references) {
     final KeyValueLeafPage newest = (KeyValueLeafPage) fragments.getFirst();
@@ -5054,6 +5062,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return the bytes of one image with its DeweyID trailer, or 0, with nothing written, when a slot
    *         cannot hold the image or the largest page not all copies
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private int writeNodeHistoryImages(final MemorySegment from, final long shape, final int code, final int copies) {
     final int at = PageLayout.HEAP_START + cachedHeapEnd;
     int written = NodeHistoryFrame.writeRecordImage(from, shape, code, slottedPage, at);
@@ -5068,17 +5079,17 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final int length = written + (areDeweyIDsStored
         ? PageLayout.DEWEY_ID_TRAILER_SIZE
         : 0);
-    final int bytes = copies * length;
-    if (length > PageConstants.MAX_RECORD_SIZE || !canHold(bytes)) {
+    final int imageBytes = copies * length;
+    if (length > PageConstants.MAX_RECORD_SIZE || !canHold(imageBytes)) {
       return 0;
     }
-    growFor(bytes);
+    growFor(imageBytes);
     final MemorySegment page = slottedPage;
     if (written < length) {
       page.set(LE.SHORT, at + written, (short) 0); // no DeweyID
     }
-    for (int done = length; done < bytes; done <<= 1) {
-      MemorySegment.copy(page, at, page, at + done, Math.min(done, bytes - done));
+    for (int done = length; done < imageBytes; done <<= 1) {
+      MemorySegment.copy(page, at, page, at + done, Math.min(done, imageBytes - done));
     }
     return length;
   }
@@ -5488,7 +5499,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public MemorySegment getSlot(int slotNumber) {
-    assert !nodeHistoryRuns : "an encoded page has no slots";
+    assert !nodeHistoryRuns : NO_SLOTS;
     if (slottedPage == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber)) {
       return null;
     }

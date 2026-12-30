@@ -232,12 +232,12 @@ final class PowerLossRecordingStorage implements IOStorage {
           // this resource share one RevisionFileData view.
           final Path cacheKey = resourceConfig.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
                                                            .resolve(IOStorage.FILENAME);
-          final AsyncCache<Integer, RevisionFileData> cache = StorageType.CACHE_REPOSITORY.computeIfAbsent(cacheKey,
-              p -> Caffeine.newBuilder().maximumSize(10_000).<Integer, RevisionFileData>buildAsync());
+          final AsyncCache<Integer, RevisionFileData> revisionCache = StorageType.CACHE_REPOSITORY.computeIfAbsent(
+              cacheKey, p -> Caffeine.newBuilder().maximumSize(10_000).<Integer, RevisionFileData>buildAsync());
           final RevisionIndexHolder holder = StorageType.getRevisionIndexHolder(resourceConfig);
-          final var storage = new PowerLossRecordingStorage(resourceConfig, cache, holder,
+          final var storage = new PowerLossRecordingStorage(resourceConfig, revisionCache, holder,
               recording.apply(resourceConfig.resourcePath));
-          storage.loadRevisionFileDataIntoMemory(cache);
+          storage.loadRevisionFileDataIntoMemory(revisionCache);
           storage.loadRevisionIndex(holder);
           return storage;
         }

@@ -153,7 +153,8 @@ final class ChangeLogFlagBlockTest {
   @Test
   void unexceptionalRowsAndForeignOffsetsAreRefusedByTheWriter() {
     final ChangeLogFlagBlock block = new ChangeLogFlagBlock(2);
-    assertThrows(IllegalArgumentException.class, () -> block.set(0, packed(new byte[] {OBJECT, 0, 0})));
+    final var packedValue = packed(new byte[] {OBJECT, 0, 0});
+    assertThrows(IllegalArgumentException.class, () -> block.set(0, packedValue));
     assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {1}));
     assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {1, 0, 0}));
     assertThrows(IllegalArgumentException.class, () -> block.set(0, new byte[] {(byte) 0x80, 0}), "kind 2");
@@ -590,8 +591,8 @@ final class ChangeLogFlagBlockTest {
     block.set(8, packed(rows[2]));
     load(block, parts(one));
     assertChangedParts(block, 7);
-    for (int record = 0; record < 3; record++) {
-      assertArrayEquals(rows[record], lookup(parts(block), columns, record));
+    for (int recordIndex = 0; recordIndex < 3; recordIndex++) {
+      assertArrayEquals(rows[recordIndex], lookup(parts(block), columns, recordIndex));
     }
   }
 
@@ -655,6 +656,7 @@ final class ChangeLogFlagBlockTest {
     final byte[][] stored = parts(block);
     stored[at / 2048 + 1][at % 2048] = (byte) value;
     final ChangeLogFlagBlock damaged = load(stored, 6000);
-    assertThrows(IllegalStateException.class, () -> damaged.set(1, packed(row)));
+    final var packedValue = packed(row);
+    assertThrows(IllegalStateException.class, () -> damaged.set(1, packedValue));
   }
 }
