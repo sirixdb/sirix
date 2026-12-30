@@ -301,7 +301,7 @@ written ahead and changed again, a leaf in the slot of a merged away one, the si
 index. Each of the 21 was put into the code by hand and fails one of them.
 
 Two remarks for whoever joins this. The parts were judged with the `pr_mutation.py` of main (`d2b4de4c`). The older one of this branch
-reports 20 mutants as measured by no part; these are mutants that PIT itself leaves out as equivalent, which main's version knows. And the entry for
+reports 20 mutants as measured by no part; these are mutants that PIT's own filters leave out (accessors of a record, `return null` made null, the step of a loop), which main's version knows. And the entry for
 `AbstractHOTIndexWriter.mergeIntoStoredLeaf` was stale before this change: the merge of main moved its index from 207 to 209.
 
 ## What must be timed on a quiet machine
