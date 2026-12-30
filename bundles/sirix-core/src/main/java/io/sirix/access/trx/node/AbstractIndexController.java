@@ -687,6 +687,14 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
+  public void validateStructuralChange() {
+    final ChangeListener[] activeListeners = listenerSnapshot;
+    for (int i = 0; i < activeListeners.length; i++) {
+      activeListeners[i].validateStructuralChange();
+    }
+  }
+
+  @Override
   public void notifyBeforeStructuralChange(final long movedNodeKey) {
     final ChangeListener[] activeListeners = listenerSnapshot;
     for (int i = 0; i < activeListeners.length; i++) {

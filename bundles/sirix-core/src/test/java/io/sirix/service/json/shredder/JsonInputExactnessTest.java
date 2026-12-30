@@ -3,18 +3,24 @@
  */
 package io.sirix.service.json.shredder;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.google.gson.stream.JsonReader;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
 import io.sirix.node.NodeKind;
 import io.sirix.spec.Verifies;
 import java.io.IOException;
@@ -22,6 +28,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -119,13 +126,40 @@ final class JsonInputExactnessTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"[NaN]", "[Infinity]", "[a]", "['a']", "[01]", "[1.]", "[.5]", "[+1]", "[0x10]", "[1;2]",
+  @ValueSource(strings = {"[NaN]", "[Infinity]", "[-Infinity]", "[a]", "['a']", "[01]", "[1.]", "[.5]", "[+1]", "[0x10]", "[1;2]",
       "{a:1}", "{\"a\"=1}", "[1] // end", "[1,]", "[,1]", "[1f]"})
   @Verifies("TXN-921")
   void whatIsNoJsonIsRefused(final String text) throws IOException {
     for (final JsonReader reader : List.of(JsonShredder.createStringReader(text))) {
       try (reader; final JsonNodeTrx writer = session.beginNodeTrx()) {
         assertThrows(RuntimeException.class, () -> writer.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO));
+        writer.rollback();
+      }
+    }
+    assertEquals(0, session.getMostRecentRevisionNumber());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"NaN", "Infinity", "-Infinity"})
+  @Verifies("TXN-921")
+  void nonfiniteTokensAreRefusedByOrdinaryAndProjectedLoads(final String token) throws IOException {
+    final String text = "[{\"value\":1},{\"value\":" + token + "}]";
+    for (final JsonReader reader : readers(text)) {
+      try (reader; final JsonNodeTrx writer = session.beginNodeTrx()) {
+        assertThrows(RuntimeException.class, () -> writer.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO));
+        writer.rollback();
+      }
+    }
+    for (final boolean projected : new boolean[] {false, true}) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx();
+          final JsonParser parser = JacksonJsonShredder.createStringParser(text)) {
+        if (projected) {
+          final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+          final var definition = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+              List.of(parse("/[]/value", PathParser.Type.JSON)), List.of(Type.DBL), 0, IndexDef.DbType.JSON);
+          controller.createProjectionIndexesAtLoadStart(Set.of(definition), writer);
+        }
+        assertThrows(RuntimeException.class, () -> writer.insertSubtreeAsFirstChild(parser, JsonNodeTrx.Commit.NO));
         writer.rollback();
       }
     }

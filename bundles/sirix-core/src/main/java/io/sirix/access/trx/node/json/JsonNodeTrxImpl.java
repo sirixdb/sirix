@@ -927,11 +927,8 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkPrecondition();
         checkAccessAndCommit();
-        final NodeKind pk = getParentKind();
-        if (pk != NodeKind.ARRAY && pk != NodeKind.OBJECT_NAMED_ARRAY) {
-          throw new SirixUsageException(INSERT_NOT_ALLOWED_SINCE_PARENT_NOT_IN_AN_ARRAY_NODE);
-        }
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -982,11 +979,8 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
+        checkPrecondition();
         checkAccessAndCommit();
-        final NodeKind pk = getParentKind();
-        if (pk != NodeKind.ARRAY && pk != NodeKind.OBJECT_NAMED_ARRAY) {
-          throw new SirixUsageException(INSERT_NOT_ALLOWED_SINCE_PARENT_NOT_IN_AN_ARRAY_NODE);
-        }
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -1163,7 +1157,7 @@ final class JsonNodeTrxImpl extends
       moveTo(lastChildKey);
       try {
         return insertObjectRecordStructuralAsRightSibling(key, valueKind);
-      } catch (final SirixUsageException refusal) {
+      } catch (final RuntimeException refusal) {
         moveTo(objectKey);
         throw refusal;
       }
@@ -1735,7 +1729,7 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException("Insert is not allowed if current node is not an object node!");
       }
 
-      final byte[] text = textOf(value);
+      final byte[] text = preparePrimitiveText(value);
       final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
@@ -1798,7 +1792,7 @@ final class JsonNodeTrxImpl extends
             "Insert is not allowed if current node is not an object-key or named object-primitive node!");
       }
 
-      final byte[] text = textOf(value);
+      final byte[] text = preparePrimitiveText(value);
       final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
@@ -1945,7 +1939,7 @@ final class JsonNodeTrxImpl extends
       moveTo(lastChildKey);
       try {
         return insertObjectRecordWithPrimitiveAsRightSibling(key, value);
-      } catch (final SirixUsageException refusal) {
+      } catch (final RuntimeException refusal) {
         moveTo(objectKey);
         throw refusal;
       }
@@ -1973,7 +1967,7 @@ final class JsonNodeTrxImpl extends
             "Insert is not allowed if current node is not an object-key or named object-primitive node!");
       }
 
-      final byte[] text = textOf(value);
+      final byte[] text = preparePrimitiveText(value);
       final QNm name = nameToQNm.qNmFor(key);
       checkAccessAndCommitForInsert();
 
@@ -2013,7 +2007,7 @@ final class JsonNodeTrxImpl extends
   /**
    * Create a fused OBJECT_NAMED_* node based on the primitive value kind.
    *
-   * @param text the bytes of a value given as a {@code String}, from {@link #textOf}
+   * @param text the bytes of a value given as a {@code String}, from {@link #preparePrimitiveText}
    * @return the new node's key
    * @throws IllegalArgumentException if the value wraps a non-primitive (object / array)
    */
@@ -2035,10 +2029,6 @@ final class JsonNodeTrxImpl extends
           yield switch (primitiveNumber.primitiveType()) {
             case PrimitiveNumberValue.INT -> {
               final int intValue = (int) primitiveValue;
-              if (intValue != primitiveValue) {
-                throw new IllegalArgumentException(
-                    "Primitive INT carrier value is outside the int range: " + primitiveValue);
-              }
               yield nodeFactory.createJsonObjectNamedNumberNode(parentKey, leftSibKey, rightSibKey, pathNodeKey, key,
                   intValue, id).getNodeKey();
             }
@@ -2217,8 +2207,8 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
-        checkAccessAndCommit();
         checkPrecondition();
+        checkAccessAndCommit();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -2264,8 +2254,8 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
-        checkAccessAndCommit();
         checkPrecondition();
+        checkAccessAndCommit();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -2328,7 +2318,10 @@ final class JsonNodeTrxImpl extends
       }
 
       // The new text can be refused, so it is encoded while the old field is still there (TXN-921).
-      final byte[] text = textOf(value);
+      final NodeKind valueKind = value.getKind();
+      final byte[] text = valueKind == NodeKind.OBJECT || valueKind == NodeKind.ARRAY
+          ? null
+          : preparePrimitiveText(value);
       final ObjectRecordValue<?> newValue = text == null
           ? value
           : new ByteStringValue(text);
@@ -2539,24 +2532,28 @@ final class JsonNodeTrxImpl extends
   @Override
   public JsonNodeTrx insertStringValueAsFirstChild(final byte[] buf, final int off, final int len) {
     requireNonNull(buf);
+    Objects.checkFromIndexSize(off, len, buf.length);
     return insertPrimitiveAsChild(PrimitiveNodeType.STRING, buf, off, len, null, false, true, true);
   }
 
   @Override
   public JsonNodeTrx insertStringValueAsLastChild(final byte[] buf, final int off, final int len) {
     requireNonNull(buf);
+    Objects.checkFromIndexSize(off, len, buf.length);
     return insertPrimitiveAsChild(PrimitiveNodeType.STRING, buf, off, len, null, false, true, false);
   }
 
   @Override
   public JsonNodeTrx insertStringValueAsLeftSibling(final byte[] buf, final int off, final int len) {
     requireNonNull(buf);
+    Objects.checkFromIndexSize(off, len, buf.length);
     return insertPrimitiveAsSibling(PrimitiveNodeType.STRING, buf, off, len, null, false, true);
   }
 
   @Override
   public JsonNodeTrx insertStringValueAsRightSibling(final byte[] buf, final int off, final int len) {
     requireNonNull(buf);
+    Objects.checkFromIndexSize(off, len, buf.length);
     return insertPrimitiveAsSibling(PrimitiveNodeType.STRING, buf, off, len, null, false, false);
   }
 
@@ -2822,8 +2819,8 @@ final class JsonNodeTrxImpl extends
       if (nodeHashing.isBulkInsert()) {
         checkAccessAndCommitBulk();
       } else {
-        checkAccessAndCommit();
         checkPrecondition();
+        checkAccessAndCommit();
       }
 
       final StructNode currentNode = nodeReadOnlyTrx.getStructuralNodeView();
@@ -2970,13 +2967,46 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * The bytes of a value given as a {@code String}, taken before the insertion changes anything
-   * because the text can be refused (TXN-921); {@code null} for every other value.
+   * Validates the primitive carrier before mutation (TXN-921) and encodes a String payload.
+   * Returns {@code null} when no text encoding is required.
    */
-  private static byte @Nullable [] textOf(final ObjectRecordValue<?> value) {
-    return value.getKind() == NodeKind.STRING_VALUE && value.getValue() instanceof String text
-        ? Utf8.encode(text)
-        : null;
+  private static byte @Nullable [] preparePrimitiveText(final ObjectRecordValue<?> value) {
+    switch (value.getKind()) {
+      case STRING_VALUE -> {
+        if (value instanceof ByteStringValue bytes) {
+          Objects.checkFromIndexSize(bytes.getOffset(), bytes.getLength(), bytes.getValue().length);
+        } else {
+          final Object raw = value.getValue();
+          if (raw instanceof String text) {
+            return Utf8.encode(text);
+          }
+          if (!(raw instanceof byte[])) {
+            throw new IllegalArgumentException("STRING_VALUE payload must be String or byte[]");
+          }
+        }
+      }
+      case NUMBER_VALUE -> {
+        if (value instanceof PrimitiveNumberValue number) {
+          switch (number.primitiveType()) {
+            case PrimitiveNumberValue.INT -> {
+              final long intValue = number.primitiveValue();
+              if ((int) intValue != intValue) {
+                throw new IllegalArgumentException("Primitive INT carrier value is outside the int range: " + intValue);
+              }
+            }
+            case PrimitiveNumberValue.LONG -> { }
+            case PrimitiveNumberValue.NONE -> JsonNumber.requireStorable(number.getValue());
+            default -> throw new IllegalArgumentException("Unknown primitive number type: " + number.primitiveType());
+          }
+        } else if (!(value instanceof NumberValue)) {
+          JsonNumber.requireStorable((Number) value.getValue());
+        }
+      }
+      case BOOLEAN_VALUE -> requireNonNull((Boolean) value.getValue());
+      case NULL_VALUE -> { }
+      default -> throw new IllegalArgumentException("Fused object record requires a primitive value kind: " + value.getKind());
+    }
+    return null;
   }
 
   @Override
@@ -3019,6 +3049,9 @@ final class JsonNodeTrxImpl extends
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
         final long subtreeSize = toMove.getDescendantCount() + 1;
+        if (getFirstChildKey() != fromKey) {
+          indexController.validateStructuralChange();
+        }
         checkAccessAndCommit();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
@@ -3124,6 +3157,9 @@ final class JsonNodeTrxImpl extends
       if (fromKey == getNodeKey()) {
         throw new IllegalArgumentException("Can't move itself to right sibling of itself!");
       }
+      if (getNodeKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
+      }
 
       final DataRecord node = storageEngineWriter.getRecord(fromKey, IndexType.DOCUMENT, -1);
       if (node == null) {
@@ -3139,6 +3175,9 @@ final class JsonNodeTrxImpl extends
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
         final long subtreeSize = toMove.getDescendantCount() + 1;
+        if (getRightSiblingKey() != fromKey) {
+          indexController.validateStructuralChange();
+        }
         checkAccessAndCommit();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
@@ -3245,12 +3284,20 @@ final class JsonNodeTrxImpl extends
       if (hasLeftSibling() && getLeftSiblingKey() == fromKey) {
         return this;
       }
-      if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
-        moveToLeftSibling();
-        return moveSubtreeToRightSibling(fromKey);
-      } else {
+      final long anchorKey = getNodeKey();
+      if (anchorKey == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        throw new SirixUsageException("Move is not allowed: the document root has no siblings!");
+      }
+      try {
+        if (nodeReadOnlyTrx.getStructuralNode().hasLeftSibling()) {
+          moveToLeftSibling();
+          return moveSubtreeToRightSibling(fromKey);
+        }
         moveToParent();
         return moveSubtreeToFirstChild(fromKey);
+      } catch (final IllegalArgumentException | IllegalStateException | SirixUsageException refusal) {
+        moveTo(anchorKey);
+        throw refusal;
       }
     } finally {
       if (lock != null) {
@@ -3268,13 +3315,17 @@ final class JsonNodeTrxImpl extends
   private void checkMoveAncestors(final Node nodeToMove) {
     assert nodeToMove != null;
     final long startNodeKey = getNodeKey();
-    while (hasParent()) {
-      moveToParent();
-      if (getNodeKey() == nodeToMove.getNodeKey()) {
-        throw new IllegalStateException("Moving one of the ancestor nodes is not permitted!");
+    final long movedNodeKey = nodeToMove.getNodeKey();
+    try {
+      while (hasParent()) {
+        moveToParent();
+        if (getNodeKey() == movedNodeKey) {
+          throw new IllegalStateException("Moving one of the ancestor nodes is not permitted!");
+        }
       }
+    } finally {
+      moveTo(startNodeKey);
     }
-    moveTo(startNodeKey);
   }
 
   /**
@@ -3525,6 +3576,7 @@ final class JsonNodeTrxImpl extends
       // raced against the delay-scheduled commit thread (#1062). Must also run BEFORE the page
       // guard below — an auto-commit re-instantiates the page transaction, and the guard has to
       // come from the current one.
+      validateRemoval();
       checkAccessAndCommit();
 
       // CRITICAL FIX: Acquire a separate guard on the current node's page
@@ -3533,7 +3585,6 @@ final class JsonNodeTrxImpl extends
 
       try {
         final StructNode node = nodeReadOnlyTrx.getStructuralNode();
-        validateRemoval(node);
 
         // One count bracket for the whole removal: the removed subtree and every path node the
         // removal drops are applied once per ancestor (TXN-901, TXN-902). It opens after the last
@@ -3668,8 +3719,8 @@ final class JsonNodeTrxImpl extends
     }
   }
 
-  private void validateRemoval(final StructNode node) {
-    if (node.getKind() == NodeKind.JSON_DOCUMENT) {
+  private void validateRemoval() {
+    if (getKind() == NodeKind.JSON_DOCUMENT) {
       throw new SirixUsageException("Document root can not be removed.");
     }
     final var parentNodeKind = getParentKind();
@@ -3988,12 +4039,14 @@ final class JsonNodeTrxImpl extends
         throw new SirixUsageException("Not allowed if current node is not an object key node!");
       }
       final QNm renamed = nameToQNm.qNmFor(key);
-      checkAccessAndCommit();
       if (renamed.equals(nodeReadOnlyTrx.getName())) {
         // No-op rename: nothing changes, so no listener may observe a structural episode —
         // notifying here would (correctly) reject the call during an append-only bulk load.
+        checkAccessAndCommit();
         return this;
       }
+      indexController.validateStructuralChange();
+      checkAccessAndCommit();
       final JsonHashingMutation hashes = ((JsonNodeHashing) nodeHashing).mutation();
       final boolean updateHashes = (!nodeHashing.isBulkInsert() || nodeHashing.isAutoCommit()) && hashes.begin();
       final ImmutableJsonNode node = (ImmutableJsonNode) nodeReadOnlyTrx.getStructuralNode();
@@ -4985,12 +5038,23 @@ final class JsonNodeTrxImpl extends
       lock.lock();
     }
     try {
-      checkAccessAndCommit();
       final long anchor = getNodeKey();
       if (key <= getMaxNodeKey() && moveTo(key)) {
         moveTo(anchor);
         throw new IllegalStateException("JSON revision copy already allocated node " + key);
       }
+      final NodeKind sourceKind = rtx.getKind();
+      // processNode can copy a named container as an anonymous value when the destination
+      // accepts only anonymous values. Preserve that existing identity-copy behavior.
+      NodeKind copyKind = sourceKind;
+      if (sourceKind == NodeKind.OBJECT_NAMED_OBJECT || sourceKind == NodeKind.OBJECT_NAMED_ARRAY) {
+        final NodeKind parentKind = position == InsertPosition.AS_FIRST_CHILD ? getKind() : getParentKind();
+        if (parentKind != NodeKind.OBJECT && parentKind != NodeKind.OBJECT_NAMED_OBJECT) {
+          copyKind = sourceKind == NodeKind.OBJECT_NAMED_OBJECT ? NodeKind.OBJECT : NodeKind.ARRAY;
+        }
+      }
+      validateCopyPosition(copyKind, position);
+      checkAccessAndCommit();
       final var revisionRoot = storageEngineWriter.getActualRevisionRootPage();
       final long maxNodeKey = revisionRoot.getMaxNodeKeyInDocumentIndex();
       beginCompoundOperation();
@@ -5020,7 +5084,6 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_FIRST_CHILD);
       moveTo(nodeKey);
@@ -5041,7 +5104,6 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_LEFT_SIBLING);
       // The copied subtree root is the anchor's LEFT SIBLING, not its first child — the old
@@ -5065,7 +5127,6 @@ final class JsonNodeTrxImpl extends
     }
 
     try {
-      checkAccessAndCommit();
       final long nodeKey = getNodeKey();
       copy(rtx, InsertPosition.AS_RIGHT_SIBLING);
       moveTo(nodeKey);
@@ -5089,18 +5150,19 @@ final class JsonNodeTrxImpl extends
     assert trx != null;
     assert insert != null;
     final JsonNodeReadOnlyTrx rtx = trx.getResourceSession().beginNodeReadOnlyTrx(trx.getRevisionNumber());
-    assert rtx.getRevisionNumber() == trx.getRevisionNumber();
-    rtx.moveTo(trx.getNodeKey());
-    assert rtx.getNodeKey() == trx.getNodeKey();
-    if (rtx.getKind() == NodeKind.JSON_DOCUMENT) {
-      rtx.moveToFirstChild();
-    }
-
-    // One publication scope and one count bracket: the copy inserts its records one at a time, and
-    // a count-based auto-commit between two of them would publish half of the copied subtree and
-    // split its count deltas, which are applied once per ancestor (TXN-902). Storage epochs publish
-    // nothing and stay due, so a large copy keeps its memory bound.
     try {
+      assert rtx.getRevisionNumber() == trx.getRevisionNumber();
+      if (!rtx.moveTo(trx.getNodeKey())) {
+        throw new IllegalStateException("Copy source node does not exist in the source revision");
+      }
+      if (rtx.getKind() == NodeKind.JSON_DOCUMENT) {
+        rtx.moveToFirstChild();
+      }
+      validateCopyPosition(rtx.getKind(), insert);
+      checkAccessAndCommit();
+
+      // One publication scope and one count bracket: the copy inserts its records one at a time,
+      // so an automatic commit between them would publish half the copied subtree (TXN-902).
       beginAtomicOperation();
       try {
         beginCountedOperation();
@@ -5114,6 +5176,33 @@ final class JsonNodeTrxImpl extends
       }
     } finally {
       rtx.close();
+    }
+  }
+
+  private void validateCopyPosition(final NodeKind sourceKind, final InsertPosition insert) {
+    if (sourceKind == NodeKind.JSON_DOCUMENT || sourceKind == NodeKind.UNKNOWN) {
+      throw new UnsupportedOperationException("Copying node kind " + sourceKind + " is not supported.");
+    }
+    if (insert != InsertPosition.AS_FIRST_CHILD && insert != InsertPosition.AS_LEFT_SIBLING
+        && insert != InsertPosition.AS_RIGHT_SIBLING) {
+      throw new IllegalArgumentException("Unsupported copy insertion position: " + insert);
+    }
+    final NodeKind anchorKind = getKind();
+    final boolean named = sourceKind.playsObjectKeyRole();
+    if (insert == InsertPosition.AS_FIRST_CHILD) {
+      final boolean compatible = named
+          ? anchorKind == NodeKind.OBJECT || anchorKind == NodeKind.OBJECT_NAMED_OBJECT
+          : anchorKind == NodeKind.JSON_DOCUMENT || anchorKind == NodeKind.ARRAY
+              || anchorKind == NodeKind.OBJECT_NAMED_ARRAY;
+      if (!compatible) {
+        throw new SirixUsageException("Copy source and child insertion position are incompatible.");
+      }
+    } else if (named) {
+      if (!anchorKind.playsObjectKeyRole()) {
+        throw new SirixUsageException("Copying a named record as sibling requires a named record anchor.");
+      }
+    } else {
+      checkPrecondition();
     }
   }
 
