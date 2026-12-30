@@ -1100,7 +1100,8 @@ final class XmlNodeTrxImpl extends
       if (anchorKind != NodeKind.ELEMENT && anchorKind != NodeKind.XML_DOCUMENT) {
         throw new SirixUsageException("Inserting a child requires an element or document node!");
       }
-    } else if (anchorKind == NodeKind.XML_DOCUMENT || anchorKind == NodeKind.ATTRIBUTE || anchorKind == NodeKind.NAMESPACE) {
+    } else if (anchorKind == NodeKind.XML_DOCUMENT || anchorKind == NodeKind.ATTRIBUTE
+        || anchorKind == NodeKind.NAMESPACE) {
       throw new SirixUsageException("Inserting a sibling requires a structural node with a parent!");
     }
   }
@@ -1998,8 +1999,8 @@ final class XmlNodeTrxImpl extends
           checkNodeName(name);
         }
         final QNm oldName = getName();
-        final boolean bindingChanged = !oldName.getPrefix().equals(name.getPrefix())
-            || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
+        final boolean bindingChanged =
+            !oldName.getPrefix().equals(name.getPrefix()) || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
         if (!oldName.equals(name) || bindingChanged) {
           if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
               || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
@@ -2595,7 +2596,8 @@ final class XmlNodeTrxImpl extends
         }
         return this;
       } else {
-        throw new IllegalArgumentException("Replacing a document, attribute or namespace with an XML stream is not supported.");
+        throw new IllegalArgumentException(
+            "Replacing a document, attribute or namespace with an XML stream is not supported.");
       }
     } finally {
       if (lock != null) {
@@ -2739,7 +2741,8 @@ final class XmlNodeTrxImpl extends
       for (int i = 0; i < attributes; i++) {
         moveToAttribute(i);
         if (getNodeKey() != targetKey) {
-          if (kind == NodeKind.ATTRIBUTE && name.getLocalName().equals(storageEngineWriter.getName(getLocalNameKey(), NodeKind.ATTRIBUTE))
+          if (kind == NodeKind.ATTRIBUTE
+              && name.getLocalName().equals(storageEngineWriter.getName(getLocalNameKey(), NodeKind.ATTRIBUTE))
               && name.getNamespaceURI().equals(getNamespaceURI())) {
             throw new XmlNameConflictException("Attribute already exists: " + name);
           }
@@ -2770,7 +2773,9 @@ final class XmlNodeTrxImpl extends
 
   private boolean samePrefix(final String prefix) {
     final int prefixKey = getPrefixKey();
-    return prefixKey == -1 ? prefix.isEmpty() : prefix.equals(storageEngineWriter.getName(prefixKey, getKind()));
+    return prefixKey == -1
+        ? prefix.isEmpty()
+        : prefix.equals(storageEngineWriter.getName(prefixKey, getKind()));
   }
 
   private boolean conflictsWithCurrentBinding(final QNm name) {
@@ -2782,7 +2787,8 @@ final class XmlNodeTrxImpl extends
    */
   private void checkCurrentNode() {
     final NodeKind currentKind = getKind();
-    if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE || currentKind == NodeKind.XML_DOCUMENT) {
+    if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
+        || currentKind == NodeKind.XML_DOCUMENT) {
       throw new IllegalStateException("Current node must be a structural node with a parent!");
     }
   }

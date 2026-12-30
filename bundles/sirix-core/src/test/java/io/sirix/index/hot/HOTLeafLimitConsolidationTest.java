@@ -53,10 +53,8 @@ final class HOTLeafLimitConsolidationTest {
   Path directory;
 
   private enum Layout {
-    AGGREGATE(HOTIndexKind.TEMPORAL_AGGREGATE, 8),
-    AGGREGATE_LONG_KEYS(HOTIndexKind.TEMPORAL_AGGREGATE, 8),
-    ONE_SLAB(HOTIndexKind.CHANGE_LOG, 64),
-    SEVERAL_SLABS(HOTIndexKind.CHANGE_LOG, 32);
+    AGGREGATE(HOTIndexKind.TEMPORAL_AGGREGATE, 8), AGGREGATE_LONG_KEYS(HOTIndexKind.TEMPORAL_AGGREGATE,
+        8), ONE_SLAB(HOTIndexKind.CHANGE_LOG, 64), SEVERAL_SLABS(HOTIndexKind.CHANGE_LOG, 32);
 
     final HOTIndexKind kind;
     final int splitBit;
@@ -69,7 +67,9 @@ final class HOTLeafLimitConsolidationTest {
     byte[] key(final int group, final int entry) {
       return switch (this) {
         case AGGREGATE, AGGREGATE_LONG_KEYS -> {
-          final byte[] key = new byte[this == AGGREGATE_LONG_KEYS ? 22 : 13];
+          final byte[] key = new byte[this == AGGREGATE_LONG_KEYS
+              ? 22
+              : 13];
           key[0] = 2;
           key[1] = (byte) group;
           key[key.length - 1] = (byte) entry;
@@ -82,14 +82,14 @@ final class HOTLeafLimitConsolidationTest {
   }
 
   private static Stream<Arguments> cases() {
-    return Arrays.stream(VersioningType.values()).flatMap(strategy -> Stream.of(
-        Arguments.of(strategy, Layout.AGGREGATE, 2, false),
-        Arguments.of(strategy, Layout.AGGREGATE, 1, true),
-        Arguments.of(strategy, Layout.AGGREGATE_LONG_KEYS, 1, false),
-        Arguments.of(strategy, Layout.ONE_SLAB, 9, false),
-        Arguments.of(strategy, Layout.ONE_SLAB, 5, true),
-        Arguments.of(strategy, Layout.SEVERAL_SLABS, 5, false),
-        Arguments.of(strategy, Layout.SEVERAL_SLABS, 3, true)));
+    return Arrays.stream(VersioningType.values())
+                 .flatMap(strategy -> Stream.of(Arguments.of(strategy, Layout.AGGREGATE, 2, false),
+                     Arguments.of(strategy, Layout.AGGREGATE, 1, true),
+                     Arguments.of(strategy, Layout.AGGREGATE_LONG_KEYS, 1, false),
+                     Arguments.of(strategy, Layout.ONE_SLAB, 9, false),
+                     Arguments.of(strategy, Layout.ONE_SLAB, 5, true),
+                     Arguments.of(strategy, Layout.SEVERAL_SLABS, 5, false),
+                     Arguments.of(strategy, Layout.SEVERAL_SLABS, 3, true)));
   }
 
   @ParameterizedTest
@@ -102,7 +102,9 @@ final class HOTLeafLimitConsolidationTest {
     AbstractHOTIndexWriter.setConsolidationIntervalForTesting(1);
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("database"))) {
       assertTrue(database.createResource(ResourceConfiguration.newBuilder("resource")
-          .versioningApproach(strategy).maxNumberOfRevisionsToRestore(3).build()));
+                                                              .versioningApproach(strategy)
+                                                              .maxNumberOfRevisionsToRestore(3)
+                                                              .build()));
       try (JsonResourceSession session = database.beginResourceSession("resource")) {
         final Map<byte[], byte[]> model = new TreeMap<>(Arrays::compareUnsigned);
         try (JsonNodeTrx trx = session.beginNodeTrx()) {
@@ -110,7 +112,9 @@ final class HOTLeafLimitConsolidationTest {
           withWriter(engine, layout, writer -> install(engine, writer, layout, entriesPerPairMember, model));
           trx.commit();
         }
-        final int expectedChildren = mergeable ? 2 : 3;
+        final int expectedChildren = mergeable
+            ? 2
+            : 3;
         for (int round = 1; round <= 8; round++) {
           try (JsonNodeTrx trx = session.beginNodeTrx()) {
             final StorageEngineWriter engine = trx.getStorageEngineWriter();
@@ -166,10 +170,14 @@ final class HOTLeafLimitConsolidationTest {
     final int[] groups = {0, 0x20, 0x80};
     for (int child = 0; child < children.length; child++) {
       final HOTLeafPage leaf = new HOTLeafPage(allocator.getAsLong(), engine.getRevisionNumber(), kind);
-      final int count = child == 2 ? 1 : entriesPerPairMember;
+      final int count = child == 2
+          ? 1
+          : entriesPerPairMember;
       for (int entry = 0; entry < count; entry++) {
         final byte[] key = layout.key(groups[child], entry);
-        final byte[] value = HOTRawTrie.value(child == 2 ? 1 : 2048, child * 31 + entry);
+        final byte[] value = HOTRawTrie.value(child == 2
+            ? 1
+            : 2048, child * 31 + entry);
         assertTrue(leaf.put(key, value));
         model.put(key, value);
       }
@@ -197,8 +205,8 @@ final class HOTLeafLimitConsolidationTest {
     assertEquals(model.size(), result.storedKeyCount());
     try (HOTTrieReader reader = new HOTTrieReader(engine)) {
       for (final Map.Entry<byte[], byte[]> entry : model.entrySet()) {
-        assertArrayEquals(entry.getValue(), Objects.requireNonNull(reader.get(root, entry.getKey()))
-            .toArray(ValueLayout.JAVA_BYTE));
+        assertArrayEquals(entry.getValue(),
+            Objects.requireNonNull(reader.get(root, entry.getKey())).toArray(ValueLayout.JAVA_BYTE));
       }
     }
   }

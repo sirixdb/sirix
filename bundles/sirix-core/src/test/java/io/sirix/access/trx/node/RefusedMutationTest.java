@@ -106,7 +106,9 @@ final class RefusedMutationTest {
         database.createResource(ResourceConfiguration.newBuilder("data").hashType(HashType.ROLLING).build());
         try (final XmlResourceSession session = database.beginResourceSession("data")) {
           try (final XmlNodeTrx writer = session.beginNodeTrx()) {
-            writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r xmlns:p='u' xmlns:q='v' a='1' b='2'><c>text</c></r>"), XmlNodeTrx.Commit.No);
+            writer.insertSubtreeAsFirstChild(
+                XmlShredder.createStringReader("<r xmlns:p='u' xmlns:q='v' a='1' b='2'><c>text</c></r>"),
+                XmlNodeTrx.Commit.No);
             writer.commit();
           }
           try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx();
@@ -195,8 +197,8 @@ final class RefusedMutationTest {
   }
 
   private static void armProjection(final JsonNodeTrx writer) {
-    final var controller = (JsonIndexController) writer.getResourceSession()
-        .getWtxIndexController(writer.getRevisionNumber());
+    final var controller =
+        (JsonIndexController) writer.getResourceSession().getWtxIndexController(writer.getRevisionNumber());
     final var definition = IndexDefs.createProjectionIdxDef(parse("/[]/rows/[]", PathParser.Type.JSON),
         List.of(parse("/[]/rows/[]/score", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
     controller.createProjectionIndexesAtLoadStart(Set.of(definition), writer);
@@ -235,8 +237,8 @@ final class RefusedMutationTest {
   }
 
   static Stream<Case> refusals() {
-    return Stream.of(
-        json("remove document", w -> {}, (w, r) -> w.remove()),
+    return Stream.of(json("remove document", w -> {
+    }, (w, r) -> w.remove()),
         json("object left", JsonNodeTrx::moveToFirstChild, (w, r) -> w.insertObjectAsLeftSibling()),
         json("object right", JsonNodeTrx::moveToFirstChild, (w, r) -> w.insertObjectAsRightSibling()),
         json("array left", JsonNodeTrx::moveToFirstChild, (w, r) -> w.insertArrayAsLeftSibling()),
@@ -257,12 +259,18 @@ final class RefusedMutationTest {
         json("primitive child of object", RefusedMutationTest::jsonObject, (w, r) -> w.insertNullValueAsFirstChild()),
         json("object last child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertObjectAsLastChild()),
         json("array first child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertArrayAsFirstChild()),
-        json("string first child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertStringValueAsFirstChild("v")),
-        json("string last child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertStringValueAsLastChild("v")),
-        json("number first child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertNumberValueAsFirstChild(2)),
-        json("number last child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertNumberValueAsLastChild(2)),
-        json("boolean first child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertBooleanValueAsFirstChild(true)),
-        json("boolean last child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertBooleanValueAsLastChild(true)),
+        json("string first child of number", RefusedMutationTest::jsonScalar,
+            (w, r) -> w.insertStringValueAsFirstChild("v")),
+        json("string last child of number", RefusedMutationTest::jsonScalar,
+            (w, r) -> w.insertStringValueAsLastChild("v")),
+        json("number first child of number", RefusedMutationTest::jsonScalar,
+            (w, r) -> w.insertNumberValueAsFirstChild(2)),
+        json("number last child of number", RefusedMutationTest::jsonScalar,
+            (w, r) -> w.insertNumberValueAsLastChild(2)),
+        json("boolean first child of number", RefusedMutationTest::jsonScalar,
+            (w, r) -> w.insertBooleanValueAsFirstChild(true)),
+        json("boolean last child of number", RefusedMutationTest::jsonScalar,
+            (w, r) -> w.insertBooleanValueAsLastChild(true)),
         json("null last child of number", RefusedMutationTest::jsonScalar, (w, r) -> w.insertNullValueAsLastChild()),
         json("invalid string slice last child", JsonNodeTrx::moveToFirstChild,
             (w, r) -> ((InternalJsonNodeTrx) w).insertStringValueAsLastChild(new byte[1], 0, 2)),
@@ -285,7 +293,8 @@ final class RefusedMutationTest {
         json("invalid fused string carrier", RefusedMutationTest::jsonMember,
             (w, r) -> w.insertObjectRecordWithPrimitiveAsRightSibling("x", new ByteStringValue())),
         json("invalid fused integer carrier", RefusedMutationTest::jsonObject,
-            (w, r) -> w.insertObjectRecordWithPrimitiveAsFirstChild("x", new InvalidPrimitiveNumber(PrimitiveNumberValue.INT, Long.MAX_VALUE))),
+            (w, r) -> w.insertObjectRecordWithPrimitiveAsFirstChild("x",
+                new InvalidPrimitiveNumber(PrimitiveNumberValue.INT, Long.MAX_VALUE))),
         json("invalid primitive tag", RefusedMutationTest::jsonObject,
             (w, r) -> w.insertObjectRecordWithPrimitiveAsFirstChild("x", new InvalidPrimitiveNumber((byte) 99, 0))),
         json("invalid primitive carrier", RefusedMutationTest::jsonObject,
@@ -303,9 +312,11 @@ final class RefusedMutationTest {
         json("nonfinite named insert", RefusedMutationTest::jsonObject,
             (w, r) -> w.insertObjectRecordAsFirstChild("bad", new InvalidValue(NodeKind.NUMBER_VALUE, Double.NaN))),
         json("nonfinite primitive insert", RefusedMutationTest::jsonObject,
-            (w, r) -> w.insertObjectRecordWithPrimitiveAsFirstChild("bad", new InvalidValue(NodeKind.NUMBER_VALUE, Double.POSITIVE_INFINITY))),
+            (w, r) -> w.insertObjectRecordWithPrimitiveAsFirstChild("bad",
+                new InvalidValue(NodeKind.NUMBER_VALUE, Double.POSITIVE_INFINITY))),
         json("nonfinite named sibling", RefusedMutationTest::jsonMember,
-            (w, r) -> w.insertObjectRecordAsRightSibling("bad", new InvalidValue(NodeKind.NUMBER_VALUE, Float.NEGATIVE_INFINITY))),
+            (w, r) -> w.insertObjectRecordAsRightSibling("bad",
+                new InvalidValue(NodeKind.NUMBER_VALUE, Float.NEGATIVE_INFINITY))),
         json("invalid rename", RefusedMutationTest::jsonMember, (w, r) -> w.setObjectKeyName("x\uD800")),
         json("invalid set string", RefusedMutationTest::jsonMember, (w, r) -> w.setStringValue("v")),
         json("invalid set bool", RefusedMutationTest::jsonMember, (w, r) -> w.setBooleanValue(true)),
@@ -313,38 +324,31 @@ final class RefusedMutationTest {
         json("copy allocated key", JsonNodeTrx::moveToFirstChild, (w, r) -> {
           r.moveToFirstChild();
           w.copyNodeWithKey(r, InsertPosition.AS_FIRST_CHILD);
-        }),
-        json("copy first child of number", RefusedMutationTest::jsonScalar, (w, r) -> {
+        }), json("copy first child of number", RefusedMutationTest::jsonScalar, (w, r) -> {
           r.moveToFirstChild();
           w.copySubtreeAsFirstChild(r);
-        }),
-        json("copy right sibling of root", JsonNodeTrx::moveToFirstChild, (w, r) -> {
+        }), json("copy right sibling of root", JsonNodeTrx::moveToFirstChild, (w, r) -> {
           r.moveToFirstChild();
           w.copySubtreeAsRightSibling(r);
-        }),
-        json("move left sibling of document", w -> {},
-            (w, r) -> w.moveSubtreeToLeftSibling(w.getFirstChildKey())),
-        json("move right sibling of document", w -> {},
-            (w, r) -> w.moveSubtreeToRightSibling(w.getFirstChildKey())),
+        }), json("move left sibling of document", w -> {
+        }, (w, r) -> w.moveSubtreeToLeftSibling(w.getFirstChildKey())), json("move right sibling of document", w -> {
+        }, (w, r) -> w.moveSubtreeToRightSibling(w.getFirstChildKey())),
         json("move first child of number", RefusedMutationTest::jsonScalar,
             (w, r) -> w.moveSubtreeToFirstChild(w.getParentKey())),
         json("copy sibling", JsonNodeTrx::moveToFirstChild, (w, r) -> {
           r.moveToFirstChild();
           w.copySubtreeAsLeftSibling(r);
-        }),
-        json("move ancestor", w -> {
+        }), json("move ancestor", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
-        }, (w, r) -> w.moveSubtreeToRightSibling(w.getParentKey())),
-        json("move left refused by delegate", w -> {
+        }, (w, r) -> w.moveSubtreeToRightSibling(w.getParentKey())), json("move left refused by delegate", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
         }, (w, r) -> w.moveSubtreeToLeftSibling(w.getParentKey())),
         json("rename during append-only projection load", w -> {
           armProjection(w);
           jsonMember(w);
-        }, (w, r) -> w.setObjectKeyName("changed")),
-        json("move during append-only projection load", w -> {
+        }, (w, r) -> w.setObjectKeyName("changed")), json("move during append-only projection load", w -> {
           armProjection(w);
           w.moveToFirstChild();
         }, (w, r) -> {
@@ -373,30 +377,32 @@ final class RefusedMutationTest {
             (w, r) -> w.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("stream left sibling of namespace", RefusedMutationTest::xmlNamespace,
             (w, r) -> w.insertSubtreeAsLeftSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
-        xml("stream right sibling of document", w -> {},
-            (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
+        xml("stream right sibling of document", w -> {
+        }, (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("stream right sibling of root", XmlNodeTrx::moveToFirstChild,
             (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
-        xml("remove document", w -> {}, (w, r) -> w.remove()),
-        xml("text as document child", w -> {}, (w, r) -> w.insertTextAsFirstChild("v")),
-        xml("element child of attribute", RefusedMutationTest::xmlAttribute,
-            (w, r) -> w.insertElementAsFirstChild(new QNm("v"))),
-        xml("element left of document", w -> {}, (w, r) -> w.insertElementAsLeftSibling(new QNm("v"))),
-        xml("element right of namespace", RefusedMutationTest::xmlNamespace,
-            (w, r) -> w.insertElementAsRightSibling(new QNm("v"))),
-        xml("PI right of document", w -> {}, (w, r) -> w.insertPIAsRightSibling("target", "v")),
-        xml("comment left of document", w -> {}, (w, r) -> w.insertCommentAsLeftSibling("v")),
-        xml("comment right of document", w -> {}, (w, r) -> w.insertCommentAsRightSibling("v")),
-        xml("text left of document", w -> {}, (w, r) -> w.insertTextAsLeftSibling("v")),
-        xml("text right of document", w -> {}, (w, r) -> w.insertTextAsRightSibling("v")),
+        xml("remove document", w -> {
+        }, (w, r) -> w.remove()), xml("text as document child", w -> {
+        }, (w, r) -> w.insertTextAsFirstChild("v")), xml("element child of attribute",
+            RefusedMutationTest::xmlAttribute, (w, r) -> w.insertElementAsFirstChild(new QNm("v"))),
+        xml("element left of document", w -> {
+        }, (w, r) -> w.insertElementAsLeftSibling(new QNm("v"))), xml("element right of namespace",
+            RefusedMutationTest::xmlNamespace, (w, r) -> w.insertElementAsRightSibling(new QNm("v"))),
+        xml("PI right of document", w -> {
+        }, (w, r) -> w.insertPIAsRightSibling("target", "v")), xml("comment left of document", w -> {
+        }, (w, r) -> w.insertCommentAsLeftSibling("v")), xml("comment right of document", w -> {
+        }, (w, r) -> w.insertCommentAsRightSibling("v")), xml("text left of document", w -> {
+        }, (w, r) -> w.insertTextAsLeftSibling("v")), xml("text right of document", w -> {
+        }, (w, r) -> w.insertTextAsRightSibling("v")),
         xml("text child of text", RefusedMutationTest::xmlText, (w, r) -> w.insertTextAsFirstChild("v")),
         xml("PI invalid target", XmlNodeTrx::moveToFirstChild, (w, r) -> w.insertPIAsFirstChild("bad target", "v")),
-        xml("PI left of document", w -> {}, (w, r) -> w.insertPIAsLeftSibling("target", "v")),
+        xml("PI left of document", w -> {
+        }, (w, r) -> w.insertPIAsLeftSibling("target", "v")),
         xml("comment invalid", XmlNodeTrx::moveToFirstChild, (w, r) -> w.insertCommentAsRightSibling("--")),
         xml("text empty", XmlNodeTrx::moveToFirstChild, (w, r) -> w.insertTextAsRightSibling("")),
-        xml("attribute on document", w -> {}, (w, r) -> w.insertAttribute(new QNm("v"), "v")),
-        xml("rename attribute to existing name", RefusedMutationTest::xmlAttribute,
-            (w, r) -> w.setName(new QNm("b"))),
+        xml("attribute on document", w -> {
+        }, (w, r) -> w.insertAttribute(new QNm("v"), "v")),
+        xml("rename attribute to existing name", RefusedMutationTest::xmlAttribute, (w, r) -> w.setName(new QNm("b"))),
         xml("rename namespace to existing prefix", RefusedMutationTest::xmlNamespace,
             (w, r) -> w.setName(new QNm("different", "q", ""))),
         xml("rename element to conflicting namespace binding", XmlNodeTrx::moveToFirstChild,
@@ -405,26 +411,22 @@ final class RefusedMutationTest {
             (w, r) -> w.setName(new QNm("different", "p", "new"))),
         xml("rename invalid", RefusedMutationTest::xmlAttribute, (w, r) -> w.setName(new QNm("bad name"))),
         xml("value invalid", RefusedMutationTest::xmlAttribute, (w, r) -> w.setValue("\uD800")),
-        xml("duplicate namespace", XmlNodeTrx::moveToFirstChild,
-            (w, r) -> w.insertNamespace(new QNm("u", "p", ""))),
+        xml("duplicate namespace", XmlNodeTrx::moveToFirstChild, (w, r) -> w.insertNamespace(new QNm("u", "p", ""))),
         xml("replace root element with text", XmlNodeTrx::moveToFirstChild, (w, r) -> {
           r.moveToFirstChild();
           r.moveToFirstChild();
           r.moveToFirstChild();
           w.replaceNode(r);
-        }),
-        xml("PI child of text", w -> {
+        }), xml("PI child of text", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
           w.moveToFirstChild();
-        }, (w, r) -> w.insertPIAsFirstChild("target", "value")),
-        xml("comment child of text", w -> {
+        }, (w, r) -> w.insertPIAsFirstChild("target", "value")), xml("comment child of text", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
           w.moveToFirstChild();
-        }, (w, r) -> w.insertCommentAsFirstChild("value")),
-        xml("replace document with stream", w -> {},
-            (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
+        }, (w, r) -> w.insertCommentAsFirstChild("value")), xml("replace document with stream", w -> {
+        }, (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x/>"))),
         xml("replace root with stream after a top-level PI", w -> {
           w.moveToFirstChild();
           w.insertPIAsLeftSibling("pre", "v");
@@ -438,36 +440,30 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           r.moveToAttribute(1);
           w.replaceNode(r);
-        }),
-        xml("replace namespace with duplicate", RefusedMutationTest::xmlNamespace, (w, r) -> {
+        }), xml("replace namespace with duplicate", RefusedMutationTest::xmlNamespace, (w, r) -> {
           r.moveToFirstChild();
           r.moveToNamespace(1);
           w.replaceNode(r);
-        }),
-        xml("copy left sibling of document", w -> {}, (w, r) -> {
+        }), xml("copy left sibling of document", w -> {
+        }, (w, r) -> {
           r.moveToFirstChild();
           w.copySubtreeAsLeftSibling(r);
-        }),
-        xml("copy right sibling of root", XmlNodeTrx::moveToFirstChild, (w, r) -> {
+        }), xml("copy right sibling of root", XmlNodeTrx::moveToFirstChild, (w, r) -> {
           r.moveToFirstChild();
           w.copySubtreeAsRightSibling(r);
-        }),
-        xml("move left sibling of document", w -> {},
-            (w, r) -> w.moveSubtreeToLeftSibling(w.getFirstChildKey())),
-        xml("move right sibling of document", w -> {},
-            (w, r) -> w.moveSubtreeToRightSibling(w.getFirstChildKey())),
+        }), xml("move left sibling of document", w -> {
+        }, (w, r) -> w.moveSubtreeToLeftSibling(w.getFirstChildKey())), xml("move right sibling of document", w -> {
+        }, (w, r) -> w.moveSubtreeToRightSibling(w.getFirstChildKey())),
         xml("move first child of text", RefusedMutationTest::xmlText,
             (w, r) -> w.moveSubtreeToFirstChild(w.getParentKey())),
         xml("copy nonstructural source", XmlNodeTrx::moveToFirstChild, (w, r) -> {
           r.moveToFirstChild();
           r.moveToAttribute(0);
           w.copySubtreeAsFirstChild(r);
-        }),
-        xml("move left refused by delegate", w -> {
+        }), xml("move left refused by delegate", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
-        }, (w, r) -> w.moveSubtreeToLeftSibling(w.getParentKey())),
-        xml("move ancestor", w -> {
+        }, (w, r) -> w.moveSubtreeToLeftSibling(w.getParentKey())), xml("move ancestor", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
         }, (w, r) -> w.moveSubtreeToRightSibling(w.getParentKey())));

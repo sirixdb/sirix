@@ -1411,7 +1411,8 @@ public final class HOTIncrementalInsert {
               continue;
             }
             if (left.getEntryCount() + right.getEntryCount() > targetMaxEntries || left.segmentRefCount() != 0
-                || right.segmentRefCount() != 0 || (leafLimit != null && exceedsMergedLeafLimit(left, right, leafLimit))) {
+                || right.segmentRefCount() != 0
+                || (leafLimit != null && exceedsMergedLeafLimit(left, right, leafLimit))) {
               retainedCount = releaseConsolidationGuards(retainedLeaves, retainedCount, heldBeforePair, null);
               continue;
             }
@@ -1489,10 +1490,16 @@ public final class HOTIncrementalInsert {
   /** The union is sorted, so its prefix is the prefix of its two extreme keys. */
   private static boolean exceedsMergedLeafLimit(final HOTLeafPage left, final HOTLeafPage right,
       final LeafLimit limit) {
-    final byte[] first = (left.getEntryCount() == 0 ? right : left).getFirstKey();
-    final byte[] last = (right.getEntryCount() == 0 ? left : right).getLastKey();
+    final byte[] first = (left.getEntryCount() == 0
+        ? right
+        : left).getFirstKey();
+    final byte[] last = (right.getEntryCount() == 0
+        ? left
+        : right).getLastKey();
     final int mismatch = Arrays.mismatch(first, last);
-    final int shared = mismatch < 0 ? first.length : mismatch;
+    final int shared = mismatch < 0
+        ? first.length
+        : mismatch;
     return ordinarySizeWithPrefix(left, shared) + ordinarySizeWithPrefix(right, shared) > limit.bytes(first, shared);
   }
 
