@@ -740,6 +740,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * {@link #loadRecordPage} for a document page that is in memory with all indirect pages above it, without what that
    * asks for other indexes and other states of a page. The guard of this reader is on the page then.
    *
+   * <p>
+   * Each reader has a copy of its revision root that refers to no page in memory, so its first document page takes the long
+   * way, and that one loads the symbol tables of the texts.
+   *
    * @return the page, or {@code null} if it has to be found the long way: the writer has its own pages, and a page can
    *         be absent, not loaded, evicted, or in need of its global strings
    */
@@ -747,7 +751,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (trxIntentLog != null) {
       return null;
     }
-    ensureFsstSymbolTablesLoaded(); // it looks for other pages, so before this one is held
     final PageReference reference = documentPageReferenceInMemory(recordPageKey);
     // Once a page has its global strings it keeps them, so that can be asked before the page is held. A page that let itself
     // be held is not closed and has its records.
