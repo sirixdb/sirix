@@ -1335,6 +1335,108 @@ final class RowLanesConformanceTest {
     assertTrue(refused > 50, refused + " pages refused");
   }
 
+  /** One field, as text or number: few texts of a column, of three forms, then texts of their own, of three forms, then numbers. */
+  private static byte[] valueOfForm(final int form, final Random random) {
+    final Random few = new Random(form * 100 + random.nextInt(9));
+    return switch (form) {
+      case 0 -> RowRecordFixture.text("w\u00f6rter \u4e16 " + few.nextInt() + " \u20ac");
+      case 1 -> RowRecordFixture.text(Long.toString(10_000_000_000_000L + few.nextLong(1L << 40)));
+      case 2 -> RowRecordFixture.text("%016x".formatted(few.nextLong()));
+      case 3 -> RowRecordFixture.text("own \u00e4\u4e16".repeat(random.nextInt(4)) + random.nextInt());
+      case 4 -> RowRecordFixture.text(Long.toString(10_000_000_000_000L + random.nextLong(1L << 40)));
+      case 5 -> RowRecordFixture.text("%016x".formatted(random.nextLong()));
+      default -> RowRecordFixture.number(2, random.nextInt());
+    };
+  }
+
+  /**
+   * Objects with a field that has the same name in all of them and a path and a form of its own for each number of fields.
+   *
+   * @param forms what the field of a row is, by the number of fields in its object, from 1 on
+   */
+  private static List<RowRecordFixture> oneNameOnManyPaths(final int[] forms, final Random random) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int root = 0;;) {
+      final int fields = 1 + random.nextInt(forms.length);
+      if (root + fields >= 1_024) {
+        return records;
+      }
+      records.add(new RowRecordFixture(root, 24, new long[] {5_000, root + fields + 1, -1, root + 1, root + fields}, fields, fields, -1,
+          0, -1, 1, null));
+      for (int field = 0; field < fields; field++) {
+        final int slot = root + 1 + field;
+        final int form = field == 0
+            ? forms[fields - 1]
+            : 6;
+        records.add(new RowRecordFixture(slot, form == 6
+            ? 49
+            : 50,
+            new long[] {root, field == fields - 1
+                ? -1
+                : slot + 1,
+                field == 0
+                    ? -1
+                    : slot - 1,
+                -1, -1},
+            0, 0, 1 + field, field == 0
+                ? 1 + form
+                : 20 + field,
+            -1, 1, valueOfForm(form, random)));
+      }
+      root += fields + 1;
+    }
+  }
+
+  /** A name can be on several paths, whose columns have dictionaries, texts of the rows and numbers, in any order. */
+  @Property(tries = 300)
+  void theTextsOfANameOnManyPaths(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final List<RowRecordFixture> stored = oneNameOnManyPaths(random.ints(1 + random.nextInt(8), 0, 7).toArray(), random);
+    final Map<Integer, RowRecordFixture> records = new TreeMap<>();
+    stored.forEach(record -> records.put(record.slot(), record));
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (KeyValueLeafPage page =
+        RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, stored, shapes), shapes.table())) {
+      final RowPage rows = page.rows();
+      new RowRecord().moveToRow(rows, 0); // has the places of all values written
+      final RowLanes lanes = RowLanes.ofField(1, -1);
+      final int groups = lanes.open(rows);
+      checkTextsOfPage(lanes, groups, records);
+      for (int group = 0; group < groups; group++) {
+        if (lanes.lane(group, 0) == ValueClass.TEXT) {
+          final long[] taken = new long[16];
+          lanes.textsOfPage(new long[1_024], taken);
+          assertTrue((taken[group >>> 6] >>> group & 1) != 0, "a group with texts is left out");
+        }
+      }
+    }
+  }
+
+  /** On a page of two bodies each packed dictionary starts with its first text, wherever its body is. */
+  @Test
+  void aPackedDictionaryStartsWithItsFirstText() {
+    final Random random = new Random(4);
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<RowRecordFixture> older = oneNameOnManyPaths(new int[] {1, 2}, random);
+    final List<RowRecordFixture> newer = oneNameOnManyPaths(new int[] {2, 1}, random).subList(0, 300);
+    try (KeyValueLeafPage below = RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, older, shapes), shapes.table());
+        KeyValueLeafPage above = RowPageReaderPropertyTest.open(RowPageReaderConformanceTest.image(0, newer, shapes), shapes.table());
+        KeyValueLeafPage merged = RowLeaf.merge(List.of(above, below), 77, shapes.table())) {
+      final RowPage rows = merged.rows();
+      assertEquals(2, rows.fragments());
+      final RowLanes lanes = RowLanes.ofField(1, -1);
+      final int groups = lanes.open(rows);
+      final Set<Long> dictionaries = new HashSet<>();
+      for (int group = 0; group < groups; group++) {
+        assertEquals(ValueClass.TEXT, lanes.lane(group, 0));
+        assertTrue(lanes.different() > 1, "no dictionary");
+        assertEquals(lanes.textOfCode(0) & 0xFFFF_FFFFL, lanes.dictionary());
+        dictionaries.add(lanes.dictionary());
+      }
+      assertEquals(4, dictionaries.size(), "two columns in each of two bodies");
+    }
+  }
+
   /** A page has a record in each of its slots, each a text, and nearly every one is a text of its own that the dictionary has. */
   @Test
   void theTextsOfTheLargestDictionary() {
