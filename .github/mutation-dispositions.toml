@@ -3777,6 +3777,20 @@ sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
 
 [[mutant]]
 class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "valueBucket"
+descriptor = "(JILio/sirix/api/StorageEngineReader;)Lio/sirix/node/ValueDictionaryValueBucketNode;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [19]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
+justification = """The check compares (firstId - 1) >>> 8 with the number of the bucket. Every ValueDictionaryValueBucketNode, one
+that was read from a page too, goes through its constructor, which refuses a firstId that is not 256 * k + 1 with k >= 0
+(VALUES_PER_BUCKET is 256). firstId - 1 is then 256 * k and firstId + 1 is 256 * k + 2. Neither leaves the int range,
+and both give k when shifted by 8, so the check accepts and refuses the same nodes in either form at the same cost."""
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
 method = "writeCollisionPlan"
 descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
