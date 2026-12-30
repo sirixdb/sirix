@@ -343,7 +343,7 @@ final class RowReadAllocationBudgetTest {
     final Path file = directory.resolve("compared");
     final byte[] text = "t".repeat(200).getBytes(StandardCharsets.UTF_8);
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final JsonResourceSession session = database.beginResourceSession("r");
@@ -380,7 +380,7 @@ final class RowReadAllocationBudgetTest {
   void aCopyFromAnotherPageAllocatesNothingButTheHold() {
     final Path file = directory.resolve("pages");
     Databases.createJsonDatabase(new DatabaseConfiguration(file));
-    try (final RowPagesSwitch _ = RowPagesSwitch.on();
+    try (final ForcedForms _ = ForcedForms.rows();
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final JsonResourceSession session = database.beginResourceSession("r");
