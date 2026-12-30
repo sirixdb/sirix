@@ -1275,7 +1275,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     return (P) privateCopy;
   }
 
-  /** A private name page for the intent log: the copy that the lookups have built, if there is one. */
+  /**
+   * A private name page for the intent log: the copy that the lookups have built, if there is one.
+   */
   private NamePage takeNamePageCopy(final NamePage historicalPage) {
     final NamePage copy = unchangedNamePage == null
         ? NamePage.copyForWrite(historicalPage)

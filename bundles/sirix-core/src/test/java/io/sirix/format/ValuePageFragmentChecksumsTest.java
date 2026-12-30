@@ -50,10 +50,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-249 below the value page (FMT-274): the value page itself, the indirect pages of its sub-tries
- * and every fragment of their record pages. The store has only what the test puts there, so each
- * page that a revision reaches from slot 15 is known, and a read of everything needs each fragment
- * that the newest revision names unless a newer one covers it.
+ * FMT-249 below the value page (FMT-274): the value page itself, the indirect pages of its
+ * sub-tries and every fragment of their record pages. The store has only what the test puts there,
+ * so each page that a revision reaches from slot 15 is known, and a read of everything needs each
+ * fragment that the newest revision names unless a newer one covers it.
  */
 @Isolated
 @Verifies("FMT-249")
@@ -84,9 +84,9 @@ final class ValuePageFragmentChecksumsTest {
   }
 
   /**
-   * In every revision each reference from slot 15 down has the checksum of the head, and each head the
-   * checksums of exactly the older fragments that the reference names. The test computes them from
-   * the bytes of the file.
+   * In every revision each reference from slot 15 down has the checksum of the head, and each head
+   * the checksums of exactly the older fragments that the reference names. The test computes them
+   * from the bytes of the file.
    */
   @ParameterizedTest(name = "{0}, window {1}")
   @CsvSource({"FULL, 1", "FULL, 3", "DIFFERENTIAL, 1", "DIFFERENTIAL, 2", "DIFFERENTIAL, 3", "DIFFERENTIAL, 8",
@@ -143,9 +143,9 @@ final class ValuePageFragmentChecksumsTest {
   }
 
   /**
-   * Every page that the newest revision needs below slot 15, one after the other: with a changed byte,
-   * with a changed byte of its checksum list, with an older fragment of the same page and with a
-   * valid page of the same kind from another place. No read gives an answer, and each is refused as
+   * Every page that the newest revision needs below slot 15, one after the other: with a changed
+   * byte, with a changed byte of its checksum list, with an older fragment of the same page and with
+   * a valid page of the same kind from another place. No read gives an answer, and each is refused as
    * corruption.
    */
   @ParameterizedTest(name = "{0}, window {1}")
@@ -236,8 +236,7 @@ final class ValuePageFragmentChecksumsTest {
     final List<Chain> chains = new ArrayList<>();
     final Deque<PageReference> open = new ArrayDeque<>();
     for (final PageReference child : ParentPageStores.children(configuration, root)) {
-      if (child.getKey() != Constants.NULL_ID_LONG
-          && pages.get(child.getKey()).kind() == PageKind.VALUE_PAGE) {
+      if (child.getKey() != Constants.NULL_ID_LONG && pages.get(child.getKey()).kind() == PageKind.VALUE_PAGE) {
         open.add(child);
       }
     }

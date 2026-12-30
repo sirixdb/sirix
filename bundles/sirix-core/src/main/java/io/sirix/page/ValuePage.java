@@ -155,7 +155,8 @@ public final class ValuePage implements IndexRootPage {
    * the cache names the revision, since a key alone has another meaning after a revert or a
    * truncation, and the header of a dictionary is rewritten under its key. A writer neither reads nor
    * fills that cache: its revision number does not stand for a content before the commit. It has a
-   * memo of its own. A truncation, after which revision numbers are given out again, clears the cache.
+   * memo of its own. A truncation, after which revision numbers are given out again, clears the
+   * cache.
    *
    * @param key the key of the record
    * @param reader the reader of the revision

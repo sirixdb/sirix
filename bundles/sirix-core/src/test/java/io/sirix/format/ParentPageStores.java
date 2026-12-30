@@ -47,10 +47,10 @@ public final class ParentPageStores {
   public static final String RESOURCE = "resource";
 
   /** Page kinds whose body holds child references. */
-  private static final Set<PageKind> PARENTS =
-      EnumSet.of(PageKind.NAMEPAGE, PageKind.INDIRECTPAGE, PageKind.REVISIONROOTPAGE, PageKind.PATHSUMMARYPAGE,
-          PageKind.CASPAGE, PageKind.PATHPAGE, PageKind.DEWEYIDPAGE, PageKind.HOT_INDIRECT_PAGE, PageKind.VECTORPAGE,
-          PageKind.PROJECTIONPAGE, PageKind.VALIDTIMEPAGE, PageKind.TEMPORAL_AGGREGATEPAGE, PageKind.CHANGE_LOGPAGE, PageKind.VALUE_PAGE);
+  private static final Set<PageKind> PARENTS = EnumSet.of(PageKind.NAMEPAGE, PageKind.INDIRECTPAGE,
+      PageKind.REVISIONROOTPAGE, PageKind.PATHSUMMARYPAGE, PageKind.CASPAGE, PageKind.PATHPAGE, PageKind.DEWEYIDPAGE,
+      PageKind.HOT_INDIRECT_PAGE, PageKind.VECTORPAGE, PageKind.PROJECTIONPAGE, PageKind.VALIDTIMEPAGE,
+      PageKind.TEMPORAL_AGGREGATEPAGE, PageKind.CHANGE_LOGPAGE, PageKind.VALUE_PAGE);
 
   private ParentPageStores() {}
 
