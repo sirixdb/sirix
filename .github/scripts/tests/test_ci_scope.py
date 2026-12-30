@@ -867,8 +867,36 @@ class RetryEvidenceTest(unittest.TestCase):
         self.assertEqual(result['checks'][names[-1]]['state'], 'passed')
 
     def test_workflow_fetches_all_attempts_for_this_run(self):
+        """CONV-502 requires evidence fetching even when mutation failures are advisory.
+
+        Observe the executed CLI arguments: a comment or unused options array cannot
+        satisfy the requirement to acquire evidence before judging.
+        """
         job = load(WORKFLOWS / 'gradle.yml')['jobs']['Verdict']
-        self.assertTrue(any('--fetch-jobs' in step.get('run', '') for step in job['steps']))
+        boundary = '''python3() {
+          printf '%s\\0' "$@" >> "$VERDICT_COMMANDS"
+          printf '\\0' >> "$VERDICT_COMMANDS"
+        }
+        '''
+        for blocking in ('true', 'false', None):
+            with self.subTest(mutation_blocking=blocking), \
+                    tempfile.TemporaryDirectory(dir=ROOT) as temp:
+                capture = Path(temp) / 'commands'
+                env = {**os.environ, 'RUNNER_TEMP': temp, 'VERDICT_COMMANDS': str(capture),
+                       'MUTATION_BLOCKING': blocking}
+                if blocking is None:
+                    del env['MUTATION_BLOCKING']
+                for step in job['steps']:
+                    if 'run' in step:
+                        result = subprocess.run(['bash', '--noprofile', '--norc', '-e', '-o',
+                                                 'pipefail', '-c', boundary + step['run']],
+                                                cwd=ROOT, env=env, capture_output=True, text=True)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(capture.exists(), 'the workflow must invoke the verdict CLI')
+                calls = [record.split('\0') for record in capture.read_text().split('\0\0') if record]
+                verdicts = [argv for argv in calls if argv[:2] == ['.github/scripts/ci_scope.py', 'verdict']]
+                self.assertEqual(len(verdicts), 1)
+                self.assertIn('--fetch-jobs', verdicts[0][2:])
 
 
 class IndividualOutcomeTest(unittest.TestCase):
