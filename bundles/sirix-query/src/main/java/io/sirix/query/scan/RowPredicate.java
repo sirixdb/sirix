@@ -417,7 +417,7 @@ final class RowPredicate {
   }
 
   private void compareDoubles(final int group, final int node, final long[] target) {
-    numbers = LongArrays.grow(numbers, Constants.NDP_NODE_COUNT, 0);
+    numbers = LongArrays.grow(numbers, lanes.rows(group), 0);
     lanes.numbers(group, numbers);
     clear(group, target);
     final long from = lowDouble[node];
@@ -451,7 +451,7 @@ final class RowPredicate {
     }
     clear(group, target);
     final int rows = lanes.rows(group);
-    texts = LongArrays.grow(texts, Constants.NDP_NODE_COUNT, 0);
+    texts = LongArrays.grow(texts, rows, 0);
     lanes.ownTexts(group, texts);
     for (int row = 0; row < rows; row++) {
       if (isNumberOfBytesIn(node, texts[row])) {
@@ -524,7 +524,7 @@ final class RowPredicate {
         }
         clear(group, target);
         final int rows = lanes.rows(group);
-        texts = LongArrays.grow(texts, Constants.NDP_NODE_COUNT, 0);
+        texts = LongArrays.grow(texts, rows, 0);
         lanes.ownTexts(group, texts);
         for (int row = 0; row < rows; row++) {
           if (isTextIn(node, memory, texts[row])) {

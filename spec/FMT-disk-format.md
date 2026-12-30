@@ -3379,8 +3379,8 @@ once the places of the values are written. The first scan after a page was loade
 body again if another page was opened in between, and follows for each lane the values of its shape up to the one that it wants. It
 allocates nothing for a page, a lane or a value; a text that becomes part of the answer is allocated
 once for each entry of a dictionary, not for each row. A page without the path costs the first line of this table.
-A thread MUST NOT take room for the records of a page before it sees a page of rows, and takes it only for what its query reads then: a store with a few
-such pages has threads that see one.
+A thread MUST NOT take room for the records of a page before it sees a page of rows, and takes it only for what its query reads then, and for as many
+values as a shape of the page has rows: a store with a few such pages has threads that see one, and a page of wide records has 25 rows and not 1,024.
 A page of the slotted form costs what it cost before this requirement.
 
 **Acceptance criteria.** Rules 2 to 4: for each width and each stride compare every kernel with a plain
