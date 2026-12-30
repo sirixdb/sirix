@@ -86,8 +86,9 @@ public enum StorageType {
 
     @Override
     public IOStorage getInstance(final ResourceConfiguration resourceConf, final @Nullable Proof compatibility) {
-      final AsyncCache<Integer, RevisionFileData> cache = getIntegerRevisionFileDataAsyncCache(resourceConf);
-      final RevisionIndexHolder revisionIndexHolder = getRevisionIndexHolder(resourceConf);
+      final Path dataFile = dataFile(resourceConf);
+      final AsyncCache<Integer, RevisionFileData> cache = revisionFileDataCache(dataFile);
+      final RevisionIndexHolder revisionIndexHolder = revisionIndexHolder(dataFile);
       final var storage = new FileChannelStorage(resourceConf, cache, revisionIndexHolder, compatibility);
       try {
         if (!storage.retainRootHashes()) {
@@ -115,8 +116,9 @@ public enum StorageType {
 
     @Override
     public IOStorage getInstance(final ResourceConfiguration resourceConf, final @Nullable Proof compatibility) {
-      final AsyncCache<Integer, RevisionFileData> cache = getIntegerRevisionFileDataAsyncCache(resourceConf);
-      final RevisionIndexHolder revisionIndexHolder = getRevisionIndexHolder(resourceConf);
+      final Path dataFile = dataFile(resourceConf);
+      final AsyncCache<Integer, RevisionFileData> cache = revisionFileDataCache(dataFile);
+      final RevisionIndexHolder revisionIndexHolder = revisionIndexHolder(dataFile);
       final var storage = new MMStorage(resourceConf, cache, revisionIndexHolder, compatibility);
       try {
         storage.loadRevisionFileDataIntoMemory(cache, storage.getOpeningUberPage());
@@ -361,7 +363,8 @@ public enum StorageType {
         if (compatibility != null) {
           compatibility.requireResource(resourceConf.resourcePath);
           compatibility.uberPage().getFeatures().requireReadable();
-          return p.createStorage(resourceConf, compatibility.uberPage());
+          return p.createStorage(resourceConf,
+              DurabilityFence.openingRoot(resourceConf.resourcePath, compatibility.uberPage()));
         }
         return p.createStorage(resourceConf);
       }
@@ -381,11 +384,14 @@ public enum StorageType {
     return resourceConf.storageType.getInstance(resourceConf, compatibility);
   }
 
-  private static AsyncCache<Integer, RevisionFileData> getIntegerRevisionFileDataAsyncCache(
-      ResourceConfiguration resourceConf) {
-    final var resourcePath = resourceConf.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                                                      .resolve(IOStorage.FILENAME);
-    return StorageType.CACHE_REPOSITORY.computeIfAbsent(resourcePath,
+  /** The key of a resource in {@link #CACHE_REPOSITORY} and {@link #REVISION_INDEX_REPOSITORY}. */
+  private static Path dataFile(final ResourceConfiguration resourceConf) {
+    return resourceConf.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
+                                    .resolve(IOStorage.FILENAME);
+  }
+
+  private static AsyncCache<Integer, RevisionFileData> revisionFileDataCache(final Path dataFile) {
+    return StorageType.CACHE_REPOSITORY.computeIfAbsent(dataFile,
         path -> new PerResourceRevisionFileDataCache(path, GLOBAL_REVISION_FILE_DATA_CACHE));
   }
 
@@ -396,8 +402,10 @@ public enum StorageType {
    * @return the RevisionIndexHolder for this resource
    */
   public static RevisionIndexHolder getRevisionIndexHolder(ResourceConfiguration resourceConf) {
-    final var resourcePath = resourceConf.resourcePath.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath())
-                                                      .resolve(IOStorage.FILENAME);
-    return StorageType.REVISION_INDEX_REPOSITORY.computeIfAbsent(resourcePath, path -> new RevisionIndexHolder());
+    return revisionIndexHolder(dataFile(resourceConf));
+  }
+
+  private static RevisionIndexHolder revisionIndexHolder(final Path dataFile) {
+    return StorageType.REVISION_INDEX_REPOSITORY.computeIfAbsent(dataFile, path -> new RevisionIndexHolder());
   }
 }

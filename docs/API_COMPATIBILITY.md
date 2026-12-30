@@ -51,7 +51,8 @@ The schema covers:
   (`{"history": [{revision, revisionTimestamp, author, commitMessage}]}`),
   the diff document
   (`{database, resource, "old-revision", "new-revision", diffs: [{insert|delete|update|replace: …}]}`),
-  and the error envelope (`{"statusCode", "message"}`).
+  and the error envelope (`{"statusCode", "message"}`, with `commitOutcome`, `database`,
+  `resource`, `revision` and `commitTimestamp` added when a commit's outcome is unknown).
 * The diff-annotated JSON resource read: `diffAgainst` together with full
   `withMetaData`, its scope, range and grouping parameters, the
   `Sirix-Diff-Source` response header and the aggregated-tree records — see the

@@ -6,7 +6,7 @@ Decision: “A, but with a clear design of course. Why does the cleanup for inst
 
 R4 is a shared completion-boundary defect. The implemented slot, failure and teardown contracts are owned by [the async commit design](ASYNC_COMMIT_DESIGN.md#failure-and-teardown-ownership).
 
-R5 is an ownership/recovery abstraction defect: closed means unusable, not recovered. After fencing workers, bound and unbound writers release independent in-memory ownership even when cleanup fails. Recovery is exclusively the existing marker-driven admission barrier. The same contract covers public clean close, explicit session abort, failed rollback and both node/page writer admissions, for XML and JSON. Public dirty close remains refused.
+R5 is an ownership/recovery abstraction defect: closed means unusable, not recovered. After fencing workers, bound and unbound writers release independent in-memory ownership even when cleanup fails. Recovery is exclusively the existing marker-driven admission barrier. The same contract covers public clean close, explicit session abort, failed rollback and both node/page writer admissions, for XML and JSON. Public close follows the [commit contract](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java), including its terminal-writer rules.
 
 Truncation repairs persisted state. Successor construction, task submission, catalogue serialization, data/beacon writes, cache invalidation, listener/reader/log/backend close and marker I/O can independently fail; none warrants a second disk-repair algorithm. The admission contract and marker-creation failure handling are owned by [marker recovery](operations.md#marker-recovery).
 

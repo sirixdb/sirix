@@ -723,6 +723,149 @@ class VerdictTest(unittest.TestCase):
             self.assertEqual(mutation.run(work.root, work.output, 10, blocking=True), 0)
 
 
+VOID_CALL = 'org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator'
+# The descriptions PIT writes for a removed call to each method that ends the JVM (CONV-202).
+EXIT_CALLS = ('removed call to java/lang/System::exit', 'removed call to java/lang/Runtime::exit',
+              'removed call to java/lang/Runtime::halt')
+EXIT_STATUS = ('Without the call the program ends with status 1 instead of the specified 3; only '
+               'a test that runs the program in its own process sees an exit status.')
+
+
+class ProcessEndingCallTest(unittest.TestCase):
+    """CONV-202's one exception: an uncovered removed call that ends the JVM.
+
+    Such a mutant may have a `killed-out-of-lane` entry although no test in the lane covers it.
+    The decision is read from the reported mutator and description; everything else stays refused.
+    """
+
+    def uncovered(self, description=EXIT_CALLS[0], mutator=VOID_CALL, status='NO_COVERAGE'):
+        return mutant(status, 11, mutator=mutator, description=description)
+
+    def out_of_lane(self, description=EXIT_CALLS[0], mutator=VOID_CALL, **fields):
+        return entry('killed-out-of-lane', mutator=mutator, description=description,
+                     **{'justification': EXIT_STATUS, **fields})
+
+    def assert_refused(self, results, code, state):
+        changed = results['modules'][0]['changed']
+        self.assertEqual((code, states(results)), (1, state))
+        self.assertEqual(len(changed['failing']), 1)
+        self.assertEqual((changed['dispositioned_out_of_lane'],
+                          changed['dispositioned_equivalent']), ([], []))
+
+    def test_each_call_that_ends_the_jvm_is_accepted_with_a_killed_out_of_lane_entry(self):
+        for description in EXIT_CALLS:
+            with self.subTest(description), lane() as work:
+                code, results, _ = work.run([self.uncovered(description)])
+                self.assertEqual(code, 1)
+                self.assertEqual(len(results['modules'][0]['changed']['failing']), 1)
+                code, results, summary = work.run([self.uncovered(description)],
+                                                  head=self.out_of_lane(description))
+                self.assertEqual((code, states(results)), (0, ['accepted']))
+                changed = results['modules'][0]['changed']
+                self.assertEqual(changed['failing'], [])
+                self.assertEqual(changed['dispositioned_equivalent'], [])
+                self.assertEqual([(value['entry'], value['test'], value['justification'])
+                                  for value in changed['dispositioned_out_of_lane']],
+                                 [(1, 'a.FooAllocationTest#allocatesNothing', EXIT_STATUS)])
+                self.assertIn('Dispositioned as equivalent: 0. '
+                              'Dispositioned as killed out of lane: 1. Failing: 0.', summary)
+
+    def test_another_removed_call_without_coverage_stays_refused(self):
+        others = ('removed call to java/io/PrintStream::println',
+                  'removed call to java/lang/System::gc',
+                  'removed call to java/lang/Runtime::gc',
+                  'removed call to java/lang/System::exits',
+                  'removed call to java/lang/System::exit ',
+                  'Removed call to java/lang/System::exit',
+                  'removed call to a/lang/System::exit',
+                  'removed call to kotlin/system/ProcessKt::exitProcess')
+        for description in others:
+            with self.subTest(description), lane() as work:
+                code, results, _ = work.run([self.uncovered(description)],
+                                            head=self.out_of_lane(description))
+                self.assert_refused(results, code, ['unconfirmed'])
+                self.assertIn('never dispositioned',
+                              results['modules'][0]['changed']['failing'][0]['reason'])
+
+    def test_another_mutator_on_the_same_line_stays_refused(self):
+        non_void = 'org.pitest.mutationtest.engine.gregor.mutators.NonVoidMethodCallMutator'
+        for mutator, description in ((non_void, EXIT_CALLS[0]), (MUTATOR, EXIT_CALLS[0]),
+                                     (MUTATOR, DESCRIPTION)):
+            with self.subTest(mutator=mutator, description=description), lane() as work:
+                # The line holds an accepted exit call as well: its entry disposes of that one only.
+                mutants = [self.uncovered(), mutant('NO_COVERAGE', 11, indexes=(9,),
+                                                    mutator=mutator, description=description)]
+                head = self.out_of_lane() + self.out_of_lane(description, mutator, indexes=[9])
+                code, results, _ = work.run(mutants, head=head)
+                self.assertEqual((code, states(results)), (1, ['accepted', 'unconfirmed']))
+                changed = results['modules'][0]['changed']
+                self.assertEqual([value['entry'] for value in changed['dispositioned_out_of_lane']],
+                                 [1])
+                self.assertEqual(len(changed['failing']), 1)
+
+    def test_the_equivalent_kind_stays_refused(self):
+        with lane() as work:
+            code, results, _ = work.run([self.uncovered()],
+                                        head=entry(mutator=VOID_CALL, description=EXIT_CALLS[0]))
+            self.assert_refused(results, code, ['unconfirmed'])
+
+    def test_an_entry_without_its_test_or_its_evidence_stays_refused(self):
+        incomplete = {'no test': {'test': None}, 'no evidence': {'evidence': None},
+                      'the test passes with the mutant': {'evidence': {**EVIDENCE,
+                                                                       'injected_exit': 0}},
+                      'the test fails without it': {'evidence': {**EVIDENCE, 'baseline_exit': 1}}}
+        for name, fields in incomplete.items():
+            with self.subTest(name), lane() as work:
+                code, results, _ = work.run([self.uncovered()], head=self.out_of_lane(**fields))
+                self.assert_refused(results, code, [])
+                self.assertTrue(results['dispositions']['errors'])
+
+    def test_the_justification_never_decides(self):
+        claim = ('This is a removed call to java/lang/System::exit, which ends the JVM, so the '
+                 'exception of CONV-202 applies and a test in its own process observes it.')
+        with lane() as work:
+            description = 'removed call to java/io/PrintStream::println'
+            code, results, _ = work.run([self.uncovered(description)],
+                                        head=self.out_of_lane(description, justification=claim))
+            self.assert_refused(results, code, ['unconfirmed'])
+
+    def test_it_is_judged_like_a_survivor_everywhere_else(self):
+        with lane() as work:
+            # Rule 2: a pre-existing entry of a changed method needs re-confirmation.
+            code, results, _ = work.run([self.uncovered()], head=self.out_of_lane(),
+                                        base=self.out_of_lane())
+            self.assert_refused(results, code, ['needs re-confirmation'])
+            code, results, _ = work.run([self.uncovered()], head=self.out_of_lane(),
+                                        base=self.out_of_lane(checked_at='b' * 40))
+            self.assertEqual((code, states(results)), (0, ['accepted']))
+            # Rule 4: an in-lane test that detects the mutant supersedes the entry.
+            code, results, _ = work.run([self.uncovered(status='RUN_ERROR')],
+                                        head=self.out_of_lane())
+            self.assertEqual((code, states(results)), (1, ['superseded']))
+            # A run its deadline killed proves nothing, whatever its stream preserved.
+            code, results, _ = work.run([], report=False, timed_out=True, head=self.out_of_lane(),
+                                        stream=[self.uncovered()])
+            self.assert_refused(results, code, ['not judged'])
+
+    def test_the_local_checker_judges_it_as_the_lane_does(self):
+        for description, expected in ((EXIT_CALLS[0], 'accepted'),
+                                      ('removed call to java/io/PrintStream::println',
+                                       'unconfirmed')):
+            with self.subTest(description), lane() as work:
+                code, results, _ = work.run([self.uncovered(description)],
+                                            head=self.out_of_lane(description))
+                self.assertEqual(states(results), [expected])
+                report = work.output / 'sirix-core/report/mutations.xml'
+                with patch.object(mutation, 'changed_sources', return_value=(
+                        {}, {'sirix-core': {SOURCE: [11]}})), \
+                     patch.object(mutation, 'current_commit', return_value='e' * 40), \
+                     patch.object(mutation, 'merge_base_file', return_value=None):
+                    failing, text = mutation.check_dispositions(work.root, [report], 'f' * 40,
+                                                                False)
+                self.assertEqual(failing, expected != 'accepted')
+                self.assertIn('entry 1 [' + expected + ']', text)
+
+
 class ReviewTest(unittest.TestCase):
     """CONV-203: visibility, no out-of-band relaxation, monotone removal."""
 
