@@ -4,6 +4,7 @@
 package io.sirix.access.trx.node.json;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -19,11 +20,14 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import java.io.StringReader;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -142,10 +146,16 @@ final class BulkAssemblyEquivalenceOracleTest {
   }
 
   @Test
-  @DisplayName("SCANNER EDGES: lone surrogate escapes encode like String.getBytes(UTF_8)")
-  void scannerLoneSurrogateMatchesCursor() {
-    final String json = "[\"a\\uD800b\",\"c\\uDC00d\",\"pair:\\uD83D\\uDE00!\"]";
-    assertEquals(dumpAfterLoad("s-cur", cursorLoader(json)), dumpAfterLoad("s-blk", bulkLoader(json)));
+  @Verifies("TXN-921")
+  @DisplayName("SCANNER EDGES: a lone surrogate escape is refused, a pair of escapes is stored")
+  void scannerRefusesALoneSurrogateLikeTheCursor() {
+    for (final String half : List.of("a\\uD800b", "c\\uDC00d", "\\uDE00\\uD83D")) {
+      final String json = "[\"" + half + "\"]";
+      assertThrows(SirixUsageException.class, () -> dumpAfterLoad("s-cur-" + half.hashCode(), cursorLoader(json)));
+      assertThrows(SirixUsageException.class, () -> dumpAfterLoad("s-blk-" + half.hashCode(), bulkLoader(json)));
+    }
+    final String pair = "[\"pair:\\uD83D\\uDE00!\"]";
+    assertEquals(dumpAfterLoad("s-cur", cursorLoader(pair)), dumpAfterLoad("s-blk", bulkLoader(pair)));
   }
 
   @Test

@@ -98,6 +98,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.utils.FSSTCompressor;
+import io.sirix.utils.Utf8;
 import io.sirix.page.pax.BooleanRegion;
 import io.sirix.page.pax.BooleanRegionSimd;
 import io.sirix.page.pax.DoubleRegion;
@@ -6924,7 +6925,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     cp.strLiterals = strSet.toArray(new String[0]);
     cp.strLiteralBytes = new byte[cp.strLiterals.length][];
     for (int i = 0; i < cp.strLiterals.length; i++) {
-      cp.strLiteralBytes[i] = cp.strLiterals[i].getBytes(StandardCharsets.UTF_8);
+      cp.strLiteralBytes[i] = Utf8.encodeAny(cp.strLiterals[i]);
     }
 
     // Second pass: flatten the tree into the parallel arrays.
@@ -24314,11 +24315,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (cached != null)
         return cached;
 
-      // Fast path: the nameKey is {@code name.hashCode()} — a pure
-      // deterministic function of the field string (see
-      // {@link io.sirix.utils.NamePageHash#generateHashForString}). When we
-      // *know* the field exists in the document we don't need to walk pages
-      // to discover its key.
+      // Fast path: when we *know* the field exists in the document we don't
+      // need to walk pages to discover its key, the name dictionary has it.
+      // The key is not {@code name.hashCode()}: "Aa" and "BB" share a hash,
+      // and the second one to be stored owns the next key.
       //
       // When to trust the fast path:
       // - If a projection index is registered for this executor and the
@@ -24326,7 +24326,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // exists in the document.
       // - If a PathSummary is available (standard configuration), probe
       // it via {@code containsLocalName}; a match means the field exists
-      // with a node bearing its hash as nameKey, and a MISS proves no such
+      // in the name dictionary, and a MISS proves no such
       // field node exists — the summary is complete over exactly the node
       // kinds the walk scans, so it decides both directions.
       //
@@ -24354,9 +24354,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Fast path for {@link #resolveFieldKey}: returns {@code rtx.keyForName(field)} when we have proof
-   * the field exists in the document (without a scan), {@code -1} when the path summary PROVES it
-   * does not, or {@link Integer#MIN_VALUE} to signal "couldn't prove — use the walk".
+   * Fast path for {@link #resolveFieldKey}: returns the field's key in the name dictionary when we
+   * have proof the field exists in the document (without a scan), {@code -1} when the path summary
+   * PROVES it does not, or {@link Integer#MIN_VALUE} to signal "couldn't prove — use the walk".
    */
   private int resolveFieldKeyFast(final String field) {
     // Catalogued projection probe: if a projection definition covers this field, it exists.
@@ -24366,7 +24366,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // the field.
       if (ProjectionIndexCatalog.anyDefCoversField(session, resourceKey, revision, field)) {
         try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-          return rtx.keyForName(field);
+          return keyOfStoredField(rtx, field);
         }
       }
     }
@@ -24384,7 +24384,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           var summary = rtx.getResourceSession().openPathSummary(revision)) {
         if (summary != null) {
           return summary.containsLocalName(field)
-              ? rtx.keyForName(field)
+              ? keyOfStoredField(rtx, field)
               : -1;
         }
       } catch (final Exception ignored) {
@@ -24392,6 +24392,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
     }
     return Integer.MIN_VALUE;
+  }
+
+  private static int keyOfStoredField(final JsonNodeReadOnlyTrx rtx, final String field) {
+    return rtx.getStorageEngineReader().keyForName(field, NodeKind.OBJECT_NAMED_OBJECT);
   }
 
   /** Legacy full-document walk used when the fast path can't prove existence. */
@@ -26932,7 +26936,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final PredicateNode.StrEq[] strNodes = strLeaves.toArray(new PredicateNode.StrEq[0]);
     final byte[][][] strLiterals = new byte[strNodes.length][][];
     for (int i = 0; i < strNodes.length; i++) {
-      strLiterals[i] = new byte[][] {strNodes[i].value().getBytes(StandardCharsets.UTF_8)};
+      strLiterals[i] = new byte[][] {Utf8.encodeAny(strNodes[i].value())};
     }
     final PredicateNode.FpCmp[] fpNodes = fpLeaves.toArray(new PredicateNode.FpCmp[0]);
     final @Nullable BigDecimal[] fpValues = new BigDecimal[fpNodes.length];

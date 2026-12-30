@@ -6,11 +6,9 @@ package io.sirix.index.projection;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
-import io.sirix.access.DatabaseType;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.page.NamePage;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
@@ -1191,8 +1189,6 @@ public final class ProjectionIndexBuilder {
       return null;
     }
     long[] headerKeys = null;
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(storageEngineWriter);
     for (int c = 0; c < dictionaries.length; c++) {
       final GlobalValueDictionaryWriter dictionary = dictionaries[c];
       if (dictionary == null) {
@@ -1201,7 +1197,7 @@ public final class ProjectionIndexBuilder {
       if (headerKeys == null) {
         headerKeys = new long[dictionaries.length];
       }
-      headerKeys[c] = dictionary.flush(namePage, databaseType, storageEngineWriter, storageEngineWriter.getLog());
+      headerKeys[c] = dictionary.flush(storageEngineWriter);
       dictionary.release();
     }
     return headerKeys;
@@ -1878,14 +1874,14 @@ public final class ProjectionIndexBuilder {
         recordKey -> directory.fullLabel(recordKey, nodeLookup, ProjectionStructuralOrderDirectory.RelabelSink.SEALED);
   }
 
-  private void prepareLeafForOrderLabel(final byte[] orderLabel, final long recordKey, final String databaseType) {
+  private void prepareLeafForOrderLabel(final byte[] orderLabel, final long recordKey, final String dataModel) {
     if (!currentLeaf.canAppendOrderLabel(orderLabel) || crossesSegmentBoundary(recordKey)) {
       flushCurrentRowGroup();
       currentLeaf = newLeaf();
       currentLeafSegment = segmentOfRecord(recordKey);
       if (!currentLeaf.canAppendOrderLabel(orderLabel)) {
         throw new IllegalStateException(
-            "an empty projection row group rejected one " + databaseType + " record order label");
+            "an empty projection row group rejected one " + dataModel + " record order label");
       }
     } else if (currentLeafSegment == NO_SEGMENT) {
       currentLeafSegment = segmentOfRecord(recordKey);
@@ -1928,14 +1924,14 @@ public final class ProjectionIndexBuilder {
   }
 
   private void appendExtractedRecord(final long recordKey, final SirixDeweyID orderLabel, final byte[] orderLabelBytes,
-      final String databaseType) {
+      final String dataModel) {
     if (lastOrderLabel != null && lastOrderLabel.compareTo(orderLabel) >= 0) {
       throw new IllegalStateException(
-          "projection " + databaseType + " record order labels are not strictly increasing at record " + recordKey);
+          "projection " + dataModel + " record order labels are not strictly increasing at record " + recordKey);
     }
     final boolean orderException = isOrderException(recordKey);
     if (!extractor.appendTo(currentLeaf, recordKey, orderException, orderLabelBytes)) {
-      throw new IllegalStateException("a preflighted projection row group rejected one " + databaseType + " record");
+      throw new IllegalStateException("a preflighted projection row group rejected one " + dataModel + " record");
     }
     if (sortedRowEncoder != null) {
       sortedRowEncoder.writeKey(recordKey);
@@ -2284,12 +2280,10 @@ public final class ProjectionIndexBuilder {
     private void writeGeneration(final StorageEngineWriter writer) {
       final GlobalValueDictionaryWriter generation = Objects.requireNonNull(additions);
       try {
-        final NamePage namePage = writer.getNamePage(writer.getActualRevisionRootPage());
-        final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
         if (headerKey == 0) {
-          headerKey = generation.flush(namePage, databaseType, writer, writer.getLog());
+          headerKey = generation.flush(writer);
         } else {
-          generation.flushAppend(Objects.requireNonNull(baseHeader), namePage, databaseType, writer, writer.getLog());
+          generation.flushAppend(Objects.requireNonNull(baseHeader), writer);
         }
         readBaseHeader(writer);
       } finally {

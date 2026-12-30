@@ -62,7 +62,6 @@ import io.sirix.index.projection.TrieLaneDictionaries;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
-import io.sirix.index.projection.GlobalValueDictionary;
 import io.sirix.index.projection.SegmentScopedReadDictionaries;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
@@ -121,6 +120,7 @@ import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.ValidTimeIndexPage;
 import io.sirix.page.TemporalAggregateIndexPage;
 import io.sirix.page.ChangeLogIndexPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.page.interfaces.Page;
@@ -163,6 +163,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @see DiagnosticSettings#PATH_SUMMARY_DEBUG
    */
   private static final boolean DEBUG_PATH_SUMMARY = DiagnosticSettings.PATH_SUMMARY_DEBUG;
+
+  /**
+   * The revision in the cache key of a value page. A writer never changes a stored value page in
+   * place, and a missing sub-trie has no reference that somebody could fill in. The revisions that
+   * share the page therefore share the cached one, unlike the container pages of trees.
+   */
+  private static final int SAME_FOR_EVERY_REVISION = 0;
 
   /**
    * The page a reader last resolved for one index: a hint, not a holder. The page is not guarded
@@ -352,6 +359,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private RecordPage mostRecentRecordToRevisionsPage;
   private RecordPage pathSummaryRecordPage;
   private final RecordPage[] mostRecentNamePages = new RecordPage[4];
+
+  /**
+   * The record page read last in each sub-trie of the value page, in the order of their numbers, or
+   * {@code null} before the first of them is read. Most readers never read one.
+   */
+  private RecordPage @Nullable [] mostRecentValuePages;
   private RecordPage mostRecentDeweyIdPage;
 
   /**
@@ -612,6 +625,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         || indexType == IndexType.CHANGE_LOG) {
       throw new IllegalArgumentException(indexType + " indexes use HOT storage");
     }
+    if (indexType == IndexType.VALUE) {
+      ValuePage.requireSubTrie(index);
+      return;
+    }
     if (indexType != IndexType.NAME) {
       return;
     }
@@ -659,7 +676,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // only the chunk this record lives in.
     final PageReferenceToPage pageReferenceToPage;
     switch (indexType) {
-      case DOCUMENT, PATH_SUMMARY, NAME, VECTOR -> pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
+      case DOCUMENT, PATH_SUMMARY, NAME, VECTOR, VALUE ->
+        pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
       case RECORD_TO_REVISIONS -> {
         pageReferenceToPage = getRecordPage(reusableIndexLogKey, true);
         if (pageReferenceToPage != null && pageReferenceToPage.page instanceof final KeyValueLeafPage page
@@ -1230,8 +1248,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * <p>
    * Eager and whole rather than lazy and per-id, for a structural reason: the place that needs a
    * table most urgently — the fragment combine — runs <em>inside</em> the record-page cache's page
-   * load, under that key's load lock, and walking the NAME trie from there takes a second load lock
-   * of the same cache, the stripe the NAME key's hash falls on. So tables are fetched out here,
+   * load, under that key's load lock, and walking the VALUE trie from there takes a second load lock
+   * of the same cache, the stripe the VALUE key's hash falls on. So tables are fetched out here,
    * before the load begins, and resolution inside the load becomes a plain map lookup: the load never
    * takes a second load lock in an order the data decides. The dictionary is tiny — one table per
    * revision that rebuilt, a couple of kilobytes each — and a resource without FSST pays a single
@@ -1246,24 +1264,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return;
     }
     final Long2ObjectOpenHashMap<byte[]> tables = new Long2ObjectOpenHashMap<>(4);
-    // The dictionary offset differs by database type because NamePage's bookkeeping is serialized
-    // positionally and the offsets in use must stay gapless — the same test
-    // StorageEngineWriterFactory uses to root the name dictionaries in the first place.
-    final int offset = NamePage.fsstSymbolTableOffset(databaseType());
-    final NamePage namePage = getNamePage(getActualRevisionRootPage());
-    final long maxNodeKey = namePage.getMaxNodeKey(offset);
+    final long latest = ValuePage.latestSymbolTable(getValuePage(getActualRevisionRootPage()));
     // Publish the (possibly still empty) map BEFORE walking the trie: the walk itself re-enters
     // getRecordPage, and re-running this guard there must be a no-op rather than a second walk.
     fsstSymbolTablesById = tables;
     // The walk gets its own key object. It MUST NOT go through getRecord: this method runs from
     // inside getRecordPage while the caller's reusableIndexLogKey is live, and getRecord mutates
-    // that shared instance — the nested NAME lookups would rewrite it under the outer DOCUMENT
-    // lookup, which would then silently read the NAME page and hand back the wrong record.
-    final IndexLogKey walkKey = new IndexLogKey(IndexType.NAME, 0, offset, revisionNumber);
+    // that shared instance — the nested VALUE lookups would rewrite it under the outer DOCUMENT
+    // lookup, which would then silently read the VALUE page and hand back the wrong record.
+    final IndexLogKey walkKey = new IndexLogKey(IndexType.VALUE, 0, ValuePage.SYMBOL_TABLES, revisionNumber);
     // Ids are opaque — the only contract is positive, increasing, never reused — so every key up
     // to the high-water mark is probed and anything that is not a symbol table is skipped.
-    for (long id = 1; id <= maxNodeKey; id++) {
-      walkKey.setRecordPageKey(pageKey(id, IndexType.NAME));
+    for (long id = 1; id <= latest; id++) {
+      walkKey.setRecordPageKey(pageKey(id, IndexType.VALUE));
       final PageReferenceToPage referenceToPage = getRecordPage(walkKey);
       if (referenceToPage == null || referenceToPage.page == null) {
         continue;
@@ -1480,14 +1493,14 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * say.
    *
    * <p>
-   * Answered from ONE reference on the name page — does this revision have a projection value
+   * Answered from ONE reference on the value page — does this revision have a projection value
    * dictionary at all — and deliberately not from the resolver. This runs INSIDE a page lookup, and
    * building the resolver reads: the trie lane walks the path summary, and the segment lane reads the
-   * directory record through the NAME trie. A record read nested in a document lookup leaves the
-   * outer lookup reading ITS record out of the nested read's state, which surfaces as a dictionary
-   * record handed back for a document node key. The resolver is built where values are actually
-   * resolved ({@link #buildGlobalStringTable}), which is outside any lookup and is where the trie
-   * lane has always read its dictionary records.
+   * directory record through the trie of those values. A record read nested in a document lookup
+   * leaves the outer lookup reading ITS record out of the nested read's state, which surfaces as a
+   * dictionary record handed back for a document node key. The resolver is built where values are
+   * actually resolved ({@link #buildGlobalStringTable}), which is outside any lookup and is where the
+   * trie lane has always read its dictionary records.
    * </p>
    *
    * <p>
@@ -1503,20 +1516,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     // While a write transaction is open, YES unconditionally. The dictionary sub-trie of a load in
     // progress lives in the revision being BUILT, which this reader — the writer's own — does not see
-    // through its committed revision root, so asking the name page would answer no for the whole load
+    // through its committed revision root, so asking the value page would answer no for the whole load
     // and refuse the first converted page the writer reads back. The cost of the conservative answer
     // is chunk framing on the writer's own reads; the cost of the wrong one is a load that dies.
     if (hasTrxIntentLog()) {
       return true;
     }
-    final boolean mayCarry = getNamePage(getActualRevisionRootPage()).hasProjectionValueDictionary(
-        GlobalValueDictionary.databaseTypeOf(this));
+    final boolean mayCarry = ValuePage.hasProjectionValues(getValuePage(getActualRevisionRootPage()));
     // Cached only here, where the revision is finished and the answer cannot change.
     documentPagesMayCarryDictionaryIds = mayCarry;
     return mayCarry;
   }
 
-  /** Memo for {@link #documentPagesUseTheTrieLane}; one name-page reference check per reader. */
+  /** Memo for {@link #documentPagesUseTheTrieLane}; one value-page reference check per reader. */
   private @Nullable Boolean documentPagesMayCarryDictionaryIds;
 
   /**
@@ -1570,15 +1582,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Everything else a resolver could be built from — which projection index wrote the page, that
     // index's column numbering, the field paths behind those columns — is knowledge the page does not
     // carry and the reader would have to reconstruct. Reached only from buildGlobalStringTable, which
-    // is outside any page lookup: this reads a record through the NAME trie, and the lazy gate that
+    // is outside any page lookup: this reads a record through the VALUE trie, and the lazy gate that
     // runs inside a lookup deliberately does not.
-    final NamePage namePage = getNamePage(getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(this);
-    if (!namePage.hasProjectionValueDictionary(databaseType)) {
+    if (!ValuePage.hasProjectionValues(getValuePage(getActualRevisionRootPage()))) {
       return null;
     }
-    final DataRecord record =
-        namePage.getProjectionValueDictionaryRecord(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, databaseType, this);
+    final DataRecord record = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
     if (!(record instanceof SegmentDictionaryDirectoryNode directory)) {
       return null; // no lane ever sealed here — the trie lane's own anchors decide from here on
     }
@@ -2055,6 +2064,20 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   @Override
+  public @Nullable ValuePage getValuePage(final RevisionRootPage revisionRoot) {
+    assertNotClosed();
+    final PageReference reference = revisionRoot.getValuePageReference();
+    if (reference == null) {
+      return null;
+    }
+    final boolean stored =
+        reference.getLogKey() == Constants.NULL_ID_INT && reference.getKey() != Constants.NULL_ID_LONG;
+    return (ValuePage) (stored && databaseId != 0
+        ? getStoredPage(reference, SAME_FOR_EVERY_REVISION)
+        : getPage(reference));
+  }
+
+  @Override
   public ProjectionIndexPage getProjectionIndexPage(final RevisionRootPage revisionRoot) {
     assertNotClosed();
     final PageReference ref = revisionRoot.getProjectionIndexPageReference();
@@ -2128,11 +2151,16 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (trxIntentLog != null || reference.getKey() == Constants.NULL_ID_LONG || databaseId == 0) {
       return getPage(reference);
     }
+    return getStoredPage(reference, revisionRoot.getRevision());
+  }
+
+  /** A stored container page, by a detached key with the revision that the cached page belongs to. */
+  private Page getStoredPage(final PageReference reference, final int cacheRevision) {
     final Page swizzled = reference.getPage();
     if (swizzled != null) {
       return swizzled;
     }
-    final PageReference cacheKey = reference.revisionCacheKey(revisionRoot.getRevision());
+    final PageReference cacheKey = reference.revisionCacheKey(cacheRevision);
     final Page page = resourceBufferManager.getPageCache().get(cacheKey, (_, _) -> {
       return pageReader.read(reference, resourceConfig);
     });
@@ -2935,6 +2963,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           ? mostRecentNamePages[index]
           : null;
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage;
+      case VALUE -> mostRecentValuePages == null
+          ? null
+          : mostRecentValuePages[index];
       default -> null;
     };
   }
@@ -2950,6 +2981,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
       }
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage = entry;
+      case VALUE -> {
+        if (mostRecentValuePages == null) {
+          mostRecentValuePages = new RecordPage[ValuePage.SUB_TRIES];
+        }
+        mostRecentValuePages[index] = entry;
+      }
       default -> {
       }
     }
@@ -3365,7 +3402,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Lazily whenever this resource's pages may carry dictionary ids. A converted page expanded
     // eagerly is refused outright — no reader is reachable from deserialization, so its values cannot
     // be produced — and this route is one of the three a document page arrives through. The gate is
-    // one name-page reference check; see documentPagesUseTheTrieLane.
+    // one check of the value page reference; see documentPagesUseTheTrieLane.
     final Page page = documentPagesUseTheTrieLane()
         ? pageReader.readRecordPageLazily(directReference, resourceConfig)
         : pageReader.read(directReference, resourceConfig);
@@ -3899,6 +3936,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case NAME -> getNamePage(revisionRoot).getNameDictionaryReference(databaseType(), index);
       case PATH_SUMMARY -> getPathSummaryPage(revisionRoot).getIndirectPageReference(index);
       case VECTOR -> getVectorPage(revisionRoot).getIndirectPageReference(index);
+      case VALUE -> {
+        final ValuePage valuePage = getValuePage(revisionRoot);
+        yield valuePage == null
+            ? null
+            : valuePage.getSubTrieReference(index);
+      }
       case PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
       default ->
@@ -3944,7 +3987,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return switch (indexType) {
       case PATH_SUMMARY -> recordKey >> Constants.PATHINP_REFERENCE_COUNT_EXPONENT;
       case REVISIONS -> recordKey >> Constants.UBPINP_REFERENCE_COUNT_EXPONENT;
-      case DOCUMENT, NAME, VECTOR -> recordKey >> Constants.INP_REFERENCE_COUNT_EXPONENT;
+      case DOCUMENT, NAME, VECTOR, VALUE -> recordKey >> Constants.INP_REFERENCE_COUNT_EXPONENT;
       case PATH, CAS, PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
       default -> recordKey >> Constants.NDP_NODE_COUNT_EXPONENT;
@@ -3981,6 +4024,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case PATH_SUMMARY -> getPathSummaryPage(currentRevisionRootPage).getCurrentMaxLevelOfIndirectPages(index);
       case DEWEYID_TO_RECORDID -> getDeweyIDPage(currentRevisionRootPage).getCurrentMaxLevelOfIndirectPages();
       case VECTOR -> getVectorPage(currentRevisionRootPage).getCurrentMaxLevelOfIndirectPages(index);
+      case VALUE -> {
+        final ValuePage valuePage = getValuePage(currentRevisionRootPage);
+        yield valuePage == null
+            ? 0
+            : valuePage.getHeight(index);
+      }
       case PROJECTION, VALIDTIME, TEMPORAL_AGGREGATE, CHANGE_LOG ->
         throw new IllegalArgumentException(indexType + " indexes use HOT storage");
     };
@@ -4096,6 +4145,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       mostRecentRecordToRevisionsPage = null;
       mostRecentDeweyIdPage = null;
       Arrays.fill(mostRecentNamePages, null);
+      mostRecentValuePages = null;
       // PATH_SUMMARY handled separately below (has special bypass logic)
 
       // Handle PATH_SUMMARY bypassed pages for write transactions (they're not in cache)
@@ -4129,6 +4179,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       mostRecentDeweyIdPage = null;
       pathSummaryRecordPage = null;
       Arrays.fill(mostRecentNamePages, null);
+      mostRecentValuePages = null;
       Arrays.fill(namesByOffset, null);
       namePage = null;
 

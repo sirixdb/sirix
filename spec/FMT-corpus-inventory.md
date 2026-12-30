@@ -231,6 +231,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.TEMPORAL_AGGREGATEPAGE` | `json-temporal-aggregate` |
 | `PageKind.UBERPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.VALIDTIMEPAGE` | `json-valid-time-index` |
+| `PageKind.VALUE_PAGE` | `json-fsst`, `json-segment-dictionary` |
 | `PageKind.VECTORPAGE` | `json-vector-index` |
 | `ReferenceBlock.FLAG_FRAGMENTS` | part of `reference:fragments`: the bit of such a reference in its block |
 | `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64`: the bit of a reference with a checksum in its block |
@@ -505,6 +506,7 @@ long list.
 | `IndexType.RECORD_TO_REVISIONS` | `json-temporal-aggregate`, `xml-incremental` |
 | `IndexType.TEMPORAL_AGGREGATE` | `json-temporal-aggregate` |
 | `IndexType.VALIDTIME` | `json-valid-time-index` |
+| `IndexType.VALUE` | `json-fsst`, `json-segment-dictionary` |
 | `IndexType.VECTOR` | `json-vector-index` |
 | `NameKeySerializer.TRUNCATION_MARKER` | `json-overlong-names` |
 | `NodeReferencesSerializer.PACKED_FORMAT` | `json-valid-time-index`, `xml-indexes` |

@@ -41,6 +41,7 @@ import io.brackit.query.expr.Cast;
 import io.brackit.query.jdm.Type;
 import io.sirix.index.InstantKeyCodec;
 import io.sirix.index.redblacktree.keyvalue.CASValue;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigDecimal;
@@ -1128,7 +1129,8 @@ public final class CASKeySerializer implements HOTKeySerializer<CASValue> {
     // satisfies `< MAX_STRING_VALUE_BYTES`, reporting a gigabyte-long value as losslessly
     // representable and switching the caller's re-check off for exactly the value that needs it.
     if (chars * 3 < MAX_STRING_VALUE_BYTES - 1) {
-      return false;
+      // The key of a text with half a surrogate pair is the key of the text with '?' in its place.
+      return !Utf8.isExact(str);
     }
     return escapedUtf8Length(str) >= MAX_STRING_VALUE_BYTES - 1;
   }

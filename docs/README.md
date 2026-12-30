@@ -58,6 +58,7 @@ reports help readers understand and use those contracts.
 | [DISK_FORMAT.md](DISK_FORMAT.md) | Reference | The V0 on-disk format: pages, superblock, binary encoding, and the byte-level contract a format version has to keep. |
 | [COMPACT_REFERENCE_BLOCK.md](COMPACT_REFERENCE_BLOCK.md) | Reference | A candidate layout for parent pages (issue 1395), not decided: what changes, the requirements and invariants, counted bytes against `main`, the timing plan that decides, and the open choices. |
 | [NODE_HISTORY_LAYOUT_STUDY.md](NODE_HISTORY_LAYOUT_STUDY.md) | Report | The counts behind the node-history page: sizes and work before and after, what costs more than before and why, and the accepted choices. |
+| [VALUE_PAGE.md](VALUE_PAGE.md) | Design | The page of the symbol tables and the whole values of projections: design in short, counts against the name page, and the choices with the price of the other one. |
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
 | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
 | [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) | Guide | The row form of document pages in plain words, for a reader who knows no database: rows and shapes, a worked example byte by byte, reading, writing, old versions, safety. FMT-260 to FMT-273 are the rules. |

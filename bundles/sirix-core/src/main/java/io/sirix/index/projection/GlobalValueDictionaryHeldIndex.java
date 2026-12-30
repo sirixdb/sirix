@@ -3,10 +3,9 @@
  */
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.node.ValueDictionaryHeaderNode;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -101,9 +100,7 @@ final class GlobalValueDictionaryHeldIndex {
     final ValueDictionaryHeaderNode base = heldBefore == 0
         ? withLookupRoot(indexed, 0L)
         : readHeader(indexed.getNodeKey(), writer);
-    final NamePage namePage = namePage(writer);
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
-    generation.flushAppend(base, namePage, databaseType, writer, writer.getLog());
+    generation.flushAppend(base, writer);
     if (held.canHold(generation.entryCount(), generation.valueBytes())) {
       for (int id = 1; id <= generation.entryCount(); id++) {
         held.putDistinctFromWriter(generation.hashAt(id), generation.secondaryHashAt(id), generation, id,
@@ -115,9 +112,8 @@ final class GlobalValueDictionaryHeldIndex {
     try {
       final ValueDictionaryHeaderNode header = readHeader(indexed.getNodeKey(), writer);
       final long root = GlobalValueDictionaryRadix.appendLookup(indexed.getForwardRootKey(), header.getReverseRootKey(),
-          header.getEntryCount(), generation.lookupEntries(indexed.getEntryCount()), namePage, databaseType, writer,
-          writer.getLog());
-      indexed = putHeader(header, root, namePage, databaseType, writer);
+          header.getEntryCount(), generation.lookupEntries(indexed.getEntryCount()), writer);
+      indexed = putHeader(header, root, writer);
     } catch (final RuntimeException | Error failure) {
       GlobalValueDictionaryWriter.poisonOwningTransaction(writer, failure);
       throw failure;
@@ -158,15 +154,13 @@ final class GlobalValueDictionaryHeldIndex {
       final GlobalValueDictionaryProbeFront entries, final int idBase, final StorageEngineWriter writer) {
     try {
       final ValueDictionaryHeaderNode header = readHeader(headerKey, writer);
-      final NamePage namePage = namePage(writer);
-      final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(writer);
       final GlobalValueDictionaryProbeFront.HashOrder order = entries.orderByHash(idBase);
       long root = forwardRoot;
       while (order.nextSlice()) {
         root = GlobalValueDictionaryRadix.appendLookup(root, header.getReverseRootKey(), header.getEntryCount(), order,
-            namePage, databaseType, writer, writer.getLog());
+            writer);
       }
-      return putHeader(header, root, namePage, databaseType, writer);
+      return putHeader(header, root, writer);
     } catch (final RuntimeException | Error failure) {
       GlobalValueDictionaryWriter.poisonOwningTransaction(writer, failure);
       throw failure;
@@ -174,9 +168,9 @@ final class GlobalValueDictionaryHeldIndex {
   }
 
   private static ValueDictionaryHeaderNode putHeader(final ValueDictionaryHeaderNode header, final long forwardRoot,
-      final NamePage namePage, final DatabaseType databaseType, final StorageEngineWriter writer) {
+      final StorageEngineWriter writer) {
     final ValueDictionaryHeaderNode complete = withLookupRoot(header, forwardRoot);
-    namePage.putProjectionValueDictionaryRecord(complete, databaseType, writer, writer.getLog());
+    ValuePage.putProjectionValue(complete, writer);
     return complete;
   }
 
@@ -184,9 +178,5 @@ final class GlobalValueDictionaryHeldIndex {
       final long forwardRoot) {
     return new ValueDictionaryHeaderNode(header.getNodeKey(), header.getVersion(), header.getEntryCount(), forwardRoot,
         header.getReverseRootKey(), header.getGeneration(), header.getOrderedPrefixCount());
-  }
-
-  private static NamePage namePage(final StorageEngineWriter writer) {
-    return writer.getNamePage(writer.getActualRevisionRootPage());
   }
 }

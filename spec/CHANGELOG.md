@@ -24,6 +24,10 @@
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
 - Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
   path summary stays consistent also after a transaction has written pages before its commit.
+- Add [FMT-274](FMT-disk-format.md#fmt-274--value-page) to FMT-277 and amend FMT-227 and FMT-307: the symbol
+  tables and the whole text values of projections stand below a value page of their own, revision root slot 15,
+  page kind 24 and index type 15, at the same numbers in JSON and XML. The name page holds names and NAME
+  indexes, and the first NAME index of a user is number 1 in JSON and 4 in XML.
 - Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
   was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
   checked the place of every byte of every word.
@@ -88,6 +92,13 @@
   again and never read as an absent node, a move that fails or throws leaves the cursor as it was,
   a move to a record in memory allocates nothing, and a move to the record the cursor stands on
   reads nothing again. No stored byte changes its form.
+- Add [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails). What a
+  commit stored reads back exactly as it was given, or the call that gave it was refused and changed nothing.
+  JSON refuses half a surrogate pair, which was stored as `?`, and NaN and the infinities, which it has no text for.
+- [FMT-305](FMT-disk-format.md#fmt-305--hot-routable-key-bound): every member name has a key in a NAME index,
+  the empty one (`0xFE`) and names with U+0000 (`0xFD`) among them. No other key changes its form.
+- Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
+  stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
 - Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
   [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
   a complete new JSON document as the next revision and returns the difference. In an import, a field
@@ -99,6 +110,10 @@
   option, `--add-modules=jdk.incubator.vector`; the first call names it when it is missing; the
   library leaves standard output to the program; `sirix-query` alone is enough to compile. No stored
   byte changes.
+- Add [TXN-314](TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit).
+  A flush holds the record pages that go on changing and writes a page again only when it rested in
+  between; a record goes to an overflow page because of its size or a full page, never because of
+  the garbage its page holds. No stored byte changes its form.
 - Add [TXN-912](TXN-transactions-durability.md#txn-912--a-write-takes-effect-or-is-refused). A call that
   returns normally has taken effect, however large the value and however full the page, and a commit
   stores what the transaction read. A change that cannot be stored is refused with an exception that

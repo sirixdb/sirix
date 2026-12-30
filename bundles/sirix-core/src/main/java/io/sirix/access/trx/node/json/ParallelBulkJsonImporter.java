@@ -28,13 +28,13 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.atomic.Atomic;
 import io.sirix.index.AtomicUtil;
+import io.sirix.utils.Utf8;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.Int64;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.PushbackInputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -518,7 +518,7 @@ public final class ParallelBulkJsonImporter {
         // Not a top-level array: nothing to parallelize — the sequential assembler is the
         // general path for every other shape. Its own record sink notifies the projection
         // listener, which feeds any armed load exactly as it does for a sequential import.
-        BulkJsonTreeAssembler.assemble(wtx, new InputStreamReader(stream, StandardCharsets.UTF_8));
+        BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
         return;
       }
       new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
@@ -1047,8 +1047,8 @@ public final class ParallelBulkJsonImporter {
     // Stream UTF-8 directly from the fixed-size slab chain. BulkJsonScanner owns a 64 Ki-char
     // refill buffer, so decode never needs a chunk-sized char[] and the worker still avoids a
     // String or full-chunk copy.
-    final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(builder, null, buildPathSummary,
-        new BulkJsonScanner(new InputStreamReader(chunkBytes.prepareRead(chunkByteLength), StandardCharsets.UTF_8),
+    final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(
+        builder, null, buildPathSummary, new BulkJsonScanner(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)),
             BulkJsonScanner.defaultBufferChars(), sharedNames),
         firstKey, true, rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
     building.prefillPcrMemo(memoSnapshot);

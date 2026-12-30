@@ -8,6 +8,7 @@ import io.sirix.access.trx.node.xml.ForwardingXmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -41,7 +42,13 @@ final class XmlRevisionMetadataNamespaceTest {
   @ValueSource(strings = {"<r previousRevision=\"external\" lastModifiedRevision=\"domain\" id=\"user\"/>",
       "<r xmlns:rest=\"urn:user\"><rest:c xmlns:rest1=\"urn:other\"><d xmlns:rest=\"https://sirix.io/rest\"/></rest:c></r>",
       "<r xmlns:rest=\"https://sirix.io/rest\"><c xmlns:rest=\"urn:user\"><d/></c><e/></r>",
-      "<r xmlns:sdb=\"urn:user\"><c/></r>"})
+      "<r xmlns:sdb=\"urn:user\"><c/></r>",
+      // "sFst" has the hash of "rest" and "tEb" the one of "sdb": the later of two such names owns
+      // another key.
+      "<r xmlns:sFst=\"https://sirix.io/rest\"><c xmlns:rest=\"urn:user\"><rest:d/></c></r>",
+      "<r xmlns:sFst=\"https://sirix.io/rest\" xmlns:rest=\"urn:user\"><rest:c><d/></rest:c></r>",
+      "<r xmlns:tEb=\"https://sirix.io/rest\" xmlns:sdb=\"urn:user\"><sdb:c><d/></sdb:c></r>",
+      "<r xmlns:p=\"https://sirix.io/rest\" p:jE=\"user\"/>"})
   void fullMetadataPreservesStoredNamesAndBindings(final String input) throws Exception {
     Databases.createXmlDatabase(new DatabaseConfiguration(directory));
     try (final var database = Databases.openXmlDatabase(directory)) {
@@ -116,6 +123,26 @@ final class XmlRevisionMetadataNamespaceTest {
           assertTrue(error.getMessage().contains("conflicts with generated REST metadata"));
         }
         assertEquals(before, serialize(session, 0, false));
+      }
+    }
+  }
+
+  /** "jE" has the hash of "id"; stored first, it owns the key that is the hash. */
+  @Test
+  @Verifies("TXN-921")
+  void aConflictIsFoundBesideANameWithTheSameHash() {
+    assertEquals("id".hashCode(), "jE".hashCode());
+    final String input = "<r xmlns:p=\"" + METADATA_URI + "\" p:jE=\"first\" p:id=\"stored\"/>";
+    Databases.createXmlDatabase(new DatabaseConfiguration(directory));
+    try (final var database = Databases.openXmlDatabase(directory)) {
+      database.createResource(ResourceConfiguration.newBuilder("res").build());
+      try (final var session = database.beginResourceSession("res")) {
+        try (final var writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(input));
+          writer.commit();
+        }
+        final var serializer = XmlSerializer.newBuilder(session, new ByteArrayOutputStream(), 1).emitMetaData().build();
+        assertThrows(IllegalStateException.class, serializer::call);
       }
     }
   }

@@ -2,7 +2,6 @@ package io.sirix.index.projection;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -13,7 +12,6 @@ import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.ValueDictionaryValueBlockNode;
 import io.sirix.node.ValueDictionaryValueBucketNode;
-import io.sirix.page.NamePage;
 import io.sirix.service.json.shredder.JsonShredder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -260,15 +258,13 @@ final class OrderedPrefixProbeEqualsHashProbeTest {
       assertEquals(i + 1, minted, "ids must be minted densely from 1 in call order");
     }
     final var storageEngineWriter = wtx.getStorageEngineWriter();
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final long headerKey = writer.flush(namePage, DatabaseType.JSON, storageEngineWriter, storageEngineWriter.getLog());
+    final long headerKey = writer.flush(storageEngineWriter);
     writer.release();
     if (rankOrdered) {
       // The separator array must be BUILT here, or the search silently takes the whole-prefix
       // fallback and every mutation of the range logic passes. That is not hypothetical: both
       // separator mutations survived this test until this call was added.
-      GlobalValueDictionary.buildBlockIndex(headerKey, namePage, DatabaseType.JSON, storageEngineWriter,
-          storageEngineWriter.getLog());
+      GlobalValueDictionary.buildBlockIndex(headerKey, storageEngineWriter);
     }
     return headerKey;
   }

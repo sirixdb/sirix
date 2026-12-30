@@ -1,7 +1,6 @@
 package io.sirix.access.trx.node.xml;
 
 import io.sirix.access.trx.node.AbstractDeweyIDManager;
-import io.sirix.api.StorageEngineWriter;
 import io.sirix.axis.LevelOrderAxis;
 import io.sirix.exception.SirixException;
 import io.sirix.index.IndexType;
@@ -12,15 +11,16 @@ import io.sirix.node.interfaces.Node;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.xml.ElementNode;
 
+/**
+ * Lives as long as its transaction, so it asks for the storage writer each time: every commit
+ * replaces it.
+ */
 final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx> {
   private final InternalXmlNodeTrx nodeTrx;
-
-  private final StorageEngineWriter storageEngineWriter;
 
   public XmlDeweyIDManager(InternalXmlNodeTrx nodeTrx) {
     super(nodeTrx);
     this.nodeTrx = nodeTrx;
-    this.storageEngineWriter = nodeTrx.getStorageEngineWriter();
   }
 
   /**
@@ -52,59 +52,23 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
     if (root.hasFirstChild()) {
       nodeTrx.moveTo(root.getFirstChildKey());
 
-      int attributeNr = 0;
-      int nspNr = 0;
-      var previousNodeKey = nodeTrx.getNodeKey();
-
-      final var axis = LevelOrderAxis.newBuilder(nodeTrx).includeNonStructuralNodes().includeSelf().build();
+      // The walk reaches siblings from left to right, so the left one already has its new ID.
+      // Attributes and namespaces are left to their element: the walk would mix those of all
+      // elements of a level.
+      final var axis = LevelOrderAxis.newBuilder(nodeTrx).includeSelf().build();
       while (axis.hasNext()) {
         axis.nextLong();
-        SirixDeweyID deweyID;
-        if (nodeTrx.isAttribute()) {
-          final long attNodeKey = nodeTrx.getNodeKey();
-          if (attributeNr == 0) {
-            deweyID = nodeTrx.getParentDeweyID().getNewAttributeID();
-          } else {
-            // moveToAttribute takes an attribute INDEX; the old moveTo(attributeNr-1) passed the
-            // index as a NODE KEY, jumping the cursor to an arbitrary low-key node and seeding
-            // the new Dewey ID from its garbage ID (broken attribute order on moved subtrees).
-            nodeTrx.moveToParent();
-            nodeTrx.moveToAttribute(attributeNr - 1);
-            deweyID = SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null);
-          }
-          nodeTrx.moveTo(attNodeKey);
-          attributeNr++;
-        } else if (nodeTrx.isNamespace()) {
-          final long nspNodeKey = nodeTrx.getNodeKey();
-          if (nspNr == 0) {
-            deweyID = nodeTrx.getParentDeweyID().getNewNamespaceID();
-          } else {
-            // Same fix as the attribute branch — and use nspNr, not attributeNr (the namespace
-            // branch reused the attribute counter, seeding from the wrong sibling).
-            nodeTrx.moveToParent();
-            nodeTrx.moveToNamespace(nspNr - 1);
-            deweyID = SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null);
-          }
-          nodeTrx.moveTo(nspNodeKey);
-          nspNr++;
-        } else {
-          attributeNr = 0;
-          nspNr = 0;
-          if (previousNodeKey == nodeTrx.getLeftSiblingKey()) {
-            deweyID = SirixDeweyID.newBetween(nodeTrx.getLeftSiblingDeweyID(), null);
-          } else {
-            deweyID = nodeTrx.getParentDeweyID().getNewChildID();
-          }
-        }
+        final SirixDeweyID deweyID = nodeTrx.hasLeftSibling()
+            ? SirixDeweyID.newBetween(nodeTrx.getLeftSiblingDeweyID(), null)
+            : nodeTrx.getParentDeweyID().getNewChildID();
 
         final Node node =
-            storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
+            nodeTrx.getStorageEngineWriter().prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
         node.setDeweyID(deweyID);
         persistUpdatedRecord(node);
 
-        previousNodeKey = node.getNodeKey();
+        adaptNonStructuralNodes(node);
       }
-
     }
     nodeTrx.moveTo(nodeKey);
   }
@@ -125,7 +89,7 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
         nodeTrx.moveToAttribute(i);
 
         final Node node =
-            storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
+            nodeTrx.getStorageEngineWriter().prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
         node.setDeweyID(deweyID);
         persistUpdatedRecord(node);
 
@@ -141,10 +105,11 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
           nodeTrx.moveToNamespace(i - 1);
           deweyID = SirixDeweyID.newBetween(nodeTrx.getDeweyID(), null);
         }
+        nodeTrx.moveToParent();
         nodeTrx.moveToNamespace(i);
 
         final Node node =
-            storageEngineWriter.prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
+            nodeTrx.getStorageEngineWriter().prepareRecordForModification(nodeTrx.getNodeKey(), IndexType.DOCUMENT, -1);
         node.setDeweyID(deweyID);
         persistUpdatedRecord(node);
 
@@ -198,7 +163,7 @@ final class XmlDeweyIDManager extends AbstractDeweyIDManager<InternalXmlNodeTrx>
       return; // Bound write singleton — mutations already on heap via inlined setters
     }
     // Ensure the mutated record is stored in the TIL's modified page.
-    storageEngineWriter.persistRecord(record, IndexType.DOCUMENT, -1);
+    nodeTrx.getStorageEngineWriter().persistRecord(record, IndexType.DOCUMENT, -1);
   }
 
 }

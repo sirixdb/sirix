@@ -8,7 +8,6 @@ package io.sirix.page;
 
 import io.sirix.JsonTestHelper;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -115,8 +114,7 @@ public final class FsstRevisionSymbolTableIntegrationTest {
       // the value assertions below would also pass for plain raw strings and prove nothing.
       try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(1)) {
         final var reader = rtx.getStorageEngineReader();
-        final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-        assertNotNull(namePage.getFsstSymbolTable(1L, DatabaseType.JSON, reader),
+        assertNotNull(ValuePage.symbolTable(1L, reader),
             "no symbol table was stored for revision 1 — the per-revision build never engaged, "
                 + "so this test is passing vacuously on raw strings");
       }

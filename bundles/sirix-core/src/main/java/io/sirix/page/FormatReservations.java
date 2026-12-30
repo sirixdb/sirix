@@ -312,21 +312,20 @@ public final class FormatReservations {
 
   /**
    * Refuse a revision root page whose reference bitmap names the slot that is reserved for the erasure
-   * log (FMT-225) or the retired one (FMT-224). Slots that this version does not know are refused by
-   * the reader of the bitmap.
+   * log (FMT-225) or the retired one (FMT-224). Slots behind the known ones are refused by the reader
+   * of the bitmap.
    *
    * @param slots the slots that the page names
    */
   public static void refuseUnassignedRevisionRootSlots(final BitSet slots) {
-    if (slots.get(RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG)) {
-      throw new IllegalStateException(withReservation(
-          "Unknown reference slot " + RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG,
-          "reference slot " + RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG + " of a revision root page",
-          "reserved for the erasure log", "page"));
-    }
-    if (slots.get(RETIRED_REVISION_ROOT_SLOT_1)) {
-      throw new IllegalStateException(withReservation("Unknown reference slot " + RETIRED_REVISION_ROOT_SLOT_1,
-          "reference slot " + RETIRED_REVISION_ROOT_SLOT_1 + " of a revision root page", RETIRED, "page"));
+    refuseRevisionRootSlot(slots, RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG, "reserved for the erasure log");
+    refuseRevisionRootSlot(slots, RETIRED_REVISION_ROOT_SLOT_1, RETIRED);
+  }
+
+  private static void refuseRevisionRootSlot(final BitSet slots, final int slot, final String reservation) {
+    if (slots.get(slot)) {
+      throw new IllegalStateException(withReservation("Unknown reference slot " + slot,
+          "reference slot " + slot + " of a revision root page", reservation, "page"));
     }
   }
 

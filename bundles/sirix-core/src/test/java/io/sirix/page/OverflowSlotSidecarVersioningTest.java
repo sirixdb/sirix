@@ -18,13 +18,17 @@ import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
+import io.sirix.node.DeletedNode;
 import io.sirix.node.NodeKind;
+import io.sirix.node.SirixDeweyID;
+import io.sirix.node.delegates.NodeDelegate;
 import io.sirix.node.json.ObjectNamedBooleanNode;
 import io.sirix.settings.Constants;
 import io.sirix.settings.StringCompressionType;
@@ -49,9 +53,10 @@ final class OverflowSlotSidecarVersioningTest {
   private static final String INLINE_A = "inline-a";
   private static final String OVERFLOW_B = "overflow-b-" + "b".repeat(PageConstants.MAX_RECORD_SIZE + 4_096);
   private static final String INLINE_C = "inline-c";
-  private static final int PADDING_SLOT = Constants.NDP_NODE_COUNT - 1;
+  /** No node of the fixture has one of the slots from here on; the live padding takes them. */
+  private static final int FIRST_PADDING_SLOT = 16;
   private static final int PADDING_BYTES = 500;
-  private static final int LAST_REVISION = 6;
+  private static final int LAST_REVISION = 7;
 
   @TempDir
   Path temporaryDirectory;
@@ -74,6 +79,7 @@ final class OverflowSlotSidecarVersioningTest {
       try (final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
         fixture = insertInlineRevision(session, useDeweyIDs);
         spillAtCapacity(session, fixture);
+        deletePadding(session, fixture);
         replaceWithInlineValues(session, fixture);
         deletePayloads(session, fixture);
         updateTouch(session, fixture.touchNodeKey(), true);
@@ -138,9 +144,9 @@ final class OverflowSlotSidecarVersioningTest {
           descriptorNodeKey >> Constants.NDP_NODE_COUNT_EXPONENT);
       assertEquals(completeNodeKey >> Constants.NDP_NODE_COUNT_EXPONENT,
           touchNodeKey >> Constants.NDP_NODE_COUNT_EXPONENT);
-      assertFalse(StorageEngineReader.recordPageOffset(completeNodeKey) == PADDING_SLOT);
-      assertFalse(StorageEngineReader.recordPageOffset(descriptorNodeKey) == PADDING_SLOT);
-      assertFalse(StorageEngineReader.recordPageOffset(touchNodeKey) == PADDING_SLOT);
+      assertTrue(StorageEngineReader.recordPageOffset(completeNodeKey) < FIRST_PADDING_SLOT);
+      assertTrue(StorageEngineReader.recordPageOffset(descriptorNodeKey) < FIRST_PADDING_SLOT);
+      assertTrue(StorageEngineReader.recordPageOffset(touchNodeKey) < FIRST_PADDING_SLOT);
 
       wtx.commit();
       return new Fixture(objectNodeKey, completeNodeKey, descriptorNodeKey, touchNodeKey, completeNameKey,
@@ -178,19 +184,13 @@ final class OverflowSlotSidecarVersioningTest {
   }
 
   /**
-   * Fill only the bump-allocation tail by repeatedly replacing one unreachable test slot. The live
-   * footprint remains one tiny slot, so the next revision's normal version combine compacts the page
-   * and can exercise the sidecar-to-inline transition without deleting hundreds of fixtures.
+   * Fill the heap with live records in slots that no node of the fixture has. Records that replace
+   * one another would not do: a page removes garbage before it moves a record out of line (TXN-314).
    */
   private static void saturateBumpTail(final KeyValueLeafPage page) {
-    final long paddingNodeKey = (page.getPageKey() << Constants.NDP_NODE_COUNT_EXPONENT) + PADDING_SLOT;
-    while (true) {
-      final long offset = page.prepareHeapForDirectWriteOrOverflow(PADDING_BYTES, 0);
-      if (offset == KeyValueLeafPage.DIRECT_WRITE_OVERFLOW) {
-        break;
-      }
-      zero(page.getSlottedPage(), offset, PADDING_BYTES);
-      page.completeDirectWrite(0, paddingNodeKey, PADDING_SLOT, PADDING_BYTES, null);
+    int slot = FIRST_PADDING_SLOT;
+    while (page.prepareHeapForDirectWriteOrOverflow(PADDING_BYTES, 0) != KeyValueLeafPage.DIRECT_WRITE_OVERFLOW) {
+      writePadding(page, slot++, PADDING_BYTES);
     }
 
     final int remaining =
@@ -200,14 +200,39 @@ final class OverflowSlotSidecarVersioningTest {
         : 0;
     final int finalRecordBytes = remaining - trailerBytes;
     if (finalRecordBytes >= 0 && remaining > 0) {
-      final long offset = page.prepareHeapForDirectWriteOrOverflow(finalRecordBytes, 0);
-      assertFalse(offset == KeyValueLeafPage.DIRECT_WRITE_OVERFLOW);
-      zero(page.getSlottedPage(), offset, finalRecordBytes);
-      page.completeDirectWrite(0, paddingNodeKey, PADDING_SLOT, finalRecordBytes, null);
+      writePadding(page, slot++, finalRecordBytes);
     }
 
+    assertTrue(slot <= Constants.NDP_NODE_COUNT);
     assertEquals(KeyValueLeafPage.MAX_SLOTTED_PAGE_CAPACITY, page.getSlottedPage().byteSize());
     assertEquals(KeyValueLeafPage.DIRECT_WRITE_OVERFLOW, page.prepareHeapForDirectWriteOrOverflow(1, 0));
+  }
+
+  private static void writePadding(final KeyValueLeafPage page, final int slot, final int bytes) {
+    final long offset = page.prepareHeapForDirectWriteOrOverflow(bytes, 0);
+    assertFalse(offset == KeyValueLeafPage.DIRECT_WRITE_OVERFLOW);
+    zero(page.getSlottedPage(), offset, bytes);
+    page.completeDirectWrite(0, nodeKey(page, slot), slot, bytes, null);
+  }
+
+  /** Delete the padding the way the writer deletes a record, so that the next values fit again. */
+  private static void deletePadding(final JsonResourceSession session, final Fixture fixture) {
+    try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+      final StorageEngineWriter writer = wtx.getStorageEngineWriter();
+      writer.prepareRecordForModificationDocument(fixture.touchNodeKey());
+      final KeyValueLeafPage page = writer.getModifiedPageForRead(
+          writer.pageKey(fixture.touchNodeKey(), IndexType.DOCUMENT), IndexType.DOCUMENT, -1);
+      assertNotNull(page);
+      for (int slot = FIRST_PADDING_SLOT; slot < Constants.NDP_NODE_COUNT; slot++) {
+        page.setRecord(new DeletedNode(new NodeDelegate(nodeKey(page, slot), -1, null, -1,
+            writer.getRevisionNumber(), (SirixDeweyID) null)));
+      }
+      wtx.commit();
+    }
+  }
+
+  private static long nodeKey(final KeyValueLeafPage page, final int slot) {
+    return (page.getPageKey() << Constants.NDP_NODE_COUNT_EXPONENT) + slot;
   }
 
   private static void zero(final MemorySegment page, final long offset, final int length) {
@@ -251,10 +276,11 @@ final class OverflowSlotSidecarVersioningTest {
   private static void assertAllRevisions(final JsonResourceSession session, final Fixture fixture) {
     assertRevision(session, 1, fixture, Shape.INLINE, false, INLINE_A, false);
     assertRevision(session, 2, fixture, Shape.SIDE, false, OVERFLOW_B, false);
-    assertRevision(session, 3, fixture, Shape.INLINE, true, INLINE_C, false);
-    assertRevision(session, 4, fixture, Shape.DELETED, false, null, false);
-    assertRevision(session, 5, fixture, Shape.DELETED, false, null, true);
-    assertRevision(session, 6, fixture, Shape.DELETED, false, null, false);
+    assertRevision(session, 3, fixture, Shape.SIDE, false, OVERFLOW_B, false);
+    assertRevision(session, 4, fixture, Shape.INLINE, true, INLINE_C, false);
+    assertRevision(session, 5, fixture, Shape.DELETED, false, null, false);
+    assertRevision(session, 6, fixture, Shape.DELETED, false, null, true);
+    assertRevision(session, 7, fixture, Shape.DELETED, false, null, false);
   }
 
   private static void assertCurrentRevision(final JsonResourceSession session, final Fixture fixture) {

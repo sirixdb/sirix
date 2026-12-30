@@ -113,7 +113,7 @@ final class ValidTimeIndexPageTest {
 
   @Test
   void revisionRoot_referenceCountIncludesEveryIndexContainer() {
-    assertEquals(15, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
+    assertEquals(16, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);
     final RevisionRootPage root = new RevisionRootPage();
     // Typed getters must preserve each container's assigned slot as new containers are appended.
     assertNotNull(root.getNamePageReference());
@@ -130,6 +130,8 @@ final class ValidTimeIndexPageTest {
     assertNull(root.getShapeTableReference());
     assertEquals(references, root.getReferencesCount());
     assertSame(root.getOrCreateReference(14), root.getShapeTableReference());
+    assertNull(root.getValuePageReference(), "a resource without value dictionaries has no value page");
+    assertSame(root.getOrCreateReference(15), root.getOrCreateValuePageReference());
   }
 
   /**

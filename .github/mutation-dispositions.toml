@@ -23,6 +23,59 @@
 # After a refactor, `pr_mutation.py dispositions --check/--remap` lists stale entries and
 # proposes their new identities for review.
 
+# TXN-921: lines of the exact text and number routes that PIT reports as SURVIVED.
+[[mutant]]
+class = "io.sirix.service.json.shredder.JsonPartitioner$RecordsArrayProbe"
+method = "captureKey"
+descriptor = "(BLio/sirix/service/json/shredder/JsonStructureScanner;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [69]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """The two differ at depth 0 only, and there expectingKey[0], the last operand, is always false:
+structural() sets a field for the depth of an opened container, which is at least 1, or for a comma where
+containerIsObject[0] holds, and that field is set by an opened container too. So the condition is false both
+times, one array load later at most, for a top-level string."""
+
+[[mutant]]
+class = "io.sirix.service.json.shredder.JsonPartitioner$BoundaryCollector"
+method = "acceptArrayElement"
+descriptor = "(BJLio/sirix/service/json/shredder/JsonStructureScanner;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [117]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """lastRecordEnd is -1 or offset + 1 of a byte behind the bracket that opened the array, so it is at
+least 2 and never 0, the one value for which the two differ."""
+
+[[mutant]]
+class = "io.sirix.service.json.shredder.JsonPartitioner$BoundaryCollector"
+method = "finish"
+descriptor = "(Ljava/nio/file/Path;Lio/sirix/service/json/shredder/JsonPartitioner$Format;Ljava/lang/String;)Lio/sirix/service/json/shredder/JsonPartitioner$Plan;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [94]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """contentEnd is -1, or the end of the last record or the offset of the bracket that closes the array.
+Both lie behind the opening bracket, so it is never 0, the one value for which the two differ."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.xml.XmlDeweyIDManager"
+method = "persistUpdatedRecord"
+descriptor = "(Lio/sirix/node/interfaces/DataRecord;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [27]
+description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
+kind = "equivalent"
+checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+justification = """The record comes from prepareRecordForModification. When it is not bound to the bytes of its page
+(those return before the call), that method took it from the record table of the modified page or put it there,
+so the call stores the same object in the same slot. XmlMovedSubtreeDeweyIDsTest reaches the call with a text
+longer than a page and reads every ID after reopening; without the call it reads the same."""
+
 # REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
 [[mutant]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
@@ -4244,3 +4297,33 @@ BUILD FAILED in 7m 50s'''
 [[mutant.evidence.sources]]
 path = "bundles/sirix-query/src/main/java/io/sirix/query/scan/RowPredicate.java"
 sha256 = "30070b5e7cb583a22aecd652a2857bf6f4932f96f819c771d819d820d27a1cfc"
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "writeCollisionPlan"
+descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [63]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "69fd451e974f044f4f0a6581462468f68346654f"
+justification = """The depth of the left child is used by one check alone, which refuses a planned node at
+MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollision, which refuses a height above
+MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
+"depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
+number of steps are the same."""
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "writeCollisionPlan"
+descriptor = "(Lio/sirix/index/projection/GlobalValueDictionaryRadix$CollisionTree;Lio/sirix/index/projection/GlobalValueDictionaryRadix$KeyCursor;Lio/sirix/api/StorageEngineWriter;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [74]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "69fd451e974f044f4f0a6581462468f68346654f"
+justification = """The depth of the right child is used by one check alone, which refuses a planned node at
+MAX_COLLISION_TREE_DEPTH or deeper. Every planned node comes from plannedCollision, which refuses a height above
+MAX_COLLISION_TREE_DEPTH, and a node at depth d has a root of height d + 1 at least. So d stays below the bound with
+"depth + 1", and with "depth - 1" it is smaller still: the check never fires in either form, and the keys, records and
+number of steps are the same."""

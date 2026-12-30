@@ -3,12 +3,9 @@
  */
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.api.StorageEngineReader;
-import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.HashAccesses;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.cache.TransactionIntentLog;
 import io.sirix.node.ValueDictionaryBlockIndexNode;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
@@ -20,7 +17,7 @@ import io.sirix.cache.GlobalDictionaryRecordCacheKey;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.concurrent.atomic.AtomicLong;
 import io.sirix.node.interfaces.DataRecord;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.settings.Constants;
 import net.openhft.hashing.LongHashFunction;
 import org.jspecify.annotations.Nullable;
@@ -52,12 +49,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <h2>Node-key layout</h2>
  *
- * One sub-trie holds every column's dictionary (see
- * {@link NamePage#JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET} for why it cannot be one
- * sub-trie per column). Each column starts with one contiguous base run reserved from the offset's
- * own counter, anchored by a stable {@link ValueDictionaryHeaderNode} whose key the projection's
- * metadata records. Maintenance copy-on-writes only affected paths in immutable forward-hash and
- * reverse-id radix directories while retaining the original header anchor:
+ * One sub-trie, {@link ValuePage#PROJECTION_VALUES}, holds every column's dictionary. The columns
+ * of a resource grow with every index definition, and the sub-tries of a page do not. Each column
+ * starts with one contiguous base run reserved from the sub-trie's own counter, anchored by a
+ * stable {@link ValueDictionaryHeaderNode} whose key the projection's metadata records. Maintenance
+ * copy-on-writes only affected paths in immutable forward-hash and reverse-id radix directories
+ * while retaining the original header anchor:
  *
  * <pre>
  *   headerKey                                  the {@link ValueDictionaryHeaderNode}
@@ -89,8 +86,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * Ordinary materialising methods here are a per-LITERAL or per-WINNER cost. The explicitly created
  * {@link ReadView} is the exception for operators that must interpret global ids while scanning: it
- * binds the header and name page to one revision and exposes allocation-free comparisons and the
- * two admitted substring transforms. It never exposes or copies an entry's byte array.
+ * binds the header to one revision and exposes allocation-free comparisons and the two admitted
+ * substring transforms. It never exposes or copies an entry's byte array.
  */
 public final class GlobalValueDictionary {
 
@@ -295,12 +292,10 @@ public final class GlobalValueDictionary {
     if (header == null || !header.isDirectoryComplete()) {
       return null;
     }
-    final DatabaseType databaseType = databaseTypeOf(reader);
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
     if (reader.getRevisionNumber() != revision) {
       return null;
     }
-    return new ReadView(header.getNodeKey(), header, revision, namePage, databaseType, reader);
+    return new ReadView(header.getNodeKey(), header, revision, reader);
   }
 
   /** Ids per separator-array entry; one reverse bucket, so the partition needs no spill handling. */
@@ -461,8 +456,6 @@ public final class GlobalValueDictionary {
     private final long forwardRootKey;
     private final int entryCount;
     private final int revision;
-    private final @Nullable NamePage namePage;
-    private final @Nullable DatabaseType databaseType;
     private final @Nullable StorageEngineReader reader;
     /**
      * Per-id SLICE cache, keyed by the id a caller passes (a MINT under a rank table): the backing
@@ -583,13 +576,11 @@ public final class GlobalValueDictionary {
       this.storageOrdered = false;
       this.rankTableKey = 0L;
       this.orderedPrefixCount = 0;
-      this.namePage = null;
-      this.databaseType = null;
       this.reader = null;
     }
 
     private ReadView(final long headerNodeKey, final ValueDictionaryHeaderNode header, final int revision,
-        final NamePage namePage, final DatabaseType databaseType, final StorageEngineReader reader) {
+        final StorageEngineReader reader) {
       this.perSegment = null;
       this.blockIndexKey = header.getBlockIndexKey();
       this.fullyOrdered = header.idsAreCollationOrdered();
@@ -601,8 +592,6 @@ public final class GlobalValueDictionary {
       this.forwardRootKey = header.getForwardRootKey();
       this.entryCount = header.getEntryCount();
       this.revision = revision;
-      this.namePage = namePage;
-      this.databaseType = databaseType;
       this.reader = reader;
     }
 
@@ -1235,7 +1224,7 @@ public final class GlobalValueDictionary {
       final int buckets = verdictBucketCount();
       for (int bucket = 0; bucket < buckets; bucket++) {
         final ValueDictionaryValueBucketNode bucketNode =
-            GlobalValueDictionaryRadix.valueBucketOf(reverseRootKey, bucket, namePage, databaseType, reader);
+            GlobalValueDictionaryRadix.valueBucketOf(reverseRootKey, bucket, reader);
         if (bucketNode == null) {
           throw new IllegalStateException("value dictionary bucket " + bucket + " of " + buckets
               + " is missing from revision " + revision + " (" + shape() + ")");
@@ -1243,8 +1232,8 @@ public final class GlobalValueDictionary {
         final int blocks = bucketNode.blockCount();
         for (int block = 0; block < blocks; block++) {
           final int blockFirstPosition = bucketNode.blockFirstId(block);
-          final ValueDictionaryValueBlockNode node = GlobalValueDictionaryRadix.blockNode(bucketNode.blockKey(block),
-              blockFirstPosition, namePage, databaseType, reader);
+          final ValueDictionaryValueBlockNode node =
+              GlobalValueDictionaryRadix.blockNode(bucketNode.blockKey(block), blockFirstPosition, reader);
           if (node == null) {
             throw new IllegalStateException(
                 "value dictionary block " + blockFirstPosition + " is missing from" + " revision " + revision);
@@ -1264,7 +1253,7 @@ public final class GlobalValueDictionary {
         final int spills = bucketNode.spillCount();
         for (int spill = 0; spill < spills; spill++) {
           final ValueDictionaryEntryNode entry =
-              GlobalValueDictionaryRadix.spillEntry(bucketNode.spillKeyAt(spill), namePage, databaseType, reader);
+              GlobalValueDictionaryRadix.spillEntry(bucketNode.spillKeyAt(spill), reader);
           if (entry == null) {
             throw new IllegalStateException("value dictionary spill for position " + bucketNode.spillId(spill)
                 + " is missing from revision " + revision);
@@ -1306,7 +1295,7 @@ public final class GlobalValueDictionary {
       // once and reading each block's packed bytes in place removes it without changing a verdict.
       for (int bucket = bucketLo; bucket < bucketHi; bucket++) {
         final ValueDictionaryValueBucketNode bucketNode =
-            GlobalValueDictionaryRadix.valueBucketOf(reverseRootKey, bucket, namePage, databaseType, reader);
+            GlobalValueDictionaryRadix.valueBucketOf(reverseRootKey, bucket, reader);
         if (bucketNode == null) {
           throw new IllegalStateException(
               "global value dictionary bucket " + bucket + " is missing from revision " + revision);
@@ -1314,8 +1303,8 @@ public final class GlobalValueDictionary {
         final int blocks = bucketNode.blockCount();
         for (int block = 0; block < blocks; block++) {
           final int blockFirstId = bucketNode.blockFirstId(block);
-          final ValueDictionaryValueBlockNode node = GlobalValueDictionaryRadix.blockNode(bucketNode.blockKey(block),
-              blockFirstId, namePage, databaseType, reader);
+          final ValueDictionaryValueBlockNode node =
+              GlobalValueDictionaryRadix.blockNode(bucketNode.blockKey(block), blockFirstId, reader);
           if (node == null) {
             throw new IllegalStateException(
                 "global value dictionary block " + blockFirstId + " is missing from " + "revision " + revision);
@@ -1339,7 +1328,7 @@ public final class GlobalValueDictionary {
         final int spills = bucketNode.spillCount();
         for (int spill = 0; spill < spills; spill++) {
           final ValueDictionaryEntryNode entry =
-              GlobalValueDictionaryRadix.spillEntry(bucketNode.spillKeyAt(spill), namePage, databaseType, reader);
+              GlobalValueDictionaryRadix.spillEntry(bucketNode.spillKeyAt(spill), reader);
           if (entry == null) {
             throw new IllegalStateException("global value dictionary spill for id " + bucketNode.spillId(spill)
                 + " is missing from revision " + revision);
@@ -1538,7 +1527,7 @@ public final class GlobalValueDictionary {
       final long wanted = valueHash(utf8, offset, length);
       final long secondary = secondaryValueHash(utf8, offset, length);
       final GlobalValueDictionaryRadix.ProbeResult result = GlobalValueDictionaryRadix.probe(forwardRootKey,
-          reverseRootKey, entryCount, wanted, secondary, utf8, offset, length, namePage, databaseType, reader);
+          reverseRootKey, entryCount, wanted, secondary, utf8, offset, length, reader);
       return recordProbeResult(result.id(), result.units());
     }
 
@@ -1613,8 +1602,7 @@ public final class GlobalValueDictionary {
       }
       ValueDictionaryRankTableNode record = table[index];
       if (record == null) {
-        record =
-            loadRankTableRecord(headerNodeKey, rankTableKey, orderedPrefixCount, index, namePage, databaseType, reader);
+        record = loadRankTableRecord(headerNodeKey, rankTableKey, orderedPrefixCount, index, reader);
         table[index] = record;
       }
       return record;
@@ -1635,7 +1623,7 @@ public final class GlobalValueDictionary {
       if (!blockIndexLoaded) {
         blockIndexLoaded = true;
         if (blockIndexKey != 0L) {
-          final DataRecord record = namePage.getProjectionValueDictionaryRecord(blockIndexKey, databaseType, reader);
+          final DataRecord record = ValuePage.projectionValue(blockIndexKey, reader);
           if (record instanceof ValueDictionaryBlockIndexNode index) {
             blockIndex = index;
           }
@@ -1755,7 +1743,7 @@ public final class GlobalValueDictionary {
           ? cachedBucketNodes[bucketSlot]
           : null;
       if (bucketNode == null) {
-        bucketNode = GlobalValueDictionaryRadix.valueBucketOf(reverseRootKey, bucket, namePage, databaseType, reader);
+        bucketNode = GlobalValueDictionaryRadix.valueBucketOf(reverseRootKey, bucket, reader);
         if (bucketNode == null) {
           throw new IllegalStateException(
               "global value dictionary position " + position + " is missing from revision " + revision);
@@ -1774,7 +1762,7 @@ public final class GlobalValueDictionary {
             ? cachedBlocks[blockSlot]
             : null;
         if (block == null) {
-          block = GlobalValueDictionaryRadix.blockNode(blockKey, position, namePage, databaseType, reader);
+          block = GlobalValueDictionaryRadix.blockNode(blockKey, position, reader);
           cachedBlocks[blockSlot] = block;
           cachedBlockKeys[blockSlot] = blockKey;
         }
@@ -1788,7 +1776,7 @@ public final class GlobalValueDictionary {
           throw new IllegalStateException(
               "global value dictionary position " + position + " is missing from revision " + revision);
         }
-        locatedSpill = GlobalValueDictionaryRadix.spillEntry(spillKey, namePage, databaseType, reader);
+        locatedSpill = GlobalValueDictionaryRadix.spillEntry(spillKey, reader);
         locatedBacking = null;
       }
     }
@@ -1903,8 +1891,7 @@ public final class GlobalValueDictionary {
       final int bucketOf = (position - 1) >>> 8;
       ValueDictionaryValueBucketNode bucketNode = bucket;
       if (bucketNode == null || bucketOf != bucketIndex) {
-        bucketNode = GlobalValueDictionaryRadix.valueBucketOf(view.reverseRootKey, bucketOf, view.namePage,
-            view.databaseType, view.reader);
+        bucketNode = GlobalValueDictionaryRadix.valueBucketOf(view.reverseRootKey, bucketOf, view.reader);
         if (bucketNode == null) {
           throw new IllegalStateException(
               "global value dictionary position " + position + " is missing from revision " + view.revision);
@@ -1916,7 +1903,7 @@ public final class GlobalValueDictionary {
       final long blockKey = bucketNode.blockKeyCovering(position);
       if (blockKey != 0L) {
         final ValueDictionaryValueBlockNode loaded =
-            GlobalValueDictionaryRadix.blockNode(blockKey, position, view.namePage, view.databaseType, view.reader);
+            GlobalValueDictionaryRadix.blockNode(blockKey, position, view.reader);
         loads++;
         block = loaded;
         blockFirst = loaded.getFirstId();
@@ -1932,7 +1919,7 @@ public final class GlobalValueDictionary {
         throw new IllegalStateException(
             "global value dictionary position " + position + " is missing from revision " + view.revision);
       }
-      spill = GlobalValueDictionaryRadix.spillEntry(spillKey, view.namePage, view.databaseType, view.reader);
+      spill = GlobalValueDictionaryRadix.spillEntry(spillKey, view.reader);
       loads++;
       backing = null;
       offset = 0;
@@ -2007,9 +1994,9 @@ public final class GlobalValueDictionary {
    *
    * <p>
    * <b>It caches values, never accessors.</b> Nothing here is retained: the walk touches records
-   * through {@code NamePage}, which populates the record cache with decoded, immutable block records,
-   * and the reader this runs on belongs to the caller. No {@link ReadView} is held, so no transaction
-   * is pinned past its own lifetime.
+   * through {@link ValuePage}, which populates the record cache with decoded, immutable block
+   * records, and the reader this runs on belongs to the caller. No {@link ReadView} is held, so no
+   * transaction is pinned past its own lifetime.
    * </p>
    *
    * <p>
@@ -2059,15 +2046,15 @@ public final class GlobalValueDictionary {
     final int bucketCount = (view.entryCount() - 1 >>> 8) + 1;
     try {
       for (int bucket = 0; bucket < bucketCount && bytes < budgetBytes; bucket++) {
-        final ValueDictionaryValueBucketNode bucketNode = GlobalValueDictionaryRadix.valueBucketOf(view.reverseRootKey,
-            bucket, view.namePage, view.databaseType, reader);
+        final ValueDictionaryValueBucketNode bucketNode =
+            GlobalValueDictionaryRadix.valueBucketOf(view.reverseRootKey, bucket, reader);
         if (bucketNode == null) {
           break;
         }
         final int blocks = bucketNode.blockCount();
         for (int block = 0; block < blocks && bytes < budgetBytes; block++) {
-          final ValueDictionaryValueBlockNode node = GlobalValueDictionaryRadix.blockNode(bucketNode.blockKey(block),
-              bucketNode.blockFirstId(block), view.namePage, view.databaseType, reader);
+          final ValueDictionaryValueBlockNode node =
+              GlobalValueDictionaryRadix.blockNode(bucketNode.blockKey(block), bucketNode.blockFirstId(block), reader);
           if (node == null) {
             continue;
           }
@@ -2123,20 +2110,6 @@ public final class GlobalValueDictionary {
   }
 
   /**
-   * The database type of a reader's resource. Mirrors the single derivation point on the reader
-   * ({@code NodeStorageEngineReader#databaseType}), which is package-private to the page-access
-   * layer; the two must agree, or records get written under one offset and looked up under another.
-   *
-   * @param reader the reader whose resource is wanted
-   * @return the database type
-   */
-  public static DatabaseType databaseTypeOf(final StorageEngineReader reader) {
-    return reader.getResourceSession() instanceof JsonResourceSession
-        ? DatabaseType.JSON
-        : DatabaseType.XML;
-  }
-
-  /**
    * Read a dictionary's header.
    *
    * @param headerNodeKey the header's node key, as recorded in the projection's metadata
@@ -2148,12 +2121,10 @@ public final class GlobalValueDictionary {
     if (headerNodeKey <= 0) {
       return null;
     }
-    final DatabaseType databaseType = databaseTypeOf(reader);
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-    if (!namePage.hasProjectionValueDictionary(databaseType)) {
+    if (!ValuePage.hasProjectionValues(reader.getValuePage(reader.getActualRevisionRootPage()))) {
       return null;
     }
-    final DataRecord record = namePage.getProjectionValueDictionaryRecord(headerNodeKey, databaseType, reader);
+    final DataRecord record = ValuePage.projectionValue(headerNodeKey, reader);
     if (record == null) {
       return null;
     }
@@ -2181,19 +2152,16 @@ public final class GlobalValueDictionary {
     if (header == null) {
       return null;
     }
-    final DatabaseType databaseType = databaseTypeOf(reader);
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
-    return valueBytes(header, id, namePage, databaseType, reader);
+    return valueBytes(header, id, reader);
   }
 
   /** As above, with the header and page lookups already done. */
   private static byte @Nullable [] valueBytes(final ValueDictionaryHeaderNode header, final int id,
-      final NamePage namePage, final DatabaseType databaseType, final StorageEngineReader reader) {
+      final StorageEngineReader reader) {
     if (id < 1 || id > header.getEntryCount()) {
       return null;
     }
-    return GlobalValueDictionaryRadix.value(header.getReverseRootKey(),
-        storagePosition(header, id, namePage, databaseType, reader), namePage, databaseType, reader);
+    return GlobalValueDictionaryRadix.value(header.getReverseRootKey(), storagePosition(header, id, reader), reader);
   }
 
   /**
@@ -2202,14 +2170,14 @@ public final class GlobalValueDictionary {
    * run's record covering the id is read first -- one record fetch, served from the record cache
    * after the first -- and its rank is what the radix is asked for.
    */
-  private static int storagePosition(final ValueDictionaryHeaderNode header, final int id, final NamePage namePage,
-      final DatabaseType databaseType, final StorageEngineReader reader) {
+  private static int storagePosition(final ValueDictionaryHeaderNode header, final int id,
+      final StorageEngineReader reader) {
     final int orderedPrefixCount = header.getOrderedPrefixCount();
     if (!header.hasRankTable() || id > orderedPrefixCount) {
       return id;
     }
     final int position = loadRankTableRecord(header.getNodeKey(), header.getRankTableKey(), orderedPrefixCount,
-        (id - 1) >>> ValueDictionaryRankTableNode.ENTRIES_PER_RECORD_SHIFT, namePage, databaseType, reader).entryOf(id);
+        (id - 1) >>> ValueDictionaryRankTableNode.ENTRIES_PER_RECORD_SHIFT, reader).entryOf(id);
     if (position < 1 || position > orderedPrefixCount) {
       throw new IllegalStateException("rank table of value dictionary " + header.getNodeKey() + " maps id " + id
           + " to position " + position + ", outside its ordered prefix of " + orderedPrefixCount);
@@ -2226,8 +2194,7 @@ public final class GlobalValueDictionary {
    * corruption, and translating through it would read wrong values without a trace.
    */
   private static ValueDictionaryRankTableNode loadRankTableRecord(final long headerNodeKey, final long rankTableKey,
-      final int orderedPrefixCount, final int index, final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineReader reader) {
+      final int orderedPrefixCount, final int index, final StorageEngineReader reader) {
     final int records = ValueDictionaryRankTableNode.recordCountFor(orderedPrefixCount);
     if (index < 0 || index >= 2 * records) {
       throw new IllegalStateException("rank table of value dictionary " + headerNodeKey + " has 2 x " + records
@@ -2237,7 +2204,7 @@ public final class GlobalValueDictionary {
         ? index
         : index - records;
     final long key = rankTableKey + index;
-    final DataRecord record = namePage.getProjectionValueDictionaryRecord(key, databaseType, reader);
+    final DataRecord record = ValuePage.projectionValue(key, reader);
     if (!(record instanceof ValueDictionaryRankTableNode table)) {
       throw new IllegalStateException("rank table record " + index + " of value dictionary " + headerNodeKey
           + " at key " + key + " is " + (record == null
@@ -2302,8 +2269,6 @@ public final class GlobalValueDictionary {
     if (header == null) {
       return out;
     }
-    final DatabaseType databaseType = databaseTypeOf(reader);
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
     final int entryCount = header.getEntryCount();
     final int[] positions = new int[ids.length];
     final int[] order = new int[ids.length];
@@ -2313,7 +2278,7 @@ public final class GlobalValueDictionary {
       // A dead id keeps itself as the sort key: it resolves to null whatever its place in the walk.
       positions[i] = id < 1 || id > entryCount
           ? id
-          : storagePosition(header, id, namePage, databaseType, reader);
+          : storagePosition(header, id, reader);
     }
     sortIndicesByValue(order, positions);
     for (final int slot : order) {
@@ -2321,8 +2286,7 @@ public final class GlobalValueDictionary {
       if (id < 1 || id > entryCount) {
         continue;
       }
-      final byte[] bytes =
-          GlobalValueDictionaryRadix.value(header.getReverseRootKey(), positions[slot], namePage, databaseType, reader);
+      final byte[] bytes = GlobalValueDictionaryRadix.value(header.getReverseRootKey(), positions[slot], reader);
       if (bytes != null) {
         out[slot] = new String(bytes, StandardCharsets.UTF_8);
       }
@@ -2407,13 +2371,10 @@ public final class GlobalValueDictionary {
       // already holds is exactly the silent corruption ids exist to prevent.
       return ID_UNKNOWN;
     }
-    final DatabaseType databaseType = databaseTypeOf(reader);
-    final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
     final long wanted = valueHash(utf8, offset, length);
     final long secondary = secondaryValueHash(utf8, offset, length);
-    final GlobalValueDictionaryRadix.ProbeResult result =
-        GlobalValueDictionaryRadix.probe(header.getForwardRootKey(), header.getReverseRootKey(), header.getEntryCount(),
-            wanted, secondary, utf8, offset, length, namePage, databaseType, reader);
+    final GlobalValueDictionaryRadix.ProbeResult result = GlobalValueDictionaryRadix.probe(header.getForwardRootKey(),
+        header.getReverseRootKey(), header.getEntryCount(), wanted, secondary, utf8, offset, length, reader);
     return recordProbeResult(result.id(), result.units());
   }
 
@@ -2429,8 +2390,7 @@ public final class GlobalValueDictionary {
    *
    * @return the record key of the separator array, or 0 when the dictionary is too small to index
    */
-  public static long buildBlockIndex(final long headerNodeKey, final NamePage namePage, final DatabaseType databaseType,
-      final StorageEngineWriter writer, final TransactionIntentLog log) {
+  public static long buildBlockIndex(final long headerNodeKey, final StorageEngineWriter writer) {
     final ValueDictionaryHeaderNode header = header(headerNodeKey, writer);
     // The separators are cut between storage POSITIONS, and this method reads them through the id
     // route. That is one and the same lookup only while ids ARE positions, so the seal builds the
@@ -2475,12 +2435,12 @@ public final class GlobalValueDictionary {
     // reserved key or an index record without the header that points at it, so the owning
     // transaction is poisoned exactly as the dictionary writer poisons its own flushes.
     try {
-      final long indexKey = namePage.reserveProjectionValueDictionaryKeys(databaseType, 1L);
-      namePage.putProjectionValueDictionaryRecord(
-          ValueDictionaryBlockIndexNode.takeOwnership(indexKey, firstIds, packed, offsets), databaseType, writer, log);
-      namePage.putProjectionValueDictionaryRecord(new ValueDictionaryHeaderNode(header.getNodeKey(),
-          ValueDictionaryHeaderNode.VERSION, entryCount, header.getForwardRootKey(), header.getReverseRootKey(),
-          header.getGeneration(), header.getOrderedPrefixCount(), indexKey), databaseType, writer, log);
+      final long indexKey = ValuePage.reserveProjectionValueKeys(1L, writer);
+      ValuePage.putProjectionValue(ValueDictionaryBlockIndexNode.takeOwnership(indexKey, firstIds, packed, offsets),
+          writer);
+      ValuePage.putProjectionValue(new ValueDictionaryHeaderNode(header.getNodeKey(), ValueDictionaryHeaderNode.VERSION,
+          entryCount, header.getForwardRootKey(), header.getReverseRootKey(), header.getGeneration(),
+          header.getOrderedPrefixCount(), indexKey), writer);
       return indexKey;
     } catch (final RuntimeException | Error failure) {
       GlobalValueDictionaryWriter.poisonOwningTransaction(writer, failure);
@@ -2513,8 +2473,8 @@ public final class GlobalValueDictionary {
    * @throws IllegalArgumentException if the header does not describe an untabled ordered prefix
    *         without a forward index, or {@code rankByMint} is not a permutation of {@code 1..P}
    */
-  public static long attachRankTable(final long headerNodeKey, final int[] rankByMint, final NamePage namePage,
-      final DatabaseType databaseType, final StorageEngineWriter writer, final TransactionIntentLog log) {
+  public static long attachRankTable(final long headerNodeKey, final int[] rankByMint,
+      final StorageEngineWriter writer) {
     Objects.requireNonNull(rankByMint, "rankByMint must not be null");
     final ValueDictionaryHeaderNode header = header(headerNodeKey, writer);
     if (header == null) {
@@ -2551,24 +2511,22 @@ public final class GlobalValueDictionary {
     // dictionary writer's own contract for its flushes) rather than left committable by a caller
     // that catches the exception.
     try {
-      final long tableKey = namePage.reserveProjectionValueDictionaryKeys(databaseType, 2L * records);
+      final long tableKey = ValuePage.reserveProjectionValueKeys(2L * records, writer);
       for (int i = 0; i < records; i++) {
         final int firstKey = 1 + (i << ValueDictionaryRankTableNode.ENTRIES_PER_RECORD_SHIFT);
         final int count = Math.min(ValueDictionaryRankTableNode.ENTRIES_PER_RECORD, prefix - (firstKey - 1));
-        namePage.putProjectionValueDictionaryRecord(
-            ValueDictionaryRankTableNode.pack(tableKey + i, firstKey, rankByMint, count, bitsPerEntry), databaseType,
-            writer, log);
-        namePage.putProjectionValueDictionaryRecord(
+        ValuePage.putProjectionValue(
+            ValueDictionaryRankTableNode.pack(tableKey + i, firstKey, rankByMint, count, bitsPerEntry), writer);
+        ValuePage.putProjectionValue(
             ValueDictionaryRankTableNode.pack(tableKey + records + i, firstKey, mintByRank, count, bitsPerEntry),
-            databaseType, writer, log);
+            writer);
       }
       // The forward root is carried over rather than written as the 0 the precondition guarantees: if
       // that precondition ever loosens, the header's own invariant (a table admits no forward index)
       // refuses the write instead of silently dropping the index the tail is probed through.
-      namePage.putProjectionValueDictionaryRecord(new ValueDictionaryHeaderNode(header.getNodeKey(),
-          ValueDictionaryHeaderNode.VERSION, header.getEntryCount(), header.getForwardRootKey(),
-          header.getReverseRootKey(), header.getGeneration(), prefix, header.getBlockIndexKey(), tableKey),
-          databaseType, writer, log);
+      ValuePage.putProjectionValue(new ValueDictionaryHeaderNode(header.getNodeKey(), ValueDictionaryHeaderNode.VERSION,
+          header.getEntryCount(), header.getForwardRootKey(), header.getReverseRootKey(), header.getGeneration(),
+          prefix, header.getBlockIndexKey(), tableKey), writer);
       return tableKey;
     } catch (final RuntimeException | Error failure) {
       GlobalValueDictionaryWriter.poisonOwningTransaction(writer, failure);

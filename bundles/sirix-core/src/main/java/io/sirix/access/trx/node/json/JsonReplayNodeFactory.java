@@ -16,7 +16,7 @@ import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.service.json.replay.JsonReplayManifest;
 import io.sirix.service.json.replay.JsonReplayRecord;
-import io.sirix.settings.Constants;
+import io.sirix.utils.Utf8;
 import net.openhft.hashing.LongHashFunction;
 
 /**
@@ -49,7 +49,7 @@ final class JsonReplayNodeFactory {
       case NUMBER_VALUE ->
         new NumberNode(key, -1, previous, modified, -1, -1, record.hash(), record.numberValue(), hashFunction, dewey);
       case STRING_VALUE -> new StringNode(key, -1, previous, modified, -1, -1, record.hash(),
-          record.stringValue().getBytes(Constants.DEFAULT_ENCODING), hashFunction, dewey);
+          Utf8.encode(record.stringValue()), hashFunction, dewey);
       case OBJECT_NAMED_ARRAY -> new ObjectNamedArrayNode(key, -1, -1, -1, -1, -1, nameKey, pathKey, previous, modified,
           record.hash(), 0, 0, hashFunction, dewey);
       case OBJECT_NAMED_OBJECT -> new ObjectNamedObjectNode(key, -1, -1, -1, -1, -1, nameKey, pathKey, previous,
@@ -57,7 +57,7 @@ final class JsonReplayNodeFactory {
       case OBJECT_NAMED_NUMBER -> new ObjectNamedNumberNode(key, -1, -1, -1, nameKey, pathKey, previous, modified,
           record.hash(), record.numberValue(), hashFunction, dewey);
       case OBJECT_NAMED_STRING -> new ObjectNamedStringNode(key, -1, -1, -1, nameKey, pathKey, previous, modified,
-          record.hash(), record.stringValue().getBytes(Constants.DEFAULT_ENCODING), hashFunction, dewey);
+          record.hash(), Utf8.encode(record.stringValue()), hashFunction, dewey);
       case OBJECT_NAMED_BOOLEAN -> new ObjectNamedBooleanNode(key, -1, -1, -1, nameKey, pathKey, previous, modified,
           record.hash(), record.booleanValue(), hashFunction, dewey);
       case OBJECT_NAMED_NULL -> new ObjectNamedNullNode(key, -1, -1, -1, nameKey, pathKey, previous, modified,

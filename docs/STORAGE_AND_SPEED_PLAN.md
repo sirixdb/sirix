@@ -81,7 +81,7 @@ group-by (the projection routes never read the trie; KEYS is read only by sorted
   tag; give each tag (base, width, bit offset) — base is the min, max = base + (2^width − 1) or an explicit delta —
   and derive/drop the duplicate `NumberZoneMapRegion`. The SIMD kernels and `decodeValueAt` assume one width today
   (moderate, not trivial). **Cross-page page schema:** tag lists per region kind and the template pool are
-  content-hashed and stored once per resource (a NamePage sub-trie, like the value dictionary), each page referencing
+  content-hashed and stored once per resource (a sub-trie below the value page, like the value dictionary), each page referencing
   its schema by a varint id — general for any record-shaped JSON, no page-size change; this is what removes the
   ~3–4 B/record fixed overhead and reaches M2.
 - **(a) Structure as columns.** The documented `KIND_STRUCT_POINTERS` region (parentKey, left/right sibling,

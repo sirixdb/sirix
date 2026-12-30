@@ -82,7 +82,13 @@ public enum IndexType {
   TEMPORAL_AGGREGATE((byte) 12),
 
   /** Versioned per-projection record change slabs for derived indexes. */
-  CHANGE_LOG((byte) 13);
+  CHANGE_LOG((byte) 13),
+
+  /**
+   * The dictionaries below the value page: symbol tables and whole text values of projections
+   * (FMT-274). ID 14 is reserved (FMT-225).
+   */
+  VALUE((byte) 15);
 
   /**
    * Unique ID.
