@@ -171,7 +171,7 @@ public final class XmlResourceSessionImpl extends AbstractResourceSession<XmlNod
    * an XML resource has no stored node history and its history scans visit every revision (VER-207).
    */
   @Override
-  protected boolean storesNodeHistory() {
+  public boolean storesNodeHistory() {
     return false;
   }
 }

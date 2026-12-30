@@ -547,7 +547,10 @@ revision. The histories draw no half surrogate pairs, because the store refuses 
   repairs made after it (`dcbc62e10`: a history read ends at the revision that created the node, `jn:last-existing` asks
   the newest revision first), and the repairs of the two findings its review had left open (`459a340d3`: the all-time
   axis of the query functions starts at the creating revision; a prepared reader keeps the histories that need no pruned
-  revision). VER-104, VER-207 and TXN-406 are still `proposed`.
+  revision). Two repairs of cost that its review had made later are here as well: a history read asks the session, not
+  the settings, whether the resource stores node histories, so that `sdb:item-history` of an XML resource created with
+  `storeNodeHistory(true)` opens no reader for each revert; and a walk over the reverts keeps those it knows when its
+  bound grows ([VER-208](../spec/VER-versioning-bitemporal.md)). VER-104, VER-207 and TXN-406 are still `proposed`.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
 * Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they

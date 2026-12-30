@@ -48,6 +48,7 @@ final class PreparedLongReaderTest {
     Fixture() {
       doReturn(session).when(pin).getResourceSession();
       when(session.getResourceConfig()).thenReturn(config);
+      when(session.storesNodeHistory()).thenReturn(true);
       when(pin.getRevisionNumber()).thenReturn(10);
       when(pin.getReader()).thenReturn(io);
       final var root = mock(RevisionRootPage.class);
