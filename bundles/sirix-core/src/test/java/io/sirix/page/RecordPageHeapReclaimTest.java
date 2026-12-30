@@ -24,6 +24,7 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -152,7 +153,7 @@ final class RecordPageHeapReclaimTest {
 
   private void write(final int slot, final int length) {
     final long offset = page.prepareHeapForDirectWriteOrOverflow(length, 0);
-    assertTrue(offset != KeyValueLeafPage.DIRECT_WRITE_OVERFLOW);
+    assertNotEquals(KeyValueLeafPage.DIRECT_WRITE_OVERFLOW, offset);
     page.getSlottedPage().asSlice(offset, length).fill((byte) slot);
     page.completeDirectWrite(0, slot, slot, length, null);
   }

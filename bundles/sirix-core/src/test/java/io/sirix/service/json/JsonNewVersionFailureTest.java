@@ -138,8 +138,8 @@ final class JsonNewVersionFailureTest {
     try (final var database = Databases.openJsonDatabase(path);
         final var session = database.beginResourceSession(RESOURCE)) {
       final var edits = new AtomicInteger();
-      assertThrows(RefusedEditException.class,
-          () -> JsonNewVersion.store(refusingEdit(session, refusedEdit, edits), FAILED));
+      final var refusing = refusingEdit(session, refusedEdit, edits);
+      assertThrows(RefusedEditException.class, () -> JsonNewVersion.store(refusing, FAILED));
       assertEquals(refusedEdit, edits.get(), "the refused edit was reached");
       checkNothingRemains(session);
 

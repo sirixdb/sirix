@@ -333,6 +333,7 @@ class RecordPageHeapReuseTest {
       }
       switch (run.end) {
         case GO_ON -> {
+          // The next run writes to the same transaction.
         }
         case COMMIT -> {
           texts.commit();

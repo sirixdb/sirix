@@ -1,9 +1,11 @@
 package io.sirix.axis.temporal;
 
+import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
@@ -11,6 +13,8 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.io.IOStorage;
 import io.sirix.spec.Verifies;
@@ -31,12 +35,15 @@ import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * VER-207: how many storage readers a history read holds and opens. Revision 1 holds a member,
- * every even revision up to 20 writes it and every odd one from 3 to 21 reverts to revision 1.
+ * every even revision up to 20 writes it - takes it away in the XML resource, which stores no list
+ * - and every odd one from 3 to 21 reverts to revision 1.
  */
 @Verifies("VER-207")
 final class RevertLineageTest {
@@ -48,6 +55,9 @@ final class RevertLineageTest {
   private static final int HEAD = 1 + 2 * REVERTS;
 
   private static final long MEMBER = 2;
+
+  /** The element every XML revision hangs the member below. */
+  private static final long ROOT = 1;
 
   @TempDir
   Path directory;
@@ -159,7 +169,7 @@ final class RevertLineageTest {
         final StorageEngineReader pin = session.beginStorageEngineReader()) {
       final int before = held(session);
       final int[] asked = new int[1];
-      final ResourceSession<?, ?> counting = proxy(ResourceSession.class, (proxy, method, arguments) -> {
+      final ResourceSession<?, ?> counting = proxy(InternalResourceSession.class, (proxy, method, arguments) -> {
         if ("beginStorageEngineReader".equals(method.getName())) {
           asked[0]++;
         }
@@ -178,6 +188,52 @@ final class RevertLineageTest {
       }
       assertEquals(before, held(session), "a refused read leaves no reader open");
     }
+  }
+
+  /**
+   * The XML writer records no record-to-revisions index, whatever {@code storeNodeHistory} says, so
+   * such a resource has no stored list (VER-207): a history read of it reports none and reads no
+   * revert, however many reverts the resource holds.
+   */
+  @Test
+  void aHistoryReadOfAnXmlResourceWithoutAStoredListOpensNoReader() {
+    final Path path = directory.resolve("xml");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeNodeHistory(true).build()));
+      try (final XmlResourceSession session = database.beginResourceSession(RESOURCE)) {
+        writeXml(session);
+        assertTrue(session.getResourceConfig().storeNodeHistory(), "the resource was created with it");
+        assertFalse(((InternalResourceSession<?, ?>) session).storesNodeHistory(), "the XML writer records none");
+        final int[] opened = new int[1];
+        try (final StorageEngineReader pin = session.beginStorageEngineReader()) {
+          assertNull(RecordRevisionsLookup.revisionsFor(observed(pin, session, opened, new int[1]), MEMBER));
+        }
+        assertEquals(0, opened[0], "a resource without a stored list reads no revert");
+        assertArrayEquals(new int[0], session.getRecordChangeRevisions(MEMBER));
+      }
+    }
+  }
+
+  /**
+   * The member of revision 1, taken away by every even revision and brought back by every odd one.
+   */
+  private static void writeXml(final XmlResourceSession session) {
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertElementAsFirstChild(new QNm("root"));
+      assertEquals(ROOT, writer.getNodeKey());
+      writer.insertElementAsFirstChild(new QNm("member"));
+      assertEquals(MEMBER, writer.getNodeKey());
+      writer.commit();
+      for (int revert = 0; revert < REVERTS; revert++) {
+        assertTrue(writer.moveTo(MEMBER));
+        writer.remove();
+        writer.commit();
+        writer.revertTo(1);
+        writer.commit();
+      }
+    }
+    assertEquals(HEAD, session.getMostRecentRevisionNumber());
   }
 
   private static long insert(final JsonNodeTrx writer, final String name) {
@@ -215,14 +271,14 @@ final class RevertLineageTest {
     assertEquals(HEAD, session.getMostRecentRevisionNumber());
   }
 
-  private static int held(final JsonResourceSession session) {
+  private static int held(final ResourceSession<?, ?> session) {
     return ((AbstractResourceSession<?, ?>) session).activeStorageEngineReaderCount();
   }
 
   /** The pin, whose session notes how many readers are open each time another one is opened. */
-  private static StorageEngineReader observed(final StorageEngineReader pin, final JsonResourceSession session,
+  private static StorageEngineReader observed(final StorageEngineReader pin, final ResourceSession<?, ?> session,
       final int[] opened, final int[] mostHeld) {
-    final ResourceSession<?, ?> observing = proxy(ResourceSession.class, (proxy, method, arguments) -> {
+    final ResourceSession<?, ?> observing = proxy(InternalResourceSession.class, (proxy, method, arguments) -> {
       final Object result = invoke(() -> method.invoke(session, arguments));
       if ("beginStorageEngineReader".equals(method.getName())) {
         opened[0]++;

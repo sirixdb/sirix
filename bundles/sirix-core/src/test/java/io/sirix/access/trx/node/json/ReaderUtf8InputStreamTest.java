@@ -47,7 +47,9 @@ class ReaderUtf8InputStreamTest {
       }
 
       @Override
-      public void close() {}
+      public void close() {
+        // Nothing to close.
+      }
     };
   }
 

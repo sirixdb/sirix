@@ -6,6 +6,7 @@ package io.sirix.page;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -210,7 +211,7 @@ final class OverflowSlotSidecarVersioningTest {
 
   private static void writePadding(final KeyValueLeafPage page, final int slot, final int bytes) {
     final long offset = page.prepareHeapForDirectWriteOrOverflow(bytes, 0);
-    assertFalse(offset == KeyValueLeafPage.DIRECT_WRITE_OVERFLOW);
+    assertNotEquals(KeyValueLeafPage.DIRECT_WRITE_OVERFLOW, offset);
     zero(page.getSlottedPage(), offset, bytes);
     page.completeDirectWrite(0, nodeKey(page, slot), slot, bytes, null);
   }

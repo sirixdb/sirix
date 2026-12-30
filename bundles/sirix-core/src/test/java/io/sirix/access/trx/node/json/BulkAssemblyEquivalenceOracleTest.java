@@ -151,8 +151,11 @@ final class BulkAssemblyEquivalenceOracleTest {
   void scannerRefusesALoneSurrogateLikeTheCursor() {
     for (final String half : List.of("a\\uD800b", "c\\uDC00d", "\\uDE00\\uD83D")) {
       final String json = "[\"" + half + "\"]";
-      assertThrows(SirixUsageException.class, () -> dumpAfterLoad("s-cur-" + half.hashCode(), cursorLoader(json)));
-      assertThrows(SirixUsageException.class, () -> dumpAfterLoad("s-blk-" + half.hashCode(), bulkLoader(json)));
+      final var cursor = cursorLoader(json);
+      final var bulk = bulkLoader(json);
+      final int suffix = half.hashCode();
+      assertThrows(SirixUsageException.class, () -> dumpAfterLoad("s-cur-" + suffix, cursor));
+      assertThrows(SirixUsageException.class, () -> dumpAfterLoad("s-blk-" + suffix, bulk));
     }
     final String pair = "[\"pair:\\uD83D\\uDE00!\"]";
     assertEquals(dumpAfterLoad("s-cur", cursorLoader(pair)), dumpAfterLoad("s-blk", bulkLoader(pair)));

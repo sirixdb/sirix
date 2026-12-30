@@ -76,10 +76,10 @@ final class Utf8PropertyTest {
           "U+" + Integer.toHexString(text.charAt(half)).toUpperCase(Locale.ROOT) + " at index " + half + ",";
       assertTrue(assertThrows(SirixUsageException.class, () -> Utf8.encode(text)).getMessage().contains(position));
       assertTrue(assertThrows(SirixUsageException.class, () -> Utf8.check(text)).getMessage().contains(position));
-      assertTrue(
-          assertThrows(SirixUsageException.class, () -> Utf8.encode(chars, 2, text.length(), target, 3)).getMessage()
-                                                                                                        .contains(
-                                                                                                            position));
+      final int length = text.length();
+      final SirixUsageException refusal =
+          assertThrows(SirixUsageException.class, () -> Utf8.encode(chars, 2, length, target, 3));
+      assertTrue(refusal.getMessage().contains(position));
     }
   }
 

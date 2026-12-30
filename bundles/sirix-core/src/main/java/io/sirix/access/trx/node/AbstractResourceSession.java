@@ -1319,7 +1319,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    * {@code storeNodeHistory} and its writer records the record-to-revisions index. Without one the
    * history scans visit every revision.
    */
-  protected boolean storesNodeHistory() {
+  @Override
+  public boolean storesNodeHistory() {
     return resourceConfig.storeNodeHistory();
   }
 

@@ -50,7 +50,7 @@ final class CollidingFieldNamesQueryTest {
   @ParameterizedTest
   @CsvSource({"Aa,BB,false", "BB,Aa,false", "AaBB,BBAa,false", "Aa,BB,true", "BB,Aa,true", "?,'',false", "a/b,a,false"})
   @Verifies("TXN-921")
-  void eachQueryReadsItsOwnField(final String first, final String second, final boolean projection) throws Exception {
+  void eachQueryReadsItsOwnField(final String first, final String second, final boolean projection) {
     final StringBuilder json = new StringBuilder("[");
     long firstSum = 0;
     long secondSum = 0;
@@ -108,8 +108,9 @@ final class CollidingFieldNamesQueryTest {
         SequentialPipelineStrategy.setVectorizedExecutor(executor);
         try {
           check(chain, context, answers);
-          checkScans(executor, first, firstSum, firstAbove, 3, 7);
-          checkScans(executor, second, secondSum, secondAbove, 105, 11);
+          final String[] source = {"[]"};
+          checkScans(executor, source, first, firstSum, firstAbove, 3, 7);
+          checkScans(executor, source, second, secondSum, secondAbove, 105, 11);
         } finally {
           SequentialPipelineStrategy.setVectorizedExecutor(null);
           executor.close();
@@ -118,10 +119,68 @@ final class CollidingFieldNamesQueryTest {
     }
   }
 
+  /** The projection has the names of both fields, and the records of another array. */
+  @ParameterizedTest
+  @CsvSource({"Aa,BB", "BB,Aa"})
+  @Verifies("TXN-921")
+  void aProjectionOfOtherRecordsLeavesEachFieldItsOwnValues(final String first, final String second) {
+    final StringBuilder indexed = new StringBuilder();
+    final StringBuilder asked = new StringBuilder();
+    long firstSum = 0;
+    long secondSum = 0;
+    int firstAbove = 0;
+    int secondAbove = 0;
+    for (int i = 0; i < RECORDS; i++) {
+      final String separator = i == 0
+          ? ""
+          : ",";
+      final int a = i % 7;
+      final int b = 100 + i % 11;
+      indexed.append(separator).append(object(first, 1_000 + i, second, 9_000 + i));
+      asked.append(separator).append(object(first, a, second, b));
+      firstSum += a;
+      secondSum += b;
+      firstAbove += a > 3
+          ? 1
+          : 0;
+      secondAbove += b > 105
+          ? 1
+          : 0;
+    }
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      new Query(chain,
+          "jn:store('json-path1','names.jn','{\"indexed\":[" + indexed + "],\"asked\":[" + asked + "]}')").evaluate(
+              context);
+      new Query(chain,
+          "let $doc := jn:doc('json-path1','names.jn') let $made := jn:create-projection-index($doc, "
+              + "'/indexed/[]', ('/indexed/[]/" + first + "', '/indexed/[]/" + second
+              + "'), ('long', 'long')) return sdb:commit($doc)").evaluate(context);
+      try (final JsonResourceSession session =
+          store.lookup("json-path1").getDatabase().beginResourceSession("names.jn")) {
+        final SirixVectorizedExecutor executor =
+            new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
+        try {
+          final String[] records = {"asked", "[]"};
+          checkScans(executor, records, first, firstSum, firstAbove, 3, 7);
+          checkScans(executor, records, second, secondSum, secondAbove, 105, 11);
+        } finally {
+          executor.close();
+        }
+      }
+    }
+  }
+
+  private static String object(final String first, final int a, final String second, final int b) {
+    return "{\"" + first + "\":" + a + ",\"" + second + "\":" + b + "}";
+  }
+
   /** The scans a query is given to when its plan has the shape for one. */
-  private static void checkScans(final SirixVectorizedExecutor executor, final String field, final long sum,
-      final int above, final long bound, final int distinct) {
-    final String[] records = {"[]"};
+  private static void checkScans(final SirixVectorizedExecutor executor, final String[] records, final String field,
+      final long sum, final int above, final long bound, final int distinct) {
     assertEquals(Long.toString(sum), text(executor.executeAggregate(null, records, "sum", field)), field);
     assertEquals(Integer.toString(above),
         text(executor.executePredicateCount(null, records, new PredicateNode.NumCmp(field, "gt", bound))), field);

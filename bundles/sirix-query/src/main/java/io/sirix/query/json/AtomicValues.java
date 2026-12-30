@@ -28,6 +28,9 @@ final class AtomicValues {
    * @return the value to store in a member
    * @throws UnstorableValueException if it is no atomic value
    */
+  // Sonar S1452: the kind of the value is known at run time only; callers hand it to a writer that
+  // takes any kind.
+  @SuppressWarnings("java:S1452")
   static ObjectRecordValue<?> of(final @Nullable Sequence sequence) {
     if (!(ExprUtil.asItem(sequence) instanceof Atomic value)) {
       throw new UnstorableValueException(sequence == null

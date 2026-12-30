@@ -67,6 +67,10 @@ public final class ColumnarStringFilter {
    * @param constant string constant to compare against
    * @param keepIfEqual if true, keep rows that match; if false, keep rows that don't match
    */
+  // Sonar S3776: runs for every batch of a scan and is kept as one compiled unit. Splitting it
+  // changes
+  // what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static void filterString(final ColumnBatch batch, final int col, final String constant,
       final boolean keepIfEqual) {
     Objects.requireNonNull(batch, "batch");

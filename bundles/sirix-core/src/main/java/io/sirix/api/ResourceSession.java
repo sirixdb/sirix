@@ -144,14 +144,19 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * created or modified.
    *
    * <p>
-   * This is served by a single lookup of the {@code RECORD_TO_REVISIONS} node-history index (one
-   * lightweight storage reader, no full node transaction). It is the basis for value-history scans
-   * that only need to read the revisions in which a value actually changed (the value is unchanged
-   * between consecutive entries), rather than every revision.
+   * Without a revert at or before the revision this reads, and for a record created after the last
+   * one, this is a single lookup of the {@code RECORD_TO_REVISIONS} node-history index (one
+   * lightweight storage reader, no full node transaction). A revert republishes the entries of its
+   * target, so the entry stored for an older record names only the writes on the line of commits the
+   * revision descends from: completing it (VER-207) reads one revision root and one entry per revert
+   * the record is older than, and up to two records of the revision before such a revert. It is the
+   * basis for value-history scans that only need to read the revisions in which a value actually
+   * changed (the value is unchanged between consecutive entries), rather than every revision.
    *
    * @param nodeKey the stable node key of the record
-   * @return the change revisions in ascending order; an empty array when the resource was created
-   *         without {@code storeNodeHistory} or the record has no recorded history
+   * @return the change revisions in ascending order; an empty array when the resource keeps no stored
+   *         node history - it was created without {@code storeNodeHistory}, or its writer records
+   *         none - or the record has no recorded history
    */
   int[] getRecordChangeRevisions(long nodeKey);
 
@@ -160,12 +165,12 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * once per revision in which the record exists.
    *
    * <p>
-   * When the resource keeps a node-history index ({@code storeNodeHistory}), only the revisions in
-   * which the record actually changed are read (see {@link #getRecordChangeRevisions(long)}) — the
-   * value is unchanged in between, so a consumer can treat each visited revision as the start of a
-   * run that lasts until the next visited revision. Without the index, every revision is scanned.
-   * Either way each revision is read through a lightweight storage reader rather than a full
-   * read-only node transaction, avoiding the per-revision transaction-construction cost.
+   * When the resource keeps a node-history index, only the revisions in which the record actually
+   * changed are read (see {@link #getRecordChangeRevisions(long)}) — the value is unchanged in
+   * between, so a consumer can treat each visited revision as the start of a run that lasts until the
+   * next visited revision. Without the index, every revision is scanned. Either way each revision is
+   * read through a lightweight storage reader rather than a full read-only node transaction, avoiding
+   * the per-revision transaction-construction cost.
    *
    * <p>
    * Revisions in which the record does not exist (before creation, or after deletion) are skipped.

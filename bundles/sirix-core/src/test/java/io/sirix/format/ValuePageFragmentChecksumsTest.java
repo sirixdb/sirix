@@ -293,7 +293,7 @@ final class ValuePageFragmentChecksumsTest {
     try {
       assertEquals(expected, everything(), "a wrong answer");
       return true;
-    } catch (final RuntimeException refusal) {
+    } catch (final RuntimeException _) {
       return false;
     }
   }

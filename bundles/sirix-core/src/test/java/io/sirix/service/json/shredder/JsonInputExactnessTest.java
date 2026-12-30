@@ -5,6 +5,7 @@ package io.sirix.service.json.shredder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonParser;
 import com.google.gson.stream.JsonReader;
@@ -84,8 +85,8 @@ final class JsonInputExactnessTest {
           try {
             writer.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
             stored = true;
-          } catch (final RuntimeException refusal) {
-            assertEquals(true, text.length() > 64, "refused " + shape);
+          } catch (final RuntimeException _) {
+            assertTrue(text.length() > 64, "refused " + shape);
           }
           if (stored) {
             writer.moveToDocumentRoot();

@@ -1001,6 +1001,9 @@ public final class JsonPartitioner {
     }
 
     /** Records are the elements of the records array; separators are commas at its depth. */
+    // Sonar S3776: runs for bytes of every record of a load and is kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private void acceptArrayElement(final byte b, final long offset, final JsonStructureScanner scanner) {
       if (recordsArrayClosed) {
         if (scanner.isContent()) {

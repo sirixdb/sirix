@@ -27,6 +27,8 @@ final class TextEncodingAllocationBudgetTest {
 
   private static final int WINDOWS = 9;
 
+  /** Where each result goes, so that the compiler cannot leave out the call that is measured. */
+  @SuppressWarnings("java:S1068")
   private static Object sink;
 
   /** The bytes of {@link #CALLS} calls; the smallest window has nothing of the JVM's own in it. */

@@ -241,7 +241,7 @@ final class FragmentReplacementTest {
     try {
       assertEquals(expected, everything(), "a wrong answer");
       return true;
-    } catch (final RuntimeException refusal) {
+    } catch (final RuntimeException _) {
       return false;
     }
   }
@@ -299,7 +299,7 @@ final class FragmentReplacementTest {
           writer.moveToDocumentRoot();
           writer.moveToFirstChild();
           writer.moveToFirstChild();
-          for (int record = 0; record < revision % 3; record++) {
+          for (int row = 0; row < revision % 3; row++) {
             writer.moveToRightSibling();
           }
           writer.moveToFirstChild();

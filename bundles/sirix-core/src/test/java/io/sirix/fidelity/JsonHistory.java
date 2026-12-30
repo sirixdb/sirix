@@ -205,14 +205,14 @@ final class JsonHistory implements AutoCloseable {
 
   void run(final int steps) {
     for (int step = 0; step < steps; step++) {
-      step(step);
+      step();
     }
     commit();
     reopen();
     checkRevisions(revisions.size());
   }
 
-  private void step(final int step) {
+  private void step() {
     switch (random.nextInt(20)) {
       case 0, 1 -> commit();
       case 2 -> {
@@ -499,6 +499,7 @@ final class JsonHistory implements AutoCloseable {
         node.value = value;
       }
       default -> {
+        // The other kinds have no value to set.
       }
     }
   }
@@ -622,7 +623,7 @@ final class JsonHistory implements AutoCloseable {
       if (model != null) {
         try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
           check(reader, model, "revision " + revision + " after a reopen");
-          checkText(reader, model, revision);
+          checkText(model, revision);
           if (configuration.withPathSummary) {
             checkPaths(reader, model, revision);
           }
@@ -720,7 +721,7 @@ final class JsonHistory implements AutoCloseable {
     }
   }
 
-  private void checkText(final JsonNodeReadOnlyTrx reader, final Node model, final int revision) {
+  private void checkText(final Node model, final int revision) {
     if (!printable(model)) {
       return;
     }
@@ -788,14 +789,13 @@ final class JsonHistory implements AutoCloseable {
       case STRING -> same(model.value, reader.getValue(), at + "text");
       case NUMBER -> {
         final Number number = requireNonNull(reader.getNumberValue(), at + "number");
-        if (!model.literal) {
-          same(model.value, number, at + "number");
-        } else if (decimal(number).compareTo((BigDecimal) requireNonNull(model.value)) != 0) {
+        if (!model.literal || decimal(number).compareTo((BigDecimal) requireNonNull(model.value)) != 0) {
           same(model.value, number, at + "number");
         }
       }
       case BOOLEAN -> same(model.value, reader.getBooleanValue(), at + "boolean");
       default -> {
+        // The other kinds have no value to compare.
       }
     }
     if (configuration.storeChildCount() && model.container()) {

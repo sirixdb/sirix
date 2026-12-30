@@ -1857,6 +1857,9 @@ final class JsonNodeTrxImpl extends
    * value-observation semantics, only the physical node count is halved.
    * </p>
    */
+  // Sonar S3776: runs for every value that is written and is kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void recordFusedPrimitiveStat(final long pathNodeKey, final ObjectRecordValue<?> value,
       final byte @Nullable [] text, final long valueNodeKey) {
     if (pathSummaryWriter == null || !pathSummaryWriter.isPathStatisticsEnabled() || pathNodeKey <= 0) {
@@ -2021,6 +2024,9 @@ final class JsonNodeTrxImpl extends
    * @return the new node's key
    * @throws IllegalArgumentException if the value wraps a non-primitive (object / array)
    */
+  // Sonar S107: called for every record; an object that carries the parameters would be allocated
+  // each time.
+  @SuppressWarnings("java:S107")
   private long createFusedObjectNamedNode(final String key, final ObjectRecordValue<?> value,
       final byte @Nullable [] text, final long parentKey, final long leftSibKey, final long rightSibKey,
       final long pathNodeKey, final SirixDeweyID id) {

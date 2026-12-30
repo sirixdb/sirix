@@ -109,7 +109,8 @@ final class ValuePageConformanceTest {
   @Test
   @DisplayName("a page without a sub-trie is not stored and is refused")
   void anEmptyPageIsRefused() {
-    assertThrows(IllegalStateException.class, () -> encode(new ValuePage()));
+    final ValuePage empty = new ValuePage();
+    assertThrows(IllegalStateException.class, () -> encode(empty));
     assertRefused("it has no sub-trie", bytes("1800000000"));
     assertNull(new ValuePage().getSubTrieReference(0));
     assertEquals(0, ValuePage.latestSymbolTable(null));
@@ -130,9 +131,9 @@ final class ValuePageConformanceTest {
       image[5 + number / 8] |= (byte) (1 << number % 8);
       System.arraycopy(rest, 0, image, 5 + length, rest.length);
       final ByteArrayBytesIn source = new ByteArrayBytesIn(image);
-      final String message =
-          assertThrows(IllegalStateException.class, () -> new PagePersister().deserializePage(ValuePageImages.CONFIG,
-              source, SerializationType.DATA)).getMessage();
+      final PagePersister persister = new PagePersister();
+      final String message = assertThrows(IllegalStateException.class,
+          () -> persister.deserializePage(ValuePageImages.CONFIG, source, SerializationType.DATA)).getMessage();
       assertTrue(message.contains("Unknown sub-trie " + number + " of a value page; this version knows 0, the symbol"
           + " tables, and 1, the values of projections"), message);
       assertEquals(5 + length, source.position(), "no reference is read");
@@ -254,8 +255,7 @@ final class ValuePageConformanceTest {
           final ValuePage page;
           try {
             page = decode(changed);
-          } catch (final IllegalStateException | IndexOutOfBoundsException
-              | UnsupportedFormatVersionException refusal) {
+          } catch (final IllegalStateException | IndexOutOfBoundsException | UnsupportedFormatVersionException _) {
             refused++;
             continue;
           }
@@ -287,8 +287,9 @@ final class ValuePageConformanceTest {
     assertArrayEquals(bytes(BOTH), encode(stored));
     // A height that the largest key cannot need is not written either.
     assertThrows(IllegalStateException.class, () -> encode(copy));
-    assertThrows(IllegalStateException.class,
-        () -> decode(bytes(SYMBOL_TABLES_ONLY)).growSubTrie(1, reference(1 << 21, HASH_A)));
+    final ValuePage tablesOnly = decode(bytes(SYMBOL_TABLES_ONLY));
+    final PageReference root = reference(1 << 21, HASH_A);
+    assertThrows(IllegalStateException.class, () -> tablesOnly.growSubTrie(1, root));
   }
 
   @Test
@@ -298,6 +299,7 @@ final class ValuePageConformanceTest {
     final Page page = decode(bytes(BOTH));
     assertEquals(PageKind.VALUE_PAGE, PageKind.getKind(page.getClass()));
     assertThrows(UnsupportedOperationException.class, () -> page.getOrCreateReference(0));
-    assertThrows(UnsupportedOperationException.class, () -> page.setOrCreateReference(0, new PageReference()));
+    final PageReference reference = new PageReference();
+    assertThrows(UnsupportedOperationException.class, () -> page.setOrCreateReference(0, reference));
   }
 }

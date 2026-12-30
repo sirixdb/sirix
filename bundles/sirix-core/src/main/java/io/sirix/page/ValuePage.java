@@ -100,12 +100,12 @@ public final class ValuePage implements IndexRootPage {
    */
   public static byte @Nullable [] symbolTable(final long id, final StorageEngineReader reader) {
     requireKey(id);
-    final DataRecord record = reader.getRecord(id, IndexType.VALUE, SYMBOL_TABLES);
-    if (record == null) {
+    final DataRecord stored = reader.getRecord(id, IndexType.VALUE, SYMBOL_TABLES);
+    if (stored == null) {
       return null;
     }
-    if (!(record instanceof final FsstSymbolTableNode table)) {
-      throw new IllegalStateException("Record " + id + " among the symbol tables is a " + record.getKind());
+    if (!(stored instanceof final FsstSymbolTableNode table)) {
+      throw new IllegalStateException("Record " + id + " among the symbol tables is a " + stored.getKind());
     }
     return table.getTable();
   }
@@ -170,11 +170,11 @@ public final class ValuePage implements IndexRootPage {
       if (own != null) {
         return own;
       }
-      final DataRecord record = reader.getRecord(key, IndexType.VALUE, PROJECTION_VALUES);
-      if (record != null) {
-        reader.cacheProjectionDictionaryRecord(key, record);
+      final DataRecord stored = reader.getRecord(key, IndexType.VALUE, PROJECTION_VALUES);
+      if (stored != null) {
+        reader.cacheProjectionDictionaryRecord(key, stored);
       }
-      return record;
+      return stored;
     }
     final GlobalDictionaryRecordCacheKey cacheKey = new GlobalDictionaryRecordCacheKey(reader.getDatabaseId(),
         reader.getResourceId(), reader.getRevisionNumber(), key);
@@ -184,28 +184,28 @@ public final class ValuePage implements IndexRootPage {
     if (shared != null) {
       return shared;
     }
-    final DataRecord record = reader.getRecord(key, IndexType.VALUE, PROJECTION_VALUES);
-    if (record != null) {
-      cache.put(cacheKey, record);
+    final DataRecord stored = reader.getRecord(key, IndexType.VALUE, PROJECTION_VALUES);
+    if (stored != null) {
+      cache.put(cacheKey, stored);
     }
-    return record;
+    return stored;
   }
 
   /**
    * Store one record of the value dictionaries of projections under the key it carries, which
    * {@link #reserveProjectionValueKeys} gave out.
    *
-   * @param record the record
+   * @param value the record
    * @param writer the writer of the revision
    */
-  public static void putProjectionValue(final DataRecord record, final StorageEngineWriter writer) {
-    final long key = requireKey(record.getNodeKey());
+  public static void putProjectionValue(final DataRecord value, final StorageEngineWriter writer) {
+    final long key = requireKey(value.getNodeKey());
     // Before the record is stored: the header of a dictionary is rewritten under its key.
     writer.evictProjectionDictionaryRecord(key);
     if (key > writer.prepareValuePage().largestKeys[PROJECTION_VALUES]) {
       throw new IllegalArgumentException("Key " + key + " was not given out");
     }
-    writer.persistRecord(record, IndexType.VALUE, PROJECTION_VALUES);
+    writer.persistRecord(value, IndexType.VALUE, PROJECTION_VALUES);
   }
 
   /**

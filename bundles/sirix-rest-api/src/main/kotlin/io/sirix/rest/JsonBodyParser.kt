@@ -95,18 +95,18 @@ class JsonBodyParser(stream: ReadStream<Buffer>? = null) {
         try {
             while (!paused && !done) {
                 val token = parser.nextToken()
-                if (token != null && token != JsonToken.NOT_AVAILABLE) {
-                    deliver(token)
-                } else if (waiting.isNotEmpty()) {
-                    val bytes = waiting.removeFirst()
-                    feeder.feedInput(bytes, 0, bytes.size)
-                } else if (!ended) {
-                    return
-                } else if (token == null) {
-                    done = true
-                    endHandler()
-                } else {
-                    feeder.endOfInput()
+                when {
+                    token != null && token != JsonToken.NOT_AVAILABLE -> deliver(token)
+                    waiting.isNotEmpty() -> {
+                        val bytes = waiting.removeFirst()
+                        feeder.feedInput(bytes, 0, bytes.size)
+                    }
+                    !ended -> return
+                    token == null -> {
+                        done = true
+                        endHandler()
+                    }
+                    else -> feeder.endOfInput()
                 }
             }
         } catch (failure: IOException) {

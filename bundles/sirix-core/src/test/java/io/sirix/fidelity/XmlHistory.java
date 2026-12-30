@@ -265,7 +265,7 @@ final class XmlHistory implements AutoCloseable {
     final long cursor = writer.getNodeKey();
     try {
       call.run();
-    } catch (final RuntimeException refusal) {
+    } catch (final RuntimeException _) {
       if (writer.getNodeKey() != cursor) {
         throw new AssertionError("a refused call moved the cursor");
       }
@@ -398,7 +398,8 @@ final class XmlHistory implements AutoCloseable {
     for (final XmlNode child : node.children) {
       trim(child);
       if (child.kind == Kind.TEXT && !children.isEmpty() && children.getLast().kind == Kind.TEXT) {
-        children.getLast().value += child.value;
+        final XmlNode last = children.getLast();
+        last.value = last.value.concat(child.value);
       } else if (child.kind != Kind.COMMENT || !child.value.isEmpty()) {
         children.add(child);
       }

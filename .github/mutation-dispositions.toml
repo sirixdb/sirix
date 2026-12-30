@@ -2426,17 +2426,19 @@ class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "mergeIntoStoredLeaf"
 descriptor = "(Lio/sirix/index/hot/AbstractHOTIndexWriter$LeafNavigationResult;I[BI[BI[B)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [207]
+indexes = [209]
 description = "replaced boolean return with true for io/sirix/index/hot/AbstractHOTIndexWriter::mergeIntoStoredLeaf"
 kind = "equivalent"
-checked_at = "4a6556d98608889507c2a47a87267b58f0bf1a56"
-justification = """TXN-313: this return is reached only after the same entry was stored in a first copy of the
-same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy.
-The leaf that ownLeaf copies now is built from the same immutable stored fragments by the same method, so it
-has the same entries, prefix and free space, and storeEntry with the same key and value, at the place a search
-of that leaf finds, succeeds again: the
-original returns true in every case. The mutant keeps the call and replaces only its result by true. No
-result, error, stored page or cost differs."""
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
+justification = """TXN-313: this return is reached only after storeEntry took the same entry into a first copy of the
+same stored leaf (fits is true) and eviction then took the stored leaf before the log could own that copy
+(tryLogRouteAndCopy is false). dropLeafCopy has put the fragment chain of the reference back, so ownLeaf
+resolves the same stored fragments again. They are immutable, they are combined by the same method, and a
+leaf that is not in the log enters the cache only from them, so the second copy has the same entries, the
+same prefix and the same live bytes. Whether storeEntry succeeds depends on these alone: it packs a leaf
+before it refuses one. findEntry therefore finds the same place, the posting union decided on the stored
+leaf still holds, and storeEntry returns true again. The mutant keeps that call and replaces only its
+result by true. No result, error, stored page or cost differs."""
 
 # FMT-601 to FMT-604: aggregate parts in narrow columns, from the lane's complete report of the core module.
 
@@ -4476,6 +4478,20 @@ BUILD FAILED in 7m 50s'''
 [[mutant.evidence.sources]]
 path = "bundles/sirix-query/src/main/java/io/sirix/query/scan/RowPredicate.java"
 sha256 = "30070b5e7cb583a22aecd652a2857bf6f4932f96f819c771d819d820d27a1cfc"
+
+[[mutant]]
+class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
+method = "valueBucket"
+descriptor = "(JILio/sirix/api/StorageEngineReader;)Lio/sirix/node/ValueDictionaryValueBucketNode;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [19]
+description = "Replaced integer subtraction with addition"
+kind = "equivalent"
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
+justification = """The check compares (firstId - 1) >>> 8 with the number of the bucket. Every ValueDictionaryValueBucketNode, one
+that was read from a page too, goes through its constructor, which refuses a firstId that is not 256 * k + 1 with k >= 0
+(VALUES_PER_BUCKET is 256). firstId - 1 is then 256 * k and firstId + 1 is 256 * k + 2. Neither leaves the int range,
+and both give k when shifted by 8, so the check accepts and refuses the same nodes in either form at the same cost."""
 
 [[mutant]]
 class = "io.sirix.index.projection.GlobalValueDictionaryRadix"
