@@ -1032,6 +1032,10 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
                                          entry stays stale). The reason bits are additive: they
                                          were always zero before, so a tombstone written without
                                          them parses identically and ver stays 0.
+                                         bit4 = incomplete source coverage: the matching JSON array
+                                         contained a non-object element. Object rows are maintained,
+                                         but covering queries decline until an explicit rebuild
+                                         establishes complete coverage. This bit was previously zero.
                                          ver=0 (row-group-major slots) and ver=1 (column-major
                                          slots, see Compatibility) are the only supported
                                          versions: any other value parses to null → "no

@@ -90,6 +90,11 @@ public final class ProjectionIndexMetadata {
   private static final int STALE_REASON_SHIFT = 1;
 
   /**
+   * A non-object array element was observed. The rows are valid, but do not cover the whole source.
+   */
+  private static final byte FLAG_PARTIAL_SOURCE = 0x10;
+
+  /**
    * Why a projection was tombstoned. Ordinals are WIRE VALUES in bits 1-3 of the flags byte: append
    * only, never renumber, and at most eight will ever fit.
    */
@@ -482,6 +487,19 @@ public final class ProjectionIndexMetadata {
         ? this
         : new ProjectionIndexMetadata(rootPath, fieldPaths, fieldNames, columnKinds, rowGroupCount, buildRevision,
             flags, setValueRowCounts, valueDictionaryHeaderKeys, segmentAnchors, layout);
+  }
+
+  /** Whether a query needs the document to account for non-object array elements. */
+  public boolean isPartialSource() {
+    return (flags & FLAG_PARTIAL_SOURCE) != 0;
+  }
+
+  ProjectionIndexMetadata withPartialSource(final boolean partial) {
+    return partial && !isPartialSource()
+        ? new ProjectionIndexMetadata(rootPath, fieldPaths, fieldNames, columnKinds, rowGroupCount, buildRevision,
+            (byte) (flags | FLAG_PARTIAL_SOURCE), setValueRowCounts, valueDictionaryHeaderKeys, segmentAnchors,
+            slotLayout)
+        : this;
   }
 
   /**

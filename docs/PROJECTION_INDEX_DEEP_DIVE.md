@@ -75,6 +75,13 @@ projection of selected fields from a JSON record set. You name a *root path*
 SirixDB extracts those fields into column-major storage and serves matching
 analytical queries from it — without touching the document tree.
 
+For a JSON array-element root, the rows are precisely its direct object
+elements in document order. Scalars, nulls and nested arrays have no row.
+Array-valued fields of those objects are still present fields, subject to the
+column's representability rules. If a matching array contains another kind of
+element, its object rows continue to be maintained. Queries requiring the
+complete source fall back to the document until a rebuild establishes coverage.
+
 ```mermaid
 flowchart LR
     subgraph doc["JSON resource (tree of nodes, versioned)"]
@@ -524,7 +531,8 @@ Slot-0 states are deliberately distinct:
 
 | State | Representation | Meaning |
 |---|---|---|
-| Valid metadata | `PIXB` → current-version `PIXM`, stale bit clear | projection serves |
+| Valid metadata | `PIXB` → current-version `PIXM`, stale bit clear | projection rows are valid; source-covering queries serve when coverage is complete |
+| Incomplete source coverage | `PIXB` → `PIXM` with bit 4 set | a matching JSON array had a non-object element; maintain its object rows but decline source-covering queries until rebuilt |
 | Stale marker | `PIXB` → tiny `PIXM` with `FLAG_STALE`, plus the writer's `StaleReason` in the reason bits (see `DISK_FORMAT.md`) | an explicitly abandoned virgin build; the physical tree is not repaired or reused. Remove the catalog definition, commit, and create again to allocate a fresh physical index id |
 | Truthful empty store | valid metadata, `leafCount = 0` | zero-record root; still valid |
 | Unsupported/corrupt layout | slot-0 bytes are not `PIXB`, or `PIXM` version ≠ 0 | decline; maintenance fails closed |

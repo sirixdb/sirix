@@ -180,6 +180,8 @@ public final class ProjectionBulkLoad {
   private long activeArrayRootCountedChildren;
   private long activeArrayRootCountedLastChild = -1L;
   private long expectedArrayRecords;
+  private long nonRecordElements;
+  private long lastNonRecordElement = -1L;
   private long arrayRootInstanceCount;
 
   /** Storage of the CURRENT epoch; set on entry to every method that writes. */
@@ -555,7 +557,7 @@ public final class ProjectionBulkLoad {
 
   /** Whether {@code nodeKey} is a known record-set array instance. */
   public boolean isArrayRootInstance(final long nodeKey) {
-    return nodeKey == activeArrayRootKey;
+    return nodeKey >= 0 && nodeKey == activeArrayRootKey;
   }
 
   /** Remember an array instance whose elements are records. */
@@ -574,7 +576,16 @@ public final class ProjectionBulkLoad {
     activeArrayRootKey = nodeKey;
     activeArrayRootCountedChildren = 0L;
     activeArrayRootCountedLastChild = -1L;
+    lastNonRecordElement = -1L;
     arrayRootInstanceCount++;
+  }
+
+  /** Count a non-object element once despite duplicate or descendant notifications. */
+  void noteNonRecordElement(final long nodeKey) {
+    if (nodeKey > lastNonRecordElement) {
+      lastNonRecordElement = nodeKey;
+      nonRecordElements++;
+    }
   }
 
   /**
@@ -886,7 +897,7 @@ public final class ProjectionBulkLoad {
       flagSummaryWriter.finish(storage, fenceWriter.rowGroupCount(), columnKinds.length, buildRevision);
       // A bulk load owns the virgin sub-tree it created itself; publication never replaces prior units.
       ProjectionIndexBuilder.finishPersistWithStreamingFences(indexDef, storage, fenceWriter.rowGroupCount(),
-          buildRevision, columnKinds, setSummaries, valueDictionaryHeaderKeys, bloomChunks);
+          buildRevision, columnKinds, setSummaries, valueDictionaryHeaderKeys, bloomChunks, nonRecordElements > 0);
       armSegmentSeal(storageEngineWriter);
       builder.publishGlobalDictionaryColumnsBuilt();
     } finally {
@@ -973,9 +984,10 @@ public final class ProjectionBulkLoad {
     if (metadata == null) {
       throw new IllegalStateException("segment dictionary lane cannot anchor: slot 0 holds no readable metadata");
     }
-    final ProjectionIndexMetadata next = new ProjectionIndexMetadata(metadata.rootPath(), metadata.fieldPaths(),
-        metadata.fieldNames(), metadata.columnKinds(), metadata.rowGroupCount(), metadata.buildRevision(),
-        metadata.setValueRowCounts(), metadata.valueDictionaryHeaderKeys(), anchors);
+    final ProjectionIndexMetadata next =
+        new ProjectionIndexMetadata(metadata.rootPath(), metadata.fieldPaths(), metadata.fieldNames(),
+            metadata.columnKinds(), metadata.rowGroupCount(), metadata.buildRevision(), metadata.setValueRowCounts(),
+            metadata.valueDictionaryHeaderKeys(), anchors).withPartialSource(metadata.isPartialSource());
     sealStorage.putBlob(0L, next.serialize());
   }
 
@@ -1004,10 +1016,10 @@ public final class ProjectionBulkLoad {
     if (arrayRootInstanceCount == 0) {
       return;
     }
-    if (expectedArrayRecords != builder.rowsEmitted()) {
+    if (expectedArrayRecords - nonRecordElements != builder.rowsEmitted()) {
       throw new IllegalStateException(
           "Projection index " + indexDef.getID() + " on " + key + " emitted " + builder.rowsEmitted() + " rows for "
-              + expectedArrayRecords + " records: the load-time build's per-notification "
+              + (expectedArrayRecords - nonRecordElements) + " records: the load-time build's per-notification "
               + "record attribution missed records, and the index would have answered over fewer records than the "
               + "resource holds. Nothing was published — slot 0 still holds the tombstone, so the resource's data is "
               + "intact and its queries fall back to the generic pipeline. Build the index with "

@@ -436,8 +436,10 @@ public final class ProjectionRankPass {
       summaries.remove(column);
       storage.tombstoneBlob(ProjectionSetSummaryChunks.slotKey(column));
     }
-    final ProjectionIndexMetadata next = new ProjectionIndexMetadata(metadata.rootPath(), metadata.fieldPaths(),
-        metadata.fieldNames(), kinds, metadata.rowGroupCount(), wtx.getRevisionNumber(), summaries, anchors);
+    final ProjectionIndexMetadata next =
+        new ProjectionIndexMetadata(metadata.rootPath(), metadata.fieldPaths(), metadata.fieldNames(), kinds,
+            metadata.rowGroupCount(), wtx.getRevisionNumber(), summaries, anchors).withPartialSource(
+                metadata.isPartialSource());
     // Slot 0 LAST and in the SAME commit as every descriptor: the kind lives in both, and a store
     // whose leaves and metadata disagree refuses to build at all.
     storage.putBlob(0L, next.serialize());

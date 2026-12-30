@@ -205,7 +205,7 @@ public final class TemporalAggregateRoute {
     }
     final ProjectionIndexMetadata metadata =
         ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(reader, spec.projectionId()));
-    if (metadata == null || metadata.isStale()) {
+    if (metadata == null || metadata.isStale() || metadata.isPartialSource()) {
       return null;
     }
     return metadata;

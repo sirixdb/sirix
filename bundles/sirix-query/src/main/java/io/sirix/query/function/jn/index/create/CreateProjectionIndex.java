@@ -201,7 +201,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
       // transaction is visible. Otherwise use the committed, revision-scoped catalogue path. Both
       // are read-only: an unusable populated tree must never become an initializer target.
       final boolean usable = openWtx.isPresent()
-          ? ProjectionIndexCatalog.loadUncommitted(openWtx.get().getStorageEngineWriter(), existingDef) != null
+          ? ProjectionIndexCatalog.loadUncommitted(openWtx.get().getStorageEngineWriter(), existingDef, false) != null
           : ProjectionIndexCatalog.load(session, revision, existingDef) != null;
       if (usable) {
         return existingDef.materialize();

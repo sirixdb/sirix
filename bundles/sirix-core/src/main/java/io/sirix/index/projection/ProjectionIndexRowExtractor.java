@@ -198,7 +198,7 @@ public final class ProjectionIndexRowExtractor {
         final long pcr = it.nextLong();
         pcrKeys.add(pcr);
         pcrCols.add(i);
-        if (columnKinds[i] == ProjectionIndexRowGroupPage.COLUMN_KIND_TIMESTAMP) {
+        if (pathSummary.getPathNodeForPathNodeKey(pcr).getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
           final long arrayPcr = pathSummary.findChild(pcr, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
           if (arrayPcr >= 0 && !fieldPcrs.contains(arrayPcr)) {
             pcrKeys.add(arrayPcr);

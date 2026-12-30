@@ -129,6 +129,8 @@ public final class ProjectionIndexBuilder {
    * a record (set) root.
    */
   private final LongSet rootPathNodeKeys;
+  private final boolean arrayElementRoot;
+  private boolean partialSource;
 
   /** Strict ancestor pathNodeKeys of every root PCR — guides pruned descent. */
   private final LongSet rootAncestorPathNodeKeys;
@@ -648,6 +650,7 @@ public final class ProjectionIndexBuilder {
     this.globalDictionaryMode = globalDictionaryMode();
     this.streaming = streaming;
     this.orderLabelResolver = orderLabelResolver;
+    this.arrayElementRoot = isArrayLayerPath(indexDef.getProjectionRootPath());
     if (streaming) {
       this.rootPathNodeKeys = LongSets.EMPTY_SET;
       this.rootAncestorPathNodeKeys = LongSets.EMPTY_SET;
@@ -667,7 +670,7 @@ public final class ProjectionIndexBuilder {
     final Set<Path<QNm>> rootSet = new HashSet<>();
     rootSet.add(rootPath);
     final Set<Long> rootPcrs = pathSummary.getPCRsForPaths(rootSet);
-    if (rootPcrs.isEmpty()) {
+    if (rootPcrs.isEmpty() && !arrayElementRoot) {
       throw new IllegalStateException("Projection root path '" + rootPath + "' did not resolve to any pathNodeKey — "
           + "declare the index after the resource has records matching the root");
     }
@@ -865,9 +868,8 @@ public final class ProjectionIndexBuilder {
    * definition's HOT sub-tree for explicit index creation. All writes ride the given writer; the
    * caller's commit persists them.
    *
-   * @param emptyRecordSetAllowed creation fails loudly when the root path resolves to no path class
-   *        (declaring an index over a non-existent record set is a caller error), while the explicit
-   *        initializer may persist a truthful empty projection
+   * @param emptyRecordSetAllowed allow an unmatched exact-path root to produce an empty projection;
+   *        an unmatched JSON array-element root can always produce an empty projection
    */
   public static void buildAndPersist(final IndexDef indexDef, final PathSummaryReader pathSummary,
       final JsonNodeReadOnlyTrx rtx, final StorageEngineWriter storageEngineWriter,
@@ -1051,7 +1053,7 @@ public final class ProjectionIndexBuilder {
         flagSummaryWriter.finish(epoch.storage, fenceWriter.rowGroupCount(), columnKinds.length,
             rtx.getRevisionNumber());
         finishPersistWithStreamingFences(indexDef, epoch.storage, fenceWriter.rowGroupCount(), rtx.getRevisionNumber(),
-            columnKinds, setSummaries, valueDictionaryHeaderKeys, bloomChunks);
+            columnKinds, setSummaries, valueDictionaryHeaderKeys, bloomChunks, builder.partialSource);
         builder.publishGlobalDictionaryColumnsBuilt();
         // Materialize the accumulated tree now (idempotent — the outer finally is the exception
         // backstop) and drain the splice burst through the same epoch rotations the in-loop
@@ -1306,22 +1308,22 @@ public final class ProjectionIndexBuilder {
       final ProjectionSetSummaryChunks.BuildAccumulator setSummaries, final long @Nullable [] valueDictionaryHeaderKeys,
       final ProjectionBloomChunks.@Nullable Writer streamingBloomChunks) {
     finishPersist(indexDef, storage, firstKeys.size(), firstKeys, lastKeys, buildRevision, columnKinds, setSummaries,
-        valueDictionaryHeaderKeys, streamingBloomChunks);
+        valueDictionaryHeaderKeys, streamingBloomChunks, false);
   }
 
   static void finishPersistWithStreamingFences(final IndexDef indexDef, final ProjectionIndexHOTStorage storage,
       final int rowGroupCount, final int buildRevision, final byte[] columnKinds,
       final ProjectionSetSummaryChunks.BuildAccumulator setSummaries, final long @Nullable [] valueDictionaryHeaderKeys,
-      final ProjectionBloomChunks.@Nullable Writer streamingBloomChunks) {
+      final ProjectionBloomChunks.@Nullable Writer streamingBloomChunks, final boolean partialSource) {
     finishPersist(indexDef, storage, rowGroupCount, null, null, buildRevision, columnKinds, setSummaries,
-        valueDictionaryHeaderKeys, streamingBloomChunks);
+        valueDictionaryHeaderKeys, streamingBloomChunks, partialSource);
   }
 
   private static void finishPersist(final IndexDef indexDef, final ProjectionIndexHOTStorage storage,
       final int rowGroupCount, final @Nullable LongArrayList firstKeys, final @Nullable LongArrayList lastKeys,
       final int buildRevision, final byte[] columnKinds, final ProjectionSetSummaryChunks.BuildAccumulator setSummaries,
       final long @Nullable [] valueDictionaryHeaderKeys,
-      final ProjectionBloomChunks.@Nullable Writer streamingBloomChunks) {
+      final ProjectionBloomChunks.@Nullable Writer streamingBloomChunks, final boolean partialSource) {
     final List<Path<QNm>> fieldPaths = indexDef.getProjectionFields();
     final String[] paths = new String[fieldPaths.size()];
     for (int i = 0; i < paths.length; i++) {
@@ -1330,8 +1332,9 @@ public final class ProjectionIndexBuilder {
     final String rootPath = indexDef.getProjectionRootPath().toString();
     final String[] names = ProjectionIndexChangeListener.trailingFieldNames(indexDef);
     final Map<Integer, Map<String, Long>> persistedSetSummaries = setSummaries.writeAll(storage, columnKinds);
-    final ProjectionIndexMetadata metadata = new ProjectionIndexMetadata(rootPath, paths, names, columnKinds,
-        rowGroupCount, buildRevision, persistedSetSummaries, valueDictionaryHeaderKeys);
+    final ProjectionIndexMetadata metadata =
+        new ProjectionIndexMetadata(rootPath, paths, names, columnKinds, rowGroupCount, buildRevision,
+            persistedSetSummaries, valueDictionaryHeaderKeys).withPartialSource(partialSource);
     if (firstKeys != null && lastKeys != null) {
       ProjectionIndexFences.write(storage, rowGroupCount, firstKeys.toLongArray(), lastKeys.toLongArray());
     }
@@ -1469,9 +1472,13 @@ public final class ProjectionIndexBuilder {
           try {
             if (rtx.moveToFirstChild()) {
               do {
-                final long elementKey = rtx.getNodeKey();
-                extractRow(rtx, elementKey);
-                rtx.moveTo(elementKey);
+                if (!arrayElementRoot || rtx.getKind() == NodeKind.OBJECT) {
+                  final long elementKey = rtx.getNodeKey();
+                  extractRow(rtx, elementKey);
+                  rtx.moveTo(elementKey);
+                } else {
+                  partialSource = true;
+                }
               } while (rtx.moveToRightSibling());
             }
           } finally {
@@ -1479,7 +1486,7 @@ public final class ProjectionIndexBuilder {
               inOrderLane.containerKey = -1;
             }
           }
-        } else {
+        } else if (!arrayElementRoot) {
           extractRow(rtx, matchKey);
         }
         rtx.moveTo(matchKey);
@@ -1510,12 +1517,16 @@ public final class ProjectionIndexBuilder {
       if (arrayLike) {
         if (rtx.moveToFirstChild()) {
           do {
-            final long elementKey = rtx.getNodeKey();
-            extractRow(rtx, elementKey);
-            rtx.moveTo(elementKey);
+            if (!arrayElementRoot || rtx.getKind() == NodeKind.OBJECT) {
+              final long elementKey = rtx.getNodeKey();
+              extractRow(rtx, elementKey);
+              rtx.moveTo(elementKey);
+            } else {
+              partialSource = true;
+            }
           } while (rtx.moveToRightSibling());
         }
-      } else {
+      } else if (!arrayElementRoot) {
         extractRow(rtx, matchKey);
       }
       rtx.moveTo(matchKey);

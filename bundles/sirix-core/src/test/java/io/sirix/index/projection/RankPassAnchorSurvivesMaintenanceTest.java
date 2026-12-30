@@ -115,6 +115,34 @@ final class RankPassAnchorSurvivesMaintenanceTest {
   }
 
   @Test
+  void rankPassPreservesIncompleteSourceCoverage() throws Exception {
+    Databases.createJsonDatabase(new DatabaseConfiguration(DATABASE_PATH));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH)) {
+      database.createResource(resourceConfig());
+      try (JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE)) {
+        try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+          wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[null,{\"code\":\"c\",\"label\":\"l\"}]"),
+              JsonNodeTrx.Commit.NO);
+          session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(Set.of(projectionDef()), wtx);
+          wtx.commit();
+        }
+        assertEquals(-1L,
+            ProjectionIndexCatalog.countRowsFromDescriptors(session,
+                session.getResourceConfig().getResource().toString(), session.getMostRecentRevisionNumber(),
+                new String[] {"[]"}));
+        try (JsonNodeTrx wtx = session.beginNodeTrx()) {
+          ProjectionRankPass.run(wtx, INDEX_NUMBER, 0, JsonTestHelper.PATHS.PATH2.getFile(), 1 << 20);
+        }
+        assertEquals(-1L,
+            ProjectionIndexCatalog.countRowsFromDescriptors(session,
+                session.getResourceConfig().getResource().toString(), session.getMostRecentRevisionNumber(),
+                new String[] {"[]"}));
+        assertGlobalColumnHolds(session, new String[] {"c"});
+      }
+    }
+  }
+
+  @Test
   void theAnchorIsPublishedByThePassAndSurvivesAnOrdinaryMaintenanceCommit() throws Exception {
     Databases.createJsonDatabase(new DatabaseConfiguration(DATABASE_PATH));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH)) {

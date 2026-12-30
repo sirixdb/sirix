@@ -127,10 +127,10 @@ public final class ProjectionIndexCatalog {
   }
 
   /** Slot-0 probe result: usable build revision and access shape, or {@link #UNUSABLE}. */
-  private record Probe(int buildRevision, int rowGroupCount, ProjectionSlotLayout slotLayout) {
+  private record Probe(int buildRevision, int rowGroupCount, ProjectionSlotLayout slotLayout, boolean partialSource) {
   }
 
-  private static final Probe UNUSABLE = new Probe(-1, 0, ProjectionSlotLayout.ROW_GROUP_MAJOR);
+  private static final Probe UNUSABLE = new Probe(-1, 0, ProjectionSlotLayout.ROW_GROUP_MAJOR, false);
 
   private record DataKey(String resourceKey, int indexDefId, int buildRevision, boolean maskedRows) {
   }
@@ -236,7 +236,7 @@ public final class ProjectionIndexCatalog {
       try {
         final Probe probe = PROBES.get(new ProbeKey(resourceKey, candidate.def.getID(), revision),
             key -> probeMetadata(session, revision, candidate.def));
-        if (probe == UNUSABLE || probe.buildRevision < 0) {
+        if (probe == UNUSABLE || probe.buildRevision < 0 || probe.partialSource) {
           continue;
         }
         final DescriptorStats stats =
@@ -312,7 +312,8 @@ public final class ProjectionIndexCatalog {
         requiredFields)) {
       final Probe probe = PROBES.get(new ProbeKey(resourceKey, candidate.def.getID(), revision),
           key -> probeMetadata(session, revision, candidate.def));
-      if (probe != null && probe != UNUSABLE && probe.buildRevision >= 0 && probe.buildRevision <= revision) {
+      if (probe != null && probe != UNUSABLE && probe.buildRevision >= 0 && probe.buildRevision <= revision
+          && !probe.partialSource) {
         return true;
       }
     }
@@ -362,7 +363,8 @@ public final class ProjectionIndexCatalog {
       System.err.println("[cat] " + candidates.length + " candidate(s) after filtering");
     }
     for (final DefEntry candidate : candidates) {
-      final ProjectionIndexRegistry.Handle handle = load(session, resourceKey, revision, candidate.def, maskedRows);
+      final ProjectionIndexRegistry.Handle handle =
+          load(session, resourceKey, revision, candidate.def, maskedRows, true);
       if (handle != null) {
         SERVED.increment();
         return handle;
@@ -395,7 +397,7 @@ public final class ProjectionIndexCatalog {
         final StorageEngineReader reader = rtx.getStorageEngineReader();
         final ProjectionIndexMetadata metadata =
             ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(reader, candidate.def.getID()));
-        if (metadata == null || metadata.isStale() || metadata.buildRevision() > revision
+        if (metadata == null || metadata.isStale() || metadata.isPartialSource() || metadata.buildRevision() > revision
             || !metadata.matches(candidate.def.getProjectionRootPath().toString(), defFieldPaths(candidate.def),
                 defColumnKinds(candidate.def))) {
           continue;
@@ -473,7 +475,7 @@ public final class ProjectionIndexCatalog {
       try (NodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
         final StorageEngineReader reader = rtx.getStorageEngineReader();
         final Probe probe = probeMetadata(reader, candidate.def, revision);
-        if (probe == UNUSABLE || probe.buildRevision < 0 || probe.buildRevision > revision) {
+        if (probe == UNUSABLE || probe.buildRevision < 0 || probe.partialSource || probe.buildRevision > revision) {
           continue;
         }
         final List<ProjectionSortedGroupScan.Group> groups = ProjectionSortedGroupScan.topK(reader,
@@ -568,9 +570,15 @@ public final class ProjectionIndexCatalog {
    */
   public static ProjectionIndexRegistry.@Nullable Handle loadUncommitted(final StorageEngineReader reader,
       final IndexDef def) {
+    return loadUncommitted(reader, def, true);
+  }
+
+  /** Load an existing definition's rows, even if they do not completely cover the query source. */
+  public static ProjectionIndexRegistry.@Nullable Handle loadUncommitted(final StorageEngineReader reader,
+      final IndexDef def, final boolean requireCompleteSource) {
     try {
       final Probe probe = probeMetadata(reader, def, -1);
-      if (probe == UNUSABLE || probe.buildRevision < 0) {
+      if (probe == UNUSABLE || probe.buildRevision < 0 || requireCompleteSource && probe.partialSource) {
         if (DIAG) {
           System.err.println("[cat] load: probe unusable/buildRevision<0 for def #" + def.getID());
         }
@@ -653,15 +661,16 @@ public final class ProjectionIndexCatalog {
   /** {@link #load(ResourceSession, int, IndexDef)} with a precomputed resource key. */
   public static ProjectionIndexRegistry.@Nullable Handle load(final ResourceSession<?, ?> session,
       final String resourceKey, final int revision, final IndexDef def) {
-    return load(session, resourceKey, revision, def, false);
+    return load(session, resourceKey, revision, def, false, false);
   }
 
   private static ProjectionIndexRegistry.@Nullable Handle load(final ResourceSession<?, ?> session,
-      final String resourceKey, final int revision, final IndexDef def, final boolean maskedRows) {
+      final String resourceKey, final int revision, final IndexDef def, final boolean maskedRows,
+      final boolean requireCompleteSource) {
     try {
       final Probe probe =
           PROBES.get(new ProbeKey(resourceKey, def.getID(), revision), key -> probeMetadata(session, revision, def));
-      if (probe == UNUSABLE || probe.buildRevision < 0) {
+      if (probe == UNUSABLE || probe.buildRevision < 0 || requireCompleteSource && probe.partialSource) {
         return null;
       }
       // A bounded-window loader closes over this caller's session and revision. Keep it out of the
@@ -744,7 +753,8 @@ public final class ProjectionIndexCatalog {
       }
       return UNUSABLE;
     }
-    return new Probe(metadata.buildRevision(), metadata.rowGroupCount(), metadata.slotLayout());
+    return new Probe(metadata.buildRevision(), metadata.rowGroupCount(), metadata.slotLayout(),
+        metadata.isPartialSource());
   }
 
   /**

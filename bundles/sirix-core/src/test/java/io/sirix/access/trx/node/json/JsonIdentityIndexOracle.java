@@ -30,14 +30,16 @@ import java.util.Set;
 
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Query index contents against independent document walks of every generated source revision. */
 final class JsonIdentityIndexOracle {
   private JsonIdentityIndexOracle() {}
 
-  private static IndexDef projection() {
+  static IndexDef projection() {
     return IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
         List.of(parse("/[]/Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
   }
@@ -167,18 +169,33 @@ final class JsonIdentityIndexOracle {
     memberships.computeIfAbsent(path.toString(), ignored -> new LongOpenHashSet()).add(nodeKey);
   }
 
-  private static void assertProjection(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
+  static void assertProjection(final JsonNodeReadOnlyTrx original, final JsonNodeReadOnlyTrx copied) {
     final LongArrayList expected = new LongArrayList();
+    boolean mixed = false;
     original.moveToDocumentRoot();
     if (original.moveToFirstChild() && original.getKind() == NodeKind.ARRAY && original.moveToFirstChild()) {
       do {
-        expected.add(original.getNodeKey());
+        if (original.getKind() == NodeKind.OBJECT) {
+          expected.add(original.getNodeKey());
+        } else {
+          mixed = true;
+        }
       } while (original.moveToRightSibling());
     }
     final var session = copied.getResourceSession();
     final int revision = copied.getRevisionNumber();
     final var handle = ProjectionIndexCatalog.load(session, revision, projection());
     assertNotNull(handle);
+    if (mixed) {
+      final String resource = session.getResourceConfig().getResource().toString();
+      assertEquals(-1L,
+          ProjectionIndexCatalog.countRowsFromDescriptors(session, resource, revision, new String[] {"[]"}),
+          "a mixed source is not fully covered by its object rows");
+      assertFalse(ProjectionIndexCatalog.hasUsableCoveringProjection(session, resource, revision, new String[] {"[]"},
+          new String[] {"Aa"}));
+      assertNull(
+          ProjectionIndexCatalog.lookupCovering(session, resource, revision, new String[] {"[]"}, new String[] {"Aa"}));
+    }
     final LongArrayList actual = new LongArrayList();
     byte[] previous = null;
     for (final byte[] payload : handle.rowGroupPayloads(
