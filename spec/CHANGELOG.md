@@ -215,6 +215,14 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Add [TXN-105](TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit), referenced
+  from TXN-102: a call that waits for the writer permit holds no lock another call needs, waiting
+  writers get their turn in the order they began to wait, a wait that times out or is interrupted
+  leaves nothing behind, a writer waiting on a session that closes is told so, and asking whether a
+  writer runs does not take the permit. The bounds of 5 s and 20 s stay.
+- Add [REST-226](REST-api.md#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else): a
+  request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
+  thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

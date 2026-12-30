@@ -3,6 +3,7 @@ package io.sirix.rest.crud
 import io.brackit.query.atomic.QNm
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
+import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.Database
 import io.sirix.api.NodeCursor
@@ -132,8 +133,13 @@ class DeleteNodeIdValidationTest {
         assertEquals(status, body!!.getInteger("statusCode"), what)
     }
 
-    private suspend fun delete(client: WebClient, port: Int, path: String): HttpResponse<Buffer> =
-        client.delete(port, "localhost", path).send().coAwait()
+    /** Every answered delete, refused or not, has closed the database it opened. */
+    private suspend fun delete(client: WebClient, port: Int, path: String): HttpResponse<Buffer> {
+        val response = client.delete(port, "localhost", path).send().coAwait()
+        val database = location.toRealPath().resolve("db")
+        assertFalse(database in DatabasesInternals.getOpenDatabases(), "$path left the database open")
+        return response
+    }
 
     /** The database, the resource, its single revision and the deletable item all still exist. */
     private fun assertUnchanged(format: Format, itemKey: Long) {
