@@ -77,6 +77,29 @@ final class HOTLeafSideTrailerDecodeTest {
     }
   }
 
+  /** Each commit makes such a leaf for every page it changes, and few leaves have a side page. */
+  @Test
+  void aLeafWithoutSidePagesHasTheSmallestTable() {
+    try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.CAS); HOTLeafPage copy = leaf.copyForRevision(2)) {
+      assertEquals(4, leaf.sideReferenceTableCapacity());
+      assertEquals(4, copy.sideReferenceTableCapacity());
+    }
+  }
+
+  @Test
+  void aCopyIsSizedOnceForItsSidePages() {
+    for (final int count : new int[] {1, 3, 17, BENCHMARK_SHAPE}) {
+      try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.PROJECTION)) {
+        leaf.readSideReferences(pairs(count), count);
+        try (HOTLeafPage copy = leaf.copyForRevision(2)) {
+          assertDecoded(copy, count);
+          assertEquals(Math.max(4, HashCommon.arraySize(count, Hash.DEFAULT_LOAD_FACTOR)),
+              copy.sideReferenceTableCapacity());
+        }
+      }
+    }
+  }
+
   @Test
   void emptyTrailerKeepsTheConstructorMap() {
     try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.PROJECTION)) {

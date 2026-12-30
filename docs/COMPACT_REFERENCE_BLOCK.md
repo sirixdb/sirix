@@ -21,10 +21,11 @@ bytes and in variable-length integers. A checksum keeps its eight bytes.
 
 What does not change:
 
-- The information. A decoded page holds the same references, with the same keys, checksums and
-  fragment lists. Nothing that reads a decoded page changes. Decoding allocates the same bytes as
-  before: counted on both builds for nine pages, for example 217,560 bytes for a parent of 1,024
-  children with two fragments each (`IndirectPageDecodeAllocationMain`). Writing a block allocates
+- The information. A decoded page holds the same references, with the same keys, checksums of the newest fragments and
+  fragment lists. Decoding allocated the same bytes as before when the block was built. Since the
+  checksums of older fragments stand in the pages that follow them ([design](FRAGMENT_CHECKSUMS.md)) it
+  allocates fewer: a parent of 1,024 children with two fragments each 217,560 → 184,792 bytes, one
+  with 31 fragments each 2,060,760 → 1,020,376 (`IndirectPageDecodeAllocationMain`). Writing a block allocates
   nothing ([ReferenceBlockWriteAllocationBudgetTest](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java)).
 - The read path. A parent is still one page, read once; the keys of all older fragments are known
   as soon as the parent is in memory, so the head and the older fragments are still requested
@@ -62,12 +63,12 @@ test.
 
 | | Invariant | Used by |
 |---|---|---|
-| I1 | Reading the image of a page returns the page: the same keys, checksums and fragment lists, for absent children, children without a key, empty lists, 255 fragments and equal revisions. The writer's bytes equal those of a second encoder written from the wire table | FMT-228 |
+| I1 | Reading the image of a page returns the page: the same keys, checksums of the newest fragments and fragment lists of revisions and keys, for absent children, children without a key, empty lists, 255 fragments and equal revisions. The writer's bytes equal those of a second encoder written from the wire table | FMT-228 |
 | I2 | Every one-byte change and every truncation of an image is refused, or decodes to a page whose image is exactly the changed bytes. A damaged reference never becomes an empty subtree | FMT-229 |
 | I3 | Every stored key is below the offset of the page that stores it; the fragment keys of one reference fall from entry to entry; their revisions never rise | TXN-619, VER-305 |
 | I4 | A fragment list holds at most *w* − 1 entries; none under FULL; at most one under DIFFERENTIAL | VER-305 |
 | I5 | After any series of inserts, changes, removals, commits, a revert and a reopen, every revision reads the content a FULL-versioned store of the same series holds | VER-305, VER-301 |
-| I6 | The stored bytes of a parent page depend on the keys, checksums and fragment lists of its children and on nothing else | FMT-230 |
+| I6 | The stored bytes of a parent page depend on the keys and checksums of its children and the revisions and keys in their fragment lists and on nothing else | FMT-230 |
 | I7 | An owner holds the slot locally; its offset is below the linking page's; it was committed before the linking transaction began | FMT-231, open |
 | I8 | After a truncation, a revert, or a failure at any write boundary followed by a reopen, I5 holds and no link points at or above the durable frontier | VER-306, open |
 
@@ -233,9 +234,10 @@ Each with a recommendation. None is decided.
    not know the offset of its page, so a damaged key that is still a legal offset is caught by the
    checksum of the page it names, not by the decoder. *Recommendation:* add the check where the page
    reader knows the offset, as a separate change after the timing; it is the same for both forms.
-3. **Checksums for the children of a HOT indirect page and for older fragments.** The branch stores them
-   ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)): eight bytes for each and one
-   verification per page read. The counts on this page were made without them. *Recommendation:* decide by
+3. **Checksums for the children of a HOT indirect page and for older fragments.** Both are stored
+   ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)), and each page read is verified
+   once: eight bytes in the block for a HOT child, and eight bytes in the newest fragment, not in the block, for
+   an older one ([design](FRAGMENT_CHECKSUMS.md)). The counts on this page were made without them. *Recommendation:* decide by
    the timing of that requirement.
 4. **Which pages use the block.** Every page with child references does, the revision root, the
    index and name pages and HOT indirect pages included, so one writer and one reader exist.

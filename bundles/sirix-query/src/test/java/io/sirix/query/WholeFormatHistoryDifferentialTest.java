@@ -18,6 +18,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.access.DatabaseType;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
+import io.sirix.durability.Phrases;
 import io.sirix.format.corpus.FormsOfResource;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
@@ -37,6 +38,7 @@ import io.sirix.query.compiler.translator.TemporalAggregateRoute;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.ValidTimeIndexes;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
@@ -164,6 +166,7 @@ final class WholeFormatHistoryDifferentialTest {
   @MethodSource("stores")
   @Verifies("FMT-265")
   @Verifies("FMT-273")
+  @Verifies("FMT-274")
   @Verifies("FMT-278")
   @Verifies("VER-101")
   @Verifies("VER-201")
@@ -174,6 +177,11 @@ final class WholeFormatHistoryDifferentialTest {
     final long seed = 1_000L * versioning.ordinal() + window + 1_000_000L * Integer.getInteger("sirix.history.seed", 0);
     final SplittableRandom random = new SplittableRandom(seed);
     final boolean orders = random.nextBoolean();
+    // The texts of the projection in dictionaries of the whole resource, or in those of its leaves.
+    final boolean dictionaries = random.nextBoolean();
+    final StringCompressionType compression = random.nextBoolean()
+        ? StringCompressionType.FSST
+        : StringCompressionType.NONE;
     clock = START;
     final var location = directory.toPath().resolve(DATABASE);
     Databases.createJsonDatabase(new DatabaseConfiguration(location));
@@ -184,11 +192,12 @@ final class WholeFormatHistoryDifferentialTest {
                                                    .buildPathSummary(true)
                                                    .buildPathStatistics(true)
                                                    .useDeweyIDs(orders)
+                                                   .stringCompressionType(compression)
                                                    .versioningApproach(versioning)
                                                    .maxNumberOfRevisionsToRestore(window)
                                                    .storeDiffs(false)
                                                    .build());
-      load(database, random);
+      Phrases.withDictionaries(dictionaries, () -> load(database, random));
     }
     int step = 0;
     // Longer if the truncates have left few revisions.
@@ -203,6 +212,9 @@ final class WholeFormatHistoryDifferentialTest {
     final Set<String> missing = new TreeSet<>(FORMS);
     if (!orders) {
       missing.addAll(FORMS_OF_ROWS); // a row has no place for the order label of a record (FMT-265)
+    }
+    if (dictionaries) {
+      missing.add("PageKind.VALUE_PAGE");
     }
     missing.removeAll(FormsOfResource.of(location.resolve("resources").resolve(RESOURCE)));
     assertEquals(Set.of(), missing, "forms that the writer did not choose");

@@ -1011,6 +1011,7 @@ position among the measured windows follows compiler load and timing.
 |---|---|---|
 | `sirix-core` `ZeroAllocationBudgetTest` | the instrument itself | no top tier |
 | `sirix-core` `DiffReadWorkObservationAllocationTest` | unobserved diff cursor position accounting | no top tier |
+| `sirix-core` `HeldRecordPagesAllocationBudgetTest` | the choice of the record pages a flush holds back | no top tier |
 | `sirix-core` `DiffReadWireAllocationBudgetTest` | output of unescaped and escaped UTF-8 diff values | no top tier |
 | `sirix-core` `CommitTimestampProbeAllocationBudgetTest` | instant to epoch-microsecond conversion | no top tier |
 | `sirix-core` `OwnHashAllocationBudgetTest` | own hash of a bound XML element, text, comment and processing instruction | no top tier |
@@ -1028,6 +1029,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `JsonDiffSidecarIdentityAllocationBudgetTest` | the sidecar incarnation-id check | no top tier |
 | `sirix-core` `JavaLz4BlockDecoderAllocationTest` | decoding on a sized scratch | no top tier |
 | `sirix-core` `ProjectionIntegerFormsAllocationTest` | decoding an integer projection lane into a slab and summing it from its segment, in each of its forms | no top tier |
+| `sirix-core` `ValuePageAllocationBudgetTest` (FMT-277) | asking for the value page and the newest symbol table of a revision, and giving out keys for values | no top tier |
 | `sirix-core` `ChangeLogLookupAllocationBudgetTest` | looking up the flags of a record in the change log, found and not found, inside and outside the first part of a block | no top tier |
 | `sirix-core` `NarrowSubsetSearchAllocationTest` (CONV-310) | the search over the partial keys of an indirect HOT page on a processor without 256-bit vectors | no top tier |
 | `sirix-core` `FrameReuseAllocationBudgetTest` | an optimistic read | drained top tier: the class's reuse budgets are bounded by handles the top tier scalar-replaces |

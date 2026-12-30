@@ -20,10 +20,10 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -328,7 +328,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final List<JsonReader> readers = new ArrayList<>(uris.size());
     try {
       for (final String uri : uris) {
-        readers.add(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri))));
+        readers.add(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri))));
       }
       addUnderFreeNames(readers, resourceOptions);
     } catch (final IOException e) {

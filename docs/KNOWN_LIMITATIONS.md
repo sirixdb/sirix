@@ -48,6 +48,11 @@ Categories used:
   [`NodeStorageEngineWriter.invalidateCachesForAbortedUncommittedWrites` and `rollback`](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java)
   and the all-versioning-strategies regression
   [`AsyncFlushColdReopenVersioningTest.rollbackInvalidatesReclaimableAsyncPageOffsets`](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushColdReopenVersioningTest.java).
+- **Pages without a reader:** an import that maintains CAS, path or name indexes writes changed index
+  pages ahead of the commit and may write them again later; the former images stay in the file: 21.5 %
+  of a store of 20,000 rows of 20 fields with two CAS indexes, a path, a name and a projection index.
+  Record pages no longer do this
+  ([TXN-314](../spec/TXN-transactions-durability.md#txn-314--what-a-flush-writes-before-the-commit)).
 - **Crash durability:** async-flush imports mint NO intermediate revisions — nothing of
   the import is durable until the single final commit publishes. The synchronous
   auto-commit mode (`-Dsirix.import.asyncFlush=false`) restores

@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
-import io.sirix.access.DatabaseType;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.User;
@@ -35,7 +34,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.page.ChunkedBodyConfig;
-import io.sirix.page.NamePage;
+import io.sirix.page.ValuePage;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
@@ -262,10 +261,9 @@ final class StorageEpochDifferentialTest {
             : "absent"));
       }
       final StorageEngineReader engine = reader.getStorageEngineReader();
-      final NamePage names = engine.getNamePage(engine.getActualRevisionRootPage());
-      final long tableId = names.getLatestFsstSymbolTableId(DatabaseType.JSON);
+      final long tableId = ValuePage.latestSymbolTable(engine.getValuePage(engine.getActualRevisionRootPage()));
       final byte[] table = tableId > 0
-          ? names.getFsstSymbolTable(tableId, DatabaseType.JSON, engine)
+          ? ValuePage.symbolTable(tableId, engine)
           : new byte[0];
       final byte[] metadata = ProjectionIndexHOTStorage.readBlob(engine, 0, 0);
       assertNotNull(metadata, context);

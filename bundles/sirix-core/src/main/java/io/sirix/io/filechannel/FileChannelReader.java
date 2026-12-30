@@ -558,10 +558,11 @@ public final class FileChannelReader extends AbstractReader {
     final long regionOffset;
     final long[] probe = PROBE_OUT.get();
     final long[] bitmap = PROBE_BITMAP.get();
-    final ScratchLease lease = borrow(4 + REGION_PROBE_BYTES);
+    final int probeBytes = regionProbeBytes(resourceConfiguration);
+    final ScratchLease lease = borrow(4 + probeBytes);
     try {
       final ByteBuffer header = lease.buffer();
-      header.clear().limit(4 + REGION_PROBE_BYTES);
+      header.clear().limit(4 + probeBytes);
       readAtMost(header, position);
       header.flip();
       if (header.remaining() < 8) {
@@ -598,8 +599,13 @@ public final class FileChannelReader extends AbstractReader {
       // scratch is reused by the next page this thread reads.
       // probe[3] is the page's FSST dictionary id, which only a chunked body states this early; a
       // monolith page reports "none" here and is kept off this path by regionChunkEligible.
-      return deserializeRegionTableFromChunk(resourceConfiguration, MemorySegment.ofBuffer(chunk), probe[0],
-          (int) probe[1], (int) probe[2], probe[3], regionKindMask, regionDeferMask, bitmap.clone(), probe[4] != 0L);
+      final RegionsOnlyPage page = deserializeRegionTableFromChunk(resourceConfiguration, MemorySegment.ofBuffer(chunk),
+          probe[0], (int) probe[1], (int) probe[2], probe[3], regionKindMask, regionDeferMask, bitmap.clone(),
+          probe[4] != 0L);
+      if (page != null) {
+        page.setOlderFragmentChecksumCount((int) probe[5]);
+      }
+      return page;
     } catch (final IOException e) {
       throw new SirixIOException(e);
     } finally {

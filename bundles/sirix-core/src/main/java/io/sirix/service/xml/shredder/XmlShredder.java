@@ -34,7 +34,6 @@ import io.sirix.node.xml.ElementNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
-import io.sirix.settings.Constants;
 import io.sirix.utils.LogWrapper;
 import org.slf4j.LoggerFactory;
 
@@ -50,10 +49,9 @@ import javax.xml.stream.events.Namespace;
 import javax.xml.stream.events.ProcessingInstruction;
 import javax.xml.stream.events.StartElement;
 import javax.xml.stream.events.XMLEvent;
-import java.io.ByteArrayInputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
@@ -384,8 +382,10 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     final XMLInputFactory factory = XMLInputFactory.newInstance();
     setProperties(factory);
     try {
-      final InputStream in = new ByteArrayInputStream(xmlString.getBytes(Constants.DEFAULT_ENCODING));
-      return factory.createXMLEventReader(in);
+      // Chars, not bytes: an encoding the text declares says nothing about a string, and the parser
+      // refuses half a
+      // surrogate pair, which an encoding to bytes would replace (TXN-921).
+      return factory.createXMLEventReader(new StringReader(xmlString));
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }

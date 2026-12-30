@@ -187,14 +187,14 @@ RevisionRootPage
                                                                      summaries, bounds, numeric proofs)
                                                    2^50+nodeKey      structural-order labels
                                                    MIN|recordKey     record locators (negative keys)
- NamePage
- └─ ref[2] value-dictionary sub-trie (global and segment-scoped dictionaries, shared by all projections)
+ ValuePage
+ └─ sub-trie 1: value dictionaries (global and segment-scoped dictionaries, shared by all projections)
 ```
 
 - `PROJECTION_REFERENCE_OFFSET = 9` (`core/page/RevisionRootPage.java#PROJECTION_REFERENCE_OFFSET`); one HOT tree per definition,
   `ProjectionIndexHOTStorage extends AbstractHOTIndexWriter<Long>` (`proj/ProjectionIndexHOTStorage.java#ProjectionIndexHOTStorage`).
-- The dictionary sub-trie is `NamePage.JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET = 2`
-  (`core/page/NamePage.java#JSON_PROJECTION_VALUE_DICTIONARY_REFERENCE_OFFSET`; `proj/GlobalValueDictionary.java#GlobalValueDictionary`).
+- The dictionary sub-trie is `ValuePage.PROJECTION_VALUES = 1` (`core/page/ValuePage.java#PROJECTION_VALUES`;
+  `proj/GlobalValueDictionary.java#GlobalValueDictionary`; [value page](VALUE_PAGE.md)).
 - Versioning is the resource's: every slot follows the resource `VersioningType`; there is no private
   version chain (`proj/ProjectionIndexRowGroupPage.java#ProjectionIndexRowGroupPage`).
 - The Javadoc of `ProjectionIndexPage` (`core/page/ProjectionIndexPage.java#ProjectionIndexPage`) and of
@@ -523,7 +523,7 @@ seeding breaks the budget; AUTO ranks candidates and admits a subset within
 
 - **Identity**: each value is stored once per resource and its id is its identity; `ID_ABSENT = 0`,
   `ID_UNKNOWN = −1` (`proj/GlobalValueDictionary.java#GlobalValueDictionary`, `#ID_UNKNOWN`).
-- **Location**: one sub-trie shared by all columns under `NamePage` reference 2; keys are dense runs reserved
+- **Location**: one sub-trie shared by all columns, number 1 below the value page; keys are dense runs reserved
   from that reference's counter (worst case `1 + 13·entries + 4·⌈entries/256⌉`) (`#GlobalValueDictionary`, `#maximumKeysToReserve`).
 - **Node kinds** (`core/node/NodeKind.java`): ENTRY 37, DIRECTORY 38, HEADER 39, SEGMENT 40, RADIX 41,
   HASH_BUCKET 42, VALUE_BUCKET 43, COLLISION 45, VALUE_BLOCK 59, BLOCK_INDEX 60, RANK_TABLE 61,

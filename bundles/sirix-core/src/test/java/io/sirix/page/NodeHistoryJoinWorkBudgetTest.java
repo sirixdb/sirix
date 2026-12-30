@@ -51,7 +51,7 @@ final class NodeHistoryJoinWorkBudgetTest {
     final NodeHistoryEncoder encoder = NodeHistoryEncoder.begin();
     encoder.add(page);
     try (final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer()) {
-      encoder.write(sink, page.getPageKey(), page.getRevision(), 0, Map.of());
+      encoder.write(sink, page.getPageKey(), page.getRevision(), 0, Map.of(), null);
       return new Written(sink.toByteArray(), encoder.decodedToJoin());
     } finally {
       page.close();

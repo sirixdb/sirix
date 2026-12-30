@@ -34,8 +34,8 @@ import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.utils.Utf8;
 
-import java.io.InputStreamReader;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -169,8 +169,7 @@ public final class Load extends AbstractFunction {
         }
       }
       if (inputs instanceof Atomic input) {
-        try (final JsonReader reader =
-            new JsonReader(new InputStreamReader(URIHandler.getInputStream(input.stringValue())))) {
+        try (final JsonReader reader = new JsonReader(Utf8.reader(URIHandler.getInputStream(input.stringValue())))) {
           final var database = collection.getDatabase();
           try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
             FreeResourceName.require(JNFun.ERR_RESOURCE_EXISTS, collectionName, database, resourceName);
@@ -207,8 +206,7 @@ public final class Load extends AbstractFunction {
   private JsonDBCollection create(final JsonDBStore store, final String collectionName, final String resourceName,
       final Sequence resources, final Object options) {
     if (resources instanceof Atomic atomic) {
-      try (final JsonReader reader =
-          new JsonReader(new InputStreamReader(URIHandler.getInputStream(atomic.stringValue())))) {
+      try (final JsonReader reader = new JsonReader(Utf8.reader(URIHandler.getInputStream(atomic.stringValue())))) {
         return store.create(collectionName, resourceName, reader, options);
       } catch (final Exception e) {
         throw new QueryException(e, new QNm("Failed to insert subtree: " + e.getMessage()));

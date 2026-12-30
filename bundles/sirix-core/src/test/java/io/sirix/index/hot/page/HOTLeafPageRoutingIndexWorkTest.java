@@ -20,6 +20,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import java.lang.foreign.Arena;
 import java.nio.ByteBuffer;
+import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -199,6 +200,51 @@ final class HOTLeafPageRoutingIndexWorkTest {
         assertTrue(HOTLeafPage.suffixProbeReads() > before, "the gap needs a counted binary search");
       }
     }
+  }
+
+  /**
+   * The bits that tell the keys apart are held in 8, 16 or 32 bits per entry: each width up to its
+   * last bit.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {5, 8, 9, 16, 17, 31})
+  @Verifies("FMT-236")
+  void aLeafFindsItsKeysForEveryNumberOfBitsThatTellThemApart(final int bits) {
+    // The keys 0..0, 10..0, 110..0 up to 1..1 need each of the bits; further ones fill the leaf up to
+    // 16.
+    final TreeSet<Integer> values = new TreeSet<>(Integer::compareUnsigned);
+    for (int ones = 0; ones <= bits; ones++) {
+      values.add((int) (-1L << Integer.SIZE - ones));
+    }
+    for (int next = 0; values.size() < 16; next++) {
+      values.add(next << Integer.SIZE - bits);
+    }
+    final int[] keys = values.stream().mapToInt(Integer::intValue).toArray();
+    try (Arena arena = Arena.ofConfined();
+        HOTLeafPage writer = new HOTLeafPage(1, 1, IndexType.PROJECTION, arena.allocate(HOTLeafPage.DEFAULT_SIZE), null,
+            new char[HOTLeafPage.MAX_ENTRIES], 0, 0)) {
+      final char[] offsets = new char[HOTLeafPage.MAX_ENTRIES];
+      for (final int key : keys) {
+        assertTrue(writer.put(wide(key), new byte[] {1}));
+      }
+      for (int row = 0; row < keys.length; row++) {
+        offsets[row] = (char) writer.getSlotOffset(row);
+      }
+      try (HOTLeafPage leaf = new HOTLeafPage(1, 1, IndexType.PROJECTION, writer.slots(), null, offsets, keys.length,
+          writer.getUsedSlotsSize(), writer.getCommonPrefix(), writer.getCommonPrefixLen())) {
+        for (int row = 0; row < keys.length; row++) {
+          assertEquals(row, leaf.findEntry(wide(keys[row])), bits + " bits, row " + row);
+          final int behind = keys[row] | 1;
+          if (!values.contains(behind)) {
+            assertEquals(-values.headSet(behind).size() - 1, leaf.findEntry(wide(behind)), "behind row " + row);
+          }
+        }
+      }
+    }
+  }
+
+  private static byte[] wide(final int key) {
+    return ByteBuffer.allocate(Integer.BYTES).putInt(key).array();
   }
 
   @ParameterizedTest

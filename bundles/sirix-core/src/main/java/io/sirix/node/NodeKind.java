@@ -308,10 +308,12 @@ public enum NodeKind implements DeweyIdSerializer {
       DeltaVarIntCodec.encodeSigned(sink, node.getPreviousRevisionNumber());
       DeltaVarIntCodec.encodeSigned(sink, node.getLastModifiedRevisionNumber());
 
+      // The mark describes the bytes that follow it: getRawValue() would decompress them behind it
+      // (TXN-921).
+      final byte[] value = node.getRawValueWithoutDecompression();
       sink.writeByte(node.isCompressed()
           ? (byte) 1
           : (byte) 0);
-      final byte[] value = node.getRawValue();
       DeltaVarIntCodec.encodeSigned(sink, value.length);
       sink.write(value);
 
@@ -378,10 +380,12 @@ public enum NodeKind implements DeweyIdSerializer {
         DeltaVarIntCodec.encodeSignedLong(sink, node.getChildCount());
       }
 
+      // The mark describes the bytes that follow it: getRawValue() would decompress them behind it
+      // (TXN-921).
+      final byte[] value = node.getRawValueWithoutDecompression();
       sink.writeByte(node.isCompressed()
           ? (byte) 1
           : (byte) 0);
-      final byte[] value = node.getRawValue();
       DeltaVarIntCodec.encodeSigned(sink, value.length);
       sink.write(value);
     }
@@ -423,10 +427,12 @@ public enum NodeKind implements DeweyIdSerializer {
       DeltaVarIntCodec.encodeSigned(sink, node.getPreviousRevisionNumber());
       DeltaVarIntCodec.encodeSigned(sink, node.getLastModifiedRevisionNumber());
 
+      // The mark describes the bytes that follow it: getRawValue() would decompress them behind it
+      // (TXN-921).
+      final byte[] value = node.getRawValueWithoutDecompression();
       sink.writeByte(node.isCompressed()
           ? (byte) 1
           : (byte) 0);
-      final byte[] value = node.getRawValue();
       DeltaVarIntCodec.encodeSigned(sink, value.length);
       sink.write(value);
 
@@ -1596,9 +1602,9 @@ public enum NodeKind implements DeweyIdSerializer {
    * leaves are typically in the 4–20 KB range.
    */
   /**
-   * One FSST symbol table, held in the name dictionary's trie so that it is copy-on-write versioned
-   * alongside everything else. See {@link FsstSymbolTableNode} for why a symbol table cannot live on
-   * the pages that use it.
+   * One FSST symbol table, held below the value page so that it is copy-on-write versioned alongside
+   * everything else. See {@link FsstSymbolTableNode} for why a symbol table cannot live on the pages
+   * that use it.
    */
   FSST_SYMBOL_TABLE((byte) 36) {
     @Override

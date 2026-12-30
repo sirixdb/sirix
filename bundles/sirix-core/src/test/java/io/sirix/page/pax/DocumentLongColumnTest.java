@@ -7,7 +7,9 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixCorruptionException;
 import io.sirix.io.Reader;
+import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.index.IndexType;
@@ -16,6 +18,7 @@ import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.SlottedPages;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -121,6 +124,35 @@ final class DocumentLongColumnTest {
     assertEquals(0, column.size());
     assertFalse(column.read(pin, 3, 0));
     assertFalse(column.read(pin, 3, 0));
+  }
+
+  /** The column of a page whose reference has older fragments; the page itself names none. */
+  @Test
+  @Verifies("FMT-249")
+  void refuseAPageWithoutTheChecksumsOfItsOlderFragments() {
+    final var pin = mock(StorageEngineReader.class);
+    doReturn(mock(JsonResourceSession.class)).when(pin).getResourceSession();
+    final var io = mock(Reader.class);
+    when(pin.getReader()).thenReturn(io);
+    when(pin.getRevisionNumber()).thenReturn(3);
+    final var root = mock(RevisionRootPage.class);
+    final var indirect = new PageReference();
+    when(root.getIndirectDocumentIndexPageReference()).thenReturn(indirect);
+    when(pin.loadRevRoot(3)).thenReturn(root);
+    final var ref = new PageReference().setKey(20);
+    ref.setHash(11L);
+    when(pin.getReferenceToLeafOfSubtree(indirect, 0, -1, IndexType.DOCUMENT, root)).thenReturn(ref);
+    final long[] map = new long[16];
+    map[0] = 3;
+    when(io.readRegionsOnly(ref, null, RegionTable.maskOf(RegionTable.KIND_NUMBER), 0)).thenAnswer(
+        call -> numericPage(0, 2, map));
+    final var column = new DocumentLongColumn();
+    assertTrue(column.read(pin, 3, 0));
+
+    ref.addPageFragment(new PageFragmentKeyImpl(1, 8));
+    final var refusal = assertThrows(SirixCorruptionException.class, () -> column.read(pin, 3, 0));
+    assertTrue(refusal.getMessage().contains("missing: 0 checksums for 1"), refusal.getMessage());
+    assertEquals(0, column.size());
   }
 
   private static RegionsOnlyPage numericPage(final long key, final int revision, final long[] map) {

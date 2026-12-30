@@ -44,13 +44,14 @@ Membership follows the node key, including when
 
 ## 2. Storage — one keyed sub-trie, resource scope
 
-The dictionary lives in the existing projection-value-dictionary sub-trie (`NamePage.
-createProjectionValueDictionaryTree`, keys reserved as runs by `reserveProjectionValueDictionaryKeys`).
+The dictionary lives in the existing sub-trie of whole projection values below the
+[value page](VALUE_PAGE.md), keys reserved as runs by `ValuePage.reserveProjectionValueKeys`. (It stood below
+the name page when this design was written.)
 It is a RESOURCE structure: document pages resolve through it without any projection index. (Today's
 trie lane resolves through a projection index's metadata blob — dropping the index orphans the pages.)
 
 **Segment directory** — ONE record at the FIXED key `SEGMENT_DICTIONARY_DIRECTORY_KEY = 1` of the
-sub-trie (the lane reserves keys 1..1023 at bind, so the directory is alone in page 0 and the NamePage
+sub-trie (the lane reserves keys 1..1023 at bind, so the directory is alone in page 0 and the value page
 format does not change; a resource without the lane has a rank-pass HEADER or nothing at key 1, and
 readers dispatch with `instanceof SegmentDictionaryDirectoryNode` — "no segment directory"):
 - `long[] segmentStarts` (sorted start PAGE keys; entry 0 is 0)
@@ -151,8 +152,8 @@ serialization pass (P1, `parallelSerializationOfKeyValuePages`) and the recursiv
 `uberPage.commit(this)`): a writer hook (`RevisionEncodeCompleteHook`, installed by the lane next to
 the resolver factory) that fires once per commit — intermediate auto-commits included, because
 revision k must be readable AT k, not only at the load's last revision. The hook's records go
-through the transaction's intent log (`namePage.putProjectionValueDictionaryRecord`) and ride the
-same commit: the NAME sub-tree (offset 4) is walked after DOCUMENT (offset 0).
+through the transaction's intent log (`ValuePage.putProjectionValue`) and ride the
+same commit: the value page (slot 15) is walked after DOCUMENT (slot 0).
 
 **What P1 guarantees.** `prepareFinalCommitKeyValuePage` fully encodes — and caches the bytes of —
 every live DOCUMENT leaf that carries a resolver, whatever the byte-handler pipeline (an empty
@@ -246,7 +247,7 @@ on by default for string columns of a projection index.
 ## 10. Order of work, each slice with witnesses + mutants + an independent review
 
 1. Storage + seal + read translation, in sub-slices: (a) `ValueDictionaryRankTableNode` (kind 61),
-   `SegmentDictionaryDirectoryNode` (kind 62), `rankTableKey` on the header — no NamePage change —
+   `SegmentDictionaryDirectoryNode` (kind 62), `rankTableKey` on the header — no change of the page above —
    PLUS, pulled forward from (c) because the translation is untestable without a table writer: the
    `ReadView` mint ↔ position translation, `attachRankTable`, and `RankTableReadViewTest` (every
    mint decoded through a random permutation with both extremes pinned, every value probed to its

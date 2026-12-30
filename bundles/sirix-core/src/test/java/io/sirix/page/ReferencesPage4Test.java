@@ -54,7 +54,7 @@ public final class ReferencesPage4Test {
     pageReference.setLogKey(5);
 
     final List<PageFragmentKey> pageFragmentKeys =
-        List.of(new PageFragmentKeyImpl(1, 200, 1, 1), new PageFragmentKeyImpl(2, 763, 1, 1));
+        List.of(new PageFragmentKeyImpl(1, 200), new PageFragmentKeyImpl(2, 763));
 
     pageReference.setPageFragments(pageFragmentKeys);
 
@@ -85,7 +85,7 @@ public final class ReferencesPage4Test {
     final var pageReference = referencesPage4.getOrCreateReference(0);
     assert pageReference != null;
     final List<PageFragmentKey> mutableFragments = new ArrayList<>();
-    mutableFragments.add(new PageFragmentKeyImpl(1, 200, 1, 1));
+    mutableFragments.add(new PageFragmentKeyImpl(1, 200));
     pageReference.setPageFragments(mutableFragments);
 
     final var clonedPage = new ReferencesPage4(referencesPage4);
@@ -95,7 +95,7 @@ public final class ReferencesPage4Test {
     assertNotSame(pageReference.getPageFragments(), clonedReference.getPageFragments(),
         "the clone must own its fragment list (FullReferencesPage/BitmapReferencesPage semantics)");
 
-    mutableFragments.add(new PageFragmentKeyImpl(2, 763, 1, 1));
+    mutableFragments.add(new PageFragmentKeyImpl(2, 763));
     assertEquals(1, clonedReference.getPageFragments().size(),
         "mutating the committed page's fragment list must not leak into the clone");
   }

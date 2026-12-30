@@ -4,7 +4,6 @@ import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.parsetools.JsonParser
 import io.vertx.ext.auth.User as VertxUser
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
@@ -32,6 +31,7 @@ import io.sirix.rest.crud.Revisions
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.json.JsonNumber
 import io.sirix.service.json.serialize.JsonSerializer
+import io.sirix.rest.JsonBodyParser
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -242,7 +242,7 @@ class JsonCreate(
             // Switch to Vert.x event loop to set up parser handlers synchronously
             // This is critical: handlers MUST be attached BEFORE request.resume()
             withContext(ctx.vertx().dispatcher()) {
-                val jsonParser = JsonParser.newParser(ctx.request())
+                val jsonParser = JsonBodyParser(ctx.request())
                 val shredder = KotlinJsonStreamingShredder(wtx, jsonParser, ctx.vertx(), ctx.request())
                 // call() sets up handlers synchronously and returns a Future
                 val future = shredder.call()

@@ -22,6 +22,7 @@ import io.sirix.page.CASPage;
 import io.sirix.page.DeweyIDPage;
 import io.sirix.page.ProjectionIndexPage;
 import io.sirix.page.ValidTimeIndexPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.VectorPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.hot.page.HOTLeafEntry;
@@ -237,6 +238,11 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   @Override
   public VectorPage getVectorPage(final RevisionRootPage revisionRoot) {
     return delegate().getVectorPage(revisionRoot);
+  }
+
+  @Override
+  public @Nullable ValuePage getValuePage(final RevisionRootPage revisionRoot) {
+    return delegate().getValuePage(revisionRoot);
   }
 
   @Override

@@ -44,6 +44,11 @@ public final class RowPageForms {
     reader.descriptors(directory);
   }
 
+  /** Whether a page keeps no list of where its shapes stand in its bodies, because they have the numbers of its only one. */
+  public static boolean hasShapesAsInBody(final RowPage page) {
+    return page.hasShapesAsInBody();
+  }
+
   private void records(final RowPageDirectory directory) {
     for (int shape = 0; shape < directory.shapes; shape++) {
       for (int record = 0; record < directory.recordsOfShape[shape]; record++) {

@@ -8326,7 +8326,9 @@ delegate references root the HOT trees directly. Keyed-trie \code{maxNodeKey} an
 \code{currentMaxLevels} metadata remains only on pages that actually own keyed tries. \code{NamePage}
 additionally persists the five interned-name dictionaries
 (attributes, elements, namespaces, processing-instructions, JSON object keys) through the delegate's
-referenced pages, as Roaring64 bitmaps of live entry keys.
+referenced pages, as Roaring64 bitmaps of live entry keys. The FSST symbol tables and the whole text
+values of projections stand below a page of their own, the \code{ValuePage} (\code{docs/VALUE\_PAGE.md}),
+which only a resource that uses them has.
 
 \section{The HOT pages}
 

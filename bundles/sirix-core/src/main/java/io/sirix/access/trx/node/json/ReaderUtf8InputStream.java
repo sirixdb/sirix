@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.node.json;
 
+import io.sirix.exception.UnstorableTextException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
@@ -12,6 +13,7 @@ import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 /**
  * Streams a {@link Reader}'s characters as UTF-8 bytes — the bridge that lets character-based
@@ -22,11 +24,13 @@ final class ReaderUtf8InputStream extends InputStream {
 
   private final Reader in;
   private final CharsetEncoder encoder = StandardCharsets.UTF_8.newEncoder()
-                                                               .onMalformedInput(CodingErrorAction.REPLACE)
-                                                               .onUnmappableCharacter(CodingErrorAction.REPLACE);
+                                                               .onMalformedInput(CodingErrorAction.REPORT)
+                                                               .onUnmappableCharacter(CodingErrorAction.REPORT);
   private final CharBuffer chars = CharBuffer.allocate(1 << 13);
   private final ByteBuffer bytes = ByteBuffer.allocate(1 << 14);
   private boolean endOfInput;
+  /** Chars encoded so far, for the position a refusal names. */
+  private long encoded;
 
   ReaderUtf8InputStream(final Reader in) {
     this.in = in;
@@ -53,19 +57,23 @@ final class ReaderUtf8InputStream extends InputStream {
 
   private boolean refill() throws IOException {
     while (!bytes.hasRemaining()) {
-      if (!chars.hasRemaining() && !endOfInput) {
-        chars.clear();
-        final int read = in.read(chars);
-        if (read < 0) {
-          endOfInput = true;
-          chars.limit(0);
-        } else {
-          chars.flip();
-        }
+      if (!endOfInput) {
+        // The first half of a surrogate pair may stand at the end of what was read: it stays until the
+        // second is there.
+        chars.compact();
+        endOfInput = in.read(chars) < 0;
+        chars.flip();
       }
       bytes.clear();
+      final int before = chars.remaining();
       final CoderResult result = encoder.encode(chars, bytes, endOfInput);
+      encoded += before - chars.remaining();
       bytes.flip();
+      if (result.isError()) {
+        throw new UnstorableTextException("The input holds half a surrogate pair, U+"
+            + Integer.toHexString(chars.get(chars.position())).toUpperCase(Locale.ROOT) + " at index " + encoded
+            + ", and cannot be stored.");
+      }
       if (endOfInput && !bytes.hasRemaining() && result.isUnderflow()) {
         return false;
       }

@@ -74,7 +74,8 @@ FMT-102, FMT-224, FMT-227, FMT-245 to FMT-248, FMT-305, FMT-502, FMT-503, CONF-1
 reference counts, checksums of the settings files and index catalogues, names instead of class names in the settings, and an
 error for a page that cannot be read. The page checksum has a loop of its own, because the library called a method for each
 8 bytes, and the settings file is parsed once for each read. FMT-249 (**M1**, a checksum in every reference) is **open until the timing**, and
-removable. [What each repairs](FORMAT_FREEZE_AUDIT.md). FMT-227 says where a later release puts a new structure: in a
+removable. The checksums of the older fragments of a page stand once, in the page that follows them, and not in every version of
+the parent ([design and counts](FRAGMENT_CHECKSUMS.md)). [What each repairs](FORMAT_FREEZE_AUDIT.md). FMT-227 says where a later release puts a new structure: in a
 reference slot of its own in the revision root. Every reader and tool refuses a slot that it does not know.
 
 ## Spec

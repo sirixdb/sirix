@@ -1,6 +1,5 @@
 package io.sirix.access.trx.page;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.access.trx.node.CursorStore;
 import io.sirix.access.trx.node.CursorStore.Format;
 import io.sirix.api.NodeCursor;
@@ -14,6 +13,7 @@ import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
 import io.sirix.page.SlottedPages;
+import io.sirix.page.ValuePage;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -150,8 +150,7 @@ final class DocumentPageLookupTest {
         document.append("</r>").toString())) {
       try (NodeCursor writer = store.writer()) {
         final StorageEngineWriter engine = ((NodeTrx) writer).getStorageEngineWriter();
-        engine.getNamePage(engine.getActualRevisionRootPage())
-              .setFsstSymbolTable(new byte[] {1, 2, 3}, DatabaseType.XML, engine, engine.getLog());
+        ValuePage.addSymbolTable(new byte[] {1, 2, 3}, engine);
         CursorStore.commit(writer);
       }
       eachIndexRemembersItsPage(store);
@@ -165,7 +164,8 @@ final class DocumentPageLookupTest {
       for (final IndexLogKey key : new IndexLogKey[] {
           new IndexLogKey(IndexType.DOCUMENT, 1, -1, reader.getRevisionNumber()),
           new IndexLogKey(IndexType.NAME, 0, NamePage.ATTRIBUTES_REFERENCE_OFFSET, reader.getRevisionNumber()),
-          new IndexLogKey(IndexType.NAME, 0, NamePage.ELEMENTS_REFERENCE_OFFSET, reader.getRevisionNumber())}) {
+          new IndexLogKey(IndexType.NAME, 0, NamePage.ELEMENTS_REFERENCE_OFFSET, reader.getRevisionNumber()),
+          new IndexLogKey(IndexType.VALUE, 0, ValuePage.SYMBOL_TABLES, reader.getRevisionNumber())}) {
         final KeyValueLeafPage page = (KeyValueLeafPage) reader.getRecordPage(key).page();
         store.evictEverything();
         assertSame(page, reader.getRecordPage(key).page(), "the reader holds the page and finds it again: " + key);
@@ -176,11 +176,9 @@ final class DocumentPageLookupTest {
         assertTrue(page.isClosed(), "nobody holds the replaced page: " + key);
       }
 
-      // The fifth dictionary of an XML resource holds its symbol tables.
       final KeyValueLeafPage tables = (KeyValueLeafPage) reader.getRecordPage(
-          new IndexLogKey(IndexType.NAME, 0, NamePage.XML_FSST_SYMBOL_TABLE_REFERENCE_OFFSET,
-              reader.getRevisionNumber())).page();
-      assertEquals(IndexType.NAME, tables.getIndexType());
+          new IndexLogKey(IndexType.VALUE, 0, ValuePage.SYMBOL_TABLES, reader.getRevisionNumber())).page();
+      assertEquals(IndexType.VALUE, tables.getIndexType());
       assertEquals(1, tables.getGuardCount());
     }
   }
@@ -354,8 +352,8 @@ final class DocumentPageLookupTest {
         final KeyValueLeafPage page = reader.acquireDocumentPage(ON_B);
         assertNotNull(page);
         assertTrue(PageGuard.release(page));
-        final NamePage names = reader.getNamePage(reader.getActualRevisionRootPage());
-        assertTrue(names.getLatestFsstSymbolTableId(DatabaseType.JSON) > 0, "the strings of the store are encoded");
+        final ValuePage values = reader.getValuePage(reader.getActualRevisionRootPage());
+        assertTrue(ValuePage.latestSymbolTable(values) > 0, "the strings of the store are encoded");
       }
       store.evictEverything();
       try (NodeCursor cursor = store.reader()) {
@@ -392,7 +390,7 @@ final class DocumentPageLookupTest {
     }
   }
 
-  /** An XML resource has more dictionaries than kinds of names; a reader reads those as well. */
+  /** A resource has dictionaries that hold no names; a reader reads those as well. */
   @Verifies("JAPI-119")
   @ParameterizedTest
   @EnumSource(VersioningType.class)
@@ -402,15 +400,13 @@ final class DocumentPageLookupTest {
       final long id;
       try (NodeCursor writer = store.writer()) {
         final StorageEngineWriter engine = ((XmlNodeTrx) writer).getStorageEngineWriter();
-        id = engine.getNamePage(engine.getActualRevisionRootPage())
-                   .setFsstSymbolTable(table, DatabaseType.XML, engine, engine.getLog());
+        id = ValuePage.addSymbolTable(table, engine);
         CursorStore.commit(writer);
       }
       store.evictEverything();
       try (NodeStorageEngineReader reader = store.engineReader()) {
-        final NamePage names = reader.getNamePage(reader.getActualRevisionRootPage());
-        assertArrayEquals(table, names.getFsstSymbolTable(id, DatabaseType.XML, reader));
-        assertArrayEquals(table, names.getFsstSymbolTable(id, DatabaseType.XML, reader), "and once more");
+        assertArrayEquals(table, ValuePage.symbolTable(id, reader));
+        assertArrayEquals(table, ValuePage.symbolTable(id, reader), "and once more");
       }
     }
   }

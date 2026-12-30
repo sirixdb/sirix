@@ -101,9 +101,6 @@ final class RowScanValuesConformanceTest {
   }
 
   private static String number(final Random random) {
-    if (random.nextInt(150) == 0) {
-      return "12345678".repeat(400) + "." + random.nextInt(9); // on an overflow page
-    }
     return switch (random.nextInt(4)) {
       case 0 -> pick(WHOLE, random);
       case 1 -> pick(LARGE, random);
@@ -166,6 +163,9 @@ final class RowScanValuesConformanceTest {
               + "} into $d";
         });
       }
+      // A number on an overflow page. The text of a load can have no number of this length (TXN-921).
+      changes.add("let $d := " + DOCUMENT + " return append json {\"id\":" + (6_000 + revision) + ",\"number\":"
+          + "12345678".repeat(400) + '.' + random.nextInt(9) + "} into $d");
       history.add(changes);
     }
     return history;

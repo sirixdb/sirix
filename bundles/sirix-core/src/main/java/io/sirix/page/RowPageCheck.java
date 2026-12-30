@@ -36,7 +36,8 @@ final class RowPageCheck {
       throw RowPageImage.damage(page.pageKey(), difference);
     }
     final BytesOut<?> again = Bytes.elasticOffHeapByteBuffer(image.length);
-    RowPageImage.write(again, page.pageKey(), page.revision(), page.salt(), page.references(), encoder);
+    RowPageImage.write(again, page.pageKey(), page.revision(), page.salt(), page.references(),
+        page.olderFragmentChecksums(), encoder);
     if (!Arrays.equals(again.toByteArray(), image)) {
       throw RowPageImage.damage(page.pageKey(), "the writer stores its records in another form");
     }

@@ -14,6 +14,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.UberPage;
+import io.sirix.page.ValuePage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.exception.SirixIOException;
@@ -263,6 +264,11 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   @Override
   public void installLiveDocumentStringReadView(final @Nullable GlobalStringDictionaries live) {
     delegate().installLiveDocumentStringReadView(live);
+  }
+
+  @Override
+  public ValuePage prepareValuePage() {
+    return delegate().prepareValuePage();
   }
 
   @Override

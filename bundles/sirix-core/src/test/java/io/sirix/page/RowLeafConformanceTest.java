@@ -77,7 +77,7 @@ final class RowLeafConformanceTest {
       "resetFlushDeferralsIfCarriersResolved", "resizeRecord", "resizeRecordField", "serializeNewRecord",
       "setBytes", "setCompletePageRef", "setCompressedSegment", "setDeweyId", "setDocumentPageForms", "setFsstSymbolTable",
       "setFsstSymbolTableId", "setGlobalStringDictionaries", "setHasGlobalStringTags", "setHashCode", "setLastCacheKey", "setNewRecord",
-      "setOrCreateReference", "setPageReference", "setRecord", "setRegionTable", "setResolvedGlobalStrings", "setSlot",
+      "setOlderFragmentChecksums", "setOrCreateReference", "setPageReference", "setRecord", "setRegionTable", "setResolvedGlobalStrings", "setSlot",
       "setSlotDirect", "setSlotWithNodeKind", "setSlottedPage", "tryAcquireGuard");
 
   /** They say which form the page has, where its memory is, how it was made and filled, or who holds it. */

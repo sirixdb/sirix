@@ -3,6 +3,7 @@ package io.sirix.access.trx.node;
 import io.sirix.utils.CommitTimestamps;
 
 import io.sirix.utils.ReplayWorkDiagnostics;
+import io.sirix.utils.Utf8;
 import io.sirix.utils.WorkerTermination;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.diff.DiagnosticDiffMap;
@@ -729,6 +730,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // VER-201: reject an instant that is not representable in epoch microseconds here, before any
       // commit work starts, so the writer stays usable. Primitive conversion, so no allocation.
       CommitTimestamps.toEpochMicros(commitTimestamp);
+    }
+
+    if (commitMessage != null) {
+      Utf8.check(commitMessage);
     }
 
     // Public commit() is always a final (non-intermediate) commit.

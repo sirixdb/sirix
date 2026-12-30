@@ -3,6 +3,7 @@ package io.sirix.index;
 import io.brackit.query.atomic.QNm;
 import io.sirix.index.aggregate.TemporalAggregateSpec;
 import io.sirix.index.aggregate.TemporalAggregateSpec.Lane;
+import io.sirix.utils.Utf8;
 import io.brackit.query.atomic.Una;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
@@ -23,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -224,8 +226,8 @@ public final class IndexDef implements Materializable {
    */
   IndexDef(final Set<QNm> included, final Set<QNm> excluded, final int indexDefNo, final DbType dbType) {
     type = IndexType.NAME;
-    this.included.addAll(included);
-    this.excluded.addAll(excluded);
+    this.included.addAll(checkedNames(included));
+    this.excluded.addAll(checkedNames(excluded));
     id = indexDefNo;
     this.dbType = dbType;
   }
@@ -235,7 +237,7 @@ public final class IndexDef implements Materializable {
    */
   IndexDef(final Set<Path<QNm>> paths, final int indexDefNo, final DbType dbType) {
     type = IndexType.PATH;
-    this.paths.addAll(paths);
+    this.paths.addAll(checkedPaths(paths));
     id = indexDefNo;
     this.dbType = dbType;
   }
@@ -247,7 +249,7 @@ public final class IndexDef implements Materializable {
       final DbType dbType) {
     type = IndexType.CAS;
     this.contentType = requireNonNull(contentType);
-    this.paths.addAll(paths);
+    this.paths.addAll(checkedPaths(paths));
     this.unique = unique;
     id = indexDefNo;
     this.dbType = dbType;
@@ -263,7 +265,7 @@ public final class IndexDef implements Materializable {
   IndexDef(final Set<Path<QNm>> paths, final int indexDefNo, final DbType dbType, final boolean validTimeMarker) {
     type = IndexType.VALIDTIME;
     this.contentType = Type.STR;
-    this.paths.addAll(paths);
+    this.paths.addAll(checkedPaths(paths));
     id = indexDefNo;
     this.dbType = dbType;
   }
@@ -276,7 +278,7 @@ public final class IndexDef implements Materializable {
     type = IndexType.VECTOR;
     this.dimension = dimension;
     this.distanceType = requireNonNull(distanceType);
-    this.paths.addAll(paths);
+    this.paths.addAll(checkedPaths(paths));
     this.hnswM = hnswM;
     this.hnswEfConstruction = hnswEfConstruction;
     this.hnswEfSearch = 50;
@@ -292,7 +294,7 @@ public final class IndexDef implements Materializable {
     type = IndexType.VECTOR;
     this.dimension = dimension;
     this.distanceType = requireNonNull(distanceType);
-    this.paths.addAll(paths);
+    this.paths.addAll(checkedPaths(paths));
     this.hnswM = hnswM;
     this.hnswEfConstruction = hnswEfConstruction;
     this.hnswEfSearch = hnswEfSearch;
@@ -326,8 +328,8 @@ public final class IndexDef implements Materializable {
           + ") must match field-type count (" + fieldTypes.size() + ")");
     }
     type = IndexType.PROJECTION;
-    this.paths.add(requireNonNull(rootPath));
-    this.projectionFields.addAll(fieldPaths);
+    this.paths.addAll(checkedPaths(List.of(rootPath)));
+    this.projectionFields.addAll(checkedPaths(fieldPaths));
     this.projectionFieldTypes.addAll(fieldTypes);
     if (sortedSpec != null) {
       sortedSpec.validate(fieldPaths, fieldTypes);
@@ -343,9 +345,27 @@ public final class IndexDef implements Materializable {
     }
     type = IndexType.TEMPORAL_AGGREGATE;
     dbType = DbType.JSON;
-    paths.add(requireNonNull(rootPath));
+    paths.addAll(checkedPaths(List.of(rootPath)));
     temporalAggregateSpec = requireNonNull(spec);
     id = indexDefNo;
+  }
+
+  /**
+   * A definition is stored with its names, so a name that has no exact form is refused with it
+   * (TXN-921).
+   */
+  private static Set<QNm> checkedNames(final Set<QNm> names) {
+    for (final QNm name : names) {
+      Utf8.check(name.getLocalName());
+    }
+    return names;
+  }
+
+  private static <C extends Collection<Path<QNm>>> C checkedPaths(final C paths) {
+    for (final Path<QNm> path : paths) {
+      Utf8.check(path.toString());
+    }
+    return paths;
   }
 
   public boolean isTemporalAggregateIndex() {

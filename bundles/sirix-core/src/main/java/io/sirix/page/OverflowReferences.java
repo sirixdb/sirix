@@ -72,9 +72,14 @@ final class OverflowReferences {
     out.writeLong(Long.reverseBytes(reference.getHashAsLong()));
   }
 
-  /** Read the hash form; an unknown one is refused. */
+  /** Read the hash form; an unknown one is refused, the form of a reference block (3) included. */
   static int readForm(final BytesIn<?> in) {
-    return ReferenceBlock.readHashForm(in);
+    final int form = in.readByte() & 0xFF;
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+      throw new IllegalStateException(FormatReservations.refusedHashFormMessage(form,
+          "Unknown overflow reference hash form " + form + " — supported forms are 0 (none) and 1 (XXH3-64)"));
+    }
+    return form;
   }
 
   /** Bytes one reference takes behind its key. */

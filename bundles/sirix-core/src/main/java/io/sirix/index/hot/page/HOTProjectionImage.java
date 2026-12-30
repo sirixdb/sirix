@@ -3,6 +3,7 @@
  */
 package io.sirix.index.hot.page;
 
+import io.sirix.page.OlderFragmentChecksums;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
 import io.sirix.access.ResourceConfiguration;
@@ -48,7 +49,8 @@ public final class HOTProjectionImage {
     final ByteArrayBytesIn source = new ByteArrayBytesIn(bytes);
     source.position(start);
     try {
-      final byte flags = PageKind.readVersionAndFlagsAllowing(source, HOTLeafPage.FLAG_OVERFLOW_PAGE_REFS);
+      final byte flags = PageKind.readVersionAndFlagsAllowing(source, HOTLeafPage.ENVELOPE_FLAGS);
+      OlderFragmentChecksums.requireNone(source, flags);
       final long pageKey = HOTLeafBody.readPageKey(source);
       final int revision = source.readInt();
       if (pageKey < 0 || revision < 0 || IndexType.getType(source.readByte()) != IndexType.PROJECTION) {

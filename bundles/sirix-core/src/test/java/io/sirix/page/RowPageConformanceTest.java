@@ -275,10 +275,12 @@ final class RowPageConformanceTest {
           final RowPageEncoder encoder = RowPageEncoder.current();
           assertNull(encoder.encode(page.getSlottedPage(), 300));
           assertTrue(encoder.addShapes(new ShapeAppender(ShapeTable.EMPTY)));
-          final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-          RowPageImage.write(sink, 300, 5, salt, page.getReferencesMap(), encoder);
-          assertEquals(sink.writePosition(),
-              RowPageImage.bytes(300, 5, salt, page.getReferencesMap(), encoder.bodyBytes()));
+          for (final long[] ofOlderFragments : new long[][] {null, {1}, new long[255]}) {
+            final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+            RowPageImage.write(sink, 300, 5, salt, page.getReferencesMap(), ofOlderFragments, encoder);
+            assertEquals(sink.writePosition(),
+                RowPageImage.bytes(300, 5, salt, page.getReferencesMap(), ofOlderFragments, encoder.bodyBytes()));
+          }
           page.close();
         }
       }
@@ -760,7 +762,7 @@ final class RowPageConformanceTest {
         """), HexFormat.of().formatHex(image, 0, 28));
     // The checksums as every other page has them (FMT-249), the high byte first.
     assertEquals("112233445566778899aabbccddeeff00", HexFormat.of().formatHex(image, 28, 44));
-    assertEquals(image.length, RowPageImage.bytes(300, 5, 0, page.getReferencesMap(), image.length - 44));
+    assertEquals(image.length, RowPageImage.bytes(300, 5, 0, page.getReferencesMap(), null, image.length - 44));
     new RowPageRoundTrip().requireSame(page, image, shapes.table());
     page.close();
   }

@@ -19,6 +19,7 @@ import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.page.row.SpilledShapes;
 import io.sirix.settings.Constants;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
 import java.util.Map;
@@ -32,7 +33,7 @@ final class RowPageImage {
 
   static final byte FLAG_SALT = 0x01;
   static final byte FLAG_OVERFLOW = 0x02;
-  static final byte ALLOWED_FLAGS = FLAG_SALT | FLAG_OVERFLOW;
+  static final byte ALLOWED_FLAGS = FLAG_SALT | FLAG_OVERFLOW | OlderFragmentChecksums.FLAG;
 
   static final long MAX_PAGE_KEY = (1L << 53) - 1;
   /** So many bytes behind the body may be read and are ignored (FMT-272). */
@@ -46,14 +47,17 @@ final class RowPageImage {
   private final long salt;
   /** The overflow references by node key. */
   private final Map<Long, PageReference> references;
+  /** The checksums of the older fragments, newest first (FMT-249). */
+  private final long @Nullable [] olderFragmentChecksums;
   private final byte[] body;
 
   private RowPageImage(final long pageKey, final int revision, final long salt,
-      final Map<Long, PageReference> references, final byte[] body) {
+      final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums, final byte[] body) {
     this.pageKey = pageKey;
     this.revision = revision;
     this.salt = salt;
     this.references = references;
+    this.olderFragmentChecksums = olderFragmentChecksums;
     this.body = body;
   }
 
@@ -74,6 +78,10 @@ final class RowPageImage {
     return references;
   }
 
+  long @Nullable [] olderFragmentChecksums() {
+    return olderFragmentChecksums;
+  }
+
   /** The body, with {@link #SLACK_BYTES} behind it. */
   byte[] body() {
     return body;
@@ -85,9 +93,9 @@ final class RowPageImage {
 
   /** The bytes of an image. */
   static long bytes(final long pageKey, final int revision, final long salt,
-      final Map<Long, PageReference> references, final int bodyBytes) {
+      final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums, final int bodyBytes) {
     final int count = references.size();
-    return ENVELOPE_BYTES + VarInt.sizeOfUnsigned(pageKey) + VarInt.sizeOfUnsigned(revision) + (salt == 0
+    return ENVELOPE_BYTES + OlderFragmentChecksums.bytes(olderFragmentChecksums) + VarInt.sizeOfUnsigned(pageKey) + VarInt.sizeOfUnsigned(revision) + (salt == 0
         ? 0
         : Long.BYTES)
         + (count == 0
@@ -103,11 +111,13 @@ final class RowPageImage {
    *
    * @param salt the salt of the page, 0 for none
    * @param references the overflow references by node key, each of a slot of this page
+   * @param olderFragmentChecksums the checksums of the older fragments, {@code null} if there are none
    * @param encoder has the body, with the numbers of its shapes
    */
   static void write(final BytesOut<?> sink, final long pageKey, final int revision, final long salt,
-      final Map<Long, PageReference> references, final RowPageEncoder encoder) {
-    int flags = 0;
+      final Map<Long, PageReference> references, final long @Nullable [] olderFragmentChecksums,
+      final RowPageEncoder encoder) {
+    int flags = OlderFragmentChecksums.flag(olderFragmentChecksums);
     if (salt != 0) {
       flags |= FLAG_SALT;
     }
@@ -116,6 +126,7 @@ final class RowPageImage {
     }
     sink.writeByte(PageKind.ROW_PAGE.getID());
     PageKind.writeVersionAndFlags(sink, (byte) flags);
+    OlderFragmentChecksums.write(sink, olderFragmentChecksums);
     Utils.putVarLong(sink, pageKey);
     Utils.putVarLong(sink, revision);
     if (salt != 0) {
@@ -163,7 +174,7 @@ final class RowPageImage {
     final int bodyBytes = bodyBytes(source, front.pageKey);
     final byte[] body = new byte[bodyBytes + SLACK_BYTES];
     source.read(body, 0, bodyBytes);
-    return new RowPageImage(front.pageKey, front.revision, front.salt, front.references, body);
+    return new RowPageImage(front.pageKey, front.revision, front.salt, front.references, front.olderFragmentChecksums, body);
   }
 
   /**
@@ -178,9 +189,13 @@ final class RowPageImage {
     final MemorySegment frame = RowFrames.allocate(RowPageOpener.frameBytes(bodyBytes));
     try {
       source.read(frame, 0, bodyBytes);
-      return KeyValueLeafPage.ofRows(front.pageKey, front.revision, config, front.references.isEmpty()
-          ? new ConcurrentHashMap<>()
-          : front.references, new RowLeaf(frame, bodyBytes));
+      final KeyValueLeafPage page = KeyValueLeafPage.ofRows(front.pageKey, front.revision, config,
+          front.references.isEmpty()
+              ? new ConcurrentHashMap<>()
+              : front.references,
+          new RowLeaf(frame, bodyBytes));
+      page.setOlderFragmentChecksums(front.olderFragmentChecksums);
+      return page;
     } catch (final RuntimeException | Error failure) {
       RowFrames.release(frame);
       throw failure;
@@ -217,6 +232,8 @@ final class RowPageImage {
     if ((flags & ~ALLOWED_FLAGS) != 0) {
       flags = readExtensionsOrRefuse(source, flags);
     }
+    requireRemaining(source, -1, 1); // the number of checksums, or the first byte of the page key
+    final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
     final long pageKey = readVarint(source, -1, "page key", MAX_PAGE_KEY);
     final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);
     long salt = 0;
@@ -230,7 +247,7 @@ final class RowPageImage {
     final Map<Long, PageReference> references = (flags & FLAG_OVERFLOW) == 0
         ? Map.of()
         : readReferences(source, pageKey);
-    return new RowPageImage(pageKey, revision, salt, references, NO_BODY);
+    return new RowPageImage(pageKey, revision, salt, references, olderFragmentChecksums, NO_BODY);
   }
 
   /** The flags without the one of an extension block. A compressed body is refused in front of that block. */

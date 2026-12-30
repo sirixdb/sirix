@@ -47,8 +47,8 @@ public final class WildcardFilter extends AbstractFilter<XmlNodeReadOnlyTrx> {
   /** Defines, if the defined part of the qualified name is the local name. */
   private final EType mType;
 
-  /** Name key of the defined name part. */
-  private final int mKnownPartKey;
+  /** The defined name part. Names are compared, not their hashes: "Aa" and "BB" share one. */
+  private final String mKnownPart;
 
   /**
    * Default constructor.
@@ -62,7 +62,7 @@ public final class WildcardFilter extends AbstractFilter<XmlNodeReadOnlyTrx> {
   public WildcardFilter(final XmlNodeReadOnlyTrx rtx, final String knownPart, final EType type) {
     super(rtx);
     mType = requireNonNull(type);
-    mKnownPartKey = getTrx().keyForName(requireNonNull(knownPart));
+    mKnownPart = requireNonNull(knownPart);
   }
 
   @Override
@@ -73,14 +73,13 @@ public final class WildcardFilter extends AbstractFilter<XmlNodeReadOnlyTrx> {
         if (mType == EType.LOCALNAME) { // local name is given
           return localNameMatch();
         } else { // namespace prefix is given
-          final int prefixKey = mKnownPartKey;
           for (int i = 0, nsCount = getTrx().getNamespaceCount(); i < nsCount; i++) {
             getTrx().moveToNamespace(i);
-            if (getTrx().getPrefixKey() == prefixKey) {
-              getTrx().moveToParent();
+            final boolean matches = prefixMatch();
+            getTrx().moveToParent();
+            if (matches) {
               return true;
             }
-            getTrx().moveToParent();
           }
           return false;
         }
@@ -88,9 +87,7 @@ public final class WildcardFilter extends AbstractFilter<XmlNodeReadOnlyTrx> {
         if (mType == EType.LOCALNAME) { // local name is given
           return localNameMatch();
         } else {
-          final String prefix = getTrx().nameForKey(getTrx().getPrefixKey());
-          final int prefixKey = getTrx().keyForName(prefix);
-          return prefixKey == mKnownPartKey;
+          return prefixMatch();
         }
         // $CASES-OMITTED$
       default:
@@ -104,7 +101,15 @@ public final class WildcardFilter extends AbstractFilter<XmlNodeReadOnlyTrx> {
    * @return {@code true}, if they match, {@code false} otherwise
    */
   private boolean localNameMatch() {
-    final int localnameKey = getTrx().keyForName(getTrx().getName().getLocalName());
-    return localnameKey == mKnownPartKey;
+    return mKnownPart.equals(getTrx().getName().getLocalName());
+  }
+
+  /**
+   * Determines if the prefix of the current attribute or namespace matches.
+   *
+   * @return {@code true}, if it matches, {@code false} otherwise
+   */
+  private boolean prefixMatch() {
+    return mKnownPart.equals(getTrx().getName().getPrefix());
   }
 }

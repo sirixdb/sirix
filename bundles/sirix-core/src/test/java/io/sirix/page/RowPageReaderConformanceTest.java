@@ -616,6 +616,22 @@ final class RowPageReaderConformanceTest {
     page.close();
   }
 
+  /** So it is when one scan opens the page, which has nothing then to find a slot by unless a value needs it. */
+  @Test
+  void aValueWithoutItsOverflowPageIsNamedToAScan() {
+    for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot += 31) { // a page in the same memory as the one before
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = image(2, List.of(new RowRecordFixture(slot, 50, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          new byte[] {2, 0})), shapes);
+      final KeyValueLeafPage page = RowPageReaderPropertyTest.read(image);
+      page.getReferencesMap().clear();
+      final SirixIOException refused =
+          assertThrows(SirixIOException.class, () -> page.openRowsForScan(shapes.table()));
+      assertTrue(refused.getMessage().contains("slot " + slot + " "), refused.getMessage());
+      page.close();
+    }
+  }
+
   /**
    * Values that lead far stand behind the list of their two-byte keys. Here the first value begins with the bytes of its
    * own key, whatever numbers the links have: a reader that has read the last entry must not take the value for a key.

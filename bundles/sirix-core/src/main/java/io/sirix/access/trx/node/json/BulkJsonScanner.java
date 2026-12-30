@@ -4,6 +4,7 @@
 package io.sirix.access.trx.node.json;
 
 import io.sirix.service.json.JsonNumber;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -26,7 +27,7 @@ import java.util.Map;
  * <li>Escape decoding matches JSON exactly — {@code \" \\ \/ \b \f \n \r \t \/uXXXX} including
  * surrogate pairs assembled from consecutive escapes.</li>
  * <li>UTF-8 value bytes are byte-identical to {@code String.getBytes(UTF_8)} over the decoded
- * chars, INCLUDING the {@code '?'} replacement byte for unpaired surrogates.</li>
+ * chars; half a surrogate pair is refused.</li>
  * <li>Ordinary integers accumulate into an overflow-checked primitive while their characters are
  * scanned; decimal, exponent, overflow and malformed forms fall back verbatim to
  * {@link JsonNumber#stringToNumber(String)}. The exposed {@code Number} types and values therefore
@@ -509,42 +510,12 @@ final class BulkJsonScanner {
     return candidate;
   }
 
-  /**
-   * Encode {@link #token} to UTF-8, byte-identical to {@code new String(chars).getBytes(UTF_8)} —
-   * including the {@code '?'} replacement for unpaired surrogates.
-   */
+  /** Encode {@link #token} to UTF-8; half a surrogate pair is refused (TXN-921). */
   private void encodeUtf8() {
-    final int worstCase = tokenLength * 3 + 4;
+    final int worstCase = Utf8.maxLength(tokenLength);
     if (scratchUtf8.length < worstCase) {
       scratchUtf8 = new byte[Integer.highestOneBit(worstCase) << 1];
     }
-    final byte[] target = scratchUtf8;
-    int out = 0;
-    for (int i = 0; i < tokenLength; i++) {
-      final char c = token[i];
-      if (c < 0x80) {
-        target[out++] = (byte) c;
-      } else if (c < 0x800) {
-        target[out++] = (byte) (0xC0 | (c >> 6));
-        target[out++] = (byte) (0x80 | (c & 0x3F));
-      } else if (Character.isHighSurrogate(c)) {
-        if (i + 1 < tokenLength && Character.isLowSurrogate(token[i + 1])) {
-          final int codePoint = Character.toCodePoint(c, token[++i]);
-          target[out++] = (byte) (0xF0 | (codePoint >> 18));
-          target[out++] = (byte) (0x80 | ((codePoint >> 12) & 0x3F));
-          target[out++] = (byte) (0x80 | ((codePoint >> 6) & 0x3F));
-          target[out++] = (byte) (0x80 | (codePoint & 0x3F));
-        } else {
-          target[out++] = '?';
-        }
-      } else if (Character.isLowSurrogate(c)) {
-        target[out++] = '?';
-      } else {
-        target[out++] = (byte) (0xE0 | (c >> 12));
-        target[out++] = (byte) (0x80 | ((c >> 6) & 0x3F));
-        target[out++] = (byte) (0x80 | (c & 0x3F));
-      }
-    }
-    scratchUtf8Length = out;
+    scratchUtf8Length = Utf8.encode(token, 0, tokenLength, scratchUtf8, 0);
   }
 }

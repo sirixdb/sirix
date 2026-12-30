@@ -31,7 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** End-to-end regression for all four JSON NamePage namespaces sharing one committed page. */
+/**
+ * A symbol table, a value dictionary, the names and a secondary NAME index that one commit writes.
+ */
 final class NamePageReservedSlotCoexistenceIntegrationTest {
 
   private static final String RESOURCE = "name-page-slot-coexistence";
@@ -64,14 +66,12 @@ final class NamePageReservedSlotCoexistenceIntegrationTest {
 
         final var storageEngineWriter = wtx.getStorageEngineWriter();
         final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-        fsstTableId = namePage.setFsstSymbolTable(FSST_TABLE, DatabaseType.JSON, storageEngineWriter,
-            storageEngineWriter.getLog());
+        fsstTableId = ValuePage.addSymbolTable(FSST_TABLE, storageEngineWriter);
 
         final GlobalValueDictionaryWriter dictionary = new GlobalValueDictionaryWriter();
         try {
           assertEquals(1, dictionary.intern(GLOBAL_VALUE, 0, GLOBAL_VALUE.length));
-          dictionaryHeaderKey =
-              dictionary.flush(namePage, DatabaseType.JSON, storageEngineWriter, storageEngineWriter.getLog());
+          dictionaryHeaderKey = dictionary.flush(storageEngineWriter);
         } finally {
           dictionary.release();
         }
@@ -79,7 +79,7 @@ final class NamePageReservedSlotCoexistenceIntegrationTest {
         persistedHotPageKey = namePage.getMaxHotPageKey(nameIndex.getID());
         assertTrue(persistedHotPageKey > 0,
             "the fixture must split the NAME root so allocator persistence is exercised");
-        assertEquals(3, namePage.getDictionaryOffsetCount(),
+        assertEquals(1, namePage.getDictionaryOffsetCount(),
             "secondary NAME metadata leaked into the positional dictionary counters");
         assertEquals(1, namePage.getMaxHotPageKeySize());
         wtx.commit();
@@ -91,11 +91,11 @@ final class NamePageReservedSlotCoexistenceIntegrationTest {
           JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
         final var storageEngineReader = rtx.getStorageEngineReader();
         final NamePage namePage = storageEngineReader.getNamePage(storageEngineReader.getActualRevisionRootPage());
-        assertArrayEquals(FSST_TABLE, namePage.getFsstSymbolTable(fsstTableId, DatabaseType.JSON, storageEngineReader));
+        assertArrayEquals(FSST_TABLE, ValuePage.symbolTable(fsstTableId, storageEngineReader));
         assertEquals(new String(GLOBAL_VALUE, StandardCharsets.UTF_8),
             GlobalValueDictionary.value(dictionaryHeaderKey, 1, storageEngineReader));
         assertEquals(persistedHotPageKey, namePage.getMaxHotPageKey(nameIndex.getID()));
-        assertEquals(3, namePage.getDictionaryOffsetCount());
+        assertEquals(1, namePage.getDictionaryOffsetCount());
         assertEquals(nameIndex.getID() + 1, namePage.nextUnallocatedSecondaryNameIndex(DatabaseType.JSON),
             "cold allocation probing must reserve the committed physical NAME tree");
 

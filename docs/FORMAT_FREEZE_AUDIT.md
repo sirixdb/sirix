@@ -21,7 +21,7 @@ examples had to be written again, and can be taken out alone. "Work" compares th
 
 | Item | State | Requirement | Bytes | Work | Not covered, and what differs from the proposal |
 |---|---|---|---|---|---|
-| M1 | done, last commits, for the maintainer to decide after the timing | FMT-249 | 8 per HOT child, older fragment and overflow reference; 1 per record or node-history page with overflow references: +1.5 % in the test store below | one hash per page read from the file, see below | offsets in the side map of a HOT leaf (long postings, projection segments) stay without one: the content hash beside them is checked |
+| M1 | done, last commits, for the maintainer to decide after the timing | FMT-249 | 8 per HOT child and overflow reference, and 8 per older fragment, once for each stored page instead of in every parent ([since 2026-12-29](FRAGMENT_CHECKSUMS.md)); 1 per record or node-history page with overflow references: +1.5 % in the test store below | one hash per page read from the file, see below | offsets in the side map of a HOT leaf (long postings, projection segments) stay without one: the content hash beside them is checked |
 | M2 | done | FMT-502 | 0 to −3 per path and name | the same number of fields; a varint instead of four bytes | the count stops with an error at 2^63−1 |
 | M3 | done | CONF-113 | settings file 775 → 774 bytes with the checksum of S2 | none in a read or commit | |
 | M4 | settled by the merge | none needed | 0 | none | checked: `ChangeLogSlab.FORMAT` is 5 and `TemporalAggregateIndexes.FORMAT` is 6 |
@@ -96,8 +96,8 @@ table above was counted with the hash of the library, so the reads cost less now
 
 Decoding a parent page allocated 16 bytes more for each older fragment it names, because the entry holds the
 hash: 217,560 → 250,328 bytes for a full page with two fragments per reference. That is repaired on 2026-12-29:
-each entry also held the identifiers of its resource, 16 bytes that are the same in all of them, and now they share
-one object. A decode allocates what it does on main again.
+the checksums of older fragments stand once, in the page that follows them ([design](FRAGMENT_CHECKSUMS.md)), and an
+entry holds a revision and a key. A decode allocates 184,792 bytes.
 
 *Can the hash be taken over bytes that are read anyway?* Yes. It covers the stored frame, which the reader loads
 whole when it verifies; the one path that loads parts of a frame is used only with verification off.
@@ -115,7 +115,8 @@ bundles/sirix-benchmarks/scripts/format-integration-timing.sh <directory> checks
 
 A small trial of the stage with the kit for parent pages alone ran to its end on a shared cloud machine.
 
-*To take it out:* revert seven commits, newest first: "style: format of the new sources and tests" (which only moved lines;
+*To take it out:* first the commits that moved the checksums of older fragments into the pages
+([FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md)); the steps below were tried without them. Then revert seven commits, newest first: "style: format of the new sources and tests" (which only moved lines;
 format again afterwards), "perf: a fragment entry with its checksum takes no more memory",
 "test(format): an overflow page of the background flush keeps its
 checksum", "test(format): checksums of fragments read past the caches

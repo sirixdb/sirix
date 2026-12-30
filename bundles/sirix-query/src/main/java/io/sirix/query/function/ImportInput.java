@@ -1,21 +1,28 @@
 package io.sirix.query.function;
 
 import com.google.gson.JsonPrimitive;
+import com.google.gson.stream.JsonWriter;
 import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Iter;
 import io.brackit.query.sequence.ItemSequence;
+import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.Numeric;
 import io.brackit.query.atomic.Str;
-import io.brackit.query.util.serialize.StringSerializer;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.jdm.json.Array;
+import io.brackit.query.jdm.json.Object;
 import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.service.json.JsonNumber;
 import io.sirix.service.xml.shredder.XmlShredder;
 import java.util.ArrayList;
 import java.util.List;
-import java.io.PrintWriter;
+import java.io.IOException;
 import java.io.StringWriter;
+import java.io.UncheckedIOException;
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamConstants;
 
@@ -66,14 +73,54 @@ public final class ImportInput {
           ? new JsonPrimitive(string.stringValue()).toString()
           : string.stringValue();
     } else {
-      final StringWriter output = new StringWriter();
-      try (final StringSerializer serializer = new StringSerializer(new PrintWriter(output))) {
-        serializer.serialize(input);
-      }
-      content = output.toString();
+      content = text(input);
     }
     validateJson(content);
     return content;
+  }
+
+  /**
+   * The JSON text of a value of a query. Brackit's serializer prints another number for many doubles
+   * (TXN-921).
+   */
+  private static String text(final Sequence input) {
+    if (!(input instanceof Item)) {
+      throw invalidContent("JSON");
+    }
+    final StringWriter output = new StringWriter();
+    try (final JsonWriter writer = new JsonWriter(output)) {
+      write(writer, input);
+    } catch (final IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+    return output.toString();
+  }
+
+  private static void write(final JsonWriter writer, final Sequence value) throws IOException {
+    switch (value) {
+      case null -> writer.nullValue();
+      case Object object -> {
+        writer.beginObject();
+        for (int i = 0; i < object.len(); i++) {
+          writer.name(object.name(i).stringValue());
+          write(writer, object.value(i));
+        }
+        writer.endObject();
+      }
+      case Array array -> {
+        writer.beginArray();
+        for (int i = 0; i < array.len(); i++) {
+          write(writer, array.at(i));
+        }
+        writer.endArray();
+      }
+      case Numeric number -> writer.value(JsonNumber.requireStorable(JsonNumber.of(number)));
+      case Atomic atomic when atomic.type() == Type.BOOL -> writer.value(atomic.booleanValue());
+      case Atomic atomic when atomic.type() == Type.NULL -> writer.nullValue();
+      case Atomic atomic -> writer.value(atomic.stringValue());
+      // A member of an object and an element of an array is an item or nothing, never a sequence.
+      default -> throw invalidContent("JSON");
+    }
   }
 
   public static void validateJson(final String content) {

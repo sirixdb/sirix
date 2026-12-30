@@ -24,6 +24,7 @@ import io.sirix.node.json.ObjectNamedNumberNode;
 import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.settings.Constants;
+import io.sirix.spec.Verifies;
 import io.sirix.settings.Fixed;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -148,6 +149,32 @@ final class OverflowSlotSidecarWireTest {
         () -> "unexpected diagnostic: " + exception.getMessage());
   }
 
+  /**
+   * The hash form of the overflow references is 0 or 1; the form of a reference block is no form
+   * here.
+   */
+  @ParameterizedTest(name = "chunked={0}")
+  @ValueSource(booleans = {false, true})
+  @Verifies("FMT-249")
+  void everyOtherHashFormOfTheOverflowReferencesIsRefused(final boolean chunked) {
+    final ResourceConfiguration config = config();
+    final SidecarFixture fixture = fixture(config);
+    final byte[] wire;
+    try {
+      wire = serialize(config, fixture.page(), chunked);
+    } finally {
+      fixture.page().close();
+    }
+    final int hashForm = locateSidecar(wire).hashForm();
+    for (int form = 2; form < 256; form++) {
+      wire[hashForm] = (byte) form;
+      final IllegalStateException refusal =
+          assertThrows(IllegalStateException.class, () -> deserialize(config, wire), "form " + form);
+      assertTrue(refusal.getMessage().contains("hash form " + form), refusal.getMessage());
+      assertEquals(form == 2, refusal.getMessage().contains("reserved for a 32-byte digest"), refusal.getMessage());
+    }
+  }
+
   private static Stream<Arguments> malformedSidecars() {
     return Arrays.stream(Corruption.values())
                  .flatMap(corruption -> Stream.of(Arguments.of(corruption, false), Arguments.of(corruption, true)));
@@ -251,12 +278,13 @@ final class OverflowSlotSidecarWireTest {
     final BytesIn<?> source = Bytes.wrapForRead(wire);
     source.readByte();
     final long regionTableOffset =
-        PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(source, new long[5], new long[PageLayout.BITMAP_WORDS]);
+        PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(source, new long[6], new long[PageLayout.BITMAP_WORDS]);
     source.position(regionTableOffset);
     try (RegionTable ignored = RegionTable.read(source, RegionTable.ALL_KINDS, 0)) {
       final BitSet references = SerializationType.deserializeBitSet(source);
       final int referenceCount = source.readInt();
       assertEquals(referenceCount, references.cardinality());
+      final int hashFormOffset = Math.toIntExact(source.position());
       assertEquals(SerializationType.HASH_FORM_XXH3_64, source.readByte());
       source.skip((long) referenceCount * (Long.BYTES + Long.BYTES));
 
@@ -267,7 +295,7 @@ final class OverflowSlotSidecarWireTest {
       final int payloadLengthOffset = Math.toIntExact(source.position());
       assertTrue(source.readInt() > 0);
       final int firstKindOffset = Math.toIntExact(source.position());
-      return new SidecarOffsets(countOffset, payloadLengthOffset, firstKindOffset);
+      return new SidecarOffsets(hashFormOffset, countOffset, payloadLengthOffset, firstKindOffset);
     }
   }
 
@@ -291,7 +319,7 @@ final class OverflowSlotSidecarWireTest {
       byte[] numberDescriptor) {
   }
 
-  private record SidecarOffsets(int count, int payloadLength, int firstKind) {
+  private record SidecarOffsets(int hashForm, int count, int payloadLength, int firstKind) {
   }
 
   private enum Corruption {

@@ -291,8 +291,7 @@ final class GlobalValueDictionaryWriterBudgetTest {
       final StorageEngineWriter writer = transaction.getStorageEngineWriter();
       final GlobalValueDictionaryWriter exact = generationOf(entries, needed);
 
-      final long headerKey = exact.flush(writer.getNamePage(writer.getActualRevisionRootPage()),
-          GlobalValueDictionary.databaseTypeOf(writer), writer, writer.getLog());
+      final long headerKey = exact.flush(writer);
 
       final ValueDictionaryHeaderNode header = GlobalValueDictionary.header(headerKey, writer);
       assertNotNull(header, "the generation the budget admitted must reach the store");

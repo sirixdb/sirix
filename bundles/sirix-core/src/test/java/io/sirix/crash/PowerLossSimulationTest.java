@@ -111,7 +111,7 @@ public final class PowerLossSimulationTest {
       List<PowerLossRecorder.Milestone> milestones, Map<Integer, String> golden) {
   }
 
-  private record CrashCandidate(long crashSeq, Set<Long> appliedInFlight, Map<Long, Integer> torn, String label) {
+  record CrashCandidate(long crashSeq, Set<Long> appliedInFlight, Map<Long, Integer> torn, String label) {
   }
 
   private record UniqueState(CrashCandidate candidate, byte[] data, byte[] revisions, int ackedRev, int maxAttemptedRev,
@@ -563,7 +563,7 @@ public final class PowerLossSimulationTest {
    * Content-mutating ops issued at or before {@code crashSeq} but past their file's last completed
    * force.
    */
-  private static List<PowerLossRecorder.Op> inFlightOps(final List<PowerLossRecorder.Op> ops, final long crashSeq) {
+  static List<PowerLossRecorder.Op> inFlightOps(final List<PowerLossRecorder.Op> ops, final long crashSeq) {
     final Map<PowerLossRecorder.TargetFile, Long> lastBarrier =
         new java.util.EnumMap<>(PowerLossRecorder.TargetFile.class);
     for (final PowerLossRecorder.Op op : ops) {
@@ -597,7 +597,7 @@ public final class PowerLossSimulationTest {
    * FORCE ops — the legacy ack — keep the historical issued-equals-effective treatment; the
    * not-yet-effective case is covered by the previous crash instant's enumeration.)
    */
-  private static PowerLossRecorder.Milestone effectiveAckedMilestone(final List<PowerLossRecorder.Milestone> milestones,
+  static PowerLossRecorder.Milestone effectiveAckedMilestone(final List<PowerLossRecorder.Milestone> milestones,
       final List<PowerLossRecorder.Op> ops, final CrashCandidate candidate) {
     PowerLossRecorder.Milestone acked = lastMilestoneAtOrBefore(milestones, candidate.crashSeq());
     if (acked != null && acked.lastSeqInclusive() == candidate.crashSeq() && candidate.crashSeq() >= 0
@@ -625,7 +625,7 @@ public final class PowerLossSimulationTest {
     return result;
   }
 
-  private static PowerLossRecorder.Milestone firstMilestoneAfter(final List<PowerLossRecorder.Milestone> milestones,
+  static PowerLossRecorder.Milestone firstMilestoneAfter(final List<PowerLossRecorder.Milestone> milestones,
       final long crashSeq) {
     for (final PowerLossRecorder.Milestone milestone : milestones) {
       if (milestone.lastSeqInclusive() > crashSeq) {
@@ -875,7 +875,7 @@ public final class PowerLossSimulationTest {
     }
   }
 
-  private static void copyRecursive(final Path source, final Path target) throws IOException {
+  static void copyRecursive(final Path source, final Path target) throws IOException {
     try (var paths = Files.walk(source)) {
       for (final Path path : (Iterable<Path>) paths::iterator) {
         final Path destination = target.resolve(source.relativize(path));
@@ -903,7 +903,7 @@ public final class PowerLossSimulationTest {
   /**
    * Drop the per-path repository entries a verified scratch state registered, keeping the JVM tidy.
    */
-  private static void dropPerPathRegistryEntries(final Path stateDb) {
+  static void dropPerPathRegistryEntries(final Path stateDb) {
     final Path cacheKey =
         resourceDir(stateDb).resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()).resolve("sirix.data");
     StorageType.CACHE_REPOSITORY.remove(cacheKey);

@@ -208,6 +208,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | Form | Status |
 |---|---|
 | `BinaryEncodingVersion.V0` | `json-temporal-aggregate`, `xml-incremental` |
+| `OlderFragmentChecksums.FLAG` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageExtensions.FLAG_EXTENSION_BLOCK` | `json-reverted`, `xml-reverted` |
 | `PageExtensions.REVISION_ROOT_LAST_REVERT` | `json-reverted`, `xml-reverted` |
 | `PageKind.CASPAGE` | `json-temporal-aggregate`, `xml-incremental` |
@@ -231,11 +232,13 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageKind.TEMPORAL_AGGREGATEPAGE` | `json-temporal-aggregate` |
 | `PageKind.UBERPAGE` | `json-temporal-aggregate`, `xml-incremental` |
 | `PageKind.VALIDTIMEPAGE` | `json-valid-time-index` |
+| `PageKind.VALUE_PAGE` | `json-fsst`, `json-segment-dictionary` |
 | `PageKind.VECTORPAGE` | `json-vector-index` |
 | `ReferenceBlock.FLAG_FRAGMENTS` | part of `reference:fragments`: the bit of such a reference in its block |
-| `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64`: the bit of a reference with a checksum in its block |
+| `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64_OF_HEAD`: the bit of a reference with a checksum in its block |
 | `ReferenceBlock.FLAG_SPECIAL` | `json-temporal-aggregate`, `xml-incremental` |
-| `SerializationType.HASH_FORM_XXH3_64` | `json-temporal-aggregate`, `xml-incremental` |
+| `SerializationType.HASH_FORM_XXH3_64` | `json-values`, `xml-incremental` |
+| `SerializationType.HASH_FORM_XXH3_64_OF_HEAD` | `json-temporal-aggregate`, `xml-incremental` |
 | `StoreFeatures.CONDITIONAL_WRITE_METADATA` | `json-reverted`, `xml-reverted` |
 | `Superblock.LAYOUT_VERSION` | part of `PageKind.UBERPAGE`: every file starts with it |
 | `overflow-codec:0` | `json-temporal-aggregate` |
@@ -505,6 +508,7 @@ long list.
 | `IndexType.RECORD_TO_REVISIONS` | `json-temporal-aggregate`, `xml-incremental` |
 | `IndexType.TEMPORAL_AGGREGATE` | `json-temporal-aggregate` |
 | `IndexType.VALIDTIME` | `json-valid-time-index` |
+| `IndexType.VALUE` | `json-fsst`, `json-segment-dictionary` |
 | `IndexType.VECTOR` | `json-vector-index` |
 | `NameKeySerializer.TRUNCATION_MARKER` | `json-overlong-names` |
 | `NodeReferencesSerializer.PACKED_FORMAT` | `json-valid-time-index`, `xml-indexes` |

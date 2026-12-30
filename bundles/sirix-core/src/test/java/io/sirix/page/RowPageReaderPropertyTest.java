@@ -110,11 +110,14 @@ final class RowPageReaderPropertyTest {
   }
 
   private static void requireScan(final RowPage page, final List<RowRecordFixture> records, final Random random) {
-    final BitSet covered = new BitSet();
-    records.forEach(record -> covered.set(record.slot()));
-    final long[] says = new long[PageLayout.SLOT_COUNT >>> 6];
-    page.addCoveredTo(says);
-    assertEquals(covered, BitSet.valueOf(says));
+    // A scan of the oldest fragment does not ask which slots it covers.
+    if (random.nextBoolean()) {
+      final BitSet covered = new BitSet();
+      records.forEach(record -> covered.set(record.slot()));
+      final long[] says = new long[PageLayout.SLOT_COUNT >>> 6];
+      page.addCoveredTo(says);
+      assertEquals(covered, BitSet.valueOf(says));
+    }
 
     final BitSet hidden = new BitSet();
     for (int i = random.nextInt(3) * random.nextInt(200); i > 0; i--) {

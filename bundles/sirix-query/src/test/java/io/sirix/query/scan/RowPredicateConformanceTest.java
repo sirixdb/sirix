@@ -7,10 +7,8 @@ import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.sirix.access.Databases;
-import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
-import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
@@ -440,6 +438,12 @@ final class RowPredicateConformanceTest {
     assertAnswersWithHalvesOfPairs();
   }
 
+  @Test
+  void halfOfASurrogatePairIsNoTextOfASlottedPageEither() {
+    writeSlotted(List.of(RECORDS_WITH_QUESTION_MARKS));
+    assertAnswersWithHalvesOfPairs();
+  }
+
   private void assertAnswersWithHalvesOfPairs() {
     // Texts are compared by code points: half of a pair is above "z" and below U+FFFD.
     final Object[][] answers = {{"eq \"\uD800\"", 0}, {"eq \"a\uD800b\"", 0}, {"ne \"\uDC00\"", 4},
@@ -606,25 +610,13 @@ final class RowPredicateConformanceTest {
     });
   }
 
-  /**
-   * Minus infinity comes into a store by the interface for nodes only. It is a number like the
-   * others.
-   */
+  /** No store has minus infinity, for JSON has no text for it. A query can ask for it all the same. */
   @Test
-  void minusInfinityIsTheSmallestNumber() {
+  void everyNumberIsAboveMinusInfinity() {
     write(List.of("jn:store('db','r','[{\"d\":2.5e0},{\"d\":-1.0e300}]')"));
-    try (final ForcedForms _ = ForcedForms.rows();
-        final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
-        final JsonResourceSession session = database.beginResourceSession("r");
-        final JsonNodeTrx writer = session.beginNodeTrx()) {
-      assertTrue(writer.moveToDocumentRoot() && writer.moveToFirstChild());
-      writer.insertObjectAsFirstChild();
-      writer.insertObjectRecordAsFirstChild("d", new NumberValue(Double.NEGATIVE_INFINITY));
-      writer.commit();
-    }
     clearCaches();
     read((cursor, executor) -> {
-      final int[] expected = {0, 1, 2, 3, 1, 2}; // lt, le, gt, ge, eq, ne
+      final int[] expected = {0, 0, 2, 2, 0, 2}; // lt, le, gt, ge, eq, ne
       for (int i = 0; i < OPERATORS.length; i++) {
         final RowPredicate rows =
             RowPredicate.of(executor.compile(new PredicateNode.FpCmp("d", OPERATORS[i], Double.NEGATIVE_INFINITY)), -1);

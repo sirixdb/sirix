@@ -3,12 +3,9 @@
  */
 package io.sirix.index.projection;
 
-import io.sirix.access.DatabaseType;
 import io.sirix.api.StorageEngineWriter;
-import io.sirix.cache.TransactionIntentLog;
 import io.sirix.node.ValueDictionaryEntryNode;
 import io.sirix.node.ValueDictionaryHeaderNode;
-import io.sirix.page.NamePage;
 import it.unimi.dsi.fastutil.ints.IntArrays;
 
 import static java.util.Objects.requireNonNull;
@@ -168,9 +165,6 @@ public final class SegmentDictionarySeal {
       return Sealed.NOTHING;
     }
     final int[] mintsByRank = rankMints(valuesById);
-    final NamePage namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-    final DatabaseType databaseType = GlobalValueDictionary.databaseTypeOf(storageEngineWriter);
-    final TransactionIntentLog log = storageEngineWriter.getLog();
 
     long headerKey = NO_HEADER_KEY;
     for (int from = 0; from < count; from += GENERATION_ENTRIES) {
@@ -190,14 +184,14 @@ public final class SegmentDictionarySeal {
           }
         }
         if (headerKey == NO_HEADER_KEY) {
-          headerKey = generation.flush(namePage, databaseType, storageEngineWriter, log);
+          headerKey = generation.flush(storageEngineWriter);
         } else {
           final ValueDictionaryHeaderNode base = GlobalValueDictionary.header(headerKey, storageEngineWriter);
           if (base == null || !base.isFullyOrdered()) {
             throw new IllegalStateException(
                 "segment dictionary column " + column + " cannot chain onto header " + headerKey + ": " + base);
           }
-          generation.flushAppend(base, namePage, databaseType, storageEngineWriter, log);
+          generation.flushAppend(base, storageEngineWriter);
         }
       } finally {
         generation.release();
@@ -205,11 +199,10 @@ public final class SegmentDictionarySeal {
     }
     // Positions first: the separators are cut between storage positions and read through the id
     // route, which translates mints only once a table exists. buildBlockIndex refuses the other order.
-    GlobalValueDictionary.buildBlockIndex(headerKey, namePage, databaseType, storageEngineWriter, log);
+    GlobalValueDictionary.buildBlockIndex(headerKey, storageEngineWriter);
     final long rankTableKey = isIdentity(mintsByRank)
         ? 0L
-        : GlobalValueDictionary.attachRankTable(headerKey, invert(mintsByRank), namePage, databaseType,
-            storageEngineWriter, log);
+        : GlobalValueDictionary.attachRankTable(headerKey, invert(mintsByRank), storageEngineWriter);
     return new Sealed(headerKey, count, rankTableKey);
   }
 }

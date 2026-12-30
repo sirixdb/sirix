@@ -37,13 +37,13 @@ import io.sirix.service.json.shredder.ParallelJsonShredder;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.settings.VersioningType;
 import io.sirix.utils.OS;
+import io.sirix.utils.Utf8;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -930,8 +930,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         try {
           for (final String uri : uris) {
             requireNonNull(uri);
-            partitions.add(
-                new AcquiredJsonReader(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri)))));
+            partitions.add(new AcquiredJsonReader(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri)))));
           }
         } catch (final IOException failure) {
           throw new UncheckedIOException(failure);

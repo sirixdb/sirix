@@ -361,24 +361,23 @@ dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-in
 | A scan compares a constant in a column of letters as bytes | Coding the constant: it saves nothing, because the texts are written out and at one distance |
 | A held page is read through a view with the scope that all frames share | Reading the frame itself: its scope is an object of its own, and a read of another page misses one line more. The view is 40 bytes for each opened page |
 
-*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build at `1356e807`:
+*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build at `ef473eb8`:
 
 | Text | One record after the other, main | now | Random order, main | now |
 |---|---|---|---|---|
-| 8 letters | 1,042 / 4.09 | 849 / 2.05 | 2,038 / 16.42 | 1,501 / 13.38 |
-| 24 letters | 1,056 / 4.60 | 957 / 2.54 | 2,052 / 16.81 | 1,608 / 13.67 |
-| 59 letters | 1,082 / 5.76 | 1,059 / 3.73 | 2,078 / 17.85 | 1,710 / 14.82 |
-| 128 letters | 1,076 / 7.89 | 891 / 5.78 | 2,072 / 20.39 | 1,542 / 16.63 |
-| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
-| a plain text of 40 to 79 letters | 1,087 / 5.78 | **1,145** / 3.83 | 2,083 / 17.89 | 1,796 / 15.74 |
+| 8 letters | 1,042 / 4.09 | 849 / 2.07 | 2,038 / 16.42 | 1,497 / 12.97 |
+| 24 letters | 1,056 / 4.60 | 956 / 2.53 | 2,052 / 16.81 | 1,604 / 13.84 |
+| 59 letters | 1,082 / 5.76 | 909 / 3.69 | 2,078 / 17.85 | 1,557 / 14.84 |
+| 128 letters | 1,076 / 7.89 | 890 / 5.78 | 2,072 / 20.39 | 1,538 / 16.59 |
+| a whole number | 1,060 / 4.53 | 966 / 2.52 | 2,056 / 16.84 | 1,614 / 13.57 |
+| a plain text of 40 to 79 letters | 1,087 / 5.78 | 999 / 3.81 | 2,083 / 17.89 | 1,649 / 15.66 |
 
-Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. With the scans
-merged (`cc15a295`) the instructions are the same within five and the random order touches up to 0.7 lines more than here. Every packed form takes fewer instructions and fewer lines than main in
-both orders: 2 % to 19 % fewer instructions in order and 18 % to 26 % in random order, 2.0 to 3.8 fewer lines. With the first reader of rows the random order was a tie.
+Each number is the mean of three runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Every form takes fewer instructions and fewer lines than main in
+both orders: 8 % to 19 % fewer instructions in order and 21 % to 27 % in random order, 2.0 to 3.8 fewer lines. With the first reader of rows the random order was a tie.
 
-A **plain** text of the last line cost 58 instructions more than on main, one record after the other. The method that finds a text was too large for the compiler to put it where it is
+At `1356e807` a **plain** text of the last line cost 58 instructions more than on main, one record after the other. The method that finds a text was too large for the compiler to put it where it is
 called, it made three loads where [FMT-264](../spec/FMT-disk-format.md) allows one, and a text of 25 to 64 bytes was copied by loads of eight bytes, which is dearer than the copy of the platform. With
-these three repaired, and without a look at the kind of the record when it has a text, no read of a text is above main. The table above was made before; this one after, with a cache of 32 kB and
+these three repaired, and without a look at the kind of the record when it has a text, no read of a text is above main. The table above was made after that, as this one, which has a cache of 32 kB and
 64 ways and one kind of read for each move, so that its numbers are smaller:
 
 | Instructions / lines | In order, main | now | Random order, main | now |
@@ -397,28 +396,27 @@ Nothing in it uses vectors, so a machine without them has the same counts. `GapT
 118; the number of a text 76; a decimal with its scale 78. Nothing is allocated. `GapLaneReads` makes them.
 
 *A cold opening*, up to the first value and with all fragments, instructions / lines. This is where the texts are written out. The last two columns are
-the state with the reader of `de4fd803`, which also checks the links of the first rows at opening, and the one with the scans merged (`0d9890c2`), which reads no more shapes than the page names; *Rows* is the writer's branch with the reader before both:
+the state with the reader of `de4fd803`, which also checks the links of the first rows at opening, and the one with the scans merged (`ef473eb8`), which reads no more shapes than the page names; *Rows* is the writer's branch with the reader before both:
 
 | Set | Page | Main | Rows | Rows with packed columns | With the scans merged |
 |---|---|---|---|---|---|
-| JSONBench | load | 4,362,381 / 7,095 | 220,353 / 2,065 | 332,623 / 2,418 | 327,047 / 1,655 |
-| JSONBench | merge of three | 4,442,727 / 13,839 | 465,473 / 4,435 | 664,035 / 5,017 | 569,540 / 3,594 |
-| JSONBench | small commit | 188,416 / 3,359 | 81,816 / 3,128 | 69,595 / 2,528 | 65,183 / 2,195 |
-| ClickBench | load | 4,195,042 / 4,670 | 150,121 / 1,083 | 507,910 / 1,455 | 495,443 / 1,034 |
-| ClickBench | merge of three | 6,235,977 / 12,283 | 368,840 / 2,173 | 1,148,568 / 2,953 | 1,020,183 / 2,250 |
-| ClickBench | small commit | 541,242 / 1,647 | 84,382 / 1,492 | 89,308 / 1,280 | 86,357 / 1,133 |
+| JSONBench | load | 4,362,381 / 7,095 | 220,353 / 2,065 | 332,623 / 2,418 | 326,344 / 1,672 |
+| JSONBench | merge of three | 4,442,727 / 13,839 | 465,473 / 4,435 | 664,035 / 5,017 | 569,607 / 3,631 |
+| JSONBench | small commit | 188,416 / 3,359 | 81,816 / 3,128 | 69,595 / 2,528 | 66,481 / 2,239 |
+| ClickBench | load | 4,195,042 / 4,670 | 150,121 / 1,083 | 507,910 / 1,455 | 492,079 / 996 |
+| ClickBench | merge of three | 6,235,977 / 12,283 | 368,840 / 2,173 | 1,148,568 / 2,953 | 1,018,119 / 2,204 |
+| ClickBench | small commit | 541,242 / 1,647 | 84,382 / 1,492 | 89,308 / 1,280 | 85,671 / 1,163 |
 
-*Encoding a page in a commit*, instructions / lines, without building the page. Allocation is as before (0 of its own).
-With the scans merged the four numbers of packed columns are the same within 1 %:
+*Encoding a page in a commit*, instructions / lines, without building the page. Allocation is as before (0 of its own). Packed columns at `ef473eb8`:
 
 | Set | Page | Main | Rows | Rows with packed columns |
 |---|---|---|---|---|
-| JSONBench | load | 6,104,158 / 27,660 | 2,752,416 / 9,916 | 3,101,105 / 9,390 |
-| JSONBench | small commit | 235,632 / 3,468 | 88,964 / 1,146 | 103,083 / 1,139 |
-| ClickBench | load | 5,590,095 / 13,676 | 2,194,014 / 5,990 | 2,299,509 / 5,998 |
-| ClickBench | small commit | 795,974 / 3,483 | 303,827 / 938 | 334,032 / 967 |
+| JSONBench | load | 6,104,158 / 27,660 | 2,752,416 / 9,916 | 3,104,561 / 9,408 |
+| JSONBench | small commit | 235,632 / 3,468 | 88,964 / 1,146 | 105,103 / 1,183 |
+| ClickBench | load | 5,590,095 / 13,676 | 2,194,014 / 5,990 | 2,292,076 / 5,964 |
+| ClickBench | small commit | 795,974 / 3,483 | 303,827 / 938 | 335,029 / 939 |
 
-The encoder looks at every text of a column, which costs 5 % to 16 % more instructions than plain rows. Of JSONBench the writer made slotted pages before, so its commits get cheaper as well as smaller.
+The encoder looks at every text of a column, which costs 5 % to 18 % more instructions than plain rows. Of JSONBench the writer made slotted pages before, so its commits get cheaper as well as smaller.
 
 ### Shapes that differ only in a value class
 
@@ -479,16 +477,16 @@ another loader.
 
 | Data | Main | Rows | Rows with packed columns | Against main |
 |---|---:|---:|---:|---:|
-| GSOD (decimals), 90,000 rows | 27,782,043 | 13,848,531 | **9,425,947** | −66 % |
-| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,090,970** | −36 % |
-| JSONBench, 500,000 posts | 203,770,147 | 195,033,674 | **116,431,682** | −43 % |
-| GitHub, 60,000 events | 167,886,083 | 162,912,603 | **162,906,963** | −3 % |
-| ClickBench, 10,000 rows and 400 small commits | 35,711,907 | 26,707,107 | **26,169,963** | −27 % |
-| JSONBench, 10,000 posts and 400 small commits | 22,737,443 | 18,852,026 | **13,209,336** | −42 % |
-| GitHub, 10,000 events and 400 small commits | 56,403,163 | 52,133,308 | **52,086,844** | −8 % |
+| GSOD (decimals), 90,000 rows | 27,782,043 | 13,848,531 | **9,424,555** | −66 % |
+| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,072,474** | −36 % |
+| JSONBench, 500,000 posts | 203,770,147 | 195,033,674 | **116,423,746** | −43 % |
+| GitHub, 60,000 events | 167,886,083 | 162,912,603 | **162,906,315** | −3 % |
+| ClickBench, 10,000 rows and 400 small commits | 35,711,907 | 26,707,107 | **26,154,251** | −27 % |
+| JSONBench, 10,000 posts and 400 small commits | 22,737,443 | 18,852,026 | **13,209,096** | −42 % |
+| GitHub, 10,000 events and 400 small commits | 56,403,163 | 52,133,308 | **52,081,996** | −8 % |
 
 The pages of JSONBench become rows with packed columns, and stay slotted without them. Those of GitHub stay slotted in both.
-The numbers of ClickBench are 1,584 bytes larger since the scans, the joined format and main are merged: as much with one load as with 400 commits, so it is written once. Which page has them was not looked up.
+The stores are those of `ef473eb8`, whose encoder chooses a dictionary of plain texts by its bits too; that made them up to 0.06 % smaller.
 
 Pages with awkward content, per page (`RowPageAwkwardStoreTest` holds them to these bounds):
 
@@ -1073,13 +1071,18 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ef473eb8e`), the scans (`0c61068f5`) and the
-joined format with main (`71826f2d8`). Whoever goes on with one of them takes this branch first. What is different here:
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ba085878d`), the scans (`9fb8608d7`), the
+joined format with main (`71826f2d8`) and the [storage base](STORAGE_BASE.md) (`849b24a39`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
   a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
 - **Packed columns.** The page writes their texts out with the places of the values, when the first reader needs one, and not when it is opened (FMT-272, rule 3). `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
+- **Storage base.** A row page has the checksums of its older fragments as every page with fragments (FMT-249, flag `0x40`): in the image, in its size, and in the
+  smallest size of the slotted form that the choice compares with. A page that a transaction has spilled is refused if its list does not fit its reference, before it is written.
+  Where a reader takes the fragments of a page one by one, the head comes first, because it has the checksums of the others. A reader that takes columns alone began with the
+  oldest one until then. For a page whose head is slotted and whose oldest fragment is one of rows it now reads the columns of the head for nothing. The other choice is to read the
+  oldest fragment unchecked and compare it when the head is there; a damaged fragment would be opened before anybody knows.
 - **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: twelve more in eight classes of `sirix-query`. Their answers do not depend on it.
   `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
 
@@ -1200,8 +1203,9 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | 1 to 12, with a symbol table as well | 2,304 | 20,682 | 73,486 | 548,542 | 434,611 · 291,107 |
 | 21 to 26, with a symbol table as well, with the reader of rows at `de4fd803` | 1,152 | 10,214 | 36,776 | 275,470 | 217,737 · 157,300 |
 | 27 to 29, with a symbol table as well, with the scans merged (`cc15a295`) | 576 | 5,691 | 18,936 | 144,292 | 103,359 · 78,135 |
+| 30 to 32, with a symbol table as well, on the last state (`ef473eb8`) | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
 
-*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 13,927 of the row pages
+*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 16,023 of the row pages
 above have such a table. Without the repair of `RowRecords.readNumber` each of these settings fails at the first seed.
 
 The first two lines packed 161,925 with letters, 79,208 with letters in a dictionary, 85,284 with numbers, 80,200 with numbers in a dictionary, 167,041 with decimals; the third 108,262, 55,870, 54,150, 56,539 and 111,736.
@@ -1239,6 +1243,14 @@ the identity of stores, and those of the query module. Two more depend on the ma
 
 - `ResourceReplacementTest`, one name, needs a locale with UTF-8.
 - `LoadIntegrationTest` (2) fails when certain other classes ran in its process before, passes alone, and does the same on the joined format branch without the writer.
+
+**With packed columns**, at `ef473eb8`, one Gradle task at a time with a heap of 5 GB: the classes of `sirix-core` in the packages page (225), access (242), service (121), crash, format, budget and spec (87) and
+the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). What failed was not of packed columns:
+
+- `ForeignColumnPageReleaseTest` mocked the read of columns that a scan called before; it answers the one that is called now, and the refusal and the release that it checks are in order.
+- `MainTest` (3) needs a directory `build/sirix-data` without the databases of a run before. It fails in the second run after a build that is not clean, on main too, and passes without them.
+
+@@INDEX@@
 
 ## Mutation testing
 
@@ -1340,6 +1352,24 @@ Two were open until 2026-12-29. Both are found by a test of the behaviour now, w
   condition only costs more. That was wrong: a page with a record beside its frame and no reference would have kept it in place of
   the row (`RowCopyConformanceTest.aRowTakesThePlaceOfARecordBesideTheFrame`).
 
+The joined state was asked again for the lines that the merges changed: the merge of fragments and what it says about the numbers of the shapes, the
+opening for one scan, and the list of checksums of a row page. Three gaps have a test now. A page opened for a scan, whose runs are asked for after another
+page was opened (the test asked for something else first); a value without its overflow page that a scan meets first; and a merge that leaves the shapes
+their numbers, which must not make a list of them. A condition in `RowPageImage.readFront` could be left out: with or without a list one more byte is needed.
+
+## Timing it
+
+```
+SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> \
+  bundles/sirix-benchmarks/scripts/row-form-timing.sh <old SHA> <new SHA> <output directory> [stage...]
+```
+
+It builds both commits with the same benchmark and times reads of a node, the nine axes, the opening of pages, every query of ClickBench,
+JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`6257a6bfa6`) and against
+the joined format before the row form (`71826f2d8`). The stages can be started one by one; the header of the script lists them. `answers`
+compares what both commits answer to every query and stops the kit if one differs. What a query reads first from the disk is not timed
+here, for the page cache of the platform is left as it is; the campaigns of ClickBench and JSONBench do that.
+
 ## What the next session must know
 
 - The page that a commit leaves in the cache is slotted. The next reader gets the row page only from the
@@ -1362,8 +1392,8 @@ Two were open until 2026-12-29. Both are found by a test of the behaviour now, w
   more, killed for lack of memory beside a run of valgrind; the 548 classes without a result ran afterwards in four parts, without a
   failure. `ResourceReplacementTest#recoveryPreservesWhitespaceInResourceNames` needs a file system encoding of UTF-8
   (`LC_ALL=C.UTF-8`), which this container does not have by itself.
-- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine. A store has row pages now, so
-  this is owed before the format is frozen, for the reads of a held page and for the commits in [What a commit costs](#what-a-commit-costs).
+- Nothing here has been timed. The counts are above; the paired timing needs a quiet machine, and is owed before the format is frozen.
+  See [Timing it](#timing-it).
 - The two examples of [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) are held by tests of `RowPageConformanceTest`; change both or none.
 - A reader that wants to go through a page row by row can stand on a `RowRecord` like the cursor does. The counters of
   `RowFormDiagnostics` say what it reads (`-Dsirix.rowform.workDiag=true`, on in the tests of `sirix-core`).
