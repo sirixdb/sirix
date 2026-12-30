@@ -11,7 +11,7 @@ for cfg in "$@"; do
     tlc2.TLC -workers "${WORKERS:-2}" -metadir "$states/m" -noGenerateSpecTE -config "$cfg.cfg" "$module.tla") > "$log" 2>&1
   code=$?
   printf '%-28s exit=%-3s %s | %s | %s\n' "$cfg" "$code" "$(grep 'distinct states found' "$log" | tail -1)" \
-    "$(grep 'depth of the complete' "$log")" "$(grep -E 'Error:|No error has been found' "$log" | head -2 | tr '\n' ' ')"
+    "$(grep 'depth of the complete' "$log")" "$(grep -E 'Error:|matched|No error has been found' "$log" | head -2 | tr '\n' ' ')"
   [ -n "$logs" ] && mkdir -p "$logs" && cp "$log" "$logs/$cfg.log"
   rm -rf "$states"
 done

@@ -18,13 +18,21 @@ Init == /\ page = [x \in Refs |-> None] /\ entries = <<>> /\ bytes = 0
 Go(p, l) == pc' = [pc EXCEPT ![p] = l]
 Has(pg) == \E i \in 1..Len(entries) : entries[i].page = pg
 Without(s, pg) == SelectSeq(s, LAMBDA e : e.page # pg)
-\* a reader guards a live owner, then reads the reference
-Read(p, o, x) == /\ pc[p] = "idle" /\ p \in Readers /\ ops[p] < MaxOps /\ x \in OwnsRef[o] /\ ~orphan[o]
+\* a reader guards an owner that is live, or retired and still guarded, then reads the reference
+Guarded(o) == \E q \in Readers : guardOf[q] = o
+CanGuard(o) == ~closed[o] /\ (~orphan[o] \/ Guarded(o))
+Read(p, o, x) == /\ pc[p] = "idle" /\ p \in Readers /\ ops[p] < MaxOps /\ x \in OwnsRef[o] /\ CanGuard(o)
                  /\ ops' = [ops EXCEPT ![p] = @ + 1] /\ guardOf' = [guardOf EXCEPT ![p] = o]
                  /\ loc' = [loc EXCEPT ![p] = [ref |-> x, own |-> o, l |-> None]] /\ Go(p, "warm")
                  /\ UNCHANGED <<page, entries, bytes, orphan, closed, dropped, lock, loads, ret>>
-Finish(p) == /\ pc[p] = "done" /\ Go(p, "idle") /\ guardOf' = [guardOf EXCEPT ![p] = None]
-             /\ UNCHANGED <<page, entries, bytes, orphan, closed, dropped, loc, lock, loads, ret, ops>>
+\* the guard goes; every release on a retired owner tries to close it and releases its references
+Closing(o) == \E q \in Procs : pc[q] \in {"x_close", "x_rel", "x_unlock", "x_drop"} /\ loc[q].own = o   \* page monitor
+Finish(p) == LET o == guardOf[p] IN
+  /\ pc[p] = "done" /\ guardOf' = [guardOf EXCEPT ![p] = None] /\ (o # None => ~Closing(o))
+  /\ IF o # None /\ orphan[o] /\ ~closed[o]
+       THEN loc' = [loc EXCEPT ![p] = [ref |-> 0, own |-> o, l |-> None]] /\ Go(p, "x_close")
+       ELSE Go(p, "idle") /\ UNCHANGED loc
+  /\ UNCHANGED <<page, entries, bytes, orphan, closed, dropped, lock, loads, ret, ops>>
 Warm(p) == /\ pc[p] = "warm"
            /\ IF page[loc[p].ref] # None
                 THEN ret' = [ret EXCEPT ![p] = page[loc[p].ref]] /\ Go(p, "done")
@@ -60,10 +68,9 @@ ROwn(p) == /\ pc[p] = "r_own"
            /\ UNCHANGED <<orphan, closed, dropped, loc, loads, ops, guardOf>>
 \* retirement of an owner: orphan mark, close (deferred while guarded: references released, map kept)
 Retire(p, o) == /\ pc[p] = "idle" /\ p \in Retirers /\ ops[p] < MaxOps /\ ~dropped[o] /\ ops' = [ops EXCEPT ![p] = @ + 1]
-                /\ (\A q \in Procs \ {p} : ~(pc[q] \in {"x_close", "x_rel", "x_unlock", "x_drop"} /\ loc[q].own = o))  \* page monitor
+                /\ ~Closing(o)
                 /\ orphan' = [orphan EXCEPT ![o] = TRUE] /\ loc' = [loc EXCEPT ![p] = [ref |-> 0, own |-> o, l |-> None]]
                 /\ Go(p, "x_close") /\ UNCHANGED <<page, entries, bytes, closed, dropped, lock, loads, ret, guardOf>>
-Guarded(o) == \E q \in Readers : guardOf[q] = o
 XClose(p) == /\ pc[p] = "x_close"
              /\ closed' = IF Guarded(loc[p].own) THEN closed ELSE [closed EXCEPT ![loc[p].own] = TRUE]
              /\ loc' = [loc EXCEPT ![p].l = 0, ![p].ref = 0] /\ Go(p, "x_rel")
@@ -101,7 +108,7 @@ WithinBudget == bytes <= MaxBytes
 ChargedOnce == lock = Free => /\ bytes = Len(entries)
                               /\ \A i, j \in 1..Len(entries) : i # j => entries[i].page # entries[j].page /\ entries[i].ref # entries[j].ref
 SwizzledIsCharged == lock = Free => \A x \in Refs : (page[x] # None) <=> (\E i \in 1..Len(entries) : entries[i] = [page |-> page[x], ref |-> x])
-RightPayload == \A p \in Readers : pc[p] = "done" => loads[ret[p]] = loc[p].ref
+RightPayload == \A p \in Readers : pc[p] = "done" /\ guardOf[p] # None => loads[ret[p]] = loc[p].ref
 Quiet == \A p \in Procs : pc[p] \in {"idle", "done"}
 \* a payload whose every owner is retired is not kept
 RetiredReleases == Quiet => \A i \in 1..Len(entries) : \E o \in Owners : entries[i].ref \in OwnsRef[o] /\ ~orphan[o]

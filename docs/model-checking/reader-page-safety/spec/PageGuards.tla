@@ -5,7 +5,9 @@
 (* releaseGuard, close, releaseMemory).  One label is one atomic access of the *)
 (* code.  States "done" carry the result of an operation in ret.               *)
 EXTENDS Integers, FiniteSets, TLC
-CONSTANTS Readers, Retirers, Kind, MaxOps
+CONSTANTS Readers, Retirers, Kind, MaxOps,
+  Recheck,      \* FALSE is the code; TRUE: releaseGuard looks at the count again after the orphan mark
+  OnlyUnguarded \* TRUE: a page is retired only when its count was seen at zero (clock eviction)
 VARIABLES lock, guard, orphan, closed, freed, pc, held, ret, ops, loc
 vars == <<lock, guard, orphan, closed, freed, pc, held, ret, ops, loc>>
 Procs == Readers \cup Retirers
@@ -25,6 +27,7 @@ BeginRelease(p) == /\ pc[p] = "idle" /\ held[p] > 0
                    /\ held' = [held EXCEPT ![p] = @ - 1]   \* the holder stops using the page first
                    /\ UNCHANGED <<lock, guard, orphan, closed, freed, ret, ops, loc>>
 BeginRetire(p) == /\ pc[p] = "idle" /\ p \in Retirers /\ ops[p] < MaxOps
+                  /\ (OnlyUnguarded => guard = 0)
                   /\ ops' = [ops EXCEPT ![p] = @ + 1] /\ Go(p, "mark")
                   /\ UNCHANGED <<lock, guard, orphan, closed, freed, held, ret, loc>>
 Finish(p) == /\ pc[p] = "done" /\ Go(p, "idle")
@@ -75,8 +78,11 @@ HaCas(p) == /\ pc[p] = "ha_cas"
 HaFree(p) == /\ pc[p] = "ha_free" /\ freed' = freed + 1 /\ Done(p, "no")
              /\ UNCHANGED <<lock, guard, orphan, closed, held, ops, loc>>
 HrDec(p) == /\ pc[p] = "hr_dec" /\ guard' = guard - 1
-            /\ IF guard = 1 THEN Go(p, "hc_cas") /\ UNCHANGED ret ELSE Done(p, "ok")
+            /\ IF guard = 1 THEN Go(p, "hr_flag") /\ UNCHANGED ret ELSE Done(p, "ok")
             /\ UNCHANGED <<lock, orphan, closed, freed, held, ops, loc>>
+HrFlag(p) == /\ pc[p] = "hr_flag"
+             /\ IF orphan THEN Go(p, IF Recheck THEN "hc_count" ELSE "hc_cas") /\ UNCHANGED ret ELSE Done(p, "ok")
+             /\ UNCHANGED <<lock, guard, orphan, closed, freed, held, ops, loc>>
 HcCount(p) == /\ pc[p] = "hc_count"
               /\ IF guard = 0 THEN Go(p, "hc_cas") /\ UNCHANGED ret ELSE Done(p, "ok")
               /\ UNCHANGED <<lock, guard, orphan, closed, freed, held, ops, loc>>
@@ -90,7 +96,7 @@ Internal(p) == \/ Mark(p) \/ Lock(p, "ra_lock", "ra_read") \/ RaRead(p) \/ RaAct
                \/ Lock(p, "rr_lock", "rr_dec") \/ RrDec(p) \/ RrFlag(p)
                \/ Lock(p, "c_lock", "c_check") \/ CCheck(p) \/ CFree(p)
                \/ HaCheck(p) \/ HaInc(p) \/ HaRe(p) \/ HaUndo(p) \/ HaCas(p) \/ HaFree(p)
-               \/ HrDec(p) \/ HcCount(p) \/ HcCas(p) \/ HcFree(p)
+               \/ HrDec(p) \/ HrFlag(p) \/ HcCount(p) \/ HcCas(p) \/ HcFree(p)
 Step(p) == \/ (p \in Readers /\ BeginAcquire(p)) \/ BeginRelease(p) \/ BeginRetire(p)
            \/ Finish(p) \/ Internal(p)
 Next == \E p \in Procs : Step(p)

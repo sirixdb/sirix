@@ -1,0 +1,10 @@
+# Changes of the models after their first version
+
+| Model | What showed it | Change |
+|---|---|---|
+| FrameSlots | counterexample of `Progress`: the operating system refused forever | the number of refusals is bounded (`MaxOsFaults`); no fairness is claimed for a fault |
+| FrameSlots | traces: 18 of 100 did not match | a transfer claims a batch of slots, not one; classes have weights |
+| OverflowBudget | traces: 11 of 100 did not match | a release on a retired owner tries to close it and releases its references again; a retired owner that is still guarded can be guarded again |
+| FragmentCombine | traces: none matched | the harness read through a transaction that already held the page, and the page has four fragments, not three: harness and configuration changed, not the model |
+| FrameSlots | traces | the harness took the whole budget for frames; an eighth of it belongs to aggregations |
+| PageGuards | counterexample of `NoFreeWhileHeld` | the read of the orphan mark became its own step; `Recheck` (the repair) and `OnlyUnguarded` (eviction) were added. The fault was then reproduced on the code |

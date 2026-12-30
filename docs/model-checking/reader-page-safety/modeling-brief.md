@@ -1,7 +1,7 @@
 # Readers against the removal of pages from memory: modelling brief
 
 Phase 1 (code analysis) of a [Specular](https://github.com/specula-org/specula) run, carried out by
-hand with its phase guides and TLA+ tools. How to run:
+hand with its phase guides and TLA+ tools. Results: [bug-report.md](bug-report.md). How to run:
 [README.md](README.md).
 
 ## 1. System overview

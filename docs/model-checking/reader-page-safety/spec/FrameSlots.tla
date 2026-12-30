@@ -1,22 +1,24 @@
 ------------------------------ MODULE FrameSlots ------------------------------
 (* FrameSlotAllocator: recycled bit set and its count credit, fresh and        *)
 (* returned slots, the byte budget, cross-class transfer, the wait loop with   *)
-(* page-cache relief, and the shutdown handshake.  Every class has slots of    *)
-(* one byte unit and a release granule of one slot.  A held slot is either     *)
+(* page-cache relief, and the shutdown handshake.  Class c has Slots[c] slots  *)
+(* of Weight[c] byte units and a release granule of one slot.  A held slot is either     *)
 (* pinned by its thread or cached unguarded, where relief can take it.         *)
 EXTENDS Integers, FiniteSets, TLC
-CONSTANTS Threads, Classes, Slots, Budget, MaxAllocs, MaxPasses, Killer, MaxOsFaults
+CONSTANTS Threads, Classes, Slots, Weight, Budget, MaxAllocs, MaxPasses, Killer, MaxOsFaults
 VARIABLES bits, credit, returned, fresh, committed, owner, active, transferring, terminated, gone, pc, loc, allocs, inflight, ret, osf
 vars == <<bits, credit, returned, fresh, committed, owner, active, transferring, terminated, gone, pc, loc, allocs, inflight, ret, osf>>
 None == 0
-S == Classes \X (1..Slots)
+S == UNION {{c} \X (1..Slots[c]) : c \in Classes}
+One == [c \in Classes |-> 1]
+Two == [c \in Classes |-> 2]
 Cached == "cached"
 Nobody == "nobody"
 Procs == Threads \cup Killer
 Init == /\ bits = {} /\ credit = [c \in Classes |-> 0] /\ returned = {} /\ fresh = [c \in Classes |-> 1]
         /\ committed = 0 /\ owner = [s \in S |-> Nobody] /\ active = 0 /\ transferring = Nobody
         /\ terminated = FALSE /\ gone = FALSE /\ pc = [p \in Procs |-> "idle"]
-        /\ loc = [p \in Procs |-> [c |-> CHOOSE c \in Classes : TRUE, s |-> <<None, None>>, passes |-> 0, t |-> <<None, None>>]]
+        /\ loc = [p \in Procs |-> [c |-> CHOOSE c \in Classes : TRUE, s |-> <<None, None>>, passes |-> 0, t |-> <<None, None>>, xs |-> {}]]
         /\ allocs = [p \in Procs |-> 0] /\ inflight = {} /\ ret = [p \in Procs |-> "none"] /\ osf = 0
 Go(p, l) == pc' = [pc EXCEPT ![p] = l]
 \* ------------------------------------------------------------------- allocate
@@ -45,15 +47,15 @@ Scan(p) == /\ pc[p] = "scan"
                  /\ UNCHANGED <<bits, owner, ret, osf>>
            /\ UNCHANGED <<returned, fresh, committed, active, transferring, terminated, gone, allocs, inflight, osf>>
 Reserve(p) == /\ pc[p] = "reserve"
-              /\ IF committed < Budget THEN committed' = committed + 1 /\ Go(p, "mint") ELSE Go(p, "x_flag") /\ UNCHANGED committed
+              /\ IF committed + Weight[loc[p].c] <= Budget THEN committed' = committed + Weight[loc[p].c] /\ Go(p, "mint") ELSE Go(p, "x_flag") /\ UNCHANGED committed
               /\ UNCHANGED <<bits, credit, returned, fresh, owner, active, transferring, terminated, gone, loc, allocs, inflight, ret, osf>>
 Mint(p) == /\ pc[p] = "mint"
            /\ LET c == loc[p].c IN
               \/ \E s \in returned : s[1] = c /\ returned' = returned \ {s} /\ Take(p, s) /\ UNCHANGED <<fresh, committed, active>>
               \/ /\ ~\E s \in returned : s[1] = c
-                 /\ IF fresh[c] <= Slots
+                 /\ IF fresh[c] <= Slots[c]
                       THEN fresh' = [fresh EXCEPT ![c] = @ + 1] /\ Take(p, <<c, fresh[c]>>) /\ UNCHANGED <<committed, active>>
-                      ELSE committed' = committed - 1 /\ Go(p, "refused") /\ UNCHANGED <<fresh, owner, loc, active, ret>>
+                      ELSE committed' = committed - Weight[c] /\ Go(p, "refused") /\ UNCHANGED <<fresh, owner, loc, active, ret>>
                  /\ UNCHANGED returned
            /\ UNCHANGED <<bits, credit, transferring, terminated, gone, allocs, inflight, osf>>
 \* refusal: the request leaves the in-flight count, asks the caches for relief, starts over
@@ -74,7 +76,10 @@ BeginFree(p) == /\ pc[p] = "idle" /\ \E s \in S : owner[s] = p /\ loc' = [loc EX
 \* the thread drops its guard: the frame stays cached, unguarded
 Unguard(p) == /\ pc[p] = "idle" /\ \E s \in S : owner[s] = p /\ owner' = [owner EXCEPT ![s] = Cached]
               /\ UNCHANGED <<bits, credit, returned, fresh, committed, active, transferring, terminated, gone, pc, loc, allocs, inflight, ret, osf>>
-\* ------------------------------------------- transfer: claim recycled slots of other classes
+\* ------------------------------ transfer: claim a batch of recycled slots of another class
+RECURSIVE Bytes(_)
+Bytes(set) == IF set = {} THEN 0 ELSE LET s == CHOOSE s \in set : TRUE IN Weight[s[1]] + Bytes(set \ {s})
+XClass(p) == (CHOOSE s \in loc[p].xs : TRUE)[1]
 XFlag(p) == /\ pc[p] = "x_flag"
             /\ IF transferring # Nobody THEN Go(p, "refused") /\ UNCHANGED transferring
                ELSE transferring' = p /\ Go(p, "x_term")
@@ -82,21 +87,22 @@ XFlag(p) == /\ pc[p] = "x_flag"
 XTerm(p) == /\ pc[p] = "x_term" /\ (IF terminated THEN Go(p, "x_fail") ELSE Go(p, "x_claim"))
             /\ UNCHANGED <<bits, credit, returned, fresh, committed, owner, active, transferring, terminated, gone, loc, allocs, inflight, ret, osf>>
 XClaim(p) == /\ pc[p] = "x_claim"
-             /\ \/ \E s \in bits : /\ s[1] # loc[p].c /\ bits' = bits \ {s} /\ inflight' = inflight \cup {s}
-                                   /\ loc' = [loc EXCEPT ![p].t = s] /\ Go(p, "x_count")
+             /\ \/ \E c \in Classes \ {loc[p].c} : \E batch \in SUBSET {s \in bits : s[1] = c} :
+                     /\ batch # {} /\ bits' = bits \ batch /\ inflight' = inflight \cup batch
+                     /\ loc' = [loc EXCEPT ![p].xs = batch] /\ Go(p, "x_count")
                 \/ (~\E s \in bits : s[1] # loc[p].c) /\ Go(p, "x_fail") /\ UNCHANGED <<bits, inflight, loc>>
              /\ UNCHANGED <<credit, returned, fresh, committed, owner, active, transferring, terminated, gone, allocs, ret, osf>>
-XCount(p) == /\ pc[p] = "x_count" /\ credit' = [credit EXCEPT ![loc[p].t[1]] = @ - 1] /\ Go(p, "x_os")
+XCount(p) == /\ pc[p] = "x_count" /\ credit' = [credit EXCEPT ![XClass(p)] = @ - Cardinality(loc[p].xs)] /\ Go(p, "x_os")
              /\ UNCHANGED <<bits, returned, fresh, committed, owner, active, transferring, terminated, gone, loc, allocs, inflight, ret, osf>>
 \* the OS call succeeds, or fails (a bounded number of times) and the slot is recycled again (MEM-107)
-XOs(p) == /\ pc[p] = "x_os" /\ ~gone /\ inflight' = inflight \ {loc[p].t}
-          /\ \/ returned' = returned \cup {loc[p].t} /\ Go(p, "x_refund") /\ UNCHANGED <<bits, osf>>
-             \/ /\ osf < MaxOsFaults /\ osf' = osf + 1 /\ bits' = bits \cup {loc[p].t} /\ Go(p, "x_back") /\ UNCHANGED returned
+XOs(p) == /\ pc[p] = "x_os" /\ ~gone /\ inflight' = inflight \ loc[p].xs
+          /\ \/ returned' = returned \cup loc[p].xs /\ Go(p, "x_refund") /\ UNCHANGED <<bits, osf>>
+             \/ /\ osf < MaxOsFaults /\ osf' = osf + 1 /\ bits' = bits \cup loc[p].xs /\ Go(p, "x_back") /\ UNCHANGED returned
           /\ UNCHANGED <<credit, fresh, committed, owner, active, transferring, terminated, gone, loc, allocs, ret>>
-XBack(p) == /\ pc[p] = "x_back" /\ credit' = [credit EXCEPT ![loc[p].t[1]] = @ + 1] /\ Go(p, "x_fail")
+XBack(p) == /\ pc[p] = "x_back" /\ credit' = [credit EXCEPT ![XClass(p)] = @ + Cardinality(loc[p].xs)] /\ Go(p, "x_fail")
             /\ UNCHANGED <<bits, returned, fresh, committed, owner, active, transferring, terminated, gone, loc, allocs, inflight, ret, osf>>
-XRefund(p) == /\ pc[p] = "x_refund" /\ committed' = committed - 1 /\ Go(p, "x_ok")
-              /\ UNCHANGED <<bits, credit, returned, fresh, owner, active, transferring, terminated, gone, loc, allocs, inflight, ret, osf>>
+XRefund(p) == /\ pc[p] = "x_refund" /\ committed' = committed - Bytes(loc[p].xs) /\ loc' = [loc EXCEPT ![p].xs = {}] /\ Go(p, "x_ok")
+              /\ UNCHANGED <<bits, credit, returned, fresh, owner, active, transferring, terminated, gone, allocs, inflight, ret, osf>>
 XEnd(p, here, next) == /\ pc[p] = here /\ transferring' = Nobody /\ Go(p, next)
            /\ UNCHANGED <<bits, credit, returned, fresh, committed, owner, active, terminated, gone, loc, allocs, inflight, ret, osf>>
 Finish(p) == /\ pc[p] = "done" /\ Go(p, "idle")
@@ -126,10 +132,10 @@ Minted == {s \in S : s[2] < fresh[s[1]]}
 OnePlace == /\ bits \cap Owned = {} /\ returned \cap Owned = {} /\ inflight \cap Owned = {}
             /\ bits \cap returned = {} /\ inflight \cap (bits \cup returned) = {}
             /\ Minted = bits \cup returned \cup Owned \cup inflight
-WithinLimit == committed <= Budget /\ committed >= Cardinality(bits \cup Owned \cup inflight)
+WithinLimit == committed <= Budget /\ committed >= Bytes(bits \cup Owned \cup inflight)
 Quiet == \A p \in Procs : pc[p] \in {"idle", "done"}
 CreditExact == Quiet => /\ \A c \in Classes : credit[c] = Cardinality({s \in bits : s[1] = c})
-                        /\ committed = Cardinality(bits \cup Owned) /\ active = Cardinality(Owned)
+                        /\ committed = Bytes(bits \cup Owned) /\ active = Cardinality(Owned)
 \* MEM-107 (d): the regions go back only when nobody owns, admits or transfers
 SafeShutdown == gone => /\ Owned = {} /\ transferring = Nobody /\ inflight = {}
                         /\ \A p \in Threads : pc[p] \notin {"credit", "scan", "reserve", "mint", "x_claim", "x_count", "x_os", "x_back", "x_refund"}
