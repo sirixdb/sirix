@@ -86,6 +86,7 @@ class CommitMetadataPropertyTest {
       switch (step.kind()) {
         case COMMIT -> insert(writer);
         case EMPTY_COMMIT -> {
+          // Nothing is changed before the commit.
         }
         case REVERT -> {
           if (!model.isEmpty()) {
@@ -106,7 +107,7 @@ class CommitMetadataPropertyTest {
     }
   }
 
-  private static List<Entry> history(final Path directory, final DatabaseType type) throws Exception {
+  private static List<Entry> history(final Path directory, final DatabaseType type) {
     try (final var database = open(directory, type, new User("reader", new UUID(0L, 9L)));
         final var session = database.beginResourceSession(RESOURCE)) {
       return session.getHistory()

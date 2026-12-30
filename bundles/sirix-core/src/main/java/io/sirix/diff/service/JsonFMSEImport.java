@@ -55,8 +55,9 @@ public final class JsonFMSEImport {
     Databases.createJsonDatabase(conf);
 
     try (final var db = Databases.openJsonDatabase(newRev)) {
-      db.createResource(new ResourceConfiguration.Builder("shredded").buildPathSummary(true).useDeweyIDs(true).build());
-      try (final var resMgr = db.beginResourceSession("shredded"); final var wtx = resMgr.beginNodeTrx()) {
+      db.createResource(
+          new ResourceConfiguration.Builder(StagedDatabase.RESOURCE).buildPathSummary(true).useDeweyIDs(true).build());
+      try (final var resMgr = db.beginResourceSession(StagedDatabase.RESOURCE); final var wtx = resMgr.beginNodeTrx()) {
         final var shredder =
             new JsonShredder.Builder(wtx, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
         shredder.call();
@@ -93,7 +94,7 @@ public final class JsonFMSEImport {
     final ResourceConfiguration resource = target.getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
-    try (var gate = MutationGate.acquireResource(databasePath, resource.getName())) {
+    try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
       // Keep the private parent intact while the shredder replaces its database directory.
       final Path temporary = Files.createTempDirectory(databasePath, ".sirix-json-import-");
       try {
@@ -110,7 +111,7 @@ public final class JsonFMSEImport {
     final var database = Databases.openJsonDatabase(staged);
     try {
       // Closed with the database.
-      final var reader = database.beginResourceSession("shredded").beginNodeReadOnlyTrx();
+      final var reader = database.beginResourceSession(StagedDatabase.RESOURCE).beginNodeReadOnlyTrx();
       final JsonNodeTrx writer = target.beginNodeTrx();
       try {
         try (final var diff = JsonFMSE.createInstance()) {
@@ -178,7 +179,7 @@ public final class JsonFMSEImport {
     requireNonNull(resOldRev, "resOldRev");
     requireNonNull(resNewRev, "resNewRev");
     try (final var database = Databases.openJsonDatabase(resOldRev);
-        final var session = database.beginResourceSession("shredded")) {
+        final var session = database.beginResourceSession(StagedDatabase.RESOURCE)) {
       importNewVersion(session, staged -> shredder(resNewRev, staged));
     } catch (final IOException failure) {
       throw new SirixIOException(failure);

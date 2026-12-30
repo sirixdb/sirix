@@ -17,7 +17,6 @@ import java.util.Random;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * JAPI-309, clause 4: after one edit every other node has its key, its parent and its place in the
@@ -188,7 +187,7 @@ final class ImportSingleEditPropertyTest {
         next++;
       }
     }
-    assertTrue(next == part.size(), () -> part + " is not in " + whole);
+    assertEquals(part.size(), next, () -> part + " is not in " + whole);
   }
 
   /** The nodes with their parents, in document order, before and after the import. */

@@ -63,7 +63,8 @@ final class XmlPrefixRenameTest {
           PathSummaryOracle.assertConsistent(reader, summary, session.getResourceConfig().storeChildCount(),
               "after the rename");
           assertStoredHashesEqualFullRehash(
-              record -> reader.getStorageEngineReader().getRecord(record, IndexType.DOCUMENT, -1), "after the rename");
+              nodeKey -> reader.getStorageEngineReader().getRecord(nodeKey, IndexType.DOCUMENT, -1),
+              "after the rename");
         }
       }
     }
@@ -85,6 +86,7 @@ final class XmlPrefixRenameTest {
     assertTrue(writer.moveTo(element));
     switch (named) {
       case ELEMENT -> {
+        // The writer is on the element already.
       }
       case ATTRIBUTE -> assertTrue(writer.moveToAttribute(0));
       case NAMESPACE -> assertTrue(writer.moveToNamespace(0));

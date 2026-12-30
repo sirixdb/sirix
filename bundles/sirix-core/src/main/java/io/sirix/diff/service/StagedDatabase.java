@@ -11,6 +11,9 @@ import java.nio.file.Path;
 /** The temporary database in which an import stages its document before it compares it. */
 final class StagedDatabase {
 
+  /** The one resource of a staged database. */
+  static final String RESOURCE = "shredded";
+
   private static final Logger LOGGER = LoggerFactory.getLogger(StagedDatabase.class);
 
   private StagedDatabase() {}

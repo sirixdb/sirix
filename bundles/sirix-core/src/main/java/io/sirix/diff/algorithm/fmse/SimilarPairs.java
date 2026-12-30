@@ -73,7 +73,7 @@ final class SimilarPairs {
   /**
    * Index of the new node in the upper half, index of the stored one in the lower half, ascending.
    */
-  private final LongArrayList candidates = new LongArrayList();
+  private final LongArrayList proposals = new LongArrayList();
 
   /** What the similarity lacks in the upper half, index of the candidate in the lower half. */
   private final LongArrayList pairs = new LongArrayList();
@@ -108,7 +108,7 @@ final class SimilarPairs {
     newBags.fill(newTree, newNodes);
     final int size = index(oldNodes.size());
     scores = IntArrays.grow(scores, oldNodes.size(), 0);
-    candidates.clear();
+    proposals.clear();
     pairs.clear();
     // Rounded down as every similarity is, so that a share of exactly the threshold is enough.
     final int least = (int) (threshold * ONE);
@@ -121,7 +121,7 @@ final class SimilarPairs {
         if (similarity >= least) {
           // The most similar pair first, then in document order.
           pairs.add((long) (ONE - similarity) << 32 | pairs.size());
-          candidates.add((long) item << 32 | best[i]);
+          proposals.add((long) item << 32 | best[i]);
         }
       }
       for (int i = 0; i < touched.size(); i++) {
@@ -131,7 +131,7 @@ final class SimilarPairs {
     }
     pairs.sort(null);
     for (int i = 0; i < pairs.size(); i++) {
-      final long candidate = candidates.getLong((int) pairs.getLong(i));
+      final long candidate = proposals.getLong((int) pairs.getLong(i));
       final int oldNode = oldNodes.getInt((int) candidate);
       final int newNode = newNodes.getInt((int) (candidate >>> 32));
       if (filter.mayMatch(oldNode, newNode)) {

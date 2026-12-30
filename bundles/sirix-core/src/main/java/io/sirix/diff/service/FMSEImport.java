@@ -86,8 +86,10 @@ public final class FMSEImport {
     Databases.removeDatabase(newRev);
     Databases.createXmlDatabase(conf);
     try (final var db = Databases.openXmlDatabase(newRev)) {
-      db.createResource(new ResourceConfiguration.Builder("shredded").buildPathSummary(true).useDeweyIDs(true).build());
-      try (final var session = db.beginResourceSession("shredded"); final var writer = session.beginNodeTrx()) {
+      db.createResource(
+          new ResourceConfiguration.Builder(StagedDatabase.RESOURCE).buildPathSummary(true).useDeweyIDs(true).build());
+      try (final var session = db.beginResourceSession(StagedDatabase.RESOURCE);
+          final var writer = session.beginNodeTrx()) {
         new XmlShredder.Builder(writer, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
       }
     } catch (final RuntimeException failure) {
@@ -120,7 +122,7 @@ public final class FMSEImport {
     requireNonNull(resOldRev, "resOldRev");
     requireNonNull(resNewRev, "resNewRev");
     try (final var database = Databases.openXmlDatabase(resOldRev);
-        final var session = database.beginResourceSession("shredded")) {
+        final var session = database.beginResourceSession(StagedDatabase.RESOURCE)) {
       importNewVersion(session, resNewRev, idName);
     } catch (final IOException failure) {
       throw new SirixIOException(failure);
@@ -165,7 +167,7 @@ public final class FMSEImport {
     final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
-    try (var gate = MutationGate.acquireResource(databasePath, resource.getName())) {
+    try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
       // Keep the private parent intact while the shredder replaces its database directory.
       final Path temporary = Files.createTempDirectory(databasePath, ".sirix-xml-import-");
       try {
@@ -182,7 +184,7 @@ public final class FMSEImport {
     final var database = Databases.openXmlDatabase(staged);
     try {
       // Closed with the database.
-      final var reader = database.beginResourceSession("shredded").beginNodeReadOnlyTrx();
+      final var reader = database.beginResourceSession(StagedDatabase.RESOURCE).beginNodeReadOnlyTrx();
       final XmlNodeTrx writer = target.beginNodeTrx();
       try {
         try (final var fmse = idName == null

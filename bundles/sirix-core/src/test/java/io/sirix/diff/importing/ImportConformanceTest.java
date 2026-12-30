@@ -86,7 +86,9 @@ final class ImportConformanceTest {
     final Path broken = write("broken-xml-of-the-import-test.xml", "<l><p>alpha</p><p>beta</l>");
     final Set<Path> temporaryBefore = temporaryFilesOf(broken);
 
-    assertThrows(RuntimeException.class, () -> new FMSEImport().xmlDataImport(database, broken, new QNm("id")));
+    final FMSEImport importer = new FMSEImport();
+    final QNm idName = new QNm("id");
+    assertThrows(RuntimeException.class, () -> importer.xmlDataImport(database, broken, idName));
 
     try (final var opened = Databases.openXmlDatabase(database);
         final var session = opened.beginResourceSession(RESOURCE)) {
@@ -103,7 +105,8 @@ final class ImportConformanceTest {
     final Path broken = write("broken-json-of-the-import-test.json", "[1,2,{\"a\":");
     final Set<Path> temporaryBefore = temporaryFilesOf(broken);
 
-    assertThrows(RuntimeException.class, () -> new JsonFMSEImport().jsonDataImport(database, broken));
+    final JsonFMSEImport importer = new JsonFMSEImport();
+    assertThrows(RuntimeException.class, () -> importer.jsonDataImport(database, broken));
 
     try (final var opened = Databases.openJsonDatabase(database);
         final var session = opened.beginResourceSession(RESOURCE)) {
