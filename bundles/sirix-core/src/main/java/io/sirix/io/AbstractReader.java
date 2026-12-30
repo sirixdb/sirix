@@ -27,6 +27,7 @@ import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -431,15 +432,25 @@ public abstract class AbstractReader implements Reader {
    * @param compressedPage the page image as read from storage
    * @param regionKindMask bitmask of region kinds to read
    * @param regionDeferMask subset left compressed until first use
+   * @param ofRows gets the page if it is one of rows; {@code null} if nobody wants it
    * @return the decoded regions, or {@code null} when the page is not a record page
    */
-  protected RegionsOnlyPage deserializeRegionsOnlyFromSegment(ResourceConfiguration resourceConfiguration,
-      MemorySegment compressedPage, int regionKindMask, int regionDeferMask) throws IOException {
+  protected @Nullable RegionsOnlyPage deserializeRegionsOnlyFromSegment(ResourceConfiguration resourceConfiguration,
+      MemorySegment compressedPage, int regionKindMask, int regionDeferMask, final @Nullable Consumer<Page> ofRows)
+      throws IOException {
     if (!byteHandler.supportsMemorySegments()) {
       throw new UnsupportedOperationException("ByteHandler does not support MemorySegment operations");
     }
     var decompressionResult = byteHandler.decompressScoped(compressedPage);
     try {
+      if (ofRows != null
+          && decompressionResult.segment().get(ValueLayout.JAVA_BYTE, 0L) == PageKind.ROW_PAGE.getID()) {
+        final Page page = pagePersister.deserializePage(resourceConfiguration,
+            new MemorySegmentBytesIn(decompressionResult.segment()), type, decompressionResult);
+        fixupPageReferenceIds(page, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+        ofRows.accept(page);
+        return null;
+      }
       return pagePersister.deserializeRegionsOnlyPage(resourceConfiguration,
           new MemorySegmentBytesIn(decompressionResult.segment()), regionKindMask, regionDeferMask);
     } finally {

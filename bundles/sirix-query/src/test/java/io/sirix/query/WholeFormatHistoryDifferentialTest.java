@@ -661,7 +661,7 @@ final class WholeFormatHistoryDifferentialTest {
 
   /** Scans that compare the packed columns, and one that reads a text out of its page. */
   private static void moreQueries(final SirixCompileChain chain, final SirixQueryContext context, final State state,
-      final String document, final SplittableRandom random, final String at) throws Exception {
+      final String document, final SplittableRandom random, final String at) {
     final List<Rec> records = List.copyOf(state.records.values());
     final Rec one = records.get(random.nextInt(records.size()));
     for (int field = 0; field < MORE.size(); field++) {

@@ -143,6 +143,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import static io.sirix.utils.Preconditions.checkArgument;
@@ -314,6 +315,17 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The rows of {@link #guardedPage}, once a record was read from them; whoever gives that page up forgets them. */
   private @Nullable RowPage guardedRows;
+
+  /**
+   * A page of rows whose columns were asked for. It has none, and its image was read to find that out; the load of the page that
+   * comes next takes it from here. It is not opened yet, and this reader owns it.
+   */
+  private @Nullable KeyValueLeafPage rowsInHand;
+  private long keyOfRowsInHand;
+  private final Consumer<Page> keepRows = page -> rowsInHand = (KeyValueLeafPage) page;
+
+  /** Whether the fragments that were merged last had rows among them. A resource without shapes has none. */
+  private boolean lastChainHadRows = true;
 
   /**
    * Cached name page of this revision.
@@ -1928,6 +1940,32 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         : source.get();
   }
 
+  /** Read a page, or take it if it is the one that {@link #getRecordPageRegionsOnly} has read already. */
+  private @Nullable Page readOrTakeRows(final PageReference reference) {
+    final KeyValueLeafPage rows = rowsInHand;
+    if (rows != null && keyOfRowsInHand == reference.getKey()) {
+      rowsInHand = null;
+      return rows;
+    }
+    return pageReader.read(reference, resourceConfig);
+  }
+
+  /** Give back a page of rows that nobody came for. */
+  private void dropRowsInHand() {
+    final KeyValueLeafPage rows = rowsInHand;
+    if (rows != null) {
+      rowsInHand = null;
+      rows.close();
+    }
+  }
+
+  private @Nullable RegionsOnlyPage readRegionsOrKeepRows(final PageReference reference, final int regionKindMask,
+      final int regionDeferMask) {
+    dropRowsInHand();
+    keyOfRowsInHand = reference.getKey();
+    return pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask, keepRows);
+  }
+
   /**
    * A record page as a reader needs it. One that is stored as rows is checked and opened with the shapes
    * of this revision (FMT-272, rule 3) before a cache or another thread sees it; if it is damaged it is
@@ -2620,7 +2658,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // null here just means "use the records".
       return null;
     }
-    final RegionsOnlyPage page = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask);
+    final RegionsOnlyPage page = readRegionsOrKeepRows(reference, regionKindMask, regionDeferMask);
     requireRequestedColumns(indexLogKey, page);
     if (page != null && !page.hasCompleteColumnCoverage()) {
       page.close();
@@ -2733,6 +2771,17 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (count > MAX_FRAGMENT_CHAIN || count > resourceConfig.maxNumberOfRevisionsToRestore) {
       return null;
     }
+    if (rootPage.getShapeTableReference() != null) {
+      // One fragment of rows refuses the columns of the page, and those that were read in front of it were read for nothing.
+      // So a chain is taken for one like the chain in front of it.
+      if (lastChainHadRows) {
+        return null;
+      }
+      final KeyValueLeafPage cached = resourceBufferManager.getRecordPageCache().get(reference);
+      if (cached != null && cached.holdsRows()) {
+        return null;
+      }
+    }
     final RegionsOnlyPage[] fragments = new RegionsOnlyPage[count];
     // Every fragment offset is known here; hint them together so their (partial) reads below find
     // the bytes in the page cache instead of each waiting its own device round trip.
@@ -2744,7 +2793,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     hintDurableReferences(fragmentRefs, count - 1);
     try {
-      final RegionsOnlyPage newest = pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, 0);
+      final RegionsOnlyPage newest = readRegionsOrKeepRows(reference, regionKindMask, 0);
       requireRequestedColumns(indexLogKey, newest);
       fragments[0] = newest;
       if (fragments[0] == null || !fragments[0].hasSlotBitmap() || !fragments[0].hasCompleteColumnCoverage()) {
@@ -3058,7 +3107,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           resourceBufferManager.getRecordPageCache()
                                .getOrLoadAndGuard(pageReferenceToRecordPage, pointLookup
                                    ? ref -> opened(pageReader.readRecordPageLazily(ref, config), ref)
-                                   : ref -> opened(pageReader.read(ref, config), ref));
+                                   : ref -> opened(readOrTakeRows(ref), ref));
 
       if (page != null) {
         requireRequestedPage(recordPageKey, indexType, page);
@@ -3254,6 +3303,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       for (int i = 0; i < pages.size(); i++) {
         rows |= ((KeyValueLeafPage) pages.get(i)).holdsRows();
       }
+      lastChainHadRows = rows;
       if (rows) {
         versioningApproach.requireCompleteChain(pages, maxRevisionsToRestore);
         return KeyValueLeafPage.mergeRows(pages, revisionNumber, shapesOfPage(reference));
@@ -3563,7 +3613,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
       KeyValueLeafPage page = resourceBufferManager.getRecordPageCache()
                                                    .getOrLoadAndGuard(pageReferenceWithKey,
-                                                       key -> opened(pageReader.read(key, config), key));
+                                                       key -> opened(readOrTakeRows(key), key));
 
       if (page != null && !page.isClosed()) {
         try {
@@ -4116,6 +4166,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (!isClosed) {
       // Close current page guard
       closeCurrentPageGuard();
+      dropRowsInHand();
 
       // Deregister from epoch tracker (allow eviction of pages from this revision)
       if (resourceSession != null) {

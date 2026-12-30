@@ -78,6 +78,7 @@ so the call stores the same object in the same slot. XmlMovedSubtreeDeweyIDsTest
 longer than a page and reads every ID after reopening; without the call it reads the same."""
 
 # REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
+
 [[mutant]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
 method = "position"
@@ -170,6 +171,7 @@ The hosted sampled report executed 600 tests and retained this exact boundary mu
 # FMT-305: two boundaries the NAME key encoding and the frontier route walk make unreachable.
 # Each argument was checked by applying the mutant to a source copy and running the behaviour
 # tests, not by reading the code alone.
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "blockRoutesToPart"
@@ -278,6 +280,7 @@ type before either decoder runs; only the message text differs, which no contrac
 
 # The lane runs where the bundled library loads, so returning true there is the real answer; with the
 # decoder disabled the availability contract test refuses it (evidence below).
+
 [[mutant]]
 class = "io.sirix.page.SirixLZ77NativeDecoder"
 method = "isGuardedAvailable"
@@ -1007,6 +1010,7 @@ justification = """MEM-103 wait loop: `totalWaitedNanos < MAX_WAIT_NANOS` versus
 # is a log call. Each arm's BEHAVIOUR — that the failure neither propagates to the durable
 # operation that called it nor touches another entry — is asserted by a named test; the log call
 # itself has no observable effect, so no behaviour test can distinguish its removal.
+
 [[mutant]]
 class = "io.sirix.diff.JsonDiffSidecar"
 method = "removeAbove"
@@ -1061,6 +1065,7 @@ result, error, persisted state, allocation, IO or traversal differs."""
 # CONF-110 / REST-214 / FMT-501 (descendant counts as a resource setting). The three setParentKey
 # entries are on lines the formatter joined; the layout constant they add is zero and was not
 # changed.
+
 [[mutant]]
 class = "io.sirix.node.json.ArrayNode"
 method = "setParentKey"
@@ -1069,7 +1074,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [16]
 description = "Replaced long addition with subtraction"
 kind = "equivalent"
-checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+checked_at = "de26e0fa1f51c1cd458b4612c0ec7993d7a775d7"
 justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.ARRAY_PARENT_KEY, the index of
 the parent key in the offset table of this kind. The parent key is the first field of the record,
 so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
@@ -1087,7 +1092,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [16]
 description = "Replaced long addition with subtraction"
 kind = "equivalent"
-checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+checked_at = "de26e0fa1f51c1cd458b4612c0ec7993d7a775d7"
 justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDOBJ_PARENT_KEY, the index of
 the parent key in the offset table of this kind. The parent key is the first field of the record,
 so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
@@ -1105,7 +1110,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [16]
 description = "Replaced long addition with subtraction"
 kind = "equivalent"
-checked_at = "4606445952a5292d8c12fc217e73aff88b2e158e"
+checked_at = "de26e0fa1f51c1cd458b4612c0ec7993d7a775d7"
 justification = """FMT-501 record field table: the mutated addition adds NodeFieldLayout.OBJNAMEDARR_PARENT_KEY, the index of
 the parent key in the offset table of this kind. The parent key is the first field of the record,
 so the constant is 0, and adding or subtracting 0 reads the same offset-table byte. The parent key
@@ -1119,6 +1124,7 @@ rewrites the parent key of this kind beside every other field and reads all of t
 # Both discards are redundant under an invariant of today's code and are kept on purpose as a guard
 # on a data-safety path (a maintainer's decision, 2026-12-08), which is why they are recorded here
 # and not removed as CONV-201's last sentence would otherwise ask.
+
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
 method = "revertTo"
@@ -1246,6 +1252,7 @@ justification = """MEM-301 free stack: the head word's upper 32 bits are an ABA 
 # TXN-909 (left sibling key in every own hash). The two setParentKey entries are on lines the
 # formatter joined when computeHash of the record changed; the layout constant they add is zero and
 # was not changed.
+
 [[mutant]]
 class = "io.sirix.node.json.BooleanNode"
 method = "setParentKey"
@@ -1254,7 +1261,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [16]
 description = "Replaced long addition with subtraction"
 kind = "equivalent"
-checked_at = "73080a8e943756537192c5c99fd54992aa965062"
+checked_at = "de26e0fa1f51c1cd458b4612c0ec7993d7a775d7"
 justification = """Record field table of the JSON boolean value: the mutated addition adds
 NodeFieldLayout.BOOLVAL_PARENT_KEY, the index of the parent key in the offset table of this kind.
 The parent key is the first field of the record, so the constant is 0, and adding or subtracting 0
@@ -1273,7 +1280,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [16]
 description = "Replaced long addition with subtraction"
 kind = "equivalent"
-checked_at = "73080a8e943756537192c5c99fd54992aa965062"
+checked_at = "de26e0fa1f51c1cd458b4612c0ec7993d7a775d7"
 justification = """Record field table of the JSON null value: the mutated addition adds
 NodeFieldLayout.NULLVAL_PARENT_KEY, the index of the parent key in the offset table of this kind.
 The parent key is the first field of the record, so the constant is 0, and adding or subtracting 0
@@ -1285,6 +1292,7 @@ ScalarRecordFieldUpdateTest rewrites the parent key of this kind beside every ot
 all of them back."""
 
 # VER-206 / REST-222: exact identities reviewed from the completed PR PIT report.
+
 [[mutant]]
 class = "io.sirix.service.json.serialize.JsonRevisionMetadata"
 method = "write"
@@ -1297,6 +1305,7 @@ checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
 justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
 
 # VER-206 / REST-222: exact identities reviewed from the completed PR PIT report.
+
 [[mutant]]
 class = "io.sirix.service.xml.serialize.XmlSerializer"
 method = "writeSignedDecimal"
@@ -1309,6 +1318,7 @@ checked_at = "b35de872fae2c09cdf7c643a1d774d6777496f10"
 justification = """REST-222 decimal output: the changed comparison differs only at zero, selecting the negation arm rather than the unchanged-zero arm (or conversely). Primitive integer negation maps zero to zero, so the digit routine receives exactly the same value and emits the same bytes. All other signed inputs take the original arms. The only possible cost difference is one constant-time negation at this single boundary input, within the CONV-201 boundary-step exception; no allocation, IO or iteration differs. The completed PR report measured SURVIVED."""
 
 # FMT-106: the reused-slot probe of the lazy revision record.
+
 [[mutant]]
 class = "io.sirix.io.filechannel.FileChannelWriter"
 method = "slotHoldsValidRecord"
@@ -1328,6 +1338,7 @@ and completes the record, so it does not reach the mutated return either. No res
 state or cost differs on a regular file."""
 
 # TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
@@ -1343,6 +1354,7 @@ below the document root are children: the document root has key 0 and is nobody'
 lookup therefore never returns 0, and both comparisons take the same branch for every input."""
 
 # FMT-237/FMT-238: change-log slabs and flag blocks, and the packed runs they are made of.
+
 [[mutant]]
 class = "io.sirix.page.pax.HeapBits"
 method = "unpack"
@@ -1525,6 +1537,7 @@ answer. FMT-238 promises no number of attempts. The bound only stops a leaf that
 reported with the same exception one attempt later."""
 
 # FMT-240: integer lanes of a projection column body.
+
 [[mutant]]
 class = "io.sirix.index.projection.ProjectionIntegerForms"
 method = "encode"
@@ -1955,6 +1968,7 @@ path = "bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionCol
 sha256 = "e6deb231352d45246c438c3715118a37612216c3b75bbd52479565d093ff2ab8"
 
 # REST-204: the writer scope of the REST update handlers, from the changed-line PIT report.
+
 [[mutant]]
 class = "io.sirix.rest.crud.json.JsonUpdate"
 method = "update$lambda$0"
@@ -1996,6 +2010,7 @@ completed report measured SURVIVED over 33 tests."""
 # REST-204/REST-212: the two node-key guards of WriteTarget.precondition, from the changed-line
 # PIT report of this change. Their boundary input is the document root, which every factory has
 # already turned into the resource target.
+
 [[mutant]]
 class = "io.sirix.rest.crud.WriteTarget"
 method = "precondition"
@@ -2039,6 +2054,7 @@ WritePrecondition.insertionPointUnchanged otherwise, so the request is answered 
 and one conditional jump either way, with no extra step, allocation or read."""
 
 # JAPI-306: the one undetected mutant of the net effect of recorded operations.
+
 [[mutant]]
 class = "io.sirix.diff.JsonNetOperations"
 method = "keepLongestRuns"
@@ -2075,6 +2091,7 @@ returned value with null, the value it already is. State, result, the transactio
 the statement and the work done are identical for every input."""
 
 # FMT-218: the log line of the catch arm that turns an unusable commit file into a recomputed diff.
+
 [[mutant]]
 class = "io.sirix.rest.crud.DiffHandler"
 method = "readPublicCompactSidecar"
@@ -2096,6 +2113,7 @@ computed operations."""
 
 # CONV-310: the width decision of the HOT search. Its forms return the same mask, so only the lookup
 # budget in a JVM of the narrower width can tell which one ran.
+
 [[mutant]]
 class = "io.sirix.index.hot.SparsePartialKeys"
 method = "searchBytes"
@@ -2279,6 +2297,7 @@ original returns true in every case. The mutant keeps the call and replaces only
 result, error, stored page or cost differs."""
 
 # FMT-601 to FMT-604: aggregate parts in narrow columns, from the lane's complete report of the core module.
+
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
 method = "field"
@@ -2385,6 +2404,7 @@ returns 0. The stored width, base and bytes are the same, and at this single bou
 mutant leaves out one constant-time step."""
 
 # VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
+
 [[mutant]]
 class = "io.sirix.axis.temporal.PastAxis"
 method = "computeNext"
@@ -2754,6 +2774,7 @@ fit, because 8,192 ordinals of eight bytes fill a slot region without the length
 every entry has besides. The mutant does less work for this input and the same for every other."""
 
 # FMT-241: node history as runs, and the packer its lanes share with the other packed columns.
+
 [[mutant]]
 class = "io.sirix.page.NodeHistoryEncoder"
 method = "encodeStarts"
@@ -2860,6 +2881,7 @@ affected. Nothing is allocated. The boundary input costs at most eight byte comp
 comparison, a constant which does not grow with the value."""
 
 # FMT-309, large values in a HOT index: four mutants which change no result, error, page or cost.
+
 [[mutant]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
 method = "leafSplitKeepsTrieCondition"
@@ -3632,6 +3654,7 @@ path = "bundles/sirix-core/src/main/java/io/sirix/node/RevisionListCodec.java"
 sha256 = "8c2b62754b82eb8d2f858d2ced7911c809397e9785d00ede69138fb5ed1653cd"
 
 # Row form of document pages (FMT-260 to FMT-273): PIT over its classes with their test classes.
+
 [[mutant]]
 class = "io.sirix.page.row.RowPageDirectory"
 method = "checkLinks"
@@ -3889,12 +3912,26 @@ before."""
 [[mutant]]
 class = "io.sirix.page.row.RowPage"
 method = "findText"
-descriptor = "(JJI)J"
+descriptor = "(JJJI)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [55]
+indexes = [11]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "1aa1fd879aafc90f167904ed48577f4b0c389246"
+checked_at = "1356e80750bc7378a9123ca2f1b9953726cecd2a"
+justification = """The sign of the word says whether the column is packed. The two conditions differ only for a word of 0.
+The lowest bits of the word are the place of the first value in the body, counted in bits from its start,
+where the header of eight bytes lies. The place is therefore 64 or more, whatever the width of the
+values, and so is the word. The same instructions run."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "findText"
+descriptor = "(JJJI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [59]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1356e80750bc7378a9123ca2f1b9953726cecd2a"
 justification = """The sign of the word says whether the texts have a dictionary. The two conditions differ only for a word
 of 0, and the word holds the place of the texts in the page, counted from its start, where the header
 lies. The place is therefore above 0 for every column of texts, and so is the word. The same instructions

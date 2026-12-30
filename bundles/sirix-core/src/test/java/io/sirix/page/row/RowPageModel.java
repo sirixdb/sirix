@@ -267,10 +267,17 @@ public final class RowPageModel {
     for (final Form form : columnForms) {
       form.requireChoiceOfDivisor();
     }
+    long meanOfRow = 0;
+    for (int i = 0; i < columnForms.length; i++) {
+      if (columns.get(i).valueClass() == 3 || columns.get(i).valueClass() == 9) {
+        meanOfRow += valuesOfColumn.get(i).stream().mapToLong(value -> value.length).sum();
+      }
+    }
+    meanOfRow /= rowCount;
     for (int i = 0; i < columnForms.length; i++) {
       if (columns.get(i).valueClass() == 3 || columns.get(i).valueClass() == 9) {
         final PackedColumnModel.Choice choice =
-            PackedColumnModel.choose(columns.get(i).valueClass() == 9, valuesOfColumn.get(i));
+            PackedColumnModel.choose(columns.get(i).valueClass() == 9, valuesOfColumn.get(i), meanOfRow);
         assertEquals(choice.form() + ' ' + choice.fields(), columnForms[i].form + ' ' + columnForms[i].statedFields(),
             "the form of a text column");
         sections.add(choice.form() + (columns.get(i).valueClass() == 9

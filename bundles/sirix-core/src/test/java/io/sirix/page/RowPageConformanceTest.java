@@ -514,9 +514,9 @@ final class RowPageConformanceTest {
       removedAndNot.add(slot % 2 == 0
           ? RowRecordFixture.removed(slot)
           : record(slot, 24, ALONE, 0, 0, null));
-      // 1,023 different texts, one of them twice: the most that a dictionary can have.
+      // 1,021 different texts, one of them four times: the least that pays for the offsets and the codes of so many.
       texts.add(record(slot, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0,
-          RowRecordFixture.text(slot < 2
+          RowRecordFixture.text(slot < 4
               ? "x".repeat(1_000)
               : "" + (char) (32 + slot % 32) + (char) (32 + slot / 32))));
     }

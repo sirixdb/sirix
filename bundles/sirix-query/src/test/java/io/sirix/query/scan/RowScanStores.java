@@ -82,6 +82,17 @@ final class RowScanStores {
         "too few row pages: " + ForcedForms.declined());
   }
 
+  /** One page of rows, then so many slotted ones, and so on. */
+  static void writeMixed(final Path location, final int records, final int slottedBetween) {
+    final long rowPages = ForcedForms.rowPages();
+    final long slottedPages = ForcedForms.slottedPages();
+    try (final ForcedForms _ = ForcedForms.on((pageKey, _) -> pageKey % (slottedBetween + 1) == 0)) {
+      write(location, records);
+    }
+    assertTrue(ForcedForms.rowPages() > rowPages + 2 && ForcedForms.slottedPages() > slottedPages + 2,
+        "one form only: " + ForcedForms.declined());
+  }
+
   static void clearCaches() {
     ProjectionIndexCatalog.clearCache();
     Databases.clearGlobalCaches();

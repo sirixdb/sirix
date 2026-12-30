@@ -19,6 +19,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -63,13 +64,17 @@ final class RowRecordWorkBudgetTest {
 
   /** A row for each value: an object with one field. */
   private static List<RowRecordFixture> texts(final List<byte[]> texts) {
+    return rows(50, texts.stream().map(RowRecordFixture::text).toList());
+  }
+
+  private static List<RowRecordFixture> rows(final int kind, final List<byte[]> values) {
     final List<RowRecordFixture> records = new ArrayList<>();
-    for (int row = 0; row < texts.size(); row++) {
+    for (int row = 0; row < values.size(); row++) {
       final int root = 2 * row;
       records.add(new RowRecordFixture(root, 24, new long[] {FAR, root + 2, root - 1, root + 1, root + 1}, 1, 1, -1, -1,
           -1, 1, null));
-      records.add(new RowRecordFixture(root + 1, 50, new long[] {root, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
-          RowRecordFixture.text(texts.get(row))));
+      records.add(new RowRecordFixture(root + 1, kind, new long[] {root, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1,
+          values.get(row)));
     }
     return records;
   }
@@ -94,11 +99,14 @@ final class RowRecordWorkBudgetTest {
                .assertExactly(EngineWorkCounters.ROW_SHAPE_LONGS, 1, "more than the head of the record");
   }
 
-  /** Eight bytes at a time from eight to 64 bytes; the last load may overlap. Other lengths are copied by the platform. */
+  /**
+   * A text in its row takes the two longs of its column and one word, which has its start and both of its ends (FMT-264).
+   * From eight to 24 bytes it is copied eight at a time; the last load may overlap. The platform copies other lengths.
+   */
   @Test
   void aShortTextTakesOneLoadForEightBytes() {
-    final int[] lengths = {7, 8, 9, 15, 16, 17, 24, 63, 64, 65};
-    final int[] loads = {0, 1, 2, 2, 2, 3, 3, 8, 8, 0};
+    final int[] lengths = {7, 8, 9, 15, 16, 17, 23, 24, 25, 64, 65};
+    final int[] loads = {0, 1, 2, 2, 2, 3, 3, 3, 0, 0, 0};
     final List<byte[]> texts = new ArrayList<>();
     for (int i = 0; i < lengths.length; i++) {
       texts.add(String.valueOf((char) ('a' + i)).repeat(lengths[i]).getBytes(StandardCharsets.US_ASCII));
@@ -107,6 +115,7 @@ final class RowRecordWorkBudgetTest {
     reader.moveTo(rows, 1);
     reader.text(); // the places of the shape are known from here on
     final long find = pageLongs(reader::text);
+    assertEquals(3, find, "loads for the place of a text");
     for (int i = 0; i < lengths.length; i++) {
       reader.moveTo(rows, 2 * i + 1);
       final long loaded = pageLongs(reader::text);
@@ -139,6 +148,51 @@ final class RowRecordWorkBudgetTest {
         final long loads = loadsOfPacked(text, numbers);
         assertEquals(loads, pageLongs(() -> assertArrayEquals(text, reader.text())), "loads for the text of row " + row);
         assertEquals(loads, pageLongs(() -> assertTrue(reader.isText(text))), "loads to compare the text of row " + row);
+      }
+      closePage();
+    }
+  }
+
+  /** A packed text of a dictionary needs both halves of its value, its code and its length. */
+  @Test
+  void aPackedTextOfADictionaryTakesFourLoadsAndThoseOfItsBytes() {
+    final List<byte[]> texts = new ArrayList<>();
+    for (int row = 0; row < 200; row++) {
+      texts.add(Integer.toString(1_000_003 * (1 + row * row % 7)).getBytes(StandardCharsets.US_ASCII));
+    }
+    final RowPage rows = open(texts(texts));
+    reader.moveTo(rows, 1);
+    reader.text(); // the places of the shape are known from here on
+    for (int row = 0; row < texts.size(); row++) {
+      reader.moveTo(rows, 2 * row + 1);
+      final byte[] text = texts.get(row);
+      assertEquals(4, pageLongs(() -> assertArrayEquals(text, reader.text())), "loads for the text of row " + row);
+    }
+  }
+
+  /**
+   * A packed decimal stays packed. It needs both halves of its value and its number; in a dictionary its code and the
+   * smallest number of the column as well.
+   */
+  @Test
+  void aPackedDecimalTakesThreeLoadsAndFiveFromADictionary() {
+    for (final boolean dictionary : new boolean[] {false, true}) {
+      final List<BigDecimal> numbers = new ArrayList<>();
+      for (int row = 0; row < 200; row++) {
+        numbers.add(BigDecimal.valueOf(dictionary
+            ? 1_234_567_891L * (1 + row % 5)
+            : 40_009L * row, 2));
+      }
+      final RowPage rows = open(rows(49, PackedColumnFixture.decimals(
+          numbers.stream().map(BigDecimal::toString).toArray(String[]::new))));
+      reader.moveTo(rows, 1);
+      reader.numberValue(); // the places of the shape are known from here on
+      for (int row = 0; row < numbers.size(); row++) {
+        reader.moveTo(rows, 2 * row + 1);
+        final BigDecimal number = numbers.get(row);
+        assertEquals(dictionary
+            ? 5
+            : 3, pageLongs(() -> assertEquals(number, reader.numberValue())), "loads for the number of row " + row);
       }
       closePage();
     }

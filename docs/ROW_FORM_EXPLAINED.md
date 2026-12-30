@@ -256,7 +256,7 @@ It does so only if writing the number back gives exactly the same text. A date l
 
 ### Texts
 
-If texts repeat on a page and the different ones take at most 80 % of the space, the page keeps each text once in a dictionary. Otherwise each row keeps its own texts, one after the other, and its word on the page says where they end.
+If texts repeat on a page and it takes less space that way, the page keeps each text once in a dictionary. Otherwise each row keeps its own texts, one after the other, and its word on the page says where they end.
 
 This dictionary is not the names index. The names index holds field names such as "customer", once for the whole resource. The dictionary on the page holds values such as "Meyer", only for this page. So a page can be read without looking anywhere else for its values, and its numbers stay tiny: one bit is enough for two customers.
 
@@ -295,7 +295,7 @@ Every position follows from additions, and no other contract is read. The reader
 
 ### What opening a page costs
 
-When a page comes from disk, SirixDB checks it once and adds a small table. The table depends on the number of rows, shapes and values in a shape, not on the number of records. Opening takes about 360,000 processor instructions instead of 4,090,000 for a page in the slotted form.
+When a page comes from disk, SirixDB checks it once and adds a small table. The table depends on the number of rows, shapes and values in a shape, not on the number of records. Opening takes about 340,000 processor instructions instead of 4,020,000 for a page in the slotted form.
 
 ### What reading costs
 
@@ -303,15 +303,15 @@ The counts below are processor instructions for one read, not times. Fewer is be
 
 | What is read | Page at hand: slotted | Page at hand: rows | Random node: slotted | Random node: rows |
 | --- | ---: | ---: | ---: | ---: |
-| go to a node | 333 | 181 | 1,371 | 1,140 |
-| go to it, then read four links, the number of children and both revisions | 1,167 | 549 | 2,204 | 1,615 |
-| its name | 604 | 234 | 1,786 | 1,201 |
-| a text | 749 | 642 | 1,972 | 1,655 |
-| a time as text | 765 | 654 | 1,987 | 1,667 |
-| a number | 551 | 314 | 1,695 | 1,324 |
-| an object with all its fields | 4,063 | 1,694 | 5,102 | 2,689 |
-| a copy of a node, of which one field is read | 615 | 417 | 1,057 | 834 |
-| a copy of a node that is kept | 1,095 | 851 | 1,545 | 1,271 |
+| go to a node | 333 | 181 | 1,371 | 1,139 |
+| go to it, then read four links, the number of children and both revisions | 1,167 | 548 | 2,204 | 1,623 |
+| its name | 604 | 232 | 1,786 | 1,201 |
+| a text | 749 | 641 | 1,972 | 1,653 |
+| a time as text | 765 | 654 | 1,987 | 1,665 |
+| a number | 551 | 311 | 1,695 | 1,322 |
+| an object with all its fields | 4,063 | 1,693 | 5,102 | 2,688 |
+| a copy of a node, of which one field is read | 615 | 415 | 1,057 | 819 |
+| a copy of a node that is kept | 1,095 | 850 | 1,545 | 1,256 |
 
 Every number is lower with rows. A *copy* is a node that is handed out on its own, without a place in the document that one walks through. It
 notes where its record stands and reads a field when somebody asks. If the page has left the memory by then, it says so instead of
