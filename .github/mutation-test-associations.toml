@@ -1066,7 +1066,7 @@ tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest"]
 
 [[association]]
 class = "io.sirix.settings.VersioningType"
-tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest", "io.sirix.settings.FragmentChainRulesTest", "io.sirix.settings.NodeHistoryCombineThreadsTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest"]
+tests = ["io.sirix.access.trx.page.DifferentialPageHistoryTest", "io.sirix.settings.VersioningTypeFsstMetadataCopyTest", "io.sirix.settings.FragmentChainRulesTest", "io.sirix.settings.NodeHistoryCombineThreadsTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.access.trx.page.OwnedFragmentChecksumsTest"]
 
 [[association]]
 class = "io.sirix.index.interval.OrderedStore"
