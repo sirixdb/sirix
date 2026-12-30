@@ -133,14 +133,16 @@ public final class TreeMatcher {
       matchIds();
     }
     matchDocumentRoots();
-    matchUniqueSubtrees();
-    matchChildren(false);
+    matchUniqueSubtrees(SIGNIFICANT);
+    matchChildren(false, false);
     matchRepeatedSubtrees(SIGNIFICANT);
     matchSimilarTexts();
-    matchChildren(true);
+    matchChildren(true, false);
+    matchUniqueSubtrees(0);
+    matchChildren(true, true);
     matchRepeatedSubtrees(0);
     matchParents();
-    matchChildren(true);
+    matchChildren(true, true);
   }
 
   /**
@@ -251,9 +253,9 @@ public final class TreeMatcher {
     positions.mergeInt(hash, node, (first, second) -> UNMATCHED);
   }
 
-  private void matchUniqueSubtrees() {
-    final Long2IntOpenHashMap oldSubtrees = uniqueSubtrees(oldTree, newOfOld);
-    final Long2IntOpenHashMap newSubtrees = uniqueSubtrees(newTree, oldOfNew);
+  private void matchUniqueSubtrees(final int minimumWeight) {
+    final Long2IntOpenHashMap oldSubtrees = uniqueSubtrees(oldTree, minimumWeight);
+    final Long2IntOpenHashMap newSubtrees = uniqueSubtrees(newTree, minimumWeight);
     for (int node = 1; node < newTree.size();) {
       // In document order a subtree comes before the subtrees in it, so the largest one wins.
       final long hash = newTree.subtree(node);
@@ -267,10 +269,10 @@ public final class TreeMatcher {
     }
   }
 
-  private static Long2IntOpenHashMap uniqueSubtrees(final TreeSnapshot tree, final int[] partners) {
+  private static Long2IntOpenHashMap uniqueSubtrees(final TreeSnapshot tree, final int minimumWeight) {
     final Long2IntOpenHashMap subtrees = positions();
     for (int node = 1; node < tree.size(); node++) {
-      if (partners[node] == UNMATCHED && tree.weight(node) >= SIGNIFICANT) {
+      if (tree.weight(node) >= minimumWeight) {
         putIfOnly(subtrees, tree.subtree(node), node);
       }
     }
@@ -451,15 +453,16 @@ public final class TreeMatcher {
    *
    * @param weakEvidence whether to go on to the name and the position
    */
-  private void matchChildren(final boolean weakEvidence) {
+  private void matchChildren(final boolean weakEvidence, final boolean lastResort) {
     for (int node = 0; node < newTree.size(); node++) {
       if (oldOfNew[node] != UNMATCHED) {
-        matchChildren(oldOfNew[node], node, weakEvidence);
+        matchChildren(oldOfNew[node], node, weakEvidence, lastResort);
       }
     }
   }
 
-  private void matchChildren(final int oldParent, final int newParent, final boolean weakEvidence) {
+  private void matchChildren(final int oldParent, final int newParent, final boolean weakEvidence,
+      final boolean lastResort) {
     if (newTree.isObject(newParent)) {
       matchMembers(oldParent, newParent);
     }
@@ -484,8 +487,10 @@ public final class TreeMatcher {
     if (weakEvidence) {
       collectOpen();
       matchRenamed();
-      matchOnlyOnes();
-      matchPositions(oldParent);
+      if (lastResort) {
+        matchOnlyOnes();
+        matchPositions(oldParent);
+      }
     }
   }
 
@@ -597,6 +602,7 @@ public final class TreeMatcher {
 
   /** Matches the only open child of a name with the only one on the other side. */
   private void matchOnlyOnes() {
+    collectOpen();
     for (int i = 0; i < oldOpen.size(); i++) {
       putIfOnly(heads, oldTree.label(oldOpen.getInt(i)), oldOpen.getInt(i));
     }

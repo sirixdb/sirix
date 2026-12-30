@@ -33,6 +33,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -131,6 +132,52 @@ final class ImportIdentityPropertyTest {
     } finally {
       Databases.removeDatabase(directory);
       Files.deleteIfExists(directory.getParent());
+    }
+  }
+
+  @Property(tries = 40)
+  void uniquePartsOfAnySizeKeepTheirKeysAcrossNewWrappers(@ForAll final long seed,
+      @ForAll final boolean xml, @ForAll @IntRange(min = 2, max = 20) final int count) throws IOException {
+    final Random random = new Random(seed);
+    final List<String> texts = new ArrayList<>();
+    final List<String> stored = new ArrayList<>();
+    final List<String> imported = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      final String text = Character.toString((char) ('a' + i)).repeat(1 + random.nextInt(16));
+      texts.add(text);
+      stored.add(xml
+          ? "<p>" + text + "</p>"
+          : "\"" + text + "\"");
+    }
+    for (int i = count - 1; i >= 0; i--) {
+      imported.add(xml
+          ? "<q>" + stored.get(i) + "</q>"
+          : "[" + stored.get(i) + "]");
+    }
+    imported.add(xml
+        ? "<p>new</p>"
+        : "\"new\"");
+    final String before = xml
+        ? "<l>" + String.join("", stored) + "</l>"
+        : "[" + String.join(",", stored) + "]";
+    final String after = xml
+        ? "<l>" + String.join("", imported) + "</l>"
+        : "[" + String.join(",", imported) + "]";
+    final Path directory = Files.createTempDirectory("unique-small-import");
+    try {
+      final ImportFixture.Identity identity = xml
+          ? ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, before, after,
+              UnaryOperator.identity(), UnaryOperator.identity())
+          : ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, before, after,
+              UnaryOperator.identity(), UnaryOperator.identity());
+      for (final String text : texts) {
+        assertEquals(identity.before().get(text).key(), identity.after().get(text).key(), text);
+        if (xml) {
+          assertEquals(identity.before().get(text).parent(), identity.after().get(text).parent(), text);
+        }
+      }
+    } finally {
+      Files.deleteIfExists(directory);
     }
   }
 

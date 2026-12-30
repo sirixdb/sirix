@@ -102,8 +102,11 @@ are the values read from the store. No object is made for a node or a pair.
   its key. The other way, a new node for a text with no common word, gives a cleaner history for
   replaced sentences and costs the history of numbers, dates and single words, which are the common
   change of values in JSON.
-- *A unique equal subtree beats its place, a small one does not.* The bar is 12 (nodes and letters). A
-  lower bar lets "yes" move through the document; a higher one loses short headings.
+- *A unique equal subtree of any size beats name and position fallbacks.* Significant subtrees
+  (12 nodes and letters) are found first; small ones follow content evidence among matched parents
+  and precede the last resorts. The single-edit rule takes precedence: a changed value stays in
+  its retained context. Otherwise a short value that disappears in one place and appears in
+  another counts as moved.
 - *Beside a kept neighbour before the ends of the list.* Equal entries are told apart by what stands
   beside them, and only then by the beginning and the end of the list. The price: a repeated entry at
   the front follows its neighbour when that one moves.

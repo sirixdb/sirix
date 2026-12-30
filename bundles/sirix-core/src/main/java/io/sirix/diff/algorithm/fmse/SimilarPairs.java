@@ -114,7 +114,7 @@ final class SimilarPairs {
     final int least = (int) (threshold * ONE);
     for (int item = 0; item < newNodes.size(); item++) {
       propose(item, size);
-      final int count = selectBest(oldNodes, newNodes.getInt(item));
+      final int count = selectBest(oldNodes, item, newNodes.getInt(item));
       Arrays.sort(best, 0, count);
       for (int i = 0; i < count; i++) {
         final int similarity = similarity(best[i], item);
@@ -193,24 +193,33 @@ final class SimilarPairs {
   }
 
   /** Puts the candidates with the highest scores into {@link #best}. */
-  private int selectBest(final IntArrayList oldNodes, final int newNode) {
+  private int selectBest(final IntArrayList oldNodes, final int newItem, final int newNode) {
     int count = 0;
     for (int i = 0; i < touched.size(); i++) {
       final int oldItem = touched.getInt(i);
-      if (count == CANDIDATES && scores[best[count - 1]] >= scores[oldItem]
+      if (count == CANDIDATES && !better(oldItem, best[count - 1], newItem)
           || !filter.mayMatch(oldNodes.getInt(oldItem), newNode)) {
         continue;
       }
       int position = count < CANDIDATES
           ? count++
           : count - 1;
-      while (position > 0 && scores[best[position - 1]] < scores[oldItem]) {
+      while (position > 0 && better(oldItem, best[position - 1], newItem)) {
         best[position] = best[position - 1];
         position--;
       }
       best[position] = oldItem;
     }
     return count;
+  }
+
+  private boolean better(final int first, final int second, final int newItem) {
+    final int newWeight = newBags.weight(newItem);
+    final long firstScore = (long) Math.min(scores[first], Math.min(oldBags.weight(first), newWeight))
+        * (oldBags.weight(second) + newWeight);
+    final long secondScore = (long) Math.min(scores[second], Math.min(oldBags.weight(second), newWeight))
+        * (oldBags.weight(first) + newWeight);
+    return firstScore > secondScore || firstScore == secondScore && first < second;
   }
 
   /** The share of the words that both nodes have, repeated words counted once for each repetition. */

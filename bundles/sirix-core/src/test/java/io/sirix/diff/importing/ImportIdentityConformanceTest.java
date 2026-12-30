@@ -264,6 +264,63 @@ final class ImportIdentityConformanceTest {
     assertNotEquals(before.section(), after.parent());
   }
 
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void normalizedSimilarityKeepsTheBestOfFiveCandidates(final Format format) {
+    final List<String> stored = new ArrayList<>();
+    for (final String suffix : List.of("a", "b", "c", "d")) {
+      stored.add("court person shall " + "extra ".repeat(20) + suffix);
+    }
+    stored.add("court person");
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT, list(format, stored),
+        list(format, List.of("court person shall")));
+
+    assertSame(identity, "court person", "court person shall");
+  }
+
+  @Test
+  void aRenamedChildDoesNotHideTheOnlyRemainingChildOfAName() {
+    final Identity identity = load(Format.XML, VersioningType.SLIDING_SNAPSHOT,
+        "<l><u><s><a>one</a>alpha beta gamma delta<a>two</a></s></u><v>unrelated legal title</v></l>",
+        "<l><u/><v>unrelated legal title<s><a>new</a>alpha beta gamma delta<b>one</b></s></v></l>");
+
+    assertEquals(requireNonNull(identity.before().get("two")).parent(),
+        requireNonNull(identity.after().get("new")).parent());
+    assertEquals(requireNonNull(identity.before().get("one")).parent(),
+        requireNonNull(identity.after().get("one")).parent());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aUniqueSmallSubtreeKeepsItsKeyBeforePositionIsUsed(final Format format) {
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT,
+        list(format, List.of("alpha", "beta")), format == Format.XML
+            ? "<l><q><p>alpha</p></q><p>gamma</p><p>beta</p></l>"
+            : "[[\"alpha\"],\"gamma\",\"beta\"]");
+
+    assertEquals(requireNonNull(identity.before().get("alpha")).key(),
+        requireNonNull(identity.after().get("alpha")).key());
+    if (format == Format.XML) {
+      assertEquals(requireNonNull(identity.before().get("alpha")).parent(),
+          requireNonNull(identity.after().get("alpha")).parent());
+    }
+    assertSame(identity, "beta", "beta");
+    assertNew(identity, "gamma");
+  }
+
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aSingleChangedValueKeepsItsContextWhenAnEqualSmallValueExistsElsewhere(final Format format) {
+    final Identity identity = load(format, VersioningType.SLIDING_SNAPSHOT, format == Format.XML
+        ? "<l><s><p>alpha</p></s><q><p>beta</p></q></l>"
+        : "[[\"alpha\"],[\"beta\"]]", format == Format.XML
+            ? "<l><s><p>beta</p></s><q><p>beta</p></q></l>"
+            : "[[\"beta\"],[\"beta\"]]");
+
+    assertSame(identity, "alpha", "beta");
+    assertSame(identity, "beta", "beta#2");
+  }
+
   /** After an exchange each entry is still the one with its text. */
   @ParameterizedTest
   @EnumSource(Format.class)
