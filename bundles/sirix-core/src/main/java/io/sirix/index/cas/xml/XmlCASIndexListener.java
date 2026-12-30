@@ -10,6 +10,9 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.sirix.index.cas.CASIndexListener;
 import org.jspecify.annotations.Nullable;
+import it.unimi.dsi.fastutil.longs.LongSet;
+
+import static java.util.Objects.requireNonNull;
 
 public final class XmlCASIndexListener implements XmlPathDependentIndexListener {
 
@@ -17,6 +20,30 @@ public final class XmlCASIndexListener implements XmlPathDependentIndexListener 
 
   public XmlCASIndexListener(final CASIndexListener indexListenerDelegate) {
     this.indexListenerDelegate = indexListenerDelegate;
+  }
+
+  @Override
+  public @Nullable LongSet matchedPathClasses() {
+    return indexListenerDelegate.matchedPathClasses();
+  }
+
+  @Override
+  public boolean indexesValues() {
+    return true;
+  }
+
+  @Override
+  public boolean acceptsKind(final NodeKind kind) {
+    return switch (kind) {
+      case ATTRIBUTE, COMMENT, PROCESSING_INSTRUCTION, TEXT -> true;
+      default -> false;
+    };
+  }
+
+  @Override
+  public void changeMembership(final IndexController.ChangeType type, final long nodeKey, final long pathNodeKey,
+      final @Nullable Str value) {
+    indexListenerDelegate.changeMembership(type, nodeKey, pathNodeKey, requireNonNull(value));
   }
 
   @Override

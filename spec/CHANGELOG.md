@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
+  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
+  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+
 - Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
   A rename that gives descendants new path classes also moves their PATH and CAS postings.
   No stored byte changes its form.

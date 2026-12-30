@@ -90,6 +90,17 @@ public interface IndexController<R extends NodeReadOnlyTrx & NodeCursor, W exten
     return containsIndex(IndexType.CAS);
   }
 
+  /** Whether a PATH or CAS index has a path restriction. */
+  default boolean hasPathRestrictedIndex() {
+    for (final IndexDef definition : getIndexes().getIndexDefs()) {
+      if ((definition.getType() == IndexType.PATH || definition.getType() == IndexType.CAS)
+          && !definition.getPaths().isEmpty()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /**
    * Fast-path check for name indexes.
    *

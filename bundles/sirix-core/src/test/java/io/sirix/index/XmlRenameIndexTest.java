@@ -2,9 +2,11 @@ package io.sirix.index;
 
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -27,12 +29,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -104,7 +108,85 @@ final class XmlRenameIndexTest {
     }
   }
 
+  @Test
+  @Verifies("TXN-913")
+  void restrictedIndexesTrackExclusiveRenameMembership() throws Exception {
+    final Path directory = Files.createTempDirectory("xml-rename-restricted-index");
+    final Path databasePath = directory.resolve("db");
+    Databases.createXmlDatabase(new DatabaseConfiguration(databasePath));
+    try (var database = Databases.openXmlDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("res").build());
+      try (var session = database.beginResourceSession("res"); var writer = session.beginNodeTrx()) {
+        final var entering = Set.of("/r/a", "/r/a/x", "/r/a/x/@v", "/r/a/x/pi");
+        final var leaving = Set.of("/r/b", "/r/b/x", "/r/b/x/@v", "/r/b/x/pi");
+        final var retained = Set.of("/r/a/x", "/r/b/x");
+        final var restrictions = List.of(entering, leaving, retained);
+        createRestrictedIndexes(session, writer, restrictions, 0);
+        shred(writer, "<r><b>root<x v='same'>text<!--comment--><?pi data?></x></b><unrelated/></r>");
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.moveToFirstChild());
+        final long root = writer.getNodeKey();
+        writer.setName(new QNm("a"));
+        createRestrictedIndexes(session, writer, restrictions, 3);
+        compareRestricted(writer, 3);
+        writer.commit();
+        assertTrue(writer.moveTo(root));
+        writer.setName(new QNm("b"));
+        createRestrictedIndexes(session, writer, restrictions, 6);
+        compareRestricted(writer, 6);
+        writer.commit();
+
+        // The same restrictions must also follow classes that are reassigned during a merge.
+        assertTrue(writer.moveTo(root));
+        writer.insertElementAsRightSibling(new QNm("a"));
+        writer.insertElementAsFirstChild(new QNm("x"));
+        assertTrue(writer.moveTo(root));
+        writer.setName(new QNm("a"));
+        createRestrictedIndexes(session, writer, restrictions, 9);
+        compareRestricted(writer, 9);
+        writer.rollback();
+        compareRestricted(writer, 6);
+        for (int revision = 1; revision <= 2; revision++) {
+          try (var reader = session.beginNodeReadOnlyTrx(revision)) {
+            compareRestricted(reader, revision * 3);
+          }
+        }
+      }
+    } finally {
+      Databases.removeDatabase(databasePath);
+      Files.deleteIfExists(directory);
+    }
+  }
+
+  private static void createRestrictedIndexes(final XmlResourceSession session, final XmlNodeTrx writer,
+      final List<Set<String>> restrictions, final int offset) {
+    final var controller = session.getWtxIndexController(writer.getRevisionNumber());
+    for (int i = 0; i < restrictions.size(); i++) {
+      final var paths = new HashSet<>(restrictions.get(i).stream().map(path -> parse(path, PathParser.Type.XML)).toList());
+      controller.createIndexes(Set.of(IndexDefs.createPathIdxDef(paths, offset + i, IndexDef.DbType.XML),
+          IndexDefs.createCASIdxDef(false, Type.STR, paths, offset + i, IndexDef.DbType.XML)), writer);
+    }
+  }
+
+  private static void compareRestricted(final XmlNodeReadOnlyTrx trx, final int offset) {
+    final var storage = trx.getStorageEngineReader();
+    final var view = storage.hasTrxIntentLog() ? storage.getTransactionView() : storage;
+    for (int i = 0; i < 3; i++) {
+      comparePathAndCas(view, i, offset + i);
+    }
+  }
+
+  private static void comparePathAndCas(final StorageEngineReader view, final int maintained, final int fresh) {
+    assertAll(
+        () -> assertEquals(entries(HOTLongIndexReader.create(view, IndexType.PATH, fresh).iterator()),
+            entries(HOTLongIndexReader.create(view, IndexType.PATH, maintained).iterator()), "PATH " + maintained),
+        () -> assertEquals(entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, fresh).iterator()),
+            entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, maintained).iterator()), "CAS " + maintained));
+  }
+
   @Property(tries = 24)
+  @Verifies("TXN-913")
   void eachRevisionAgreesWithAFreshBuild(@ForAll final long seed) throws Exception {
     for (final VersioningType versioning : VersioningType.values()) {
       final Random random = new Random(seed);
@@ -115,6 +197,8 @@ final class XmlRenameIndexTest {
         database.createResource(ResourceConfiguration.newBuilder("res").versioningApproach(versioning).build());
         try (var session = database.beginResourceSession("res"); var writer = session.beginNodeTrx()) {
           createIndexes(session, writer, 0);
+          final var restrictions = List.of(Set.of("/r/a//x", "/r/b/x", "/r/a/x/@v"));
+          createRestrictedIndexes(session, writer, restrictions, 100);
           final StringBuilder document = new StringBuilder("<r>");
           for (int i = 0, count = 2 + random.nextInt(5); i < count; i++) {
             final String name = name(random);
@@ -141,10 +225,20 @@ final class XmlRenameIndexTest {
               }
             }
             compareFresh(session, writer, revision);
+            createRestrictedIndexes(session, writer, restrictions, 100 + revision);
+            final var view = writer.getStorageEngineReader().getTransactionView();
+            for (int previous = 0; previous < revision; previous++) {
+              comparePathAndCas(view, 100 + previous, 100 + revision);
+            }
             writer.commit();
           }
           for (int revision = 1; revision <= 4; revision++) {
             compareRevision(session, revision, revision);
+            try (var reader = session.beginNodeReadOnlyTrx(revision)) {
+              for (int previous = 0; previous < revision; previous++) {
+                comparePathAndCas(reader.getStorageEngineReader(), 100 + previous, 100 + revision);
+              }
+            }
           }
         }
       } finally {

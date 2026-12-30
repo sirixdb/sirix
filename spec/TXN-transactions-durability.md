@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), the consistency of the path summary after every write (TXN-911), and that a write takes effect or is refused (TXN-912). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
+Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), the consistency of the path summary after every write (TXN-911), that a write takes effect or is refused (TXN-912), and restricted index membership after a retained-class rename (TXN-913). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
 
 ## Requirements
 
@@ -1952,6 +1952,26 @@ record in a page, outside it. The page is an implementation detail, so:
 A rename with hashing disabled performs no own-hash computation: it has no hash state to
 maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHashesComputesNoHash`.
 
+### TXN-913 — Restricted index membership follows a retained path class
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`adaptPathForChangedNode`
+- **Verified by:** [XmlRenameIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/XmlRenameIndexTest.java):`restrictedIndexesTrackExclusiveRenameMembership`, `eachRevisionAgreesWithAFreshBuild`; [XmlFilteredRenameIndexQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlFilteredRenameIndexQueryTest.java):`filteredPathIndexAfterAnExclusivePathIsRenamed`
+- **Evidence class:** code+test (focused execution)
+- **Gap/note:** Restricted PATH and CAS definitions depend on path expressions, even when a rename preserves the numeric path class key.
+
+1. If an XML rename keeps the path classes of its descendants, a PATH or CAS index restricted to
+   path expressions MUST add the postings of classes that begin to match its expressions and remove
+   the postings of classes that cease to match. A posting whose class still matches or still fails
+   to match MUST remain as before. CAS values that inherit a parent's class follow that class.
+2. Before commit and in every committed revision, these postings MUST equal a fresh build of the
+   index. A rollback restores the entries of the prior revision.
+3. An unrestricted PATH or CAS definition MUST incur no descendant index maintenance on a retained-class
+   rename. Restricted definitions incur a document subtree walk only if their matching class membership
+   changes. The implementation MUST NOT retain a list of the document records.
+
 ## Conditional write preconditions (TXN-311)
 
 `R` is the token revision, `head` the head revision the writer is based on, and
@@ -2145,3 +2165,4 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-910 | See [TXN-910 verification](#txn-910--hash-maintenance-of-moves-and-renames). | partial |
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
+| TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
