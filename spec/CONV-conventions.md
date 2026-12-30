@@ -292,7 +292,7 @@ Test selection for one invocation MUST equal the union of the per-source selecti
 Completed mutation analysis units MUST reach the result stream without waiting for earlier submitted units. A deadline that interrupts an unfinished unit MUST preserve the statuses of later units that already finished, without duplicating records or marking the module complete.
 If the completion adapter's wait is interrupted, it MUST propagate failure with the calling thread's interrupt status restored; a failed analysis unit MUST propagate failure without marking the run complete.
 
-Coverage MUST be collected at most once per module per run, or per part of a divided run (CONV-207): the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
+Coverage MUST be collected at most once per module per run, or per part of a divided run (CONV-207): the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, test selection, time limits or thread count; CONV-207 defines part-specific target classes, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
 
 ### CONV-206 — Scheduled full-scope mutation report
 
@@ -326,17 +326,22 @@ The lane MUST use at most 400 changed lines per analysis whenever the module-awa
 
 1. A job with at most 400 lines has one part and runs it itself; no further job starts.
 2. Otherwise the number of parts is at least the number of lines divided by 400, rounded up. A module with more than
-   400 lines is divided by itself, its lines dealt out in turn in the order of source and line, so
-   the parts of one module differ by at most one line. Modules with at most 400 lines are packed
+   400 lines is divided by itself into contiguous slices of its lines in source and line order, so
+   the parts of one module differ by at most one line and a source crosses a part boundary only
+   when its lines cross that boundary. Modules with at most 400 lines are packed
    together, whole, up to 400 lines a part.
 3. A job has at most 64 parts. When rule 2 needs more, the 400 is raised to the smallest number of lines that fits 64 parts,
    and the summary MUST say how many lines a part holds.
 
 The division MUST depend on the selection alone, so every job that computes it gets the same parts.
-Every changed line MUST be in exactly one part. A part MUST select the same target classes and tests
-for a module as an undivided run (CONV-204, CONV-205), so a mutant meets the same tests whichever
-part it is in; only the changed-line map differs. Each part has the time budget of an undivided run.
-The PR PIT controller MUST have a 4 GiB heap for the full selected coverage baseline, with
+Every changed line MUST be in exactly one part; the judge MUST check that partition against the
+selection. A part MUST select exactly the compiled classes attributed by CONV-205 to its sources
+with assigned lines, including nested classes and Kotlin file facades. A selected source with
+no new-side lines MUST be assigned once, to the first part of its module, to retain its census
+and disposition evidence. Every part MUST select the same tests for a module as an undivided
+run (CONV-204), so a mutant meets the same tests whichever part it is in. The judge MUST
+independently derive and check each part’s target scope. Each part has the time budget of an undivided run.
+The PR PIT controller MUST have a 4 GiB heap for the part’s selected coverage baseline, with
 a single-use Gradle daemon capped at 2 GiB and at most two 3 GiB minion heaps, each with a
 1 GiB direct-memory limit. An exhausted controller or failed minion MUST leave incomplete evidence.
 
@@ -345,12 +350,11 @@ of all parts, and MUST be the one an undivided run gives for the same statuses. 
 be clean when a part is missing, was made for another selection, revision or division, appears twice
 or did not complete. A disposition entry MUST be judged once, against all parts together. A mutant
 that a part's census removed because its line belongs to another part is judged where it was
-measured; a mutant on a changed line that every part removed MUST fail the run (CONV-205).
-Compare identities within each module. PIT may filter an equivalent mutant after the restriction,
+measured; a mutant on a changed line that every part targeting its class removed MUST fail the
+run (CONV-205). Compare identities within each module. PIT may filter an equivalent mutant after the restriction,
 so its presence in only the other parts' censuses does not establish that every part removed it.
-If a part reports neither a measured mutant nor a compiler-generated one for the module and another
-part's census names a mutant on one of its assigned lines, the judge MUST fail the run and name
-the empty part. This includes a part whose only mutants PIT filtered as equivalent, since the
+If a part has assigned lines for a module yet reports neither a measured mutant nor a
+compiler-generated one for that module, the judge MUST fail the run and name the empty part. This includes a part whose only mutants PIT filtered as equivalent, since the
 evidence cannot distinguish it from a lost report.
 The judge compares each part with the effective analysis scope derived from its own selection:
 targets, tests, unmapped sources and their resolution, restriction flag, excluded tags, services
