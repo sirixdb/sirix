@@ -26,7 +26,6 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.io.AbstractReader;
 import io.sirix.io.Reader;
 import io.sirix.page.KeyValueLeafPage;
-import io.sirix.page.NamePage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageKind;
 import io.sirix.page.PageReference;
@@ -201,7 +200,7 @@ final class OlderFragmentChecksumsColumnReadTest {
     when(disk.read(any(PageReference.class), any(ResourceConfiguration.class))).thenReturn(head);
     when(disk.readRecordPageLazily(any(PageReference.class), any(ResourceConfiguration.class))).thenReturn(head);
     final NodeStorageEngineReader reader = spy(reader(versioning, disk, buffers));
-    doReturn(mock(NamePage.class)).when(reader).getNamePage(any());
+    doReturn(null).when(reader).getValuePage(any());
     doReturn(new PageReference().setKey(8_192)).when(reader).getLeafPageReference(2, 0, IndexType.DOCUMENT);
 
     assertNamed("too long: 2 checksums for 0",
