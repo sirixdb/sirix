@@ -1726,7 +1726,8 @@ components:
       description: |
         Unexpected server-side failure (details are logged, not returned). A
         request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout` and revert, which answer 400.
+        by `/token`, `/logout`, revert and, for a JSON body,
+        `PUT /{database}/{resource}`, which answer 400.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

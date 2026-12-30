@@ -364,7 +364,7 @@ internal class RestOpenApiConformance {
                 404 to scenario { send("PUT", "/db/new", "[1]", "text/csv") },
                 412 to scenario { send("PUT", RESOURCE, "[1]", JSON, "If-None-Match" to "*") },
                 428 to scenario { requirePreconditions(); send("PUT", RESOURCE, "[1]") },
-                500 to scenario { send("PUT", "/db/new", TRUNCATED) },
+                500 to scenario { send("PUT", "/new/res", "<a", "application/xml") },
             ),
             "updateOrQueryResource" to mapOf(
                 200 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", """{"b":1}""") },
