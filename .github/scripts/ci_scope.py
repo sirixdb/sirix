@@ -414,7 +414,7 @@ def read_job_page(request, deadline):
 
 
 def fetch_jobs(api, repository, run_id, token):
-    """Fetch every attempt, refusing a partial or changing list before judgment."""
+    """Fetch every attempt, refusing incomplete evidence or a changing total before judgment."""
     deadline = time.monotonic() + JOB_FETCH_SECONDS
     pages, seen = [], set()
     total = None
