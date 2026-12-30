@@ -408,22 +408,18 @@ A change with more than 400 changed lines for one of the two jobs is **divided**
 ([CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs)): `Build`
 lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
 analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
-their evidence and gives the one verdict (`judge --parts DIR`). Up to 64 parts per lane keep the
-400-line budget for single-module changes of up to 25,600 lines. When module packing needs more
-parts, the line budget grows only as far as the ceiling requires. Each part keeps the complete
-selected target and test scope of its module, including tests associated with sources assigned to
-other parts. A missing, foreign, unfinished or scope-mismatched part fails the verdict.
+their evidence and gives the one verdict (`judge --parts DIR`). CONV-207 owns the part ceiling,
+overflow rules, complete per-module selection and evidence-completeness requirements.
 To judge a large change locally, run
 `select`, then `run --part K/N --output DIR/pr-mutation-part-K` for every part on a copy of the
 selection, then `judge --parts DIR --output ORIGINAL_OUTPUT`. Keep its requirement-test
 selection identical to the one supplied to each part.
 
-The PIT controller has a 4 GiB heap for that coverage baseline. Each part uses a 2 GiB single-use
-Gradle daemon and up to two 3 GiB minion heaps, each with a 1 GiB direct-memory limit (REST uses
-one minion). The configured heap and direct-memory limits total 14 GiB for core, query and other
-non-REST modules, leaving the rest of the 16 GiB Linux runner for JVM native memory and the OS.
-The controller terminates on heap exhaustion, and failed or timed-out parts leave incomplete
-evidence. The Build job asks the configured PIT task for its memory settings in
+CONV-207 also owns the controller, Gradle and minion memory limits. REST uses one minion;
+other modules use two. The configured heap and direct-memory limits total 14 GiB for non-REST
+modules, leaving the rest of the 16 GiB Linux runner for JVM native memory and the OS. The
+controller terminates on heap exhaustion. The Build job asks the configured PIT task for its
+memory settings in
 [pr_mutation_build_contract.py](../.github/scripts/tests/pr_mutation_build_contract.py).
 
 A deadline kills the
