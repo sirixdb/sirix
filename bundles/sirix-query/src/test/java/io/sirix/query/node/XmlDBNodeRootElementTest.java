@@ -8,6 +8,8 @@ import io.brackit.query.jdm.Kind;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixUsageException;
@@ -22,6 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InOrder;
 
 import java.nio.file.Path;
 
@@ -30,6 +33,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * JAPI-304 for the node API of the query module: no call makes a second root element, whether it
@@ -205,6 +212,61 @@ final class XmlDBNodeRootElementTest {
     assertSame(cause, assertThrows(AssertionError.class, () -> node.append(broken)));
     assertEquals(1, cause.getSuppressed().length, "the failure of the rollback is attached");
     assertFalse(session().hasRunningNodeWriteTrx());
+  }
+
+  /** Clause 5 for every form of a replacement and for a new attribute: a failure ends the writer. */
+  @ParameterizedTest
+  @ValueSource(strings = {"kind", "node", "parser", "attribute"})
+  void aReplacementThatIsRefusedReleasesItsWriter(final String form) {
+    storeWithNeighbours();
+    final String document = document();
+    final Node<?> element = constructed();
+    final XmlDBNode comment = store.lookup("db").getDocument("r").getFirstChild();
+    assertThrows(RuntimeException.class, () -> {
+      switch (form) {
+        case "kind" -> comment.replaceWith(Kind.ELEMENT, NAME, null);
+        case "node" -> comment.replaceWith(element);
+        case "parser" -> comment.replaceWith(new DocumentParser("<s/>"));
+        default -> comment.setAttribute(element);
+      }
+    });
+    assertFalse(session().hasRunningNodeWriteTrx());
+    assertEquals(document, document());
+  }
+
+  /** A call on a node of an older revision changes that revision, not the newest one. */
+  @Test
+  void aCallOnAnOlderRevisionStartsFromThatRevision() {
+    update("xn:store('db','r',<r><a/></r>)");
+    final int revision = mostRecentRevision();
+    update("insert node <late/> into " + DOC + "/r");
+    final XmlDBNode old = store.lookup("db").getDocument("r", revision).getFirstChild();
+    final XmlDBNode inserted = old.getFirstChild().append(Kind.ELEMENT, NAME, null);
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    assertEquals("<r><a><s/></a></r>", document());
+  }
+
+  /** Clause 5 when the call fails before its first change. */
+  @Test
+  void aWriterThatCannotShowTheRevisionOfTheNodeIsReleased() {
+    final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class);
+    final XmlResourceSession resource = mock(XmlResourceSession.class);
+    final XmlNodeTrx writer = mock(XmlNodeTrx.class);
+    final SirixUsageException cause = new SirixUsageException("no such revision");
+    when(reader.getResourceSession()).thenReturn(resource);
+    when(resource.getResourceConfig()).thenReturn(ResourceConfiguration.newBuilder("r").build());
+    when(reader.getRevisionNumber()).thenReturn(1);
+    when(reader.moveTo(anyLong())).thenReturn(true);
+    when(resource.getMostRecentRevisionNumber()).thenReturn(2);
+    when(resource.beginNodeTrx()).thenReturn(writer);
+    when(writer.revertTo(1)).thenThrow(cause);
+    final XmlDBNode node = new XmlDBNode(reader, mock(XmlDBCollection.class));
+    assertSame(cause, assertThrows(SirixUsageException.class, () -> node.append(Kind.ELEMENT, NAME, null)));
+    final InOrder order = inOrder(writer);
+    order.verify(writer).rollback();
+    order.verify(writer).close();
   }
 
   /** Clause 5 for a node that cannot be stored where the call puts it. */
