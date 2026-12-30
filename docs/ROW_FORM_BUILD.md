@@ -1070,7 +1070,7 @@ The scans were written before the packed columns, and the packed columns before 
 ### For the sessions whose branches are part of this one
 
 This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ba085878d`), the scans (`9fb8608d7`), the
-joined format with main (`71826f2d8`) and the [storage base](STORAGE_BASE.md) (`849b24a39`). Whoever goes on with one of them takes this branch first. What is different here:
+joined format with main (`e2bf1ea3f`) and the [storage base](STORAGE_BASE.md) (`849b24a39`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:

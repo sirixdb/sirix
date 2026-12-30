@@ -447,12 +447,24 @@ public abstract class AbstractHOTIndexReader<K> {
         final HOTTrieReader.LowerBoundResult lowerBound = trie.lowerBound(rootRef, fromBytes, compositeLen);
         HOTLeafPage leaf = lowerBound.leaf;
         int idx = lowerBound.indexInLeaf;
+        // The seek found chunk 0 itself. Its key is the one that was sought, so the walk neither
+        // compares it again nor takes its length and its chunk number out of the leaf.
+        boolean atChunkZero = lowerBound.exact;
         boolean torn = false;
         while (leaf != null) {
           boolean stop = false;
           try {
             final int entryCount = leaf.getEntryCount();
             while (idx < entryCount) {
+              if (atChunkZero) {
+                atChunkZero = false;
+                if (!accumulator.addChunk(leaf, leaf.valueRef(idx), 0L, trie)) {
+                  torn = true;
+                  break;
+                }
+                idx++;
+                continue;
+              }
               final int cmp = leaf.compareKeyPrefix(idx, prefixBuf, prefixLen);
               if (cmp > 0) {
                 stop = true;
