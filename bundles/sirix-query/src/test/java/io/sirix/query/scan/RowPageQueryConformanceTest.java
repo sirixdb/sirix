@@ -30,10 +30,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * FMT-272, rule 11, for the scans: a store with row pages answers each query as the same store without,
- * whichever of the executor's ways the query takes. The scans read a row page through its slotted form.
+ * FMT-272, rule 11, and FMT-279, rules 1 and 3: a store with row pages answers each query as the
+ * same store without, whichever of the executor's ways the query takes, and no scan makes the
+ * slotted form of a row page.
  */
 @Verifies("FMT-272")
+@Verifies("FMT-279")
 @Isolated
 final class RowPageQueryConformanceTest {
 
@@ -66,12 +68,12 @@ final class RowPageQueryConformanceTest {
       "count(for $u in " + RECORD + " where (some $t in $u.list[] satisfies $t eq \"tag 2\") return $u)",
       "count(for $v in distinct-values(for $u in " + RECORD + " return $u.at) return $v)",
       "for $r in (1, 2, 3) return count(jn:doc('db','r',$r)[])",
-      "for $r in (1, 2, 3) return sum(for $u in jn:doc('db','r',$r)[] return $u.id)",
-      "jn:diff('db','r',1,3)", "for $o in jn:all-times(" + DOCUMENT + "[3].name) return $o");
+      "for $r in (1, 2, 3) return sum(for $u in jn:doc('db','r',$r)[] return $u.id)", "jn:diff('db','r',1,3)",
+      "for $o in jn:all-times(" + DOCUMENT + "[3].name) return $o");
 
-  private static final List<String> UPDATES = List.of(
-      "let $d := " + DOCUMENT + " return replace json value of $d[3].name with \"another\"",
-      "let $d := " + DOCUMENT + " return append json {\"id\":5000,\"name\":\"name 3\",\"price\":1.5,\"on\":true} into $d");
+  private static final List<String> UPDATES =
+      List.of("let $d := " + DOCUMENT + " return replace json value of $d[3].name with \"another\"", "let $d := "
+          + DOCUMENT + " return append json {\"id\":5000,\"name\":\"name 3\",\"price\":1.5,\"on\":true} into $d");
 
   @TempDir
   Path directory;
@@ -88,17 +90,27 @@ final class RowPageQueryConformanceTest {
       json.append(i == 0
           ? "{"
           : ",{");
-      json.append("\"id\":").append(i).append(",\"at\":\"2024-03-").append(i % 28 + 101).deleteCharAt(json.length() - 3);
+      json.append("\"id\":")
+          .append(i)
+          .append(",\"at\":\"2024-03-")
+          .append(i % 28 + 101)
+          .deleteCharAt(json.length() - 3);
       json.append('T').append(i % 24 + 100).deleteCharAt(json.length() - 3).append(":15:00Z\"");
       json.append(",\"name\":\"name ").append(i % 9).append('"');
       json.append(",\"price\":").append(i % 97).append('.').append(i % 10);
       json.append(",\"on\":").append(i % 3 == 0);
       if (i % 5 != 0) {
-        json.append(",\"sparse\":").append(i % 11 == 0
-            ? "null"
-            : "\"t" + i % 4 + '"');
+        json.append(",\"sparse\":")
+            .append(i % 11 == 0
+                ? "null"
+                : "\"t" + i % 4 + '"');
       }
-      json.append(",\"list\":[\"tag ").append(i % 6).append("\",").append(i).append("],\"in\":{\"deep\":").append(i * 2);
+      json.append(",\"list\":[\"tag ")
+          .append(i % 6)
+          .append("\",")
+          .append(i)
+          .append("],\"in\":{\"deep\":")
+          .append(i * 2);
       json.append("}}");
     }
     return json.append(']').toString();
@@ -106,8 +118,8 @@ final class RowPageQueryConformanceTest {
 
   private static void run(final Path location, final VersioningType versioning, final List<String> queries) {
     try (var store = BasicJsonDBStore.newBuilder().location(location).versioningType(versioning).build();
-        var context = SirixQueryContext.createWithJsonStoreAndCommitStrategy(store,
-            SirixQueryContext.CommitStrategy.AUTO);
+        var context =
+            SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, SirixQueryContext.CommitStrategy.AUTO);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       queries.forEach(query -> new Query(chain, query).evaluate(context));
     }
@@ -121,11 +133,12 @@ final class RowPageQueryConformanceTest {
     for (final String query : QUERIES) {
       Databases.clearGlobalCaches();
       try (var store = BasicJsonDBStore.newBuilder().location(location).build();
-          var context = SirixQueryContext.createWithJsonStore(store);
-          var chain = SirixCompileChain.createWithJsonStore(store)) {
+          var context = SirixQueryContext.createWithJsonStore(store)) {
         for (int i = 0; i < 2; i++) {
           final StringWriter answer = new StringWriter();
-          try (PrintWriter out = new PrintWriter(answer)) {
+          // The executor of a chain keeps the results of its queries, so the second run needs one of its own
+          // to scan.
+          try (var chain = SirixCompileChain.createWithJsonStore(store); PrintWriter out = new PrintWriter(answer)) {
             new StringSerializer(out).serialize(new Query(chain, query).execute(context));
           }
           answers.add(query + "\n  = " + answer);
@@ -159,6 +172,6 @@ final class RowPageQueryConformanceTest {
     for (int i = 0; i < expected.size(); i++) {
       assertEquals(expected.get(i), answers.get(i));
     }
-    assertTrue(ForcedForms.expandedPages() > expanded, "no scan came to a row page");
+    assertEquals(expanded, ForcedForms.expandedPages(), "a query made the slots of a row page");
   }
 }

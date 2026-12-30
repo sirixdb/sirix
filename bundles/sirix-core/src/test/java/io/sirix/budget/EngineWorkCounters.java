@@ -296,6 +296,11 @@ public final class EngineWorkCounters {
       WorkCounter.gated("hot.suffixProbeReads", "one native suffix lane inspected during binary search",
           HOTLeafPage::suffixProbeReads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
 
+  /** Words of a stored leaf's sections that were not read with one load (FMT-236). */
+  public static final WorkCounter HOT_CHECKED_WORD_LOADS =
+      WorkCounter.gated("hot.checkedWordLoads", "one word of a stored leaf read with a check of each byte's place",
+          HOTLeafPage::checkedWordLoads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
+
   /** Side-reference map accesses, including absent overflow references of inline slots. */
   public static final WorkCounter HOT_SIDE_REFERENCE_READS =
       WorkCounter.gated("hot.sideReferenceReads", "one overflow-reference map probe", HOTLeafPage::sideReferenceReads,
@@ -488,6 +493,8 @@ public final class EngineWorkCounters {
       "one load of up to eight bytes from the memory of an opened row page", RowFormDiagnostics::pageLongs);
   public static final WorkCounter ROW_LANE_WIDTHS = rowForm("rowform.laneWidths",
       "one width of a link lane compared with the best form so far", RowFormDiagnostics::laneWidths);
+  public static final WorkCounter ROW_PLACES_OF_VALUES = rowForm("rowform.placesOfValues",
+      "the place of one value written into the table of an opened row page", RowFormDiagnostics::placesOfValues);
   public static final List<WorkCounter> ROW_READS =
       List.of(ROW_PAGE_LOOKUPS, ROW_LONG_WAYS_TO_PAGES, ROW_LOOKUPS, ROW_LONG_WAYS, ROW_SHAPE_LONGS, ROW_PAGE_LONGS);
 

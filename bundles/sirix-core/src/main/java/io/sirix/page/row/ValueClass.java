@@ -53,6 +53,11 @@ public final class ValueClass {
     return (TEXT_COLUMNS >>> valueClass & 1) != 0;
   }
 
+  /** Whether the class has the texts of one form of times, stored as numbers. */
+  public static boolean isTime(final int valueClass) {
+    return valueClass >= DATE && valueClass <= TIME_Z || valueClass == TIME_MILLIS;
+  }
+
   /** Whether the value is in an overflow page, so that the row page has no column for it. */
   public static boolean isOverflow(final int valueClass) {
     return (OVERFLOWS >>> valueClass & 1) != 0;

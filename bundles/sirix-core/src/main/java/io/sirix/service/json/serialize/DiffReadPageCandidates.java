@@ -9,11 +9,13 @@ import io.sirix.page.IndirectPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
 import io.sirix.page.PageReference;
+import io.sirix.page.row.RowComparison;
+import io.sirix.page.row.RowPage;
 import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 
 
 /**
@@ -23,6 +25,7 @@ import java.lang.foreign.ValueLayout;
  * page images and position on changed or unresolved slots.
  */
 final class DiffReadPageCandidates {
+  private final RowComparison rows = new RowComparison();
   private final StorageEngineReader oldStorage;
   private final StorageEngineReader newStorage;
   private final DiffReadWork work;
@@ -168,8 +171,8 @@ final class DiffReadPageCandidates {
               continue;
             }
             // Tombstones are absent from both endpoint trees regardless of their bytes.
-            final boolean oldLive = oldPresent && !isTombstone(before, slot);
-            final boolean newLive = newPresent && !isTombstone(after, slot);
+            final boolean oldLive = oldPresent && !before.isRemovedMarker(slot);
+            final boolean newLive = newPresent && !after.isRemovedMarker(slot);
             if (oldLive || newLive) {
               keys.add(base + slot);
             }
@@ -188,21 +191,7 @@ final class DiffReadPageCandidates {
     return (KeyValueLeafPage) result.page();
   }
 
-  /**
-   * A removed record is stored in serialized form: the slot directory names no kind for it, its first
-   * byte does. A live record close to the largest inline size can be stored in that form as well.
-   */
-  private static boolean isTombstone(final KeyValueLeafPage page, final int slot) {
-    if (page.getSlotNodeKindId(slot) != 0 || !page.isSlotSet(slot)) {
-      return false;
-    }
-    page.ensureChunkFor(slot);
-    final MemorySegment stored = page.getSlottedPage();
-    return stored.get(ValueLayout.JAVA_BYTE,
-        PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(stored, slot)) == NodeKind.DELETE.getId();
-  }
-
-  private static boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,
+  private boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,
       final boolean namesSame) {
     // Overflow and legacy shapes lack a complete inline image. Strings may
     // depend on a page's compression dictionary, so raw bytes alone do not
@@ -215,14 +204,30 @@ final class DiffReadPageCandidates {
       return false;
     }
     final NodeKind kind = NodeKind.getKind((byte) kindId);
-    if (kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING
-        || (!namesSame && kind.isFusedAnyNamed())) {
+    if (!namesSame && kind.isFusedAnyNamed()) {
       return false;
     }
-    before.ensureChunkFor(slot);
-    after.ensureChunkFor(slot);
-    final MemorySegment oldPage = before.getSlottedPage();
-    final MemorySegment newPage = after.getSlottedPage();
+    final RowPage oldRows = rowsOf(before, slot);
+    final RowPage newRows = rowsOf(after, slot);
+    if (oldRows != null && newRows != null) {
+      // Rows have their texts as they are, so these prove a string too.
+      return rows.isSame(oldRows, newRows, slot);
+    }
+    final MemorySegment oldPage = oldRows == null
+        ? slotsOf(before, slot)
+        : null;
+    final MemorySegment newPage = newRows == null
+        ? slotsOf(after, slot)
+        : null;
+    if (oldRows != null) {
+      return newPage != null && rows.isSame(oldRows, newPage, slot);
+    }
+    if (newRows != null) {
+      return oldPage != null && rows.isSame(newRows, oldPage, slot);
+    }
+    if (oldPage == null || newPage == null || kind == NodeKind.STRING_VALUE || kind == NodeKind.OBJECT_NAMED_STRING) {
+      return false;
+    }
     final int length = PageLayout.getDirDataLength(oldPage, slot);
     if (length <= 0 || length != PageLayout.getDirDataLength(newPage, slot)) {
       return false;
@@ -231,6 +236,26 @@ final class DiffReadPageCandidates {
     final long newOffset = PageLayout.HEAP_START + (long) PageLayout.getDirHeapOffset(newPage, slot);
     // Range mismatch avoids allocating MemorySegment slices for each slot.
     return MemorySegment.mismatch(oldPage, oldOffset, oldOffset + length, newPage, newOffset, newOffset + length) == -1;
+  }
+
+  /** The rows of a page if one of them has the slot. */
+  private static @Nullable RowPage rowsOf(final KeyValueLeafPage page, final int slot) {
+    final RowPage found = page.rows();
+    return found != null && found.covers(slot)
+        ? found
+        : null;
+  }
+
+  /** The slotted page that has a slot that no row has, which can be a fragment beside the rows. */
+  private static @Nullable MemorySegment slotsOf(final KeyValueLeafPage page, final int slot) {
+    final KeyValueLeafPage slotted = page.rows() == null
+        ? page
+        : page.slottedRest();
+    if (slotted == null || !slotted.isSlotSet(slot)) {
+      return null;
+    }
+    slotted.ensureChunkFor(slot);
+    return slotted.getSlottedPage();
   }
 
   private DiffReadCandidates changedRecords(final JsonNodeReadOnlyTrx oldReader, final JsonNodeReadOnlyTrx newReader,

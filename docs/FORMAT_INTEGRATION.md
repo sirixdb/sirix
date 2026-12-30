@@ -22,7 +22,7 @@ are those that change the same files under `src/main`.
 | 4 | Temporal aggregates in narrow columns | FMT-601 to FMT-605 | `61163601b` | `081d9df35` | part 6 (`HeapBits`) |
 | 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), main's 1682 (`VersioningType`) |
 | 6 | Index leaves in sections | FMT-233 to FMT-236 | `7b19d5e93` | `f90ae8c14` | part 7 (`PageKind`), `fb6c6a9e3` |
-| 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-617 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
+| 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-619 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
 
 Part 7 waits for its timing, so it came last. It is the easiest to take out.
 
@@ -149,7 +149,8 @@ what a part adds on top was carried over by hand.
 | Vectors added by a later commit were lost | no longer | main's version (1704) |
 | A projection kept in memory outlived a truncate | yes | `3d66dd2cc` (`NodeStorageEngineWriter.truncateTo`); main gets a repair of all caches from another branch |
 | The cursor of an XML resource never returned a value node (`getValueNode()`; no stored value was wrong) | yes | [write-up](postmortems/xml-value-node-of-the-cursor.md); no part touches it, the mutation lane found it |
-| Node history was wrong after some reverts | yes | part 5; in main pull request 1673 |
+| Node history was wrong after some reverts | yes | part 5; pull request 1673, which is part of this branch |
+| After a truncate a node had the name of the removed revision, or none | yes | `a99e026c9` (`BufferManagerImpl.clearCachesForResource`); [write-up](postmortems/names-cache-after-truncate.md) |
 | An allocation test failed beside tests with mocks | no, the test is new | `5ca22dc1d`, [write-up](postmortems/allocation-test-beside-mocks.md) |
 
 `WholeFormatHistoryDifferentialTest` compares random histories of a store with a plain model: all four
@@ -480,6 +481,11 @@ One more fault of main loses nothing and is repaired here: the recovery of an in
 end of the data file before it read the newest revision root, so it changed a store that this version then refused
 ([postmortem](postmortems/2026-12-29-recovery-cut-before-the-root-was-read.md)).
 
+A second one gave a wrong answer in the process that truncated, and is repaired here too: `truncateTo` left the names of
+the removed revisions in memory, and the commit that took a freed revision number was answered with them
+([postmortem](postmortems/names-cache-after-truncate.md)). The test over reverts and truncations of pull request 1673 had
+cleared every cache to get past it.
+
 | Fault | Smallest example | What happens | Cause |
 |---|---|---|---|
 | **Half a surrogate pair is stored as `?`** (JSON) | `setStringValue("\uD800")`, commit, read | The commit succeeds and the text reads back as `?`. The same holds for inserted strings, for record names and for names in loaded JSON, so two different names can become one. XML refuses such a text. | The text is encoded with `getBytes(UTF_8)`, which replaces what it cannot encode. |
@@ -491,19 +497,23 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
 
 ## Left for a pull request
 
-* Main has one more repair in a pull request of its own, 1673 (history after a revert). Part 5 needs its last state, and
-  its version replaces the one here when it is merged.
+* Pull request 1673 (history after a revert) is part of this branch: its last pushed state `7e63d3ada`, the three
+  repairs made after it (`dcbc62e10`: a history read ends at the revision that created the node, `jn:last-existing` asks
+  the newest revision first), and the repairs of the two findings its review had left open (`459a340d3`: the all-time
+  axis of the query functions starts at the creating revision; a prepared reader keeps the histories that need no pruned
+  revision). VER-104, VER-207 and TXN-406 are still `proposed`.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
 * Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they
   fail when the suite runs a second time in the same checkout, on main too. Delete that directory before a rerun.
-* The fail-before evidence of parts 1 and 5 (4 entries in `.github/evidence/hot-unchanged-pages.json`, 7 in
-  `.github/evidence/revert-history.json`) cannot be recorded by the script on this branch. The script puts every test
+* The fail-before evidence of parts 1 and 5 cannot be recorded by the script on this branch. The script puts every test
   that the change touches on main, and the tests of the other parts do not compile there, so it reports `no-result`
-  ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). The manifests therefore keep the
-  entries that the parts proved, and the check of
-  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) calls the 7 of part 5 stale. The 4 of
-  part 1 are on main, so the check does not ask for them again.
+  ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)). For such a change CONV-308 asks
+  for the failing runs in prose, which is the table below. The 4 entries of part 1 are on main in
+  `.github/evidence/hot-unchanged-pages.json`, and the check does not ask for them again. The manifest of part 5 (13
+  entries, recorded on `0eadfd1f5` of pull request 1673) is not part of this branch: the check of
+  [CONV-307](../spec/CONV-conventions.md#conv-307--evidence-manifest-and-its-freshness-check) would call each entry
+  stale, because 692 files differ from that commit.
   The runs were made by hand instead, with the result of the parts' own entries in every class. "Main" is
   `0f01d501e` with only these 11 classes and the test classes they use; for the HOT classes both are taken from the
   last commit of part 1, because here their helpers name classes of part 2:
@@ -522,8 +532,10 @@ The histories therefore draw no half surrogate pairs, and the XML ones use neith
   | `HistoryAfterRevertQueryTest` (1 skipped) | 0 of 8 | 5 of 8 |
   | `TemporalNavigationTest` | 0 of 828 | 39 of 828 |
 
-  A pull request of the whole branch needs a decision about the manifest of part 5; parts that go to main one by one can
-  prove their entries with the script.
+  The tests that the repairs of 2026-12-29 added failed before their repairs too: `RevertLineageTest` (asked twice
+  instead of once), `NodeHistoryReadWorkBudgetTest` (opened the revisions 1 to 9 instead of 8 and 9),
+  `NodeHistoryAcrossRevertsConformanceTest` (0 bytes bound instead of 20) and `NamesReissuedRevisionTest` (expected
+  `second`, was empty). Parts that go to main one by one can prove their entries with the script.
 * Two test classes fail in a worker with 512 MB, the default of Gradle, on a machine that grants a JVM no more:
   `GroupTableSpillPassPlanTest`, which stops the whole worker (on main too), and `ProjectionBulkVsPerEntryBench`,
   which then finds nothing to measure. Both pass with 2 GB.

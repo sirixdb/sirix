@@ -5,6 +5,9 @@ package io.sirix.page.row;
 
 import io.sirix.page.pax.VarInt;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+
 /**
  * Reads the shapes of a segment of the shape table one after the other and refuses what no writer
  * gives (FMT-266, FMT-268).
@@ -15,15 +18,25 @@ public final class ShapeReader {
   private static final long MAX_INT_CODE = 0xFFFF_FFFFL;
   private static final int MAX_REMOVED = 64;
 
-  private final byte[] bytes;
-  private int position;
   /** Five groups of seven bits hold every number of a shape. */
   private static final int MAX_VARINT_BITS = 35;
+  private static final int WINDOW_BYTES = 1 << 12;
+  private static final int FIRST_RECORDS = 64;
 
-  private final long[] entries = new long[ShapeEntry.MAX_COUNT * ShapeEntry.LONGS];
+  private final MemorySegment bytes;
+  private final int length;
+  /** A piece of the bytes, because reading an array costs less than reading memory outside of the heap. */
+  private final byte[] window;
+  private int windowAt;
+  private int windowEnd;
+  private int position;
 
-  ShapeReader(final byte[] bytes) {
+  private long[] entries = new long[FIRST_RECORDS * ShapeEntry.LONGS];
+
+  ShapeReader(final MemorySegment bytes) {
     this.bytes = bytes;
+    this.length = Math.toIntExact(bytes.byteSize());
+    this.window = new byte[Math.min(length, WINDOW_BYTES)];
   }
 
   /**
@@ -31,7 +44,7 @@ public final class ShapeReader {
    *
    * @throws IllegalStateException if the bytes are not exactly so many shapes
    */
-  public static void requireShapes(final byte[] bytes, final int shapes) {
+  public static void requireShapes(final MemorySegment bytes, final int shapes) {
     final ShapeReader reader = new ShapeReader(bytes);
     for (int shape = 0; shape < shapes; shape++) {
       reader.next();
@@ -40,12 +53,12 @@ public final class ShapeReader {
   }
 
   void requireEnd(final int shapes) {
-    if (position != bytes.length) {
+    if (position != length) {
       throw damage("Trailing bytes behind the last of " + shapes + " shapes");
     }
   }
 
-  /** The shape that {@link #next} read, from the first long on. */
+  /** The shape that {@link #next} read, from the first long on. The next call may take another array. */
   long[] entries() {
     return entries;
   }
@@ -58,8 +71,11 @@ public final class ShapeReader {
    */
   int next() {
     final int records = (int) unsigned("number of records", ShapeEntry.MAX_COUNT);
-    if (records == 0 || records > bytes.length - position) {
-      throw damage("a shape of " + records + " records in " + (bytes.length - position) + " bytes");
+    if (records == 0 || records > length - position) {
+      throw damage("a shape of " + records + " records in " + (length - position) + " bytes");
+    }
+    if (entries.length < records * ShapeEntry.LONGS) {
+      entries = new long[Math.min(ShapeEntry.MAX_COUNT, 2 * records) * ShapeEntry.LONGS];
     }
     int values = 0;
     for (int record = 0; record < records; record++) {
@@ -190,10 +206,24 @@ public final class ShapeReader {
   }
 
   private int octet() {
-    if (position == bytes.length) {
+    if (position == windowEnd) {
+      fill();
+    }
+    return window[position++ - windowAt] & 0xFF;
+  }
+
+  private void fill() {
+    if (position == length) {
       throw damage("the last shape is cut");
     }
-    return bytes[position++] & 0xFF;
+    windowAt = position;
+    windowEnd = Math.min(length, position + window.length);
+    MemorySegment.copy(bytes, ValueLayout.JAVA_BYTE, windowAt, window, 0, windowEnd - windowAt);
+  }
+
+  /** How many bytes are read. */
+  int position() {
+    return position;
   }
 
   private long unsigned(final String field, final long limit) {

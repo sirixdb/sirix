@@ -15,7 +15,7 @@ import static io.sirix.page.row.RowPageLayout.MAX_SHAPES;
 final class RowColumns {
 
   /** The place has no column: the value is in an overflow page. */
-  static final int NO_COLUMN = -1;
+  static final int NO_COLUMN = Character.MAX_VALUE;
 
   private static final int VALUES = RowRecords.SLOTS;
   private static final int TABLE_BITS = 11;
@@ -24,9 +24,11 @@ final class RowColumns {
 
   private int shapes;
   int places;
+  /** Whether some place has no column. */
+  boolean hasOverflow;
   /** The first place of each shape, and behind the last shape the number of places. */
   final int[] firstPlace = new int[MAX_SHAPES + 1];
-  final int[] columnOfPlace = new int[VALUES];
+  final char[] columnOfPlace = new char[VALUES];
   /** The class of the value, also of one without a column. */
   final int[] classOfPlace = new int[VALUES];
   /** The number of the first value of a place, counted over all columns. */
@@ -40,11 +42,41 @@ final class RowColumns {
   final int[] firstValue = new int[VALUES];
   private final int[] table = new int[TABLE_SIZE];
 
+  /**
+   * For each field of a shape table its column on the page at hand, plus {@link #firstOfPage}. What is below that is of a page
+   * before, so nothing has to be cleared between two pages.
+   */
+  private int[] columnOfField = new int[0];
+  private int firstOfPage = 1;
+
+  /** Forget the page, for the encoder. */
   void clear() {
     Arrays.fill(table, 0);
+    clearNumbers();
+  }
+
+  /**
+   * Forget the page, for a reader.
+   *
+   * @param fields the fields of the shape table of the next page
+   */
+  void clear(final int fields) {
+    if (columnOfField.length < fields) {
+      columnOfField = new int[Math.max(fields, 2 * columnOfField.length)];
+    }
+    firstOfPage += columns;
+    if (firstOfPage > Integer.MAX_VALUE - VALUES) {
+      Arrays.fill(columnOfField, 0);
+      firstOfPage = 1;
+    }
+    clearNumbers();
+  }
+
+  private void clearNumbers() {
     shapes = 0;
     places = 0;
     columns = 0;
+    hasOverflow = false;
     firstPlace[0] = 0;
   }
 
@@ -64,14 +96,48 @@ final class RowColumns {
       classOfPlace[places] = valueClass;
       if (ValueClass.isOverflow(valueClass)) {
         columnOfPlace[places++] = NO_COLUMN;
+        hasOverflow = true;
         continue;
       }
       final int column = column(ShapeEntry.pathNodeKey(head), valueClass);
-      columnOfPlace[places] = column;
+      columnOfPlace[places] = (char) column;
       firstValueOfPlace[places++] = valuesOfColumn[column];
       valuesOfColumn[column] += rows;
     }
     firstPlace[++shapes] = places;
+  }
+
+  /**
+   * Take the next shape of the page as the shape table has it: the same columns as with {@link #addShape(long[], int, int, int)}
+   * for a fraction of the work. It gives no path and no class of a place, which a reader does not need.
+   *
+   * @param fields has the {@linkplain ShapeStore#fieldOfValue fields} of the values of the shape
+   * @param from the first of them
+   * @param to behind the last of them
+   * @param rows the rows of the page with this shape
+   */
+  void addShape(final int[] fields, final int from, final int to, final int rows) {
+    int place = places;
+    for (int value = from; value < to; value++) {
+      final int field = fields[value];
+      if (field == ShapeStore.NO_FIELD) {
+        columnOfPlace[place++] = NO_COLUMN;
+        hasOverflow = true;
+        continue;
+      }
+      int column = columnOfField[field >>> ShapeStore.FIELD_SHIFT] - firstOfPage;
+      if (column < 0) {
+        column = columns++;
+        columnOfField[field >>> ShapeStore.FIELD_SHIFT] = firstOfPage + column;
+        classOfColumn[column] = field & ShapeStore.CLASS_MASK;
+        valuesOfColumn[column] = 0;
+      }
+      firstValueOfPlace[place] = valuesOfColumn[column];
+      columnOfPlace[place++] = (char) column;
+      valuesOfColumn[column] += rows;
+    }
+    places = place;
+    firstPlace[++shapes] = place;
   }
 
   /** Where the search for a column starts. */

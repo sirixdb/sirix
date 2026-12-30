@@ -85,6 +85,29 @@ final class StoreHandleLifecycleTest {
     assertEquals(1, storeEntryCount(store, "collectionPaths"));
   }
 
+  @Test
+  void aDropLeavesTheOtherDatabasesToTheStore() {
+    final JsonDBCollection json;
+    final XmlDBCollection xml;
+    try (BasicJsonDBStore jsonStore = BasicJsonDBStore.newBuilder().location(directory.resolve("json")).build();
+        BasicXmlDBStore xmlStore = BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).build()) {
+      json = jsonStore.create("kept", "resource", "[\"value\"]");
+      xml = xmlStore.create("kept", xml("<value/>"));
+      jsonStore.create("dropped", "resource", "[]");
+      xmlStore.create("dropped", xml("<value/>"));
+
+      jsonStore.drop("dropped");
+      xmlStore.drop("dropped");
+
+      assertSame(json, jsonStore.lookup("kept"));
+      assertSame(xml, xmlStore.lookup("kept"));
+      assertTrue(json.getDatabase().isOpen());
+      assertTrue(xml.getDatabase().isOpen());
+    }
+    assertFalse(json.getDatabase().isOpen(), "the store forgot to close a database");
+    assertFalse(xml.getDatabase().isOpen(), "the store forgot to close a database");
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void jsonLookupAndDropHandleClosedCacheEntries(final boolean closeBeforeDrop) {
@@ -225,6 +248,7 @@ final class StoreHandleLifecycleTest {
       assertNotSame(reopened, canonical);
       assertEquals(2, requireNonNull(DatabasesInternals.getOpenDatabases().get(canonicalTarget)).size());
 
+      store.drop(aliasName);
       final JsonDBCollection replacement = switch (creationPath) {
         case "readers" -> store.create(aliasName, Set.of(new JsonReader(new StringReader("[\"replacement\"]"))));
         case "strings" ->
@@ -323,6 +347,7 @@ final class StoreHandleLifecycleTest {
       assertNotSame(reopened, canonical);
       assertEquals(2, requireNonNull(DatabasesInternals.getOpenDatabases().get(canonicalTarget)).size());
 
+      store.drop(aliasName);
       final XmlDBCollection replacement = store.create(aliasName, xml("<replacement/>"));
       assertFalse(reopened.getDatabase().isOpen());
       assertFalse(canonical.getDatabase().isOpen());

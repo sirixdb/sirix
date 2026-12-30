@@ -176,6 +176,7 @@ public final class RowRecord {
       return beside(headFound);
     }
     if (target != page) { // a look is cheaper than to store two references for each row
+      target.requireValues();
       page = target;
       entries = ofTable;
       shapeOfPlaces = NOT_READ;

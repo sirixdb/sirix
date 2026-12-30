@@ -30,8 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** FMT-263: which texts are stored as numbers, which numbers, and the way back, against java.time. */
+/** FMT-263: which texts are stored as numbers, which numbers, and the way back, against java.time. FMT-279, rule 5: bounds. */
 @Verifies("FMT-263")
+@Verifies("FMT-279")
 final class TimestampTextConformanceTest {
 
   private static final LocalDate FIRST = LocalDate.of(1, 1, 1);
@@ -289,6 +290,21 @@ final class TimestampTextConformanceTest {
       return date.getYear() >= 1;
     } catch (final DateTimeException refused) {
       return false;
+    }
+  }
+
+  /** A text above every time has the place behind the largest time of its class. */
+  @Test
+  void theBoundOfATextAboveAllTimesIsOneMoreThanTheLargest() {
+    for (final int timeClass : TIME_CLASSES) {
+      final long largest = TimestampText.time(TimestampText.times(timeClass) - 1, timeClass);
+      final byte[] text = new byte[TimestampText.MAX_LENGTH];
+      TimestampText.write(largest, timeClass, text, 0);
+      final byte[] time = Arrays.copyOf(text, TimestampText.length(timeClass));
+      assertTrue(new String(time, StandardCharsets.US_ASCII).startsWith("9999-12-31"));
+      assertEquals(largest, TimeBounds.firstFrom(time, timeClass, true));
+      assertEquals(largest + 1, TimeBounds.firstFrom(time, timeClass, false));
+      assertEquals(largest + 1, TimeBounds.firstFrom(new byte[] {'~'}, timeClass, true));
     }
   }
 }

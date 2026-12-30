@@ -17,7 +17,10 @@ import io.sirix.cache.Allocators;
 import io.sirix.cache.BufferManager;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
+import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.page.ForcedForms;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.row.ShapeTable;
@@ -38,7 +41,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -190,6 +195,32 @@ final class RowPageOwnershipConformanceTest {
       assertTrue(cursor.moveTo(PAGE + 1));
     }
     requireNothingLeft(before);
+  }
+
+  /** Whoever reads a record from a page of its own gives the page back at once, so the record must not need it. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aDetachedRecordNeedsNoPage(final VersioningType versioning) {
+    final Path file = store(versioning);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(2)) {
+      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
+          cursor.getStorageEngineReader());
+      for (long key = PAGE; key < 2 * PAGE; key++) {
+        final boolean there = cursor.moveTo(key);
+        assertNotNull(reader.getRecord(PAGE + 1, IndexType.DOCUMENT, -1));
+        final KeyValueLeafPage page = reader.getCurrentPage();
+        assertTrue(page.holdsRows());
+        final DataRecord record = reader.readDetachedRecord(page, key);
+        assertEquals(there, record != null, "node " + key);
+        if (record != null) {
+          assertEquals(key, record.getNodeKey());
+          assertEquals(cursor.getKind(), record.getKind());
+          assertFalse(record instanceof FlyweightNode copy && copy.isBound(), "node " + key);
+        }
+      }
+    }
   }
 
   /** VER-307: a chain with more fragments than the window admits may lack records, in rows as in slots. */

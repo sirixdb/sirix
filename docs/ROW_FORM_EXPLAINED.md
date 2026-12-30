@@ -303,17 +303,20 @@ The counts below are processor instructions for one read, not times. Fewer is be
 
 | What is read | Page at hand: slotted | Page at hand: rows | Random node: slotted | Random node: rows |
 | --- | ---: | ---: | ---: | ---: |
-| go to a node | 339 | 181 | 1,395 | 1,165 |
-| go to it, then read its parent and siblings | 1,172 | 514 | 2,230 | 1,603 |
-| its name | 608 | 236 | 1,815 | 1,230 |
-| a text | 755 | 645 | 2,001 | 1,680 |
-| a time as text | 771 | 651 | 2,016 | 1,688 |
-| a number | 550 | 313 | 1,720 | 1,353 |
-| an object with all its fields | 4,096 | 1,716 | 5,156 | 2,728 |
-| a copy of a node that is kept | 1,072 | 652 | 1,530 | 1,403 |
-| a copy of a node, of which one field is read | 589 | 588 | 1,041 | 1,339 |
+| go to a node | 333 | 181 | 1,371 | 1,140 |
+| go to it, then read four links, the number of children and both revisions | 1,167 | 549 | 2,204 | 1,615 |
+| its name | 604 | 234 | 1,786 | 1,201 |
+| a text | 749 | 642 | 1,972 | 1,655 |
+| a time as text | 765 | 654 | 1,987 | 1,667 |
+| a number | 551 | 314 | 1,695 | 1,324 |
+| an object with all its fields | 4,063 | 1,694 | 5,102 | 2,689 |
+| a copy of a node, of which one field is read | 615 | 417 | 1,057 | 834 |
+| a copy of a node that is kept | 1,095 | 851 | 1,545 | 1,271 |
 
-One number is higher with rows: a copy of a random node of which only one field is read. On a page at hand the same copy costs as much as today. With rows the copy takes everything along, so that it stays right when the page is gone. In the slotted form it takes the rest from the page later. Moving through a document needs no such copies as long as it is only read.
+Every number is lower with rows. A *copy* is a node that is handed out on its own, without a place in the document that one walks through. It
+notes where its record stands and reads a field when somebody asks. If the page has left the memory by then, it says so instead of
+answering, so whoever keeps a copy for longer takes everything out of the page first. That is the last line. Moving through a document needs no
+copies as long as it is only read.
 
 On a page that is already at hand the reader gains most. It keeps the shape in memory. The next record of the same row is 32 bytes further on there, and the next row of the same shape differs only in its place. So most steps through a document read nothing from the page at all.
 

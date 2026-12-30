@@ -40,6 +40,7 @@ import io.sirix.page.pax.PathNodeKeyRegion;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowPageForms;
+import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
 
 import java.io.ByteArrayInputStream;
@@ -414,7 +415,7 @@ final class StoredForms {
     if (rowPages.isEmpty()) {
       return;
     }
-    final ShapeTable shapes = ShapeTable.read(ShapeTable.EMPTY, new PageReference().setKey(newestShapes), reference -> {
+    final ShapeTable shapes = ShapeFixture.read(ShapeTable.EMPTY, new PageReference().setKey(newestShapes), reference -> {
       try {
         return (ShapeTablePage) decode(image(reference.getKey()));
       } catch (final IOException e) {

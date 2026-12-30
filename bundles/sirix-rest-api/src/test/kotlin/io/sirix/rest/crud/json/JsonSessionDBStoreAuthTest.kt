@@ -6,6 +6,7 @@ import io.brackit.query.atomic.Str
 import io.brackit.query.node.stream.ArrayStream
 import io.brackit.query.jsonitem.`object`.ArrayObject
 import io.brackit.query.atomic.QNm
+import io.brackit.query.jdm.DocumentException
 import io.brackit.query.jdm.Sequence
 import io.brackit.query.sequence.ItemSequence
 import io.sirix.query.json.BasicJsonDBStore
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -114,7 +116,7 @@ class JsonSessionDBStoreAuthTest {
     }
 
     @Test
-    fun createTokenCannotReachAnyDatabaseReplacementWithoutDelete() {
+    fun noCreateReplacesADatabaseWhateverRolesAreHeld() {
         val ctx = Mockito.mock(RoutingContext::class.java)
         val authz = Mockito.mock(AuthorizationProvider::class.java)
         val reader = Mockito.mock(JsonReader::class.java)
@@ -124,30 +126,38 @@ class JsonSessionDBStoreAuthTest {
         val strStream = ArrayStream(arrayOf(Str("{}")))
         BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { delegate ->
             delegate.create(DB, "records", "{\"preserved\":true}")
-            val store = JsonSessionDBStore(ctx, delegate, userWith("$DB-view", "$DB-create"), authz, resultWindow = false)
-            assertForbidden { store.create(DB, "{}") }
-            assertForbidden { store.create(DB, "{}", options) }
-            assertThrows(QueryException::class.java) { store.create(DB, path) }
-            assertThrows(QueryException::class.java) { store.create(DB, path, options) }
-            assertThrows(QueryException::class.java) { store.createFromPaths(DB, pathStream) }
-            assertThrows(QueryException::class.java) { store.create(DB, "res", path) }
-            assertThrows(QueryException::class.java) { store.create(DB, "res", path, options) }
-            assertForbidden { store.create(DB, "res", "{}") }
-            assertForbidden { store.create(DB, "res", "{}", options) }
-            assertForbidden { store.create(DB, "res", reader) }
-            assertForbidden { store.create(DB, "res", reader, options) }
-            assertForbidden { store.create(DB, setOf(reader)) }
-            assertForbidden { store.create(DB, setOf(reader), options) }
-            assertThrows(QueryException::class.java) { store.createFromUris(DB, listOf(path.toUri().toString()), options) }
-            assertForbidden { store.createFromJsonStrings(DB, strStream) }
-            assertForbidden { store.createFromJsonStrings(DB, strStream, options) }
+            for (roles in listOf(arrayOf("$DB-view", "$DB-create"), arrayOf("$DB-view", "$DB-create", "$DB-delete"))) {
+                val store = JsonSessionDBStore(ctx, delegate, userWith(*roles), authz, resultWindow = false)
+                assertTaken { store.create(DB, "{}") }
+                assertTaken { store.create(DB, "{}", options) }
+                assertThrows(QueryException::class.java) { store.create(DB, path) }
+                assertThrows(QueryException::class.java) { store.create(DB, path, options) }
+                assertThrows(QueryException::class.java) { store.createFromPaths(DB, pathStream) }
+                assertThrows(QueryException::class.java) { store.create(DB, "res", path) }
+                assertThrows(QueryException::class.java) { store.create(DB, "res", path, options) }
+                assertTaken { store.create(DB, "res", "{}") }
+                assertTaken { store.create(DB, "res", "{}", options) }
+                assertTaken { store.create(DB, "res", reader) }
+                assertTaken { store.create(DB, "res", reader, options) }
+                assertTaken { store.create(DB, setOf(reader)) }
+                assertTaken { store.create(DB, setOf(reader), options) }
+                assertThrows(QueryException::class.java) { store.createFromUris(DB, listOf(path.toUri().toString()), options) }
+                assertTaken { store.createFromJsonStrings(DB, strStream) }
+                assertTaken { store.createFromJsonStrings(DB, strStream, options) }
 
-            assertEquals(setOf("records"), delegate.lookup(DB)!!.database.listResources().map { it.fileName.toString() }.toSet())
-            delegate.lookup(DB)!!.database.beginResourceSession("records").use { session ->
-                assertEquals(1, session.mostRecentRevisionNumber)
+                assertEquals(setOf("records"), delegate.lookup(DB)!!.database.listResources().map { it.fileName.toString() }.toSet())
+                delegate.lookup(DB)!!.database.beginResourceSession("records").use { session ->
+                    assertEquals(1, session.mostRecentRevisionNumber)
+                }
             }
         }
     }
+
+    private fun assertTaken(create: () -> Unit) {
+        val refusal = assertThrows(DocumentException::class.java) { create() }
+        assertTrue(refusal.message!!.contains("already exists"), refusal.message)
+    }
+
     @Test
     @DisplayName("lookup is allowed for a VIEW token and returns an authorization-checking collection")
     fun viewTokenMayLookUpButGetsGuardedCollection() {

@@ -4,6 +4,8 @@
 package io.sirix.page.row;
 
 import io.sirix.node.LE;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.pax.DoubleRegion;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -185,6 +187,13 @@ final class PackedTexts {
         : first & WRITTEN_PLACE_MASK;
   }
 
+  /** Where a dictionary starts: that of texts behind the body, that of numbers in it. */
+  static long placeOfDictionary(final long first, final int valueClass) {
+    return first & (valueClass == ValueClass.TEXT
+        ? WRITTEN_PLACE_MASK
+        : PLACE_MASK);
+  }
+
   /** The bytes from one text of a dictionary behind the body to the next; the length of each if they have no lengths. */
   static int distance(final long first) {
     return (int) (first >>> DISTANCE_SHIFT) & BYTE_MASK;
@@ -295,7 +304,11 @@ final class PackedTexts {
     if (!isInDictionary(where)) {
       return field;
     }
-    final long place = requirePlace(field, differentNumbers(first), pageKey);
+    return rawOfPlace(memory, body, first, requirePlace(field, differentNumbers(first), pageKey));
+  }
+
+  /** What {@link #raw} gives for a row that names this place of the dictionary. */
+  static long rawOfPlace(final MemorySegment memory, final long body, final long first, final long place) {
     final int width = (int) (first >>> NUMBERS_WIDTH_SHIFT) & SEVEN_BITS;
     return bits(memory, (body + (first & PLACE_MASK) << 3) + place * width, width);
   }
@@ -356,12 +369,31 @@ final class PackedTexts {
     return scale;
   }
 
+  /**
+   * The decimal number of what {@link #raw} gave, without its point.
+   *
+   * @param scale gets the digits behind the point, or {@link KeyValueLeafPage#DECIMAL_SCALE_UNAVAILABLE} as
+   *        {@link KeyValueLeafPage#decimalAt} says it
+   */
+  static long decimal(final long raw, final long base, final int largestScale, final int scaleBits, final int[] scale,
+      final long pageKey) {
+    final int digits = scale(raw, largestScale, scaleBits, pageKey);
+    scale[0] = digits <= DoubleRegion.MAX_DECIMAL_SCALE
+        ? digits
+        : KeyValueLeafPage.DECIMAL_SCALE_UNAVAILABLE;
+    return sum(base, raw >>> scaleBits, pageKey);
+  }
+
   static BigDecimal decimalNumber(final MemorySegment memory, final long body, final long first, final long where,
       final int rank, final long pageKey) {
-    final long raw = raw(memory, body, first, where, rank, pageKey);
-    final int scaleBits = scaleBits(first, where);
-    return BigDecimal.valueOf(sum(base(memory, body, first, where), raw >>> scaleBits, pageKey),
-        scale(raw, largestScale(first, where), scaleBits, pageKey));
+    return decimalNumber(raw(memory, body, first, where, rank, pageKey), base(memory, body, first, where),
+        largestScale(first, where), scaleBits(first, where), pageKey);
+  }
+
+  /** The decimal number of what {@link #raw} gave. */
+  static BigDecimal decimalNumber(final long raw, final long base, final int largestScale, final int scaleBits,
+      final long pageKey) {
+    return BigDecimal.valueOf(sum(base, raw >>> scaleBits, pageKey), scale(raw, largestScale, scaleBits, pageKey));
   }
 
   // ==================== BYTES ====================

@@ -11,6 +11,7 @@ final class RowRecordKinds {
   static final int REMOVED = NodeKind.DELETE.getId();
   static final int DOCUMENT_ROOT = NodeKind.JSON_DOCUMENT.getId();
   static final int OBJECT = NodeKind.OBJECT.getId();
+  static final int NAMED_ARRAY = NodeKind.OBJECT_NAMED_ARRAY.getId();
 
   /** The kind can stand in a row. */
   static final int KNOWN = 1;

@@ -128,7 +128,7 @@ final class ShapeTableHistoryPropertyTest {
         assertEquals(revision.shapes, ShapeFixture.shapes(revision.table));
         if (!revision.shapes.isEmpty()) {
           final ShapeTable known = history.get(random.nextInt(history.size())).table;
-          final ShapeTable read = ShapeTable.read(known, revision.head, store);
+          final ShapeTable read = ShapeFixture.read(known, revision.head, store);
           assertEquals(revision.shapes, ShapeFixture.shapes(read));
           assertTrue(read.isStoredAt(revision.head));
         }
@@ -144,7 +144,7 @@ final class ShapeTableHistoryPropertyTest {
     final Revision second = commit(store, ShapeTable.EMPTY, 20, 40);
     assertEquals(first.head.getKey(), second.head.getKey());
     assertFalse(first.table.isStoredAt(second.head));
-    assertEquals(second.shapes, ShapeFixture.shapes(ShapeTable.read(first.table, second.head, store)));
+    assertEquals(second.shapes, ShapeFixture.shapes(ShapeFixture.read(first.table, second.head, store)));
     assertEquals(first.shapes, ShapeFixture.shapes(first.table));
     assertFalse(ShapeTable.EMPTY.isStoredAt(second.head));
   }
@@ -183,12 +183,12 @@ final class ShapeTableHistoryPropertyTest {
       table = revision.table;
       head = revision.head;
       store.reads = 0;
-      final ShapeTable cold = ShapeTable.read(ShapeTable.EMPTY, head, store);
+      final ShapeTable cold = ShapeFixture.read(ShapeTable.EMPTY, head, store);
       assertEquals(name, cold.size());
       assertTrue(store.reads <= bytes / 65_536 + 17, store.reads + " pages for " + bytes + " bytes");
       if (commits > 1) {
         store.reads = 0;
-        assertSame(table.store(), ShapeTable.read(table, head, store).store(), "what is known is not kept twice");
+        assertSame(table.store(), ShapeFixture.read(table, head, store).store(), "what is known is not kept twice");
         assertEquals(1, store.reads, "only the newest page is read when the older ones are known");
       }
     }
@@ -215,7 +215,7 @@ final class ShapeTableHistoryPropertyTest {
     final Store store = new Store();
     final ShapeTablePage page = appender.page();
     assertEquals(65_536, page.shapes());
-    final ShapeTable read = ShapeTable.read(ShapeTable.EMPTY, store.write(page), store);
+    final ShapeTable read = ShapeFixture.read(ShapeTable.EMPTY, store.write(page), store);
     assertEquals(65_536, read.size());
     assertEquals(ShapeFixture.named(-2), ShapeFixture.shape(read, 65_535));
   }
@@ -230,7 +230,7 @@ final class ShapeTableHistoryPropertyTest {
     assertEquals(-1, ShapeFixture.add(appender, fields(1_024, 1)));
     assertEquals(1_024, appender.table().size());
     final Store store = new Store();
-    assertEquals(1_024, ShapeTable.read(ShapeTable.EMPTY, store.write(appender.page()), store).size());
+    assertEquals(1_024, ShapeFixture.read(ShapeTable.EMPTY, store.write(appender.page()), store).size());
   }
 
   private static Shape fields(final int name, final int records) {

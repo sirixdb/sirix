@@ -323,7 +323,7 @@ tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.p
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest"]
+tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.index.aggregate.DerivedMaintainerCloseTest"]
 
 [[association]]
 class = "io.sirix.io.IOStorage"
@@ -402,7 +402,7 @@ tests = ["io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.ByteRunC
 
 [[association]]
 class = "io.sirix.access.Databases"
-tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest"]
+tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.access.ResourceReplacementTest"]
 
 [[association]]
 class = "io.sirix.io.DurableFiles"
@@ -473,7 +473,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.JsonStoreHistogramInvalidationTest", "io.sirix.query.StoreHandleLifecycleTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -797,7 +797,7 @@ tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StoreHandleLifecycleTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"
@@ -931,11 +931,11 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.FirstExisting"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.LastExisting"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.LastExistingTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.LastExistingTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidTimeIntervalIndex"
@@ -947,11 +947,11 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.IsDeleted"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.ItemHistory"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.function.jn.temporal.HistoryAfterRevertQueryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]
 
 [[association]]
 class = "io.sirix.query.json.JsonDBStore"
@@ -1290,7 +1290,7 @@ tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.re
 
 [[association]]
 class = "io.sirix.axis.temporal.RevertRevisions"
-tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest"]
+tests = ["io.sirix.revert.TemporalAxesAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.budget.NodeHistoryReadWorkBudgetTest", "io.sirix.axis.temporal.RevertRevisionsTest"]
 
 [[association]]
 class = "io.sirix.axis.temporal.AllTimeAxis"
@@ -1496,3 +1496,15 @@ tests = ["io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest", "io.sirix.pa
 [[association]]
 class = "io.sirix.cache.PageGuard"
 tests = ["io.sirix.access.trx.page.DocumentPageLookupTest", "io.sirix.access.trx.node.CursorPageGuardTest", "io.sirix.cache.PageGuardStrictReleaseTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayHistory"
+tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.service.json.shredder.JsonIdentityCopyIntegrationTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayEarlierStates"
+tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.revert.RevertReplayModelPropertyTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.RecordStampHistory"
+tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]

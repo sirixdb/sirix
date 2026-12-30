@@ -160,6 +160,23 @@ final class RowRecords {
     return null;
   }
 
+  /**
+   * Read the record of one slot of a page in the slotted form, alone, as record 0.
+   *
+   * @return whether it is one that a row can have; a text that needs the symbols of its page is not
+   */
+  boolean parse(final MemorySegment page, final long pageKey, final int only) {
+    texts = page;
+    source = page;
+    firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
+    final long entry = PageLayout.getDirEntry(page, only);
+    count = parse(0, only, PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)),
+        PageLayout.dirEntryDataLength(entry), firstKey + only)
+            ? 1
+            : 0;
+    return count == 1;
+  }
+
   /** The kind that the slot directory has for a record: a removed marker has none. */
   int directoryKind(final int record) {
     return kind[record] == REMOVED
