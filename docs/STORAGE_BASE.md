@@ -245,7 +245,9 @@ leaves of 4,128 bytes, and the merge of its limit for large values on the heap. 
 | What ran | On | Result |
 |---|---|---|
 | Core suite, 27,571 tests in 1,551 classes (97 skipped) | `425414138` | no fault of the program; one test of allocation failed [beside a mock](postmortems/allocation-test-beside-mocks.md) and runs in a clean process now |
-| Query, MCP and REST suites, clean processes of the core | `425414138` | running |
+| Core classes that the merge of the limit touches, 4,294 tests in 169 classes | the merged head | passed |
+| Query suite, 6,785 tests in 473 classes (34 skipped) | the merged head | passed |
+| Clean processes of core and query, 476 tests; MCP, 165; REST without a network, 1,259 | the merged head | passed |
 | Crashes and histories, full size, new seeds | the merged head | running |
 | Mutation lane over all lines since `f1eddc979` | the merged head | waits for the suites |
 
