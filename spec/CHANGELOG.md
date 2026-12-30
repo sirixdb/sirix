@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
+  Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
+  leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
+  commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+
 - Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
   [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
   a complete new JSON document as the next revision and returns the difference. In an import, a field
