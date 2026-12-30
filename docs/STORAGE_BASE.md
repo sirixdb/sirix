@@ -224,11 +224,11 @@ and through the name, path, value, valid time, projection, change log, aggregate
 
 | What ran | Seeds | Size | Wrong |
 |---|---|---:|---:|
-| Histories: JSON over all indexes, JSON values, XML | 9000, 12 for each setting | 672 histories, 216.9 million answers | 0 |
-| The same, 300 records and 15 steps | 12000, 6 for each setting | 336 histories, 2,321.6 million answers | 0 |
-| A crash at every write and every sync, with a value page | 2000, 3 for each setting | 13,930 crashed stores | 0 |
-| The same without one | 3000, 3 for each setting | 13,968 crashed stores | 0 |
-| Both again | 5000, 4 for each setting | 37,262 crashed stores | 0 |
+| Histories: JSON over all indexes, JSON values, XML | 31000, 12 for each setting | 672 histories, 219.1 million answers | 0 |
+| The same, 300 records and 15 steps | 36000, 6 for each setting | 336 histories, 2,327.3 million answers | 0 |
+| A crash at every write and every sync, with a value page | 32000, 3 for each setting | 14,414 crashed stores | 0 |
+| The same without one | 33000, 3 for each setting | 13,936 crashed stores | 0 |
+| Both again | 35000, 4 for each setting | 37,087 crashed stores | 0 |
 
 A crashed store must open at the last complete commit or the one that was being written, with each revision whole.
 
