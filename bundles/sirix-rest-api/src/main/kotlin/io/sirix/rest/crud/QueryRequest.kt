@@ -34,7 +34,7 @@ internal fun snapshotOf(ctx: RoutingContext, jsonBody: JsonObject?): QuerySnapsh
 /** The instant an updating query asks its commits to record, or null without one. */
 internal fun queryCommitTimestamp(ctx: RoutingContext, jsonBody: JsonObject?): Instant? {
     val value = ctx.queryParam("commitTimestamp").getOrElse(0) { jsonBody?.getString("commitTimestamp") } ?: return null
-    return Revisions.parseRevisionTimestamp(value).toInstant()
+    return requestedCommitTimestamp(value)
 }
 
 /** Whether neither selector of the query's context revision is given, so that it is the implicit one. */

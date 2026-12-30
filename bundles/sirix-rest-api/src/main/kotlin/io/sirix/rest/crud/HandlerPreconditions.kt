@@ -103,7 +103,11 @@ fun requireSubtreeNodeId(ctx: RoutingContext): Long? {
  *   future or not representable
  */
 internal fun requestedCommitTimestamp(ctx: RoutingContext): Instant? {
-    val value = ctx.queryParam("commitTimestamp").getOrNull(0) ?: return null
+    return requestedCommitTimestamp(ctx.queryParam("commitTimestamp").getOrNull(0))
+}
+
+internal fun requestedCommitTimestamp(value: String?): Instant? {
+    if (value == null) return null
     val instant = try {
         val parsed = Revisions.parseRevisionTimestamp(value).toInstant()
         CommitTimestamps.toEpochMicros(parsed)

@@ -203,7 +203,12 @@ paths:
       description: |
         Executes the query in the JSON request body. Read-only queries return
         their result sequence; **updating queries auto-commit** (optionally
-        with `commitMessage` / `commitTimestamp`). A query that changes data or
+        with `commitMessage` / `commitTimestamp`). Every query route refuses a
+        malformed, future or out-of-range `commitTimestamp` with 400 before
+        evaluation, including read-only queries and store function calls. A
+        resource configuration refusal happens after evaluation; resources
+        committed by store functions in that query remain committed.
+        A query that changes data or
         commits cannot be paged: `startResultSeqIndex` on one is refused with
         400 before any effect, because every window re-evaluates the query.
         This covers an updating query and a mutating function call such as
@@ -1593,9 +1598,11 @@ components:
         Commit timestamp recorded with the revision created by this write
         (same ISO-8601 forms as `revision-timestamp`). On `PUT` it also
         enables custom commit timestamps for the resource. A value that cannot
-        be parsed or lies in the future, and an update or an updating query of
-        a resource without custom timestamps, is refused with 400 and nothing
-        is created or changed. An instant not later than the
+        be parsed, lies in the future or is outside the recordable range is
+        refused with 400 before anything is created or changed, including on
+        read-only queries. An update of a resource without custom timestamps
+        is also refused with 400 before applying pending updates; resources
+        committed by store functions in that query remain committed. An instant not later than the
         previous revision's is recorded as one microsecond after it.
       schema: { type: string }
     hashType:
@@ -1823,7 +1830,7 @@ components:
           description: Commit message, when the query is updating.
         commitTimestamp:
           type: string
-          description: 'Commit timestamp (ISO-8601), when the query is updating. Refused with 400 before anything is changed when it lies in the future or the resource takes no custom commit timestamps.'
+          description: 'Commit timestamp (ISO-8601), recorded when the query is updating. Every query route, including read-only queries, refuses malformed, future or out-of-range values with 400 before evaluation. A refusal because a resource takes no custom timestamps precedes applying pending updates, but resources committed by store functions in the query stay committed.'
         plan:
           type: boolean
           default: false

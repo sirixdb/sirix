@@ -11,6 +11,8 @@
 - Root cause: the timestamp was examined last. The query context applied the updates and then committed;
   the engine refused the timestamp, the writer stayed open with the changes staged, and closing the JSON
   store commits what an open writer holds. `PUT` created the database before it read the parameter.
+- Follow-up root cause: validating only pending updates missed eager `jn:store` and `xn:store` effects, and skipped queries without pending updates entirely. REST now shares the update/PUT timestamp validator before evaluation on every query route, including reads. `QueryTimestampAdmissionTest` checks 400, absent databases/resources and unchanged target histories for JSON/XML store calls alone and beside updates, with GET and both POST representations on server and resource routes. Valid past timestamps still permit reads and stores.
+- Remaining configuration case: whether an updated resource accepts custom timestamps is known after evaluation. Its pending updates are refused, but a resource a store function already committed in that query remains committed.
 - Fix: `SirixQueryContext.applyUpdates` refuses a timestamp the automatic commit could not record before it
   opens a writer, and `PUT` reads the parameter before it touches the storage.
 - Not fixed: the JSON store still commits staged changes on close when an automatic commit fails for
@@ -22,5 +24,5 @@
   before the fix and pass after. Run with
   `./gradlew :sirix-query:test --tests '*QueryCommitTimestampTest'` and
   `./gradlew :sirix-rest-api:offlineTest --tests '*RestMethodParityTest'`.
-- Lesson: validate what a commit needs before the first change is staged, and test a refusal by what the
+- Lesson: validate what a commit needs before evaluation can commit side effects, and test a refusal by what the
   store holds after it is reopened ([LESSONS](../LESSONS.md)).

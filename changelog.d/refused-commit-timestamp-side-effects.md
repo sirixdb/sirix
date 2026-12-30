@@ -1,4 +1,4 @@
 ---
 section: Fixed
 ---
-- **A refused `commitTimestamp` changes nothing.** An updating query whose `commitTimestamp` lies in the future, or whose resource takes no custom commit timestamps, answered 500 and still published its changes in a JSON resource; `PUT` with such a value left an empty database behind. Both now answer 400 before anything is created or changed ([REST-223](spec/REST-api.md#rest-223--commit-metadata-of-an-update)).
+- **Refuse unrecordable query timestamps before evaluation.** Every REST query route, for GET and POST including read-only queries, now refuses malformed, future and out-of-range `commitTimestamp` values with 400 before store functions can create or commit anything. Updates and `PUT` likewise refuse before changes. A query refusal because an updated resource takes no custom timestamps precedes pending updates, but resources already committed by store functions in that query remain committed ([REST-223](spec/REST-api.md#rest-223--commit-metadata-of-an-update)).
