@@ -133,7 +133,7 @@ the class of the page is the only way to its memory, and `RowLeafConformanceTest
 | `SirixVectorizedExecutor`: columns without the page | `getRecordPageRegionsOnly` | asked for each page, as a store may have pages of both forms; a page of rows is refused, and then taken as it was read |
 | the same: a filter on one field over a page of several fragments | `countFragmentedPageFromRegions` | in place, fragment by fragment, newest first: columns of a slotted one, lanes of one of rows, without putting the page together |
 | the same: filters with count, sum, min, max, avg and group by | `parallelGenericPredicateCount`, `…Aggregate`, `…GroupByCount`, `typedGroupKeyCounts` | in place: `RowPredicate` over lanes, then the matching rows |
-| the same: count, count of distinct values, sum, min, max, avg, group by of a field | `parallelCountPresentField`, `parallelCountDistinct`, `parallelAggregateMixed`, `parallelAggregate`, `parallelGroupByCount` | in place: `RowFieldScan` over lanes |
+| the same: count, count of distinct values, sum, min, max, avg, group by of a field | `parallelCountDistinct`, `parallelAggregateMixed`, `parallelGroupByCount` | in place: `RowFieldScan` over lanes |
 | the same: other scans over pages (several keys, sorted, below a path, `array contains`) | all other `getRecordPage` | in place, record by record: `RowSlots` and the cursor |
 | `ArrayPageRangeSequence` | 162 to 202 | in place: slots, kind and parent |
 | `DirectPageScanner`, `ColumnarScanAxis` | 74, 80, 125; 156 | slotted; no caller in the main code |
@@ -1136,8 +1136,8 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`b795e4b86`), the
-joined format with main (`936e1592e`), the storage base (`dc6adfb33`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`6f78d8d45`), the
+joined format with main (`6448b5338`), the storage base (`ae204ec04`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
@@ -1461,6 +1461,10 @@ here, for the page cache of the platform is left as it is; the campaigns of Clic
   give it lanes first, or `expandedPages` in `RowScanWorkBudgetTest` will tell.
 - A copy of a record that outlives its page has to be unbound first, in the row form as in the slotted one. With rows a forgotten `unbind()`
   is an error that names the page; with slots it can be a wrong value.
+- **A query that never ends, on `main` as here, on slots as on rows:** `for $u in jn:doc('db','r')[] let $k := $u.text group by $k return {"k":$k,"c":count($u)}`,
+  without an order, over a text field with more than 4,096 different values. `ScanResult.GroupByResult`, which `parallelGroupByCount` counts in, has 4,096
+  places, does not grow, and goes on looking for a free one. With `order by` another kernel answers. It was found on 30 December by a test that asks each kernel by itself, and was left as it is,
+  because it has nothing to do with the form of a page. The repair is a table that grows when it is half full, with its own write-up and test.
 - `RecordPagePrefetcher` can ask a transaction that its session has just closed. With assertions on, its thread ends
   with "Transaction is already closed!"; without them the page is only not fetched ahead. It is older than row pages.
 - `ShapeReader` accepts a link over 0 node keys, which FMT-261 excludes and no writer makes. The scans read such a

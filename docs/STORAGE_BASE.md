@@ -15,7 +15,7 @@ In the order of their merges.
 | Data integrity: a value is stored exactly or refused, and every name is indexed | TXN-921, JAPI-303 and postmortems | `00574c016` | [half surrogates](postmortems/half-surrogate-pair.md), [removed names](postmortems/removed-name-gap.md) and the others of that branch |
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
-| Joined format, as it went on | | `b01977bdf` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Joined format, as it went on | | `936e1592e` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
@@ -234,9 +234,35 @@ A crashed store must open at the last complete commit or the one that was being 
 
 The whole core and query suites and the REST tests without a network passed on the same program code.
 
+## Mutants of the added lines
+
+The mutation lane ran over the lines that this branch adds to the joined format and over the repairs that came after it.
+
+| Module | Mutants | Killed | Endless loop, stopped | Equivalent or killed out of the lane, with an entry | Killed by hand |
+|---|---:|---:|---:|---:|---:|
+| Core | 862 | 827 | 17 | 12 | 6 |
+| Core, the lines of the repairs | 11 | 11 | 0 | 0 | 0 |
+| Query | 86 | 84 | 0 | 0 | 2 |
+| REST | 33 | 31 | 2 | 0 | 0 |
+| MCP | 4 | 4 | 0 | 0 | 0 |
+
+"Killed by hand" means that the mutant was put into the code and a test of the suites fails with it, which the lane did not say itself:
+
+- PIT ran out of memory on three mutants that lose the checksums of older fragments (`PageKind`, `VersioningType`);
+  `OlderFragmentChecksumsWireTest` and `ValuePageFragmentChecksumsTest` fail for them.
+- It had not chosen the test of `CASKeySerializer.truncates` (two mutants); the lane knows it now.
+- A probe of an ordered dictionary without its separator array gave the same answers and searched the whole prefix.
+  `OrderedPrefixProbeEqualsHashProbeTest` now looks at the range as well.
+- PIT 1.30.2 cannot instrument `SirixVectorizedExecutor` (`Too many operations`, the class is too large for it) and reports each changed
+  line there as not covered; `CollidingFieldNamesQueryTest` fails for both mutants.
+
+The lane first left five mutants of the repairs alive: the tests covered the refused calls and not the accepted ones, which count and
+publish the pending mutation. `HalfSurrogatePairTest`, `CommitSafetyTest`, `XmlImportExactnessTest` and `ValuePageStoreConformanceTest`
+cover both sides now.
+
 ## SonarQube
 
-The lines that this branch adds to the joined format `b01977bdf` were analysed with the rules of the profile *Sonar way*, by the analysers
+The lines that this branch adds to the joined format `936e1592e` were analysed with the rules of the profile *Sonar way*, by the analysers
 of SonarQube run by hand (Java 9.0, its data flow rules 8.24, Kotlin 3.14); the server of the project has not seen them yet. There is
 no remark of the type bug, no `int` arithmetic that is passed on as `long`, no unused part and no empty block.
 
@@ -254,9 +280,11 @@ path or in a flush (S3776). The others are single places (S107, S110, S127, S118
 
 - **Time.** Nothing was timed. A quiet machine must still show that commits, cold reads and scans are not slower; the script of
   the [checksums](FRAGMENT_CHECKSUMS.md) takes the joined format as its base.
-- **Mutation lane.** It runs over the lines that this branch adds to the joined format. REST, MCP and query are done, the core module is
-  not yet. PIT 1.30.2 cannot instrument `SirixVectorizedExecutor` (`Too many operations`, the class is too large for it) and reports each
-  changed line there as not covered; the two mutants there were put into the code by hand, and `CollidingFieldNamesQueryTest` fails for both.
+- **Refusals of calls in the wrong place.** A value that cannot be stored is refused before the automatic commit
+  ([write-up](postmortems/refused-mutation-auto-commit.md)). A call that does not fit the node of the cursor, for example
+  `insertObjectAsLeftSibling` outside of an array or `remove` on the document root, is still refused behind it, as on `main`: the pending
+  changes become a revision and the refused call counts as a mutation. TXN-921 speaks of values; whether these calls have to follow is
+  not decided.
 - **Segment dictionaries with a restore window**: [a defect of `main`](#segment-dictionaries-with-a-restore-window), written down and not repaired.
 - **The gap of merged reads**: [16 KB is proposed for the older fragments](#reads-over-small-gaps) and has to be timed.
 - **The row form** has the list of checksums in its own page kind since the two were joined on `claude/row-form-writer-3rk4ar`:

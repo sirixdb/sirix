@@ -68,10 +68,10 @@ class = "io.sirix.access.trx.node.xml.XmlDeweyIDManager"
 method = "persistUpdatedRecord"
 descriptor = "(Lio/sirix/node/interfaces/DataRecord;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [27]
+indexes = [28]
 description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
 kind = "equivalent"
-checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
+checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
 justification = """The record comes from prepareRecordForModification. When it is not bound to the bytes of its page
 (those return before the call), that method took it from the record table of the modified page or put it there,
 so the call stores the same object in the same slot. XmlMovedSubtreeDeweyIDsTest reaches the call with a text
@@ -187,22 +187,6 @@ child that is not an indirect page, so it cannot take more steps than the block 
 level split builds at most a root over one nest node over the parts. MAX_PATH_DEPTH is 64, so one
 extra permitted step changes no answer for any block a frontier join can assemble, and a structure
 that really reached that depth would have been refused long before this question is asked."""
-
-[[mutant]]
-class = "io.sirix.index.hot.NameKeySerializer"
-method = "utf8Width"
-descriptor = "(I)I"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [5]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "1cc911a0c28814ac59defcb5f847f5ef7d04338a"
-justification = """0x80 is the only argument whose answer the mutant changes, and it never arrives.
-This method is asked for the width of a UTF-8 LEAD byte: callers pass `encoded[prefix] & 0xFF` where
-prefix advances by whole character widths, `encoded[0] & 0xFF`, or a char of a string
-AsciiKeyBytes.isAsciiPrefix accepted, which is below 0x80. 0x80 is a continuation byte and cannot
-lead a character of well-formed UTF-8, which is what String.getBytes(UTF_8) produces. Every other
-byte takes the same branch under both forms."""
 
 [[mutant]]
 class = "io.sirix.cli.commands.BackupKt"

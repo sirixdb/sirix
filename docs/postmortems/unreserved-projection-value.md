@@ -1,0 +1,9 @@
+# Bug: a refused projection value prepared a private ValuePage
+
+- Fix / issue: [FMT-275](../../spec/FMT-disk-format.md#fmt-275--life-of-the-value-page), `ValuePage.putProjectionValue`.
+- Symptom: a positive projection-value key that was never reserved is refused, but the revision root acquires a private ValuePage. If it had none, the next otherwise valid commit attempts to store an empty page; with a pre-existing page, an unnecessary copy is prepared for the commit.
+- Trigger: call `ValuePage.putProjectionValue` with a positive unreserved key, catch its refusal, then commit a valid unrelated edit. Repeat with an existing committed ValuePage.
+- Root cause: the reservation check inspected `prepareValuePage`, which creates the private page and changes the revision root's reference before the check. The cache eviction also preceded validation. Reservation is a read of metadata that already exists, so it can be checked before either change.
+- Why tests missed it: tested callers reserved keys, and invalid reservation counts were tested separately. The test did not ask a transaction to continue after refusing a write under an unreserved key.
+- Regression test: `ValuePageStoreConformanceTest.anUnreservedProjectionKeyDoesNotPrepareAValuePage`, JSON and XML. Before the repair, a `./gradlew :sirix-core:test` run selecting `io.sirix.access.trx.page.ValuePageStoreConformanceTest.anUnreservedProjectionKeyDoesNotPrepareAValuePage` and the other refusal regressions failed for both JSON and XML: the refused write left a non-null ValuePage. After the repair all 54 ValuePage conformance tests passed, including both refusal regressions and both three-epoch reservation cases.
+- Lesson: a refused write must leave the page references and any existing cache entries as they were, including when its target subtree is absent. See [LESSONS](../LESSONS.md).

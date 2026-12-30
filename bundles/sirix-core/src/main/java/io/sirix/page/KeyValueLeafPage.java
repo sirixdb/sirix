@@ -5134,6 +5134,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return resourceConfig;
   }
 
+  private void releaseRows() {
+    if (rowLeaf != null) {
+      readableRows = null;
+      rowLeaf.close();
+      rowLeaf = null;
+    }
+  }
+
   /** Make a page of rows, which owns {@code rowLeaf} and what it holds from here on. */
   static KeyValueLeafPage ofRows(final long recordPageKey, final int revision,
       final ResourceConfiguration resourceConfig, final Map<Long, PageReference> references, final RowLeaf rowLeaf) {
@@ -6832,11 +6840,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       publishSlottedPage(null);
       slottedPageCapacity = 0;
     }
-    if (rowLeaf != null) {
-      readableRows = null;
-      rowLeaf.close();
-      rowLeaf = null;
-    }
+    releaseRows();
 
     clearFsstBinding();
 
@@ -8977,9 +8981,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // A reused frame must not retain native payload or metadata from its previous logical page.
     clearSideSlots();
 
-    // Clear references
+    // Clear references and restore history
     references.clear();
     addedReferences = false;
+    olderFragmentChecksums = null;
 
     // Clear cached data
     clearSerializedCache();
@@ -8993,6 +8998,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
               + "Page %d (%s) rev=%d guardCount=%d - this will cause guard count corruption!",
           recordPageKey, indexType, revision, currentGuardCount));
     }
+
+    // Behind the guard check, for the memory of the rows goes back. The next page is no page of rows.
+    releaseRows();
 
     // Clear HOT bit using lock-free operation
     clearHot();

@@ -26,6 +26,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -148,6 +149,45 @@ final class OrderedPrefixProbeEqualsHashProbeTest {
               () -> "the hash probe must answer ABSENT, not UNKNOWN or a neighbour, for " + describe(value));
           assertEquals(GlobalValueDictionary.ID_ABSENT, viaSearch,
               () -> "the binary search must answer ABSENT, not UNKNOWN or a neighbour, for " + describe(value));
+        }
+      }
+    }
+  }
+
+  /**
+   * The separator array makes a probe search ONE block, not the whole ordered prefix. The answers are
+   * the same without it, only dearer, so the narrowing itself is what this test looks at: the range
+   * of every value holds its position and is no longer than one block.
+   */
+  @Test
+  void theSeparatorArrayNarrowsEveryProbeToOneBlock() {
+    final List<byte[]> sorted = buildSortedValueSet();
+    final int blocks = (sorted.size() - 1) / ValueDictionaryValueBlockNode.MAX_BLOCK_VALUES + 1;
+    assertTrue(blocks > 4, "the values must fill several blocks");
+
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(DATABASE_PATH);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE_NAME)) {
+      final long headerKey;
+      try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":\"v\"}"), JsonNodeTrx.Commit.NO);
+        headerKey = flushDictionary(wtx, sorted, true);
+        wtx.commit();
+      }
+
+      try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+        final GlobalValueDictionary.ReadView view =
+            GlobalValueDictionary.readView(headerKey, rtx.getStorageEngineReader());
+        assertNotNull(view);
+        for (int index = 0; index < sorted.size(); index++) {
+          final byte[] value = sorted.get(index);
+          final int position = index + 1;
+          final long range = view.candidatePositionRange(value, 0, value.length, sorted.size());
+          final int low = (int) (range >>> 32);
+          final int high = (int) range;
+          assertTrue(low <= position && position <= high,
+              () -> "position " + position + " is outside of its range " + low + " to " + high);
+          assertTrue(high - low < ValueDictionaryValueBlockNode.MAX_BLOCK_VALUES,
+              () -> "the range " + low + " to " + high + " is longer than one block");
         }
       }
     }

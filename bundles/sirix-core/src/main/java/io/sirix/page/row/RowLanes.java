@@ -285,11 +285,8 @@ public final class RowLanes {
     final int name = names[0];
     final int end = firstLong + records * ShapeEntry.LONGS;
     for (int at = firstLong + ShapeEntry.NAME; at < end; at += ShapeEntry.LONGS) {
-      if (ShapeEntry.nameKey(all[at]) != name) {
-        continue;
-      }
-      final int recordIndex = (at - firstLong) / ShapeEntry.LONGS;
-      if (isNamed(firstLong, recordIndex, 0)) {
+      if (ShapeEntry.nameKey(all[at]) == name && isNamed(firstLong, (at - firstLong) / ShapeEntry.LONGS, 0)) {
+        final int recordIndex = (at - firstLong) / ShapeEntry.LONGS;
         if (isOnPath(firstLong, recordIndex, 0)) {
           repeated |= first != NO_FIELD;
           first = recordIndex;

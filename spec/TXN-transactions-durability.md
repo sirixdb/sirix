@@ -258,7 +258,7 @@ Commit inside an atomic publication scope MUST fail with `SirixUsageException`. 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`
-- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`
+- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`; the boundary itself, where the next accepted call publishes the pending mutation: [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`everyReplacementOfAValueByOneOfItsKindIsAMutationBoundary`; [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java):`anAcceptedTextPublishesThePendingMutation`; [XmlImportExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportExactnessTest.java):`anAcceptedNamespacePublishesThePendingMutation`
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
@@ -1807,7 +1807,8 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    names the code unit and its index in the text. It covers string values, member names, commit messages, the name of a revision's author and
    the names in an index definition, on every route that stores them.
 3. A refused call for one node MUST have changed nothing: no record, path, name or index entry, and not
-   the cursor. The transaction stays usable. A load reads its input as a stream, so a refusal inside it
+   the cursor. The refusal MUST NOT count as a mutation or trigger a count-based automatic commit.
+   The transaction stays usable. A load reads its input as a stream, so a refusal inside it
    leaves the transaction rollback-only, as malformed input does; nothing of it MUST be committed by
    that transaction, and it is usable again after `rollback()`.
 4. Two different names MUST stay two names, whatever their hash values are, in documents, the path

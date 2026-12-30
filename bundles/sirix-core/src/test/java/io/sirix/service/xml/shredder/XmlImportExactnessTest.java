@@ -147,4 +147,61 @@ final class XmlImportExactnessTest {
     }
     assertEquals(document, print(1));
   }
+
+  @Test
+  @Verifies("TXN-921")
+  void aRefusedNameOrNamespaceDoesNotTriggerAutoCommit() {
+    final String document = "<r xmlns:p=\"urn:p\">text</r>";
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
+      writer.commit();
+    }
+    try (final XmlNodeTrx writer = session.beginNodeTrx(1)) {
+      final int revision = session.getMostRecentRevisionNumber();
+      writer.moveToFirstChild();
+      final long root = writer.getNodeKey();
+      writer.moveToFirstChild();
+      writer.setValue("pending");
+      final long sequence = writer.getMutationSequence();
+      assertThrows(SirixUsageException.class, () -> writer.setValue("\u0001"));
+      assertEquals(sequence, writer.getMutationSequence());
+      writer.moveTo(root);
+      final QNm noName = new QNm("a b");
+      assertThrows(RuntimeException.class, () -> writer.setName(noName));
+      assertEquals(sequence, writer.getMutationSequence());
+      final QNm secondOfThePrefix = new QNm("urn:other", "p", "");
+      assertThrows(SirixUsageException.class, () -> writer.insertNamespace(secondOfThePrefix));
+      assertEquals(revision, session.getMostRecentRevisionNumber());
+      assertEquals(sequence, writer.getMutationSequence());
+      assertEquals(root, writer.getNodeKey());
+      writer.rollback();
+      assertEquals(document, print(session.getMostRecentRevisionNumber()));
+    }
+  }
+
+  /**
+   * The other side of the refusals: an accepted namespace is a mutation, so the boundary before it is
+   * a commit.
+   */
+  @Test
+  @Verifies("TXN-309")
+  void anAcceptedNamespacePublishesThePendingMutation() {
+    final String document = "<r xmlns:p=\"urn:p\">text</r>";
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No);
+      writer.commit();
+    }
+    try (final XmlNodeTrx writer = session.beginNodeTrx(1)) {
+      final int revision = session.getMostRecentRevisionNumber();
+      writer.moveToFirstChild();
+      final long root = writer.getNodeKey();
+      writer.moveToFirstChild();
+      writer.setValue("pending");
+      writer.moveTo(root);
+      writer.insertNamespace(new QNm("urn:q", "q", ""));
+      assertEquals(revision + 1, session.getMostRecentRevisionNumber());
+      assertEquals(document.replace("text", "pending"), print(revision + 1));
+      writer.rollback();
+    }
+  }
 }
