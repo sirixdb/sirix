@@ -1108,14 +1108,14 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`de26e0fa1`), the packed columns (`9abf1923e`), the scans (`46a70b82c`) and the
+This branch puts the row form together as one change. It has the reader (`304cf27ff`), the packed columns (`9a689e77e`), the scans (`e38a885c3`) and the
 joined format with main (`8c9db4a3a`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
-- **Scans.** The requirement of the scans is FMT-279 here. The branch calls it FMT-274, a number that the value page has. `RowLanes.textsOfPage` opens packed columns:
+- **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
   a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
 - **Packed columns.** The page writes their texts out with the places of the values, when the first reader needs one, and not when it is opened (FMT-272, rule 3). `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
-- **Tests.** `ArrayContainsScopeDifferentialTest` has `@SlottedPages` on three more tests, which look into the slotted column route.
+- **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: ten more in six classes of `sirix-query`. Their answers do not depend on it.
   `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
 
 ## Proof that nothing is lost
