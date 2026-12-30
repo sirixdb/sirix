@@ -152,11 +152,13 @@ final class CollidingFieldNamesQueryTest {
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
-      new Query(chain, "jn:store('json-path1','names.jn','{\"indexed\":[" + indexed + "],\"asked\":[" + asked
-          + "]}')").evaluate(context);
-      new Query(chain, "let $doc := jn:doc('json-path1','names.jn') let $made := jn:create-projection-index($doc, "
-          + "'/indexed/[]', ('/indexed/[]/" + first + "', '/indexed/[]/" + second
-          + "'), ('long', 'long')) return sdb:commit($doc)").evaluate(context);
+      new Query(chain,
+          "jn:store('json-path1','names.jn','{\"indexed\":[" + indexed + "],\"asked\":[" + asked + "]}')").evaluate(
+              context);
+      new Query(chain,
+          "let $doc := jn:doc('json-path1','names.jn') let $made := jn:create-projection-index($doc, "
+              + "'/indexed/[]', ('/indexed/[]/" + first + "', '/indexed/[]/" + second
+              + "'), ('long', 'long')) return sdb:commit($doc)").evaluate(context);
       try (final JsonResourceSession session =
           store.lookup("json-path1").getDatabase().beginResourceSession("names.jn")) {
         final SirixVectorizedExecutor executor =
