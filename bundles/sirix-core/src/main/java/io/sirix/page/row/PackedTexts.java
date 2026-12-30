@@ -160,7 +160,7 @@ final class PackedTexts {
     final long at = body + placeOfRow0(where) + (long) rank * distance;
     return at | (long) ((where & ROW_LENGTHS) == 0
         ? distance
-        : memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)) << 32;
+        : lengthAt(memory, at + distance - 1)) << 32;
   }
 
   /** The field of a value whose text {@link #findOfRow} finds. */
@@ -237,8 +237,13 @@ final class PackedTexts {
     final int distance = distance(first);
     final long at = body + (first & WRITTEN_PLACE_MASK) + place * distance;
     return at | (hasLengths(first)
-        ? (long) memory.get(ValueLayout.JAVA_BYTE, at + distance - 1)
+        ? (long) lengthAt(memory, at + distance - 1)
         : distance) << 32;
+  }
+
+  private static int lengthAt(final MemorySegment memory, final long at) {
+    RowFormDiagnostics.pageLongs(1);
+    return memory.get(ValueLayout.JAVA_BYTE, at);
   }
 
   static boolean isLetters(final long where) {
@@ -250,6 +255,7 @@ final class PackedTexts {
   }
 
   static long bits(final MemorySegment memory, final long bit, final int width) {
+    RowFormDiagnostics.pageLongs(1);
     // A value of 64 bits starts at a whole byte, every other has at most 56.
     return memory.get(LE.LONG, bit >>> 3) >>> (bit & 7) & ((1L << width) - 1 | -(long) (width >>> 6));
   }
@@ -314,6 +320,7 @@ final class PackedTexts {
     }
     // It ends where the lane starts, and a head stands in front of it.
     final int free = Long.SIZE - (Byte.SIZE << ((int) (first >>> NUMBERS_BASE_SHIFT) & 3));
+    RowFormDiagnostics.pageLongs(1);
     return memory.get(LE.LONG, body + (first & PLACE_MASK) - Long.BYTES) >> free;
   }
 
