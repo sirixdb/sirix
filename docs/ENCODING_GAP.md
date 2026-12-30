@@ -532,7 +532,7 @@ For FMT-228 and FMT-249.
 Three things came out differently from the proposal:
 
 - **No kernel for letters ties with main without vectors.** The best one takes about 37 instructions for eight letters, and main copies eight bytes with one or two. So a page
-  writes the texts of its packed columns out behind the body when it is opened, each different text once, and a held read copies as main does. Decimals (class 9) stay packed, because
+  writes the texts of its packed columns out behind the body before the first value is read, each different text once, and a held read copies as main does. Decimals (class 9) stay packed, because
   reading them is cheaper than main as they are. The price is paid by the opening and by the memory of the page, not by a held read; both stay far below main.
 - **A constant in the middle of the texts is part of 7.2.** It costs nothing at reading, because the texts are written out. That is the `subject/uri` of a like.
 - **A constant is compared as bytes in a column of letters**, at a fixed distance from row to row; in a column of numbers and in a dictionary it is coded once and then compared as a number.
@@ -547,23 +547,23 @@ Three things came out differently from the proposal:
 | 128 letters | 1,076 / 7.89 | 891 / 5.78 | 2,072 / 20.39 | 1,542 / 16.63 |
 | a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
 
-The build is `1356e807`, which has the new reader of rows from the writer's branch. Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less.
+The build is `1356e807`, which has the new reader of rows from the writer's branch; with the scans merged too the instructions are the same within five and the random order touches up to 0.7 lines more. Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less.
 **Every packed form takes fewer instructions and fewer lines than main in both orders.** With the first reader of rows the random order was a tie.
 
 A read allocates at least 40 bytes less than on main. Equality and the read as a string are below main for each form, too. Texts that are **not** packed are not covered by this: with the
 same harness a plain text in a row costs 1,145 / 3.83 where main has 1,087 / 5.78, one record after the other, **which is 58 instructions more**, and 1,796 / 15.74 against 2,083 / 17.89 in random order.
 
-*Opening and commit of the same pages with packed columns*, by the real writers, are in `docs/ROW_FORM_BUILD.md` of that branch: of main's instructions the opening takes 8 % and 12 % for a loaded page, 15 % and 18 % for a merge and 37 % and 17 % for a page of a small commit (JSONBench and ClickBench), and a commit 41 % to 51 %; always with fewer lines.
+*Opening and commit of the same pages with packed columns*, by the real writers, are in `docs/ROW_FORM_BUILD.md` of that branch: of main's instructions the opening takes 7 % and 12 % for a loaded page, 13 % and 16 % for a merge and 35 % and 16 % for a page of a small commit (JSONBench and ClickBench, with the readers for scans merged), and a commit 41 % to 51 %; always with fewer lines.
 
 *Whole stores by the real writers*, bytes used of the data file, without indexes (GSOD has a value index and a column).
 
 | Store | Main | Rows without packed columns | Rows with them | Against main |
 |---|---:|---:|---:|---:|
 | GSOD, 90,000 rows | 27,782,043 | 13,848,531 | **9,425,947** | -66 % |
-| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,089,386** | -36 % |
+| ClickBench, 100,000 rows | 91,868,387 | 63,048,698 | **59,090,970** | -36 % |
 | JSONBench, 500,000 posts | 203,770,147 | 195,033,674 | **116,431,682** | -43 % |
 | GitHub, 60,000 events | 167,886,083 | 162,912,603 | **162,906,963** | -3 % |
-| ClickBench, 400 small commits | 35,711,907 | 26,707,107 | **26,168,379** | -27 % |
+| ClickBench, 400 small commits | 35,711,907 | 26,707,107 | **26,169,963** | -27 % |
 | JSONBench, 400 small commits | 22,737,443 | 18,852,026 | **13,209,336** | -42 % |
 | GitHub, 400 small commits | 56,403,163 | 52,133,308 | **52,086,844** | -8 % |
 
@@ -578,7 +578,7 @@ These stores have other settings than those of section 1, so compare within a li
 | Level of Zstandard | 1 | level 3 saves 1 % to 5 % more and makes the commit of a loaded page miss more lines than main |
 | Which of the first class to build | the repair of the import defect first, then 1 and 2 before the freeze, in this order; 3 only if FMT-231 is not planned for the release after 1.0, because it saves most of the same bytes | without 3 the stores with many small commits stay 5 % to 16 % larger until FMT-231 |
 | Checksums of 4 bytes | no | 21 %, 7 % and 6 % of the stores with small commits, 1 % to 4 % of the others. A damaged page is missed once in 4 * 10^9 and not once in 2 * 10^19 |
-| Texts of packed columns on a held page | written out when the page is opened | decoding them at each read saves the memory and the work of the opening, and makes every read of such a text dearer than on main |
+| Texts of packed columns on a held page | written out before the first value is read | decoding them at each read saves the memory and the work of the opening, and makes every read of such a text dearer than on main |
 | Letters in bits as a form of its own | yes | waiting for FSST or Zstandard gives similar sizes for JSONBench (114 and 86 against 108 MB of documents), but a read pays for them |
 | Zstandard: with a dictionary or without | with one per resource, trained from the first load, versioned and appended, never overwritten | without: 26 against 15 MB of documents for ClickBench, and twice the instructions to unpack |
 | Place of trained dictionaries, symbol tables per path, whole texts | further sub-tries of the planned ValuePage below the revision root | a slot of the revision root for each |
