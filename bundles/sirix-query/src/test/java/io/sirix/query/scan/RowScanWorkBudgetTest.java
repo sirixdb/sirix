@@ -358,7 +358,12 @@ final class RowScanWorkBudgetTest {
         for (int run = 0; run < 3; run++) {
           final long lookups = EngineWorkCounters.ROW_LOOKUPS.read();
           final long words = EngineWorkCounters.ROW_PAGE_LONGS.read();
-          kernel.run(new SirixVectorizedExecutor(session, 1, 1));
+          final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 1, 1);
+          try {
+            kernel.run(executor);
+          } finally {
+            executor.close();
+          }
           final long lookedFor = EngineWorkCounters.ROW_LOOKUPS.read() - lookups;
           final long read = EngineWorkCounters.ROW_PAGE_LONGS.read() - words;
           final long pages = pagesInMemory(KeyValueLeafPage::holdsRows);

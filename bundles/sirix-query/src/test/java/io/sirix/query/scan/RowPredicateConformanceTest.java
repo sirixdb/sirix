@@ -289,7 +289,12 @@ final class RowPredicateConformanceTest {
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
         final JsonResourceSession session = database.beginResourceSession("r");
         final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
-      test.run(cursor, new SirixVectorizedExecutor(session, cursor.getRevisionNumber(), 1));
+      final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, cursor.getRevisionNumber(), 1);
+      try {
+        test.run(cursor, executor);
+      } finally {
+        executor.close();
+      }
     }
   }
 

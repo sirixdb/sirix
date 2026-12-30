@@ -241,9 +241,14 @@ final class RowScanKernelsConformanceTest {
   /** An executor keeps its answers, so each kernel gets one of its own. */
   private static Sequence run(final JsonResourceSession session, final int revision, final String what,
       final Kernel kernel) {
-    final Sequence answer = kernel.run(new SirixVectorizedExecutor(session, revision, 2));
-    assertNotNull(answer, what + " is left to somebody else");
-    return answer;
+    final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, revision, 2);
+    try {
+      final Sequence answer = kernel.run(executor);
+      assertNotNull(answer, what + " is left to somebody else");
+      return answer;
+    } finally {
+      executor.close();
+    }
   }
 
   private static String text(final Sequence sequence) {
@@ -364,7 +369,7 @@ final class RowScanKernelsConformanceTest {
       }
       // Objects and arrays are no numbers. A sum that leaves them out is an answer to another question.
       assertThrows(VectorizedRouteRefusedException.class,
-          () -> new SirixVectorizedExecutor(session, revision, 2).executeAggregate(null, SOURCE, "sum", "part"));
+          () -> run(session, revision, "sum of part", executor -> executor.executeAggregate(null, SOURCE, "sum", "part")));
       for (final Filter filter : filtersOfArrays()) {
         requireCount(session, revision, filter, filter(records, filter.model));
       }
