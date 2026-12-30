@@ -1346,17 +1346,13 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         throw DocumentFailures.of(e);
       }
       return new XmlDBNode(wtx, collection);
-    } else if (isRootElement(wtx)) {
-      return replaceRootElement(wtx, position -> node.parse(newBuilder(wtx, position)));
-    } else {
-      final SubtreeBuilder builder = createBuilder(wtx);
-      node.parse(builder);
-      try {
-        return replace(builder.getStartNodeKey(), wtx);
-      } catch (final SirixException e) {
-        throw DocumentFailures.of(e);
-      }
     }
+    return switch (node.getKind()) {
+      case ATTRIBUTE, NAMESPACE -> replaceWith(wtx, node.getKind(), node.getName(), node.getValue());
+      // The first node of a document can be of any kind.
+      case DOCUMENT -> replace(wtx, null, position -> node.parse(newBuilder(wtx, position)));
+      default -> replace(wtx, nodeKind(node.getKind()), position -> node.parse(newBuilder(wtx, position)));
+    };
   }
 
   @Override
@@ -1383,16 +1379,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   }
 
   private XmlDBNode replaceWith(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
-    if (isRootElement(wtx)) {
-      return replaceRootElement(wtx, position -> parser.parse(newBuilder(wtx, position)));
-    }
-    final SubtreeBuilder builder = createBuilder(wtx);
-    parser.parse(builder);
-    try {
-      return replace(builder.getStartNodeKey(), wtx);
-    } catch (final SirixException e) {
-      throw new DocumentException(e);
-    }
+    return replace(wtx, null, position -> parser.parse(newBuilder(wtx, position)));
   }
 
   @Override
@@ -1419,74 +1406,40 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   }
 
   private XmlDBNode replaceWith(final XmlNodeTrx wtx, final Kind kind, final QNm name, final Atomic value) {
-    if (kind == Kind.ELEMENT && isRootElement(wtx)) {
-      return replaceRootElement(wtx, position -> {
-        if (position == InsertPosition.AS_FIRST_CHILD) {
-          insertNodeAsFirstChild(wtx, kind, name, value);
-        } else {
-          insertNodeAsRightSibling(wtx, kind, name, value);
-        }
-      });
-    }
-    if (wtx.hasLeftSibling()) {
-      wtx.moveToLeftSibling();
-    } else {
-      wtx.moveToParent();
-    }
+    return replace(wtx, nodeKind(kind), position -> {
+      if (position == InsertPosition.AS_FIRST_CHILD) {
+        insertNodeAsFirstChild(wtx, kind, name, value);
+      } else {
+        insertNodeAsRightSibling(wtx, kind, name, value);
+      }
+    });
+  }
 
+  /** Replaces the node under the cursor in one change, without a node beside it (JAPI-314). */
+  private XmlDBNode replace(final XmlNodeTrx wtx, final @Nullable NodeKind kind,
+      final Consumer<InsertPosition> content) {
     try {
-      final XmlDBNode node = insertAfter(wtx, kind, name, value);
-      return replace(node.getNodeKey(), wtx);
-    } catch (final SirixException e) {
-      throw new DocumentException(e);
-    }
-  }
-
-  private XmlDBNode replace(final long nodeKey, final XmlNodeTrx wtx) throws SirixException {
-    // Move to original node.
-    wtx.moveTo(nodeKey);
-    wtx.moveToRightSibling();
-    // Remove original node.
-    wtx.remove();
-    // Move to subtree root of new subtree.
-    wtx.moveTo(nodeKey);
-
-    return new XmlDBNode(rtx, collection);
-  }
-
-  private static boolean isRootElement(final XmlNodeTrx wtx) {
-    return wtx.isElement() && wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty();
-  }
-
-  /** The new root element cannot be inserted beside the old one (JAPI-304). */
-  private XmlDBNode replaceRootElement(final XmlNodeTrx wtx, final Consumer<InsertPosition> content) {
-    try {
-      ((InternalXmlNodeTrx) wtx).replaceStructuralNode(content);
+      ((InternalXmlNodeTrx) wtx).replaceCurrentNode(kind, content);
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
     }
     return new XmlDBNode(wtx, collection);
   }
 
-  private SubtreeBuilder newBuilder(final XmlNodeTrx wtx, final InsertPosition position) {
-    return new SubtreeBuilder(collection, wtx, position, Collections.emptyList());
+  private static NodeKind nodeKind(final Kind kind) {
+    return switch (kind) {
+      case DOCUMENT -> NodeKind.XML_DOCUMENT;
+      case ELEMENT -> NodeKind.ELEMENT;
+      case ATTRIBUTE -> NodeKind.ATTRIBUTE;
+      case NAMESPACE -> NodeKind.NAMESPACE;
+      case TEXT -> NodeKind.TEXT;
+      case COMMENT -> NodeKind.COMMENT;
+      case PROCESSING_INSTRUCTION -> NodeKind.PROCESSING_INSTRUCTION;
+    };
   }
 
-  private SubtreeBuilder createBuilder(final XmlNodeTrx wtx) {
-    SubtreeBuilder builder;
-    try {
-      if (wtx.hasLeftSibling()) {
-        wtx.moveToLeftSibling();
-        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
-      } else {
-        wtx.moveToParent();
-        builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
-      }
-    } catch (final SirixException e) {
-      throw new DocumentException(e);
-    }
-
-    return builder;
+  private SubtreeBuilder newBuilder(final XmlNodeTrx wtx, final InsertPosition position) {
+    return new SubtreeBuilder(collection, wtx, position, Collections.emptyList());
   }
 
   /**

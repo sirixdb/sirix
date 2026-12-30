@@ -20,8 +20,8 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * JAPI-315 for the calls of the node API that take a parser: the nodes stand together where the call
- * puts them, in the order of the content, whatever kind the first one has.
+ * JAPI-315 for the calls of the node API that take a parser: the nodes stand together where the
+ * call puts them, in the order of the content, whatever kind the first one has.
  */
 @Verifies("JAPI-315")
 final class XmlDBNodeContentPlaceTest {

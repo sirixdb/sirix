@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-314](JAPI-java-api.md#japi-314--an-xml-replacement-is-one-change): an XML replacement is one
+  change. The node is removed first and the content inserted in its place, inside one publication
+  scope; nothing is inserted beside the old node, and a failed replacement is in no revision. No stored
+  byte changes.
 - Add [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place):
   the content of an XML import stands at the asked place whatever its first node is. No stored byte
   changes.

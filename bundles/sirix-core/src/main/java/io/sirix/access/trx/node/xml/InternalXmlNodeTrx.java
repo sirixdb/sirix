@@ -2,27 +2,34 @@ package io.sirix.access.trx.node.xml;
 
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.access.trx.node.InternalNodeTrx;
+import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
+import org.jspecify.annotations.Nullable;
 
 import java.util.function.Consumer;
 
 public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNodeTrx {
 
   /**
-   * Replaces the structural node under the cursor by the nodes that {@code content} inserts, as one
-   * change: the node is removed first, so the document never holds two root elements, and no commit
-   * publishes the state in between. The cursor ends on the first node of the content.
+   * Replaces the node under the cursor by the nodes that {@code content} inserts, as one change
+   * (JAPI-314): the node is removed first, so nothing is ever inserted beside it, and no commit
+   * publishes the state in between. The cursor ends on the first node of the content, which is the
+   * left neighbour if the content starts with a text and that neighbour is one. If the content brings
+   * no node, the cursor ends where a removal leaves it.
    *
    * <p>
-   * A failure of the content leaves the transaction rollback-only, since the replaced node is gone
-   * (JAPI-304).
+   * A failure of the content leaves the transaction rollback-only, since the replaced node is gone.
    * </p>
    *
+   * @param kind the kind of the first replacing node, or {@code null} if it is not known yet; with it
+   *        a replacement that cannot be stored is refused before anything changes
    * @param content inserts the replacement; called once, with the cursor on the left sibling of the
    *        replaced node or on its parent, and with the position to insert at relative to that node
    * @return the transaction instance
-   * @throws io.sirix.exception.SirixUsageException if the cursor is on the document node, an
-   *         attribute or a namespace; nothing is changed then
+   * @throws io.sirix.exception.SirixUsageException if the cursor is on the document node
+   * @throws IllegalStateException if a node of that kind cannot stand in the place of this one: a
+   *         structural node and an attribute or a namespace, a second root element, or a text at the
+   *         start of the document
    */
-  XmlNodeTrx replaceStructuralNode(Consumer<InsertPosition> content);
+  XmlNodeTrx replaceCurrentNode(@Nullable NodeKind kind, Consumer<InsertPosition> content);
 }

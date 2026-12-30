@@ -197,23 +197,29 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
 
   /**
-   * Replace a node with another node or subtree, depending on whether the replaced node is an
-   * {@code element}- or a {@code text-}node.
+   * Replaces the current node with its subtree by the content of {@code reader}, as one change that no
+   * commit splits. The cursor ends on the first new node.
    *
-   * @param reader an XML reader
+   * @param reader provides the content; if it fails, the transaction must be rolled back
    * @return the transaction instance
+   * @throws IllegalArgumentException if the current node is an attribute or a namespace
+   * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} is {@code null}
-   * @throws SirixException if anything in Sirix fails
+   * @throws SirixException if anything in Sirix fails, or if the current node is the document node
    */
   XmlNodeTrx replaceNode(XMLEventReader reader);
 
   /**
-   * Replace a node with another node or subtree (the subtree rooted at the provided transaction),
-   * depending on whether the replaced node is an {@code element}- or a {@code text-}node.
+   * Replaces the current node with its subtree by a copy of the node {@code rtx} is on and its
+   * subtree, as one change that no commit splits. The cursor ends on the new node; a text that joins
+   * the text before it is that text.
    *
-   * @param rtx a read-only transaction, used to read from
+   * @param rtx the read-only transaction on the node to copy
    * @return the transaction instance
-   * @throws SirixException if anything went wrong
+   * @throws IllegalStateException if the new node cannot stand in the place of the current one, for
+   *         instance as a second root element; nothing is changed then
+   * @throws NullPointerException if {@code rtx} is {@code null}
+   * @throws SirixException if anything went wrong, or if the current node is the document node
    */
   XmlNodeTrx replaceNode(XmlNodeReadOnlyTrx rtx);
 

@@ -11,8 +11,6 @@ section: Fixed
   import and a copy refused it before
   ([JAPI-304](spec/JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element),
   [write-up](docs/postmortems/xml-second-root-element.md)).
-- **A replacement of the root element is never stored half done.** The old root element goes before the
-  new one comes, no commit gets in between, and after a failure only a rollback is possible.
 - **After a rename or a new value, `remove` leaves the cursor where it is documented to be.** It could
   end on another node, for an only child on the document node, and the next insert went there
   ([JAPI-313](spec/JAPI-java-api.md#japi-313--the-cursor-after-an-xml-removal)).
