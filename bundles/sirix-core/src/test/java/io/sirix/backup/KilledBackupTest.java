@@ -40,7 +40,8 @@ import static org.junit.jupiter.api.Assertions.fail;
  * <ol>
  * <li>The original keeps every revision whose commit returned, and the backup and its restore stay
  * as they were.</li>
- * <li>What the killed process left is refused, or it is the whole database: never a part of it.</li>
+ * <li>What the killed process left is refused, or it is the whole database: never a part of
+ * it.</li>
  * <li>A backup or restore into another place succeeds afterwards.</li>
  * </ol>
  */
@@ -170,14 +171,11 @@ final class KilledBackupTest {
     final Path log = Files.createTempFile(directory, "log", ".txt");
     final Path output = Files.createTempFile(directory, "output", ".txt");
     final long enough = (long) (share * size(source));
-    final Process process =
-        new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx512m",
-            "--enable-native-access=ALL-UNNAMED", "--add-modules", "jdk.incubator.vector", "--add-opens",
-            "java.base/sun.nio.ch=ALL-UNNAMED", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "-cp",
-            System.getProperty("java.class.path"), KilledBackupMain.class.getName(), operation, source.toString(),
-            target.toString(), log.toString(), step).redirectErrorStream(true)
-                                                    .redirectOutput(output.toFile())
-                                                    .start();
+    final Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-Xmx512m", "--enable-native-access=ALL-UNNAMED", "--add-modules", "jdk.incubator.vector", "--add-opens",
+        "java.base/sun.nio.ch=ALL-UNNAMED", "--add-opens", "java.base/java.nio=ALL-UNNAMED", "-cp",
+        System.getProperty("java.class.path"), KilledBackupMain.class.getName(), operation, source.toString(),
+        target.toString(), log.toString(), step).redirectErrorStream(true).redirectOutput(output.toFile()).start();
     try {
       final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
       while (!(step.equals(NONE)

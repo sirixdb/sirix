@@ -35,9 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * and for the next commit.
  *
  * <p>
- * "Aa" and "BB" have the hash 2112, "Ab" and "BC" have 2113. A name that lost its key to another one
- * is only found by a walk over that key, so the entry of the other one stays after its last field is
- * gone. Which entries stay depends on the order of the edits, not on the content of the revision.
+ * "Aa" and "BB" have the hash 2112, "Ab" and "BC" have 2113. A name that lost its key to another
+ * one is only found by a walk over that key, so the entry of the other one stays after its last
+ * field is gone. Which entries stay depends on the order of the edits, not on the content of the
+ * revision.
  */
 @Verifies("FMT-503")
 final class CopiedNamesConformanceTest {

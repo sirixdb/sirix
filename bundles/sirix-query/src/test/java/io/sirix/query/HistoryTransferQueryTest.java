@@ -170,8 +170,8 @@ final class HistoryTransferQueryTest {
   }
 
   /**
-   * FMT-503: the names "Aa" and "BB" have the same hash, and the entry of the removed one leads to the
-   * other.
+   * FMT-503: the names "Aa" and "BB" have the same hash, and the entry of the removed one leads to
+   * the other.
    */
   @Test
   @Verifies("FMT-503")

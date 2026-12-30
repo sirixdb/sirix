@@ -126,7 +126,9 @@ public final class JsonRevisionChanges {
         newRoot.getCurrentMaxLevelOfRecordToRevisionsIndexIndirectPages());
   }
 
-  /** Visit the names whose entry stays without a node that carries them, and those that did (FMT-503). */
+  /**
+   * Visit the names whose entry stays without a node that carries them, and those that did (FMT-503).
+   */
   public void keptNames(final Visitor<String> visitor) {
     requireNonNull(visitor);
     final var oldReader = before.getStorageEngineReader();

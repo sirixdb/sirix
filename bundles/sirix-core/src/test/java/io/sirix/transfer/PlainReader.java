@@ -40,9 +40,8 @@ final class PlainReader {
       "first", "last", "children", "descendants", "level", "references", "previous", "modified");
   private static final List<String> REVISION_MEMBERS =
       List.of("revision", "committed", "author", "message", "reverted", "maxNodeKey", "maxPathKey");
-  private static final Map<String, Integer> GROUPS =
-      Map.of("indexes", 1, "path", 2, "removedPath", 2, "node", 3, "removed", 3, "history", 4, "removedHistory", 4,
-          "keptName", 5, "releasedName", 5);
+  private static final Map<String, Integer> GROUPS = Map.of("indexes", 1, "path", 2, "removedPath", 2, "node", 3,
+      "removed", 3, "history", 4, "removedHistory", 4, "keptName", 5, "releasedName", 5);
 
   private final Map<String, List<Revision>> resources = new TreeMap<>();
   private final List<Revision> revisions = new ArrayList<>();
@@ -233,7 +232,9 @@ final class PlainReader {
     revision = null;
   }
 
-  /** FMT-503: a walk from the hash of a name ends at its key, and a removed name stays for a reason. */
+  /**
+   * FMT-503: a walk from the hash of a name ends at its key, and a removed name stays for a reason.
+   */
   private void requireNames() {
     final Map<Long, String> names = new TreeMap<>(keptNames);
     for (final JsonObject node : nodes.values()) {

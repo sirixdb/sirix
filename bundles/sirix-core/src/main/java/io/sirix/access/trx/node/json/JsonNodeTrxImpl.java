@@ -4842,7 +4842,9 @@ final class JsonNodeTrxImpl extends
         ? Set.copyOf(indexController.getIndexes().getIndexDefs())
         : Set.of();
     installRevision(delta, new JsonSourceSideState(source, manifest), initialDefinitions, null,
-        source.getStorageEngineReader().getActualRevisionRootPage().getLastRevertRevision() == manifest.targetRevision());
+        source.getStorageEngineReader()
+              .getActualRevisionRootPage()
+              .getLastRevertRevision() == manifest.targetRevision());
     replaySourceResource = manifest.sourceResource();
     replaySourceIdentity = manifest.sourceIdentity();
     replaySourceRevision = manifest.targetRevision();
@@ -4970,8 +4972,8 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * @param sourceReverted whether the source is another resource and its commit published a revert; an
-   *        {@code imported} revision says so itself
+   * @param sourceReverted whether the source is another resource and its commit published a revert;
+   *        an {@code imported} revision says so itself
    */
   private void installRevision(final JsonIdentityDelta delta, final JsonReplaySideState side,
       final Set<IndexDef> initialDefinitions, final @Nullable ImportedState imported, final boolean sourceReverted) {

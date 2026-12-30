@@ -408,8 +408,8 @@ public final class Names {
    *
    * @param kept the names of the kept entries by key
    * @param writer the writer
-   * @throws IllegalStateException if an entry of {@code kept} is one that FMT-503 does not keep, or if
-   *         a name of the revision is not found by a walk from its hash
+   * @throws IllegalStateException if an entry of {@code kept} is one that FMT-503 does not keep, or
+   *         if a name of the revision is not found by a walk from its hash
    */
   public void importKeptNames(final Int2ObjectMap<String> kept, final StorageEngineWriter writer) {
     Objects.requireNonNull(kept);

@@ -127,8 +127,8 @@ class ExportedFormConformanceTest {
 
   @Test
   void aNumberKeepsItsTypeItsDigitsAndItsScale() throws IOException {
-    final List<Number> numbers = List.of(7, -7L, 0.1f, 0.1, 1.0E300, Float.MIN_VALUE, -0.0, new BigInteger("-123456789012345678901234567890"),
-        new BigDecimal("1.500"), new BigDecimal("1E+3"));
+    final List<Number> numbers = List.of(7, -7L, 0.1f, 0.1, 1.0E300, Float.MIN_VALUE, -0.0,
+        new BigInteger("-123456789012345678901234567890"), new BigDecimal("1.500"), new BigDecimal("1E+3"));
     final Path source = write(directory.resolve("source"), settings(), insert("[]"), (writer, _) -> {
       for (final Number number : numbers) {
         writer.moveToDocumentRoot();
@@ -142,13 +142,11 @@ class ExportedFormConformanceTest {
                                      .filter(line -> line.contains("\"kind\":\"number\""))
                                      .map(line -> line.substring(line.indexOf("\"value\"")))
                                      .toList();
-    assertEquals(
-        List.of("\"value\":7,\"type\":\"int\"}", "\"value\":-7,\"type\":\"long\"}", "\"value\":0.1,\"type\":\"float\"}",
-            "\"value\":0.1,\"type\":\"double\"}", "\"value\":1.0E300,\"type\":\"double\"}",
-            "\"value\":1.4E-45,\"type\":\"float\"}",
-            "\"value\":-0.0,\"type\":\"double\"}", "\"value\":-123456789012345678901234567890,\"type\":\"integer\"}",
-            "\"value\":1.500,\"type\":\"decimal\"}", "\"value\":1E+3,\"type\":\"decimal\"}"),
-        values);
+    assertEquals(List.of("\"value\":7,\"type\":\"int\"}", "\"value\":-7,\"type\":\"long\"}",
+        "\"value\":0.1,\"type\":\"float\"}", "\"value\":0.1,\"type\":\"double\"}",
+        "\"value\":1.0E300,\"type\":\"double\"}", "\"value\":1.4E-45,\"type\":\"float\"}",
+        "\"value\":-0.0,\"type\":\"double\"}", "\"value\":-123456789012345678901234567890,\"type\":\"integer\"}",
+        "\"value\":1.500,\"type\":\"decimal\"}", "\"value\":1E+3,\"type\":\"decimal\"}"), values);
 
     load(export(source), directory.resolve("copy"));
     try (var database = Databases.openJsonDatabase(directory.resolve("copy"));

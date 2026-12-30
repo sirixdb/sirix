@@ -67,8 +67,7 @@ final class BackupOfHistoriesTest {
   @DisplayName("TXN-614: a backup taken while commits run restores every revision of every resource")
   void aBackupUnderCommitsHoldsEveryRevision(final BackupTestStore.Model model, final VersioningType versioning)
       throws ExecutionException, InterruptedException {
-    final BackedUpHistories store =
-        BackedUpHistories.create(model, versioning, SEED, directory.resolve("source"), 7);
+    final BackedUpHistories store = BackedUpHistories.create(model, versioning, SEED, directory.resolve("source"), 7);
     final Map<String, Integer> atStart = store.heads();
     final Path backup = directory.resolve("backup");
     final BackupSummary summary;
@@ -121,9 +120,9 @@ final class BackupOfHistoriesTest {
     copy.step();
     compared += copy.everyRevision("continued after the restore", false);
     compared += store.everyRevision("the original after commits to the copy", false);
-    System.out.printf("%s, %s: seed %d, heads %s backed up under commits to %s, %d truncations refused,"
-        + " %d answers compared%n", model, versioning, SEED, atStart, store.heads(), store.refusedTruncations(),
-        compared);
+    System.out.printf(
+        "%s, %s: seed %d, heads %s backed up under commits to %s, %d truncations refused," + " %d answers compared%n",
+        model, versioning, SEED, atStart, store.heads(), store.refusedTruncations(), compared);
   }
 
   static Map<String, Integer> heads(final BackupSummary summary) {

@@ -329,10 +329,8 @@ class HistoryImportConformanceTest {
     final Path source = write(directory.resolve("source"),
         settings().validTimeConfig(new ValidTimeConfig("/[]/from", "/[]/to")).requirePreconditions(true),
         insert("[1]"));
-    final var known = new TreeSet<>(JsonParser.parseString(lines(export(source)).get(1))
-                                              .getAsJsonObject()
-                                              .getAsJsonObject("settings")
-                                              .keySet());
+    final var known = new TreeSet<>(
+        JsonParser.parseString(lines(export(source)).get(1)).getAsJsonObject().getAsJsonObject("settings").keySet());
     known.addAll(List.of("binaryEncoding", "persistenter", "resourceID", "aggregateKernel", "resourceUuid",
         "incarnationId", "checksum"));
     assertEquals(known, members(source.resolve("resources").resolve(RESOURCE).resolve("ressetting.obj")));

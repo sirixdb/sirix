@@ -538,22 +538,23 @@ class DamagedExportConformanceTest {
   }
 
   /**
-   * Lines about kept names that contradict FMT-503. The names "Aa" and "BB" have the hash 2112, "Aa" is
-   * removed in revision 2 and "BB" in revision 3.
+   * Lines about kept names that contradict FMT-503. The names "Aa" and "BB" have the hash 2112, "Aa"
+   * is removed in revision 2 and "BB" in revision 3.
    */
   @ParameterizedTest
-  @CsvSource(delimiter = '|', quoteCharacter = '\0', textBlock = """
-      kept name left out             | {"keptName":2112,"name":"Aa"}  |                                 | is not found at its key 2113
-      another name kept              | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Ab"}   | is not found at its key 2112
-      name of a used key             | {"keptName":2112,"name":"Aa"}  | {"keptName":2113,"name":"BB"}   | is in use
-      nothing behind the key         | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Aa"} ; {"keptName":97,"name":"a"} | does not follow
-      nothing behind a later key     | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Aa"} ; {"keptName":2114,"name":"BC"} | is free
-      key beyond 32 bits             | {"keptName":2112,"name":"Aa"}  | {"keptName":4294969408,"name":"Aa"} | more than 32 bits
-      no name                        | {"keptName":2112,"name":"Aa"}  | {"keptName":2112}               | name
-      released before it was kept    | {"keptName":2112,"name":"Aa"}  | {"releasedName":2112}           | was not kept
-      release left out               | {"releasedName":2112}          |                                 | is free
-      release with a name            | {"releasedName":2112}          | {"releasedName":2112,"name":"Aa"} | Expected '}'
-      """)
+  @CsvSource(delimiter = '|', quoteCharacter = '\0',
+      textBlock = """
+          kept name left out             | {"keptName":2112,"name":"Aa"}  |                                 | is not found at its key 2113
+          another name kept              | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Ab"}   | is not found at its key 2112
+          name of a used key             | {"keptName":2112,"name":"Aa"}  | {"keptName":2113,"name":"BB"}   | is in use
+          nothing behind the key         | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Aa"} ; {"keptName":97,"name":"a"} | does not follow
+          nothing behind a later key     | {"keptName":2112,"name":"Aa"}  | {"keptName":2112,"name":"Aa"} ; {"keptName":2114,"name":"BC"} | is free
+          key beyond 32 bits             | {"keptName":2112,"name":"Aa"}  | {"keptName":4294969408,"name":"Aa"} | more than 32 bits
+          no name                        | {"keptName":2112,"name":"Aa"}  | {"keptName":2112}               | name
+          released before it was kept    | {"keptName":2112,"name":"Aa"}  | {"releasedName":2112}           | was not kept
+          release left out               | {"releasedName":2112}          |                                 | is free
+          release with a name            | {"releasedName":2112}          | {"releasedName":2112,"name":"Aa"} | Expected '}'
+          """)
   void aKeptNameThatIsNoneIsRefused(final String what, final String match, final @Nullable String replacement,
       final String reason) throws IOException {
     final Path source =

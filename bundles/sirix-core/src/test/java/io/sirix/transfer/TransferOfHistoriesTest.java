@@ -30,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * FMT-703 for everything a JSON store can hold but vectors: a history with an index of every kind,
  * symbol tables, dictionaries, temporal aggregates, valid time, reverts and truncations is exported
- * and imported, and every revision of the copy is compared with a model of what was written, through
- * the cursor and through every index.
+ * and imported, and every revision of the copy is compared with a model of what was written,
+ * through the cursor and through every index.
  *
  * <p>
  * {@code -Dsirix.history.seed} takes another history.

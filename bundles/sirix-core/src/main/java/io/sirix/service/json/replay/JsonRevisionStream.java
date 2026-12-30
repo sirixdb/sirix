@@ -12,9 +12,9 @@ import java.util.List;
  *
  * <p>
  * The importer reads all path changes, then all node changes, then all history changes, then the
- * changes of the kept names. Each
- * {@code next} method moves to the next change of its kind by ascending key and returns
- * {@code false} after the last one; the accessors describe the change it moved to.
+ * changes of the kept names. Each {@code next} method moves to the next change of its kind by
+ * ascending key and returns {@code false} after the last one; the accessors describe the change it
+ * moved to.
  */
 public interface JsonRevisionStream {
 

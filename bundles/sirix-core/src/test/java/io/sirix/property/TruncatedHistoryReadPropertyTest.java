@@ -75,8 +75,7 @@ final class TruncatedHistoryReadPropertyTest {
 
   @Provide
   Arbitrary<Versioning> versionings() {
-    return Combinators.combine(Arbitraries.of(VersioningType.class), Arbitraries.of(1, 3, 8))
-                      .as(Versioning::new);
+    return Combinators.combine(Arbitraries.of(VersioningType.class), Arbitraries.of(1, 3, 8)).as(Versioning::new);
   }
 
   @Property(tries = 80)

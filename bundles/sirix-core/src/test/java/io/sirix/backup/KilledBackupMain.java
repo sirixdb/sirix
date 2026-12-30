@@ -17,8 +17,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * The process that {@link KilledBackupTest} kills: it backs up a database while it commits to it, or
- * restores one.
+ * The process that {@link KilledBackupTest} kills: it backs up a database while it commits to it,
+ * or restores one.
  *
  * <p>
  * Arguments: {@code backup|restore}, source, target, log, and the step at which it stops and waits
