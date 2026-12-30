@@ -1504,7 +1504,7 @@ tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.pa
 
 [[association]]
 class = "io.sirix.page.pax.DocumentLongColumn"
-tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest"]
+tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.page.pax.DocumentLongColumnTest"]
 
 [[association]]
 class = "io.sirix.page.PageReference"

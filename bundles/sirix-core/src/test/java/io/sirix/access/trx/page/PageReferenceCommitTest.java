@@ -10,12 +10,14 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.PageContainer;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.io.IOStorage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.interfaces.Page;
 import io.sirix.settings.Constants;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -205,6 +207,33 @@ final class PageReferenceCommitTest {
       nodes.rollback();
     }
     writer = session.beginStorageEngineWriter();
+  }
+
+  /** The same for pages that a long transaction writes ahead of its commit, on this thread or another. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @Verifies("FMT-249")
+  void aPageWithoutTheChecksumsOfItsOlderFragmentsIsNotWrittenAhead(final boolean indexLeaf) {
+    final PageReference reference = new PageReference();
+    final Page page = indexLeaf
+        ? new HOTLeafPage(41, writer.getRevisionNumber(), IndexType.CAS)
+        : page(41);
+    writer.getLog().put(reference, PageContainer.getInstance(page, page));
+    reference.addPageFragment(new PageFragmentKeyImpl(1, 4_096));
+
+    Throwable refusal = assertThrows(RuntimeException.class, () -> {
+      // A record page is written by the first flush, a page of a trie by the one after it.
+      for (int flush = 0; flush < 2; flush++) {
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+      }
+    });
+    while (refusal.getCause() != null) {
+      refusal = refusal.getCause();
+    }
+    assertEquals(IllegalStateException.class, refusal.getClass());
+    assertTrue(refusal.getMessage().contains("missing: 0 checksums for 1"), refusal.getMessage());
+    assertEquals(Constants.NULL_ID_LONG, reference.getKey());
   }
 
   private KeyValueLeafPage page(final long key) {
