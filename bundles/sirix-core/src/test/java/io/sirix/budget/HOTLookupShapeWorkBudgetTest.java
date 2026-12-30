@@ -92,6 +92,8 @@ final class HOTLookupShapeWorkBudgetTest {
   private static final WorkCounter CHECKED_WORD_LOADS = EngineWorkCounters.HOT_CHECKED_WORD_LOADS;
   private static final WorkCounter SUFFIX_PROBES = EngineWorkCounters.HOT_SUFFIX_PROBE_READS;
   private static final WorkCapture WORD_CAPTURE = WorkCapture.of(CHECKED_WORD_LOADS, SUFFIX_PROBES);
+  private static final WorkCounter COMPARISON_READS = EngineWorkCounters.HOT_PACKED_COMPARISON_READS;
+  private static final WorkCapture COMPARISON_CAPTURE = WorkCapture.of(COMPARISON_READS, SUFFIX_PROBES);
 
   @TempDir
   Path directory;
@@ -194,6 +196,58 @@ final class HOTLookupShapeWorkBudgetTest {
               .assertExactly(CHECKED_WORD_LOADS, 0,
                   "key " + key + ": a leaf that is read where it was decompressed loads its words directly; a "
                       + "count above zero means the leaf lost the bound of its memory");
+      }
+    }
+  }
+
+  /**
+   * A point lookup seeks the first chunk of its key. Where the seek ends on that chunk itself, the
+   * search has compared the whole key, and the walk takes the entry as it is: it compares only the
+   * entry behind it, which ends the walk (FMT-236: a read of a stored leaf probes no more than
+   * before). The control is the count of suffix probes: the search did read the leaf.
+   *
+   * <p>
+   * Mutation evidence: a walk that compares the found entry again reads two words outside the search
+   * for each of these lookups instead of one, and a point read of a number takes 1.5 % more
+   * instructions.
+   */
+  @Test
+  @Verifies("FMT-236")
+  void aLookupThatFindsItsKeyDoesNotCompareThatKeyAgain() throws Exception {
+    assertTrue(VersioningType.hotMergeDiagEnabled(),
+        "the HOT work counters must be collecting, or every bound below reads zero");
+    final Path path = directory.resolve("found-key");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder("index").storeDiffs(false).build()));
+      try (JsonResourceSession session = database.beginResourceSession("index");
+          JsonNodeTrx transaction = session.beginNodeTrx()) {
+        final HOTIndexWriter<Long> writer =
+            HOTIndexWriter.create(transaction.getStorageEngineWriter(), SERIALIZER, IndexType.CAS, 0);
+        for (final long key : keys(false)) {
+          writer.indexNodeKey(key, NODE_KEY);
+        }
+        transaction.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        JsonResourceSession session = database.beginResourceSession("index");
+        JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+      final HOTIndexReader<Long> index =
+          HOTIndexReader.create(transaction.getStorageEngineReader(), SERIALIZER, IndexType.CAS, 0);
+      // Keys inside their leaves, so that the entry behind each is in the same leaf.
+      for (final long key : new long[] {1L, 100L, KEYS / 2L + 3L}) {
+        final WorkCapture.Captured<NodeReferences> lookup =
+            COMPARISON_CAPTURE.call(() -> index.get(key, SearchMode.EQUAL));
+        assertNotNull(lookup.result(), "key " + key + " must be found");
+        assertArrayEquals(new long[] {NODE_KEY}, lookup.result().toSortedArray(),
+            "key " + key + " must answer its own posting");
+        assertTrue(lookup.work().of(SUFFIX_PROBES) > 0, "key " + key + ": the lookup must search a stored leaf");
+        lookup.work()
+              .assertExactly(COMPARISON_READS, 1,
+                  "key " + key + ": the walk compares the entry behind the found one and nothing else; a higher "
+                      + "count means it compared the found entry with the sought key again");
       }
     }
   }

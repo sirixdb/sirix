@@ -98,6 +98,33 @@ and the load were counted before the last change, which made the comparison of a
 cheaper. A paired timing resolves about 4 %, so the text lookup is the one read that it
 may show.
 
+### Counted again with the counters of a processor
+
+The same order log on a machine with counters, on 2026-12-30: main `d2b4de4c8` → branch, instructions in
+user mode of the thread that calls, between two marks of the benchmark, after 400,000 point reads, 20,000
+ranges or 600 scans in the same process. Each figure is the median of three processes, which differ by
+at most 0.7 %. The kit's own count takes the whole process; under the Graal compiler that holds the
+compiler's threads, so `PERF` was a stand-in that attaches the counter to one thread.
+
+| Read | Instructions, first revision | Instructions, last revision |
+|---|---:|---:|
+| **Point read of a text** | **13,768 → 14,640 (+6.3 %)** | 14,228 → 14,503 (+1.9 %) |
+| Point read of a number | 12,839 → 12,942 (+0.8 %) | 12,714 → 12,991 (+2.2 %) |
+| Point read of an absent number | 8,937 → 8,936 (0.0 %) | 9,074 → 9,115 (+0.4 %) |
+| Range of 1,000 records | 2,591,075 → 2,514,015 (−3.0 %) | 2,598,347 → 2,586,130 (−0.5 %) |
+| Scan of a value index | 211.2 → 214.8 million (+1.7 %) | 229.7 → 222.2 million (−3.3 %) |
+
+| Write | Instructions, calling thread | Instructions, all threads of the program | Allocated bytes |
+|---|---:|---:|---:|
+| Commit of 1 record | 67.05 → 58.19 million (−13.2 %) | 75.01 → 59.51 million (−20.7 %) | 4.39 → 3.98 million |
+| Commit of 200 records | 1,158.7 → 1,123.9 million (−3.0 %) | 1,162.4 → 1,128.8 million (−2.9 %) | 105.1 → 89.4 million |
+
+Reads allocate the same within 0.4 %. "All threads of the program" leaves out the threads of the
+compiler, the collector and the VM. The first count on this machine showed more: a point read of a text
++9.7 %, of a number up to +5.7 %, a scan at the first revision +8.3 %, a range at the last one +10.3 %.
+Part of that was a warm-up too short for this compiler, and three things were
+[removed](#what-was-removed).
+
 ### Single operations on one leaf
 
 Instructions per call, main → branch, for the twelve kinds of leaves in
@@ -145,6 +172,18 @@ allocates more than on main, and loading one allocates about 900 bytes less.
   read twice, and a code wider than 57 bits took two loads per step.
 - **Leaves of many references**: 183,000 instructions for the first change and 236,000 for encoding,
   now 147,000 and 203,000. All node keys of a leaf are decoded, and packed, in one loop each.
+- **Words of a leaf that is read where it was decompressed**: every word of its sections went through a
+  load that checks the place of each byte, 13 to 16 of them in a point lookup, because the leaf knew the
+  end of its memory only after it was copied into the cache. It knows it from the read on
+  ([postmortem](postmortems/stored-leaf-word-loads.md)). A range took 4.7 % fewer instructions with that
+  alone, a scan 4.9 %, a point read of a text 2.5 %.
+- **The first key of a group in a scan**: its chunk number and its delta mark were taken out of the
+  packed leaf again, though the scan holds that key as bytes.
+- **The entry that a lookup's seek ends on**: where the seek finds the first chunk of the sought key
+  itself, the search has compared the whole key. The walk compared it again and read its length and
+  its chunk number. It takes the entry as it is now: 1.5 % of a point read of a number, 1.1 % of a text
+  in the first revision. It applies wherever a value has a reference among the first 65,536 nodes of
+  the resource.
 
 ### What remains, and why
 
