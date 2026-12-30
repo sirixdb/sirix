@@ -541,20 +541,19 @@ Three things came out differently from the proposal:
 
 | Text | One record after the other, main | build | Random order, main | build |
 |---|---|---|---|---|
-| 8 letters | 1,042 / 4.09 | 1,029 / 3.11 | 2,038 / 16.42 | 2,023 / 16.38 |
-| 24 letters | 1,056 / 4.60 | 1,028 / 3.35 | 2,052 / 16.81 | 2,022 / 16.88 |
-| 59 letters | 1,082 / 5.76 | 1,054 / 4.52 | 2,078 / 17.85 | 2,048 / 17.64 |
-| 128 letters | 1,076 / 7.89 | 1,035 / 6.61 | 2,072 / 20.39 | 2,029 / 19.77 |
-| a whole number | 1,060 / 4.53 | 1,054 / 3.33 | 2,056 / 16.84 | 2,047 / 16.72 |
+| 8 letters | 1,042 / 4.09 | 849 / 2.05 | 2,038 / 16.42 | 1,501 / 13.38 |
+| 24 letters | 1,056 / 4.60 | 957 / 2.54 | 2,052 / 16.81 | 1,608 / 13.67 |
+| 59 letters | 1,082 / 5.76 | 1,059 / 3.73 | 2,078 / 17.85 | 1,710 / 14.82 |
+| 128 letters | 1,076 / 7.89 | 891 / 5.78 | 2,072 / 20.39 | 1,542 / 16.63 |
+| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
 
-Each number is the mean of five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Instructions are lower for every packed form. Lines are 1.0 to 1.3
-lower one record after the other. **In random order lines are a tie**: single runs of either side scatter by up to 0.75, and the largest excess of the build is far below that. A quiet machine has to time that order.
+The build is `1356e807`, which has the new reader of rows from the writer's branch. Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less.
+**Every packed form takes fewer instructions and fewer lines than main in both orders.** With the first reader of rows the random order was a tie.
 
-A read allocates 40 bytes less than on main. Equality and the read as a string show the same differences. Texts that are **not** packed are not covered by this: with the
-same harness a plain text in a row costs 1,232 / 4.67 where main has 1,087 / 5.77, one record after the other, and 2,165 / 18.95 against 2,084 / 18.21 in random order (one run). **That is dearer than main.** The row form
-had it before packed columns; their shortcut is open for plain ones of one length.
+A read allocates at least 40 bytes less than on main. Equality and the read as a string are below main for each form, too. Texts that are **not** packed are not covered by this: with the
+same harness a plain text in a row costs 1,145 / 3.83 where main has 1,087 / 5.78, one record after the other, **which is 58 instructions more**, and 1,796 / 15.74 against 2,083 / 17.89 in random order.
 
-*Opening and commit of the same pages with packed columns*, by the real writers, are in `docs/ROW_FORM_BUILD.md` of that branch: of main's instructions the opening takes 8 % and 12 % for a loaded page, 13 % and 18 % for a merge and 44 % and 17 % for a page of a small commit (JSONBench and ClickBench), and a commit 41 % to 51 %; always with fewer lines.
+*Opening and commit of the same pages with packed columns*, by the real writers, are in `docs/ROW_FORM_BUILD.md` of that branch: of main's instructions the opening takes 8 % and 12 % for a loaded page, 15 % and 18 % for a merge and 37 % and 17 % for a page of a small commit (JSONBench and ClickBench), and a commit 41 % to 51 %; always with fewer lines.
 
 *Whole stores by the real writers*, bytes used of the data file, without indexes (GSOD has a value index and a column).
 
