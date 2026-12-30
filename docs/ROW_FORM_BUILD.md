@@ -1128,7 +1128,7 @@ joined format with main (`8c9db4a3a`). Whoever goes on with one of them takes th
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
   a lane without a dictionary gives its own texts, and a dictionary that several shapes share is gone through once. `RowPage.isOfOneShape` had no user left and is gone, with its test.
 - **Packed columns.** The page writes their texts out with the places of the values, when the first reader needs one, and not when it is opened (FMT-272, rule 3). `RowPage` keeps the leaner fields of the reader, without `pageKey` and `lanesAt`. The reads of `PackedTexts` are counted by `RowFormDiagnostics`.
-- **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: ten more in six classes of `sirix-query`. Their answers do not depend on it.
+- **Tests.** Tests that ask whether slotted columns answered a page have `@SlottedPages`: twelve more in eight classes of `sirix-query`. Their answers do not depend on it.
   `CursorPageGuardTest` asks for a name last: names leave the cache with their database since main's repair of truncated names, and the first name then reads another page.
 
 ## Proof that nothing is lost
