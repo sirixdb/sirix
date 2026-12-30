@@ -15,7 +15,7 @@ In the order of their merges.
 | Data integrity: a value is stored exactly or refused, and every name is indexed | TXN-921, JAPI-303 and postmortems | `00574c016` | [half surrogates](postmortems/half-surrogate-pair.md), [removed names](postmortems/removed-name-gap.md) and the others of that branch |
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
-| Joined format, as it went on | | `71826f2d8` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Joined format, as it went on | | `b01977bdf` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
@@ -147,6 +147,74 @@ What the parts list for their own kits stays true: [value page](VALUE_PAGE.md#co
 [checksums](FRAGMENT_CHECKSUMS.md#what-was-counted), with the bytes that a cold read of the newest revision copies when reads over small gaps
 are merged (42,077 → 80,415 against the joined format, with the same read calls), and [the joined format](FORMAT_INTEGRATION.md#what-costs-more-than-on-main).
 
+## Reads over small gaps
+
+A reader that wants several pages at once reads neighbours in one go and copies the gap between them. The limit for the
+gap is 64 KB (`sirix.filechannel.coalesceGapBytes`), set for the segments of a projection. This section counts what another
+limit does; **nothing is changed yet**.
+
+**Parents are never read that way.** They are read one by one, each level when the level above it is known. In 600 cold reads
+and 5 scans, each page of a merged read was a record page; with indexes some were leaves of an index. So a limit for parents alone changes nothing. What
+the limit moves outside of projections are the **older fragments** of a record page or of an index leaf, and the counts below are for those: the
+stores have no projection.
+
+Each store has 400 small commits, a number of changed records each. Sliding snapshots have a restore window of 3, incremental ones of 8. *Newest* and *old* (revision 200) read one random record
+with empty caches, the mean of 200; *scan* reads all values with empty caches. A cell has read calls / bytes copied.
+
+| Store | Read | 0 | 4 KB | 8 KB | 16 KB | 32 KB | 64 KB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Sliding snapshot, 100 records, 1 for each commit | newest | 14.1 / 17,752 | 13.7 / 20,064 | 13.6 / 20,511 | 13.6 / 20,511 | 13.6 / 22,150 | 13.4 / 27,946 |
+|  | old | 13.9 / 16,850 | 13.9 / 17,022 | 13.9 / 17,022 | 13.8 / 19,369 | 13.8 / 22,886 | 13.6 / 74,208 |
+|  | scan | 51 / 88,896 | 48 / 93,581 | 47 / 97,629 | 47 / 97,629 | 47 / 116,906 | 45 / 186,574 |
+| Sliding snapshot, 1,000 records, 2 | newest | 13.8 / 14,665 | 12.8 / 14,897 | 12.8 / 14,897 | 12.8 / 15,068 | 12.8 / 15,733 | 12.8 / 15,908 |
+|  | old | 13.5 / 14,164 | 12.5 / 14,396 | 12.5 / 14,396 | 12.5 / 14,567 | 12.5 / 15,052 | 12.5 / 15,052 |
+|  | scan | 285 / 563,270 | 285 / 566,666 | 284 / 565,540 | 284 / 574,186 | 282 / 611,660 | 282 / 646,530 |
+| Sliding snapshot, 1,000 records, 10 | newest | 15.4 / 19,906 | 15.4 / 19,906 | 15.4 / 19,871 | 15.4 / 19,906 | 15.4 / 23,205 | 15.3 / 25,206 |
+|  | old | 15.3 / 18,597 | 15.3 / 18,597 | 15.3 / 18,597 | 15.3 / 18,745 | 15.3 / 20,698 | 15.3 / 22,641 |
+|  | scan | 431 / 851,460 | 431 / 851,460 | 431 / 851,374 | 430 / 850,931 | 426 / 1,093,938 | 422 / 1,280,253 |
+| Sliding snapshot, 1,000 records, 20 | newest | 19.5 / 21,666 | 19.5 / 21,701 | 19.5 / 21,701 | 19.5 / 21,701 | 19.5 / 21,701 | 17.3 / 83,602 |
+|  | old | 15.4 / 19,819 | 15.4 / 19,819 | 15.4 / 19,819 | 15.4 / 19,819 | 15.4 / 19,819 | 15.2 / 27,966 |
+|  | scan | 629 / 953,795 | 629 / 954,238 | 630 / 954,921 | 629 / 953,795 | 629 / 953,795 | 605 / 1,601,343 |
+| Incremental, 100 records, 1 | newest | 11.8 / 17,872 | 11.8 / 17,872 | 11.6 / 18,619 | 11.2 / 20,127 | 10.8 / 26,047 | 10.6 / 30,606 |
+|  | old | 25.7 / 46,347 | 25.7 / 46,345 | 25.2 / 47,757 | 24.1 / 53,613 | 21.3 / 108,195 | 15.0 / 271,384 |
+|  | scan | 51 / 112,536 | 51 / 112,536 | 48 / 120,347 | 45 / 132,913 | 40 / 197,026 | 36 / 288,216 |
+| Incremental, 1,000 records, 5 | newest | 16.2 / 27,232 | 16.2 / 27,267 | 16.2 / 27,232 | 16.2 / 27,830 | 16.1 / 29,420 | 16.0 / 37,507 |
+|  | old | 14.7 / 19,666 | 14.7 / 19,666 | 14.7 / 19,749 | 14.7 / 20,235 | 14.6 / 24,345 | 14.5 / 37,707 |
+|  | scan | 739 / 1,675,546 | 739 / 1,675,546 | 739 / 1,676,229 | 736 / 1,714,010 | 727 / 1,929,480 | 711 / 2,625,734 |
+
+Instructions of the calling thread for one read, in thousands, with the simple compiler alone. The kernel's own work, the
+copying among it, is not in them.
+
+| Store | Read | 0 | 4 KB | 8 KB | 16 KB | 32 KB | 64 KB |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Sliding snapshot, 100 records, 1 for each commit | newest | 60,032 | 60,037 | 60,041 | 60,039 | 60,050 | 60,051 |
+|  | old | 59,701 | 59,700 | 59,703 | 59,704 | 59,705 | 59,725 |
+|  | scan | 374,997 | 375,250 | 375,230 | 375,233 | 375,330 | 375,074 |
+| Sliding snapshot, 1,000 records, 20 | newest | 65,830 | – | – | 65,831 | – | 65,832 |
+|  | old | 65,571 | – | – | 65,570 | – | 65,570 |
+|  | scan | 3,601,605 | – | – | 3,601,599 | – | 3,601,646 |
+| Incremental, 100 records, 1 | newest | 57,058 | 55,815 | 57,056 | 55,816 | 55,813 | 55,815 |
+|  | old | 148,225 | 148,225 | 151,827 | 148,224 | 148,247 | 148,243 |
+|  | scan | 396,537 | 387,874 | 396,591 | 396,416 | 387,728 | 387,697 |
+
+The limit does not move them: the largest difference inside one mode is 0.1 %. A run falls into one of two modes about 2 % apart (at
+the incremental store the 0 and 8 KB cells of *newest*, 8 KB of *old*, and 0, 8 and 16 KB of *scan* are in the upper one); a
+limit repeated went from one to the other, so the mode is an event of the virtual machine and not of the limit.
+
+Index leaves and commits: a range of a value index in a store with 400 commits of one record takes 532.1 calls and 565 KB
+with 0 and with 16 KB, and 529.1 calls and 697 KB with 64 KB. A commit of one record reads 25,613, 25,613 and 25,095 bytes in the store with 20
+records for each commit, and 24,885, 25,455 and 32,669 with incremental versions.
+
+**Proposal: 16 KB for the older fragments; the segments of a projection keep 64 KB.** Up to 16 KB a saved call mostly costs less than 6 KB of
+copying, 13 KB at most in a scan; the one worse case saves 0.09 calls for 2.5 KB. No read copies more than 18 % over the 0 column. From 16
+to 32 KB a saved call costs 13 to 61 KB, from 32 to 64 KB 23 to 233 KB, and that is where the 84 KB for one record of the newest revision
+come from. With 0 the calls come back that small commits save almost for free: one call in fourteen for 230 bytes with two records for each
+commit.
+
+**To be timed:** 16 KB against 64 KB, with `-Dsirix.filechannel.coalesceGapBytes=16384`. The stores above have no projection, so the
+switch that exists is enough. The price of leaving 64 KB: four times the bytes for a cold read of one record where a commit writes about 60 KB. The price
+of 16 KB: up to nine calls more for a cold read of an old revision with a long chain (24.1 against 15.0), which counts on a disk that has to be waited for.
+
 ## Proof that nothing is lost
 
 The [random histories](FORMAT_INTEGRATION.md#proof-that-nothing-is-lost) of `io.sirix.durability` and the power losses of
@@ -166,15 +234,87 @@ A crashed store must open at the last complete commit or the one that was being 
 
 The whole core and query suites and the REST tests without a network passed on the same program code.
 
+## SonarQube
+
+The lines that this branch adds to the joined format `b01977bdf` were analysed with the rules of the profile *Sonar way*, by the analysers
+of SonarQube run by hand (Java 9.0, its data flow rules 8.24, Kotlin 3.14); the server of the project has not seen them yet. There is
+no remark of the type bug, no `int` arithmetic that is passed on as `long`, no unused part and no empty block.
+
+The product code of the core and the query module compiles to the same instructions as before. Remarks that stay:
+
+| Rule | Where | Why it stays |
+|---|---|---|
+| Nested ternary (S3358) | `OlderFragmentChecksums.mismatch`, `NumberText.text`, `asType` of the two floating point items | The instructions would change for a matter of style |
+| Useless assignment (S4165) | `NodeStorageEngineReader.close`, `mostRecentValuePages` | True, and the same instruction question; it runs once for each reader |
+
+Narrow suppressions have their reason beside them. Most are for methods whose splitting would change what the compiler inlines on a hot
+path or in a flush (S3776). The others are single places (S107, S110, S127, S1181, S1452, S4838, S5164, and S1068, S2093 and S5778 in tests).
+
 ## Open
 
 - **Time.** Nothing was timed. A quiet machine must still show that commits, cold reads and scans are not slower; the script of
   the [checksums](FRAGMENT_CHECKSUMS.md) takes the joined format as its base.
-- **Mutation lane.** It ran for each part on its own branch, not for the joined whole. The recorded disposition for
-  `AbstractHOTIndexWriter.mergeIntoStoredLeaf` no longer fits the code since a merge from `main` and has to be reviewed again.
-- **Segment dictionaries with a restore window.** With `sirix.projection.segmentDict` on (it is off by default) and a versioning type that keeps
-  fragments, a load writes record pages that a read then refuses, with an error that names the page. `main` `6257a6bfa` does the
-  same. The switch needs either a refusal at the load, as it has for bodies without chunks, or a reader for such fragments. The price of leaving it: a store
-  loaded that way has to be loaded again.
+- **Mutation lane.** It runs over the lines that this branch adds to the joined format. REST, MCP and query are done, the core module is
+  not yet. PIT 1.30.2 cannot instrument `SirixVectorizedExecutor` (`Too many operations`, the class is too large for it) and reports each
+  changed line there as not covered; the two mutants there were put into the code by hand, and `CollidingFieldNamesQueryTest` fails for both.
+- **Segment dictionaries with a restore window**: [a defect of `main`](#segment-dictionaries-with-a-restore-window), written down and not repaired.
+- **The gap of merged reads**: [16 KB is proposed for the older fragments](#reads-over-small-gaps) and has to be timed.
 - **The row form** has to write and check the list of checksums in its own page kind:
   [what a branch that joins this must know](FRAGMENT_CHECKSUMS.md#what-a-branch-that-joins-this-must-know).
+
+## Segment dictionaries with a restore window
+
+With `sirix.projection.segmentDict` on (it is off by default) and a versioning type that keeps fragments, a store that was just
+loaded cannot be read. `main` `6257a6bfa` does the same.
+
+This test in `io.sirix.index.projection` passes with FULL and fails with DIFFERENTIAL, INCREMENTAL and SLIDING_SNAPSHOT, on `main` and on this
+branch. It is not in the suite, because the defect is not repaired here.
+
+```java
+@ParameterizedTest
+@EnumSource(VersioningType.class)
+void aLoadIsReadBack(final VersioningType versioning, @TempDir final Path directory) {
+  System.setProperty(SegmentDictionaryLane.ENABLED_PROPERTY, "true");
+  System.setProperty("sirix.projection.globalDict", "never");
+  final boolean chunked = ChunkedBodyConfig.setEnabledForTesting(true);
+  final String json = IntStream.range(0, 3_000)
+                               .mapToObj(i -> "{\"t\":\"a text that comes back " + i % 50 + "\"}")
+                               .collect(Collectors.joining(",", "[", "]"));
+  final IndexDef texts = IndexDefs.createProjectionIdxDef(parse("/[]", JSON), List.of(parse("/[]/t", JSON)),
+      List.of(Type.STR), 0, IndexDef.DbType.JSON);
+  Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve("d")));
+  try (var database = Databases.openJsonDatabase(directory.resolve("d"))) {
+    database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
+    try (var session = database.beginResourceSession("r")) {
+      try (var writer = session.beginNodeTrx(2_048, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        final JsonIndexController indexes = session.getWtxIndexController(writer.getRevisionNumber());
+        indexes.createProjectionIndexAtLoadStart(texts, writer, 3_000);
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
+      }
+      Databases.clearGlobalCaches();
+      try (var reader = session.beginNodeReadOnlyTrx()) { // fails here
+        assertTrue(reader.moveToFirstChild() && reader.moveToFirstChild() && reader.moveToFirstChild());
+        assertEquals("a text that comes back 0", reader.getValue());
+      }
+    }
+  } finally {
+    ChunkedBodyConfig.setEnabledForTesting(chunked);
+    System.clearProperty(SegmentDictionaryLane.ENABLED_PROPERTY);
+    System.clearProperty("sirix.projection.globalDict");
+  }
+}
+```
+
+It fails with `SirixIOException: record page 0 carries a global-dictionary tag (2) but is being expanded EAGERLY, where no dictionary is
+reachable`.
+
+**Cause.** The load writes record pages whose string columns hold numbers of a segment dictionary in place of the texts. Only the lazy
+way of reading a page can turn them back, because only there a reader is at hand that finds the dictionary. FULL takes that way. The other types read
+the fragments of a page in `NodeStorageEngineReader.getPageFragments`, which expands each of them at once and without a dictionary;
+`PageKind.refuseGlobalTagsOnEagerPath` then refuses the page rather than answer wrongly. `SegmentDictionaryLane.bind` refuses to start for
+one such case, bodies without chunks, and does not look at the versioning type.
+
+**What a repair can choose.** `bind` refuses the load for every type but FULL: small, and the switch is then of no use for the default
+type. Or the reader of fragments gets the dictionary: the switch works everywhere, and the combining of fragments has to carry the numbers.
+The load writes the dictionary as it does with FULL, so a repaired reader should be able to read such a store; that was not tried. Until then it
+has to be loaded again without the switch.
