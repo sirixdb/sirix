@@ -16,7 +16,7 @@ tests = ["io.sirix.io.CommitTimestampPrecisionConformanceTest", "io.sirix.io.Com
 # QRY-901/902: the script and the session of xn:diff are tested through the function.
 [[association]]
 class = "io.sirix.query.function.xml.diff.XmlDiffScript"
-tests = ["io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest"]
+tests = ["io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest", "io.sirix.query.function.xml.diff.XmlDiffScriptPropertyTest"]
 
 [[association]]
 class = "io.sirix.diff.XmlFullDiff"
@@ -636,7 +636,7 @@ tests = ["io.sirix.node.json.NumberNodeTest", "io.sirix.node.json.NumberNodePrim
 
 [[association]]
 class = "io.sirix.diff.AbstractDiff"
-tests = ["io.sirix.diff.XmlDiffHashEquivalenceTest", "io.sirix.diff.StructuralDiffTest", "io.sirix.diff.FullDiffTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest", "io.sirix.service.json.BasicJsonDiffSubtreeSelectionTest", "io.sirix.diff.JsonDiffReplayPropertyTest", "io.sirix.diff.JsonDiffChangedSiblingTest"]
+tests = ["io.sirix.diff.XmlDiffHashEquivalenceTest", "io.sirix.diff.StructuralDiffTest", "io.sirix.diff.FullDiffTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest", "io.sirix.service.json.BasicJsonDiffSubtreeSelectionTest", "io.sirix.diff.JsonDiffReplayPropertyTest", "io.sirix.diff.JsonDiffChangedSiblingTest", "io.sirix.diff.XmlTopLevelNodeDiffTest"]
 
 [[association]]
 class = "io.sirix.diff.DiffFactory"

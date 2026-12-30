@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
+  a script replaces a root element that gives way to another one, and the nodes beside the root element
+  are compared also when the first top-level node is unchanged.
 - Add [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a
   text that joins the text before it leaves the value indexes and the path statistics. No stored byte
   changes its meaning; an index built by an older version can still hold such entries.
