@@ -55,6 +55,8 @@ final class RowPagePlacesConformanceTest {
   private static final int SHAPES = 3;
   /** The second shape lacks the last field and the third the last two. */
   private static final int VALUES = COLUMNS + COLUMNS - 1 + COLUMNS - 2;
+  /** What a scan that comes back to a page writes beside its lanes, if so many are missing. */
+  private static final int PLACES_OF_A_SCAN = 64;
   private static final int LAST_NAME = 100 + COLUMNS - 1;
 
   private final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
@@ -150,16 +152,59 @@ final class RowPagePlacesConformanceTest {
     }
   }
 
+  /** Two pages of wide records in turn. No scan pays for a whole page, and after a few of them no place is missing. */
   @Test
-  void theScanThatComesBackWritesAllPlacesAndNoScanAfterIt() {
+  void theScansThatComeBackWriteAllPlacesAFewAtATime() {
     final RowPage first = rows(0);
     final RowPage second = rows(1_000);
     assertEquals(SHAPES, placesOf(() -> scan(ofFirst, first)), "its body is read again for this");
     assertEquals(SHAPES, placesOf(() -> scan(ofFirst, second)));
-    assertEquals(VALUES, placesOf(() -> scan(ofLast, first)));
-    assertEquals(VALUES, placesOf(() -> scan(ofFirst, second)));
+    // The last field is in one lane, which the scan writes for itself.
+    assertEquals(PLACES_OF_A_SCAN + 1, placesOf(() -> scan(ofLast, first)));
+    assertEquals(PLACES_OF_A_SCAN + 1, placesOf(() -> scan(ofLast, second)));
+    final int left = VALUES - PLACES_OF_A_SCAN;
+    assertEquals(left, placesOf(() -> scan(ofLast, first)), "nothing is missing then, so no lane is looked for");
+    assertEquals(left, placesOf(() -> scan(ofFirst, second)));
     assertEquals(0, placesOf(() -> scan(ofFirst, first)));
     assertEquals(0, placesOf(() -> scan(ofLast, second)));
+  }
+
+  @Test
+  void scansThatComeBackToAPageOfTwoFragmentsWriteThePlacesOfBoth() {
+    final KeyValueLeafPage merged = merged();
+    final RowPage rows = merged.rows();
+    final RowPage other = rows(1_000);
+    scan(ofFirst, rows);
+    int scans = 0;
+    for (long written = 1; written != 0; scans++) {
+      scan(ofFirst, other);
+      written = placesOf(() -> scan(ofLast, rows));
+      assertTrue(written <= PLACES_OF_A_SCAN + 2, written + " places by one scan");
+    }
+    assertTrue(scans > 2, "all at once");
+    assertEquals(0, placesOf(() -> new RowRecord().moveTo(rows, 5)));
+    assertEquals(0, placesOf(() -> new RowRecord().moveTo(rows, 900)));
+  }
+
+  @Test
+  void aPageOfFewValuesGetsAllPlacesFromTheSecondScan() {
+    final List<RowRecordFixture> oneRow = wide(0, COLUMNS + 2, 0);
+    final RowPage first = page(oneRow).rows();
+    final RowPage second = page(oneRow).rows();
+    scan(ofFirst, first);
+    scan(ofFirst, second);
+    assertEquals(COLUMNS, placesOf(() -> scan(ofFirst, first)));
+    assertEquals(0, placesOf(() -> new RowRecord().moveTo(first, 5)));
+  }
+
+  @Test
+  void aCursorWritesOnlyThePlacesThatScansHaveLeft() {
+    final RowPage rows = rows(0);
+    final RowPage other = rows(1_000);
+    scan(ofFirst, rows);
+    scan(ofFirst, other);
+    assertEquals(PLACES_OF_A_SCAN + SHAPES, placesOf(() -> scan(ofFirst, rows)));
+    assertEquals(VALUES - PLACES_OF_A_SCAN, placesOf(() -> new RowRecord().moveTo(rows, 5)));
   }
 
   @ParameterizedTest
@@ -204,12 +249,15 @@ final class RowPagePlacesConformanceTest {
   }
 
   /** What anybody reads from a page, in an order of their own; every answer is compared with what was stored. */
-  private static void readAll(final Random random, final RowPage rows, final Map<Integer, RowRecordFixture> records) {
+  private static void readAll(final Random random, final RowPage rows, final RowPage other, final Map<Integer, RowRecordFixture> records) {
     final RowRecord reader = new RowRecord();
     final List<Integer> slots = new ArrayList<>(records.keySet());
     for (int step = 0; step < 60; step++) {
       final RowRecordFixture record = records.get(slots.get(random.nextInt(slots.size())));
-      if (record.kind() < 48 || random.nextInt(4) == 0) {
+      if (random.nextInt(3) == 0) {
+        scan(RowLanes.ofField(100, -1), other); // the next scan comes back to the page
+      }
+      if (random.nextInt(10) == 0 && (record.kind() < 48 || random.nextInt(4) == 0)) {
         RowPageReaderPropertyTest.requireRecord(rows, reader, record, 0);
       } else {
         requireLanes(rows, record.name(), records);
@@ -271,6 +319,7 @@ final class RowPagePlacesConformanceTest {
       pages.add(page);
     }
     final RowPage rows = assertNotNullRows(page);
+    final RowPage other = rows(1_000);
     final int threads = 1 + random.nextInt(4);
     final CyclicBarrier start = new CyclicBarrier(threads);
     try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
@@ -279,7 +328,7 @@ final class RowPagePlacesConformanceTest {
         final Random own = new Random(random.nextLong());
         final Callable<Boolean> reader = () -> {
           start.await();
-          readAll(own, rows, records);
+          readAll(own, rows, other, records);
           return true;
         };
         readers.add(pool.submit(reader));

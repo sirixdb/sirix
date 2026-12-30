@@ -25,6 +25,11 @@ public final class RowPageOpener {
   private static final ThreadLocal<RowPageOpener> SCRATCH = ThreadLocal.withInitial(RowPageOpener::new);
 
   private static final int WORDS = RowRecords.SLOTS >>> 6;
+  /**
+   * How many places a scan that comes back writes. A page of wide records has a thousand and to write them takes twice as
+   * long as to find a few lanes, so all at once would make the second scan the dearest one.
+   */
+  private static final int PLACES_OF_A_SCAN = 64;
   /** With more rows than this a block has 32 slots and not 64. */
   private static final int ROWS_OF_LARGE_BLOCKS = 64;
   private static final int NOT_USED = -1;
@@ -206,7 +211,7 @@ public final class RowPageOpener {
       return;
     }
     pageOfDirectory = null;
-    directory.open(page.frame(), page.bodyAt(fragment), page.bodyBytes(fragment), page.pageKey(), page.shapes());
+    directory.openAgain(page.frame(), page.bodyAt(fragment), page.bodyBytes(fragment), page.pageKey(), page.shapes());
     directory.placeTexts(page.bodyBytes(fragment));
     pageOfDirectory = page;
     fragmentOfDirectory = fragment;
@@ -221,17 +226,34 @@ public final class RowPageOpener {
    * same; the caller holds the page.
    */
   void writeValues(final RowPage page) {
+    writeValues(page, Integer.MAX_VALUE);
+  }
+
+  /** The same for the next values, and not for more than so many. */
+  private void writeValues(final RowPage page, final int most) {
     final int used = page.usedShapes();
     int fragment = NOT_USED;
-    for (int shape = 0; shape < used; shape++) {
+    final int next = page.nextValue();
+    int shape = next >>> RowPage.SHIFT_OF_SHAPE;
+    int value = next & RowRecords.SLOTS - 1;
+    int left = most;
+    while (shape < used && left > 0) {
       final int of = page.fragmentOfShape(shape);
       if (of != fragment) { // the shapes of a fragment stand side by side
         fragment = of;
         read(page, fragment);
       }
-      directory.writeValues(page.shapeInBody(shape), page.frame(), page.valuesOfShape(shape));
+      final int inBody = page.shapeInBody(shape);
+      final int written = Math.min(left, directory.values(inBody) - value);
+      directory.writeValues(inBody, value, written, page.frame(), page.valuesOfShape(shape));
+      left -= written;
+      value += written;
+      if (value == directory.values(inBody)) {
+        value = 0;
+        shape++;
+      }
     }
-    page.valuesAreWritten();
+    page.valuesAreWritten(shape, value);
   }
 
   /**
@@ -251,11 +273,11 @@ public final class RowPageOpener {
 
   /**
    * A scan wants lanes of a page whose places are not written (FMT-279, rule 9). Pages that are read again and again get
-   * all of them the second time, but not if this is a second scan of the page that was just opened.
+   * some more each time, but not from a second scan of the page that was just opened.
    */
   void beginScan(final RowPage page) {
     if (page.wasScanned() && !(page.fragments() == 1 && isRead(page, 0))) {
-      writeValues(page);
+      writeValues(page, PLACES_OF_A_SCAN);
     }
     page.scanned();
   }

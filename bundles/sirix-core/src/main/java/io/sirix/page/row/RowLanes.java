@@ -270,8 +270,11 @@ public final class RowLanes {
     int first = NO_FIELD;
     int without = NO_FIELD;
     boolean repeated = false;
-    for (int record = 0; record < records; record++) {
-      if (isNamed(firstLong, record, 0)) {
+    // A store of wide records has hundreds of shapes of a hundred records, and each query looks through all of them once.
+    final long[] all = entries;
+    final int name = names[0];
+    for (int record = 0, at = firstLong + ShapeEntry.NAME; record < records; record++, at += ShapeEntry.LONGS) {
+      if (ShapeEntry.nameKey(all[at]) == name && isNamed(firstLong, record, 0)) {
         if (isOnPath(firstLong, record, 0)) {
           repeated |= first != NO_FIELD;
           first = record;
