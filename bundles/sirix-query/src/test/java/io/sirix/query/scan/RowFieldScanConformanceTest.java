@@ -96,11 +96,11 @@ final class RowFieldScanConformanceTest {
     final Random random = new Random(7);
     final List<String> queries = new ArrayList<>(List.of("jn:store('db','r','" + document() + "')"));
     for (int i = 0; i < 12; i++) {
-      final int record = random.nextInt(RECORDS - 20);
+      final int recordIndex = random.nextInt(RECORDS - 20);
       queries.add("let $d := " + DOCUMENT + " return " + switch (i % 4) {
-        case 0 -> "delete json $d[" + record + "]";
-        case 1 -> "replace json value of $d[" + record + "].id with " + -i;
-        case 2 -> "delete json $d[" + record + "].text";
+        case 0 -> "delete json $d[" + recordIndex + "]";
+        case 1 -> "replace json value of $d[" + recordIndex + "].id with " + -i;
+        case 2 -> "delete json $d[" + recordIndex + "].text";
         default -> "append json {\"id\":" + (2_000 + i) + ",\"text\":\"name 2\",\"flag\":true} into $d";
       });
     }

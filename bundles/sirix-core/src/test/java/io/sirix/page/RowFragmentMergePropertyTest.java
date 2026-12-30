@@ -55,9 +55,9 @@ final class RowFragmentMergePropertyTest {
     }
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, number, records);
     final Map<Integer, Said> says = new TreeMap<>();
-    for (final RowRecordFixture record : records) {
-      says.put(record.slot(), new Said(record, RowPageFixture.isOverflow(record)
-          ? 8L * ((pageKey << 10) + record.slot()) + 512
+    for (final RowRecordFixture fixture : records) {
+      says.put(fixture.slot(), new Said(fixture, RowPageFixture.isOverflow(fixture)
+          ? 8L * ((pageKey << 10) + fixture.slot()) + 512
           : -1));
     }
     for (int i = random.nextInt(4); i > 0; i--) {
@@ -139,10 +139,10 @@ final class RowFragmentMergePropertyTest {
           ? random.nextInt(object.size())
           : -1;
       for (final RowRecordFixture template : object) {
-        final RowRecordFixture record = RowPageReaderConformanceTest.moved(template, slot);
-        model.put(record.slot(), new Said(template.slot() == removed
-            ? RowRecordFixture.removed(record.slot())
-            : changed(record, row), -1));
+        final RowRecordFixture fixture = RowPageReaderConformanceTest.moved(template, slot);
+        model.put(fixture.slot(), new Said(template.slot() == removed
+            ? RowRecordFixture.removed(fixture.slot())
+            : changed(fixture, row), -1));
       }
       slot += object.size() + (random.nextInt(3 * regular) == 0
           ? random.nextInt(3)
@@ -188,11 +188,12 @@ final class RowFragmentMergePropertyTest {
   }
 
   /** The record with revisions and a value of its own. */
-  private static RowRecordFixture changed(final RowRecordFixture record, final int row) {
-    return new RowRecordFixture(record.slot(), record.kind(), record.links(), record.children(), record.descendants(),
-        record.name(), record.path(), row, row + 1, record.value() == null
+  private static RowRecordFixture changed(final RowRecordFixture fixture, final int row) {
+    return new RowRecordFixture(fixture.slot(), fixture.kind(), fixture.links(), fixture.children(),
+        fixture.descendants(),
+        fixture.name(), fixture.path(), row, row + 1, fixture.value() == null
             ? null
-            : RowRecordFixture.number(2, 1_000L * row + record.slot()));
+            : RowRecordFixture.number(2, 1_000L * row + fixture.slot()));
   }
 
   private static RowRecordFixture[] records(final Map<Integer, Said> model) {

@@ -36,17 +36,17 @@ final class RowComparisonConformanceTest {
   private final RowComparison comparison = new RowComparison();
 
   /** A record with one thing of it changed. */
-  private static RowRecordFixture changed(final Random random, final RowRecordFixture record) {
-    final long[] links = record.links().clone();
-    long children = record.children();
-    long descendants = record.descendants();
-    int name = record.name();
-    int path = record.path();
-    int previous = record.previous();
-    int last = record.last();
-    byte[] value = record.value();
+  private static RowRecordFixture changed(final Random random, final RowRecordFixture fixture) {
+    final long[] links = fixture.links().clone();
+    long children = fixture.children();
+    long descendants = fixture.descendants();
+    int name = fixture.name();
+    int path = fixture.path();
+    int previous = fixture.previous();
+    int last = fixture.last();
+    byte[] value = fixture.value();
     switch (random.nextInt(8)) {
-      case 0 -> links[random.nextInt(5)] = random.nextInt(3) - 1;
+      case 0 -> links[random.nextInt(5)] = (long) random.nextInt(3) - 1;
       case 1 -> children++;
       case 2 -> descendants += descendants < 0
           ? 0
@@ -56,9 +56,9 @@ final class RowComparisonConformanceTest {
       case 5 -> previous++;
       case 6 -> last++;
       default -> {
-        if (record.kind() == 27 || record.kind() == 48) {
+        if (fixture.kind() == 27 || fixture.kind() == 48) {
           value = new byte[] {(byte) (value[0] ^ 1)};
-        } else if (value != null && (record.kind() == 28 || record.kind() == 49)) {
+        } else if (value != null && (fixture.kind() == 28 || fixture.kind() == 49)) {
           value = RowRecordFixture.number(2, random.nextInt(5));
         } else if (value != null) {
           value = RowRecordFixture.text(random.nextBoolean()
@@ -67,19 +67,20 @@ final class RowComparisonConformanceTest {
         }
       }
     }
-    return new RowRecordFixture(record.slot(), record.kind(), links, children, descendants, name, path, previous, last,
+    return new RowRecordFixture(fixture.slot(), fixture.kind(), links, children, descendants, name, path, previous,
+        last,
         value);
   }
 
   /** Both forms of the page, for a record can be in rows in one revision and slotted in the other. */
   private void requireSameWithSlots(final KeyValueLeafPage slotted, final RowPage rows,
       final Map<Integer, RowRecordFixture> ofSlots, final Map<Integer, RowRecordFixture> ofRows) {
-    for (final RowRecordFixture record : ofSlots.values()) {
-      final RowRecordFixture other = ofRows.get(record.slot());
-      final boolean expected = other != null && record.kind() != 5 && !RowPageFixture.isOverflow(record)
-          && Arrays.equals(record.image(0), other.image(0));
-      assertEquals(expected, comparison.isSame(rows, slotted.getSlottedPage(), record.slot()),
-          () -> "slotted " + record + " and in a row " + other);
+    for (final RowRecordFixture fixture : ofSlots.values()) {
+      final RowRecordFixture other = ofRows.get(fixture.slot());
+      final boolean expected = other != null && fixture.kind() != 5 && !RowPageFixture.isOverflow(fixture)
+          && Arrays.equals(fixture.image(0), other.image(0));
+      assertEquals(expected, comparison.isSame(rows, slotted.getSlottedPage(), fixture.slot()),
+          () -> "slotted " + fixture + " and in a row " + other);
     }
   }
 
@@ -141,16 +142,16 @@ final class RowComparisonConformanceTest {
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final List<RowRecordFixture> before = RowPageFixture.random(random, 0);
     final List<RowRecordFixture> after = new ArrayList<>();
-    for (final RowRecordFixture record : before) {
+    for (final RowRecordFixture fixture : before) {
       switch (random.nextInt(12)) {
-        case 0 -> after.add(RowRecordFixture.removed(record.slot()));
-        case 1, 2, 3 -> after.add(record.kind() == 5
-            ? record
-            : changed(random, record));
+        case 0 -> after.add(RowRecordFixture.removed(fixture.slot()));
+        case 1, 2, 3 -> after.add(fixture.kind() == 5
+            ? fixture
+            : changed(random, fixture));
         case 4 -> {
           // Not on the page.
         }
-        default -> after.add(record);
+        default -> after.add(fixture);
       }
     }
     if (after.isEmpty()) {
@@ -162,9 +163,9 @@ final class RowComparisonConformanceTest {
       oldPage.openRows(shapes.table());
       newPage.openRows(shapes.table());
       final Map<Integer, RowRecordFixture> left = new HashMap<>();
-      before.forEach(record -> left.put(record.slot(), record));
+      before.forEach(fixture -> left.put(fixture.slot(), fixture));
       final Map<Integer, RowRecordFixture> right = new HashMap<>();
-      after.forEach(record -> right.put(record.slot(), record));
+      after.forEach(fixture -> right.put(fixture.slot(), fixture));
       final RowPage oldRows = oldPage.rows();
       final RowPage newRows = newPage.rows();
       int same = 0;

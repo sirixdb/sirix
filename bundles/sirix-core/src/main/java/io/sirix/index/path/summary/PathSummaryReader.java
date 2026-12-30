@@ -392,6 +392,8 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    * @param includeSelf if current node should be included or not
    * @return a set with bits set for each matching path node (its {@code pathNodeKey})
    */
+  // Sonar S4838: the axis hands out a Long, which is unboxed once, in the head of the loop.
+  @SuppressWarnings("java:S4838")
   public BitSet matchDescendants(final QNm name, final long pathNodeKey, final IncludeSelf includeSelf) {
     assertNotClosed();
     final Set<PathNode> set = qnmMapping.get(name);

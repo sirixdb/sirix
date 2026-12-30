@@ -108,8 +108,8 @@ final class PackedColumnConformanceTest {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
     try {
       final RowRecord reader = new RowRecord();
-      for (final RowRecordFixture record : records) {
-        RowPageReaderPropertyTest.requireRecord(Objects.requireNonNull(page.rows()), reader, record, 0);
+      for (final RowRecordFixture fixture : records) {
+        RowPageReaderPropertyTest.requireRecord(Objects.requireNonNull(page.rows()), reader, fixture, 0);
       }
     } finally {
       page.close();
@@ -263,8 +263,8 @@ final class PackedColumnConformanceTest {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
     try {
       final RowRecord reader = new RowRecord();
-      for (final RowRecordFixture record : records) {
-        RowPageReaderPropertyTest.requireRecord(Objects.requireNonNull(page.rows()), reader, record, 0);
+      for (final RowRecordFixture fixture : records) {
+        RowPageReaderPropertyTest.requireRecord(Objects.requireNonNull(page.rows()), reader, fixture, 0);
       }
     } finally {
       page.close();

@@ -222,9 +222,10 @@ final class RowRecordWorkBudgetTest {
   @Test
   void theRevisionsOfARowAreReadOnce() {
     final List<RowRecordFixture> records = new ArrayList<>();
-    for (final RowRecordFixture record : RowPageReaderConformanceTest.objects(5, 3)) {
-      records.add(new RowRecordFixture(record.slot(), record.kind(), record.links(), record.children(),
-          record.descendants(), record.name(), record.path(), record.previous(), 1 + record.slot() / 4, record.value()));
+    for (final RowRecordFixture fixture : RowPageReaderConformanceTest.objects(5, 3)) {
+      records.add(new RowRecordFixture(fixture.slot(), fixture.kind(), fixture.links(), fixture.children(),
+          fixture.descendants(), fixture.name(), fixture.path(), fixture.previous(), 1 + fixture.slot() / 4,
+          fixture.value()));
     }
     final RowPage rows = open(records);
     for (int row = 0; row < 5; row++) {
@@ -250,8 +251,9 @@ final class RowRecordWorkBudgetTest {
     final int count = 16;
     final List<RowRecordFixture> records = new ArrayList<>();
     for (int slot = 0; slot < count; slot++) {
-      records.add(new RowRecordFixture(slot, 25, new long[] {-1, -1, -1, FAR + 3L * slot, FAR + 7L * slot}, 2_000 + slot,
-          9_000 + slot, 0, 1, -1, 1, null));
+      records.add(new RowRecordFixture(slot, 25, new long[] {-1, -1, -1, FAR + 3L * slot, FAR + 7L * slot}, 2_000L
+          + slot,
+          9_000L + slot, 0, 1, -1, 1, null));
     }
     final RowPage rows = open(records);
     reader.moveTo(rows, 0);
@@ -265,8 +267,8 @@ final class RowRecordWorkBudgetTest {
       reader.moveTo(rows, slot);
       assertEquals(direct, pageLongs(() -> assertEquals(FAR + 3L * here, reader.firstChildKey())), "first " + slot);
       assertEquals(direct, pageLongs(() -> assertEquals(FAR + 7L * here, reader.lastChildKey())), "last " + slot);
-      assertEquals(direct, pageLongs(() -> assertEquals(2_000 + here, reader.childCount())), "children " + slot);
-      assertEquals(direct, pageLongs(() -> assertEquals(9_000 + here, reader.descendantCount())), "all " + slot);
+      assertEquals(direct, pageLongs(() -> assertEquals(2_000L + here, reader.childCount())), "children " + slot);
+      assertEquals(direct, pageLongs(() -> assertEquals(9_000L + here, reader.descendantCount())), "all " + slot);
     }
   }
 

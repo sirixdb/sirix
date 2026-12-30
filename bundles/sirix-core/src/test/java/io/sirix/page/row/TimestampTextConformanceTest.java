@@ -288,7 +288,7 @@ final class TimestampTextConformanceTest {
         assertTrue(LocalTime.parse(form.group(3)).atDate(date).atOffset(ZoneOffset.UTC).toEpochSecond() != 1L << 62);
       }
       return date.getYear() >= 1;
-    } catch (final DateTimeException refused) {
+    } catch (final DateTimeException _) {
       return false;
     }
   }

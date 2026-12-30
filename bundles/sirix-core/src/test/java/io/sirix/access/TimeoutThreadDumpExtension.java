@@ -18,7 +18,7 @@ import org.junit.jupiter.api.extension.PreInterruptContext;
  * regression in {@link TimeoutThreadDumpExtensionTest} holds both kinds of lock while ignoring
  * interruption.
  */
-final class TimeoutThreadDumpExtension implements PreInterruptCallback {
+public final class TimeoutThreadDumpExtension implements PreInterruptCallback {
   @Override
   public void beforeThreadInterrupt(final PreInterruptContext interruptContext, final ExtensionContext context) {
     final StringBuilder dump = new StringBuilder();

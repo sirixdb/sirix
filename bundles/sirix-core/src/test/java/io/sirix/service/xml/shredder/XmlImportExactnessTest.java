@@ -75,8 +75,8 @@ final class XmlImportExactnessTest {
   @Verifies("TXN-921")
   void halfASurrogatePairInAStringIsRefused(final String document) {
     try (final XmlNodeTrx writer = session.beginNodeTrx()) {
-      assertThrows(RuntimeException.class,
-          () -> writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(document), XmlNodeTrx.Commit.No));
+      final var half = XmlShredder.createStringReader(document);
+      assertThrows(RuntimeException.class, () -> writer.insertSubtreeAsFirstChild(half, XmlNodeTrx.Commit.No));
       writer.rollback();
     }
     assertEquals(0, session.getMostRecentRevisionNumber());
@@ -102,7 +102,8 @@ final class XmlImportExactnessTest {
       writer.insertPIAsFirstChild("p", "v?");
       final long instruction = writer.getNodeKey();
       assertThrows(SirixUsageException.class, () -> writer.setValue("a?>b"));
-      assertThrows(RuntimeException.class, () -> writer.setName(new QNm("")));
+      final QNm none = new QNm("");
+      assertThrows(RuntimeException.class, () -> writer.setName(none));
       writer.moveTo(root);
       assertThrows(SirixUsageException.class, () -> writer.insertPIAsFirstChild("p", "a?>b"));
       writer.moveTo(instruction);
@@ -126,7 +127,8 @@ final class XmlImportExactnessTest {
         assertThrows(RuntimeException.class, () -> writer.insertElementAsLeftSibling(name));
         assertThrows(RuntimeException.class, () -> writer.insertElementAsRightSibling(name));
         assertThrows(RuntimeException.class, () -> writer.insertAttribute(name, "v"));
-        assertThrows(RuntimeException.class, () -> writer.insertNamespace(new QNm(uri, "q", "")));
+        final QNm namespace = new QNm(uri, "q", "");
+        assertThrows(RuntimeException.class, () -> writer.insertNamespace(namespace));
         assertThrows(RuntimeException.class, () -> writer.setName(name));
         assertEquals(root, writer.getNodeKey());
       }
@@ -137,7 +139,8 @@ final class XmlImportExactnessTest {
       }
       writer.moveTo(root);
       // The prefix is bound to another namespace already.
-      assertThrows(SirixUsageException.class, () -> writer.insertNamespace(new QNm("urn:other", "p", "")));
+      final QNm other = new QNm("urn:other", "p", "");
+      assertThrows(SirixUsageException.class, () -> writer.insertNamespace(other));
       assertEquals(root, writer.getNodeKey());
       assertEquals(records, writer.getMaxNodeKey());
       writer.commit();

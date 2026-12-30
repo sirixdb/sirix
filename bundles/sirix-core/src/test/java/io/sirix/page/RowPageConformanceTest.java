@@ -70,7 +70,7 @@ final class RowPageConformanceTest {
                   : key - 4, key + 1, key + 3};
       records.add(new RowRecordFixture(slot, 24, root, 3, 3, 0, 0, -1, last, null));
       records.add(new RowRecordFixture(slot + 1, 49, new long[] {key, key + 2, -1, -1, -1}, 0, 0, 1, 2, -1, last,
-          RowRecordFixture.number(2, 100 * i - 300)));
+          RowRecordFixture.number(2, 100L * i - 300)));
       records.add(new RowRecordFixture(slot + 2, 50, new long[] {key, key + 3, key + 1, -1, -1}, 0, 0, 2, 3, -1, last,
           i == 7
               ? new byte[] {2, 0}
@@ -202,7 +202,7 @@ final class RowPageConformanceTest {
               ? -1
               : root - fields - 1, root + 1, root + fields}, fields, fields, 0, 0, -1, 1, null));
       final int[] kinds = {49, 50, 50, 48};
-      final byte[][] values = {RowRecordFixture.number(2, 101 + i), RowRecordFixture.text(customer.apply(i)),
+      final byte[][] values = {RowRecordFixture.number(2, 101L + i), RowRecordFixture.text(customer.apply(i)),
           RowRecordFixture.text(signed.apply(i)), {(byte) (active.test(i)
               ? 1
               : 0)}};
@@ -257,7 +257,7 @@ final class RowPageConformanceTest {
     final List<String> customers = List.of("Meyer", "Kurz", "Weber", "Fuchs", "Lang");
     final LocalDate first = LocalDate.of(2026, 1, 5);
     final List<RowRecordFixture> records =
-        contracts(200, i -> customers.get(i % 5), i -> first.plusDays(i / 2).toString(), i -> i % 3 != 1);
+        contracts(200, i -> customers.get(i % 5), i -> first.plusDays((long) i / 2).toString(), i -> i % 3 != 1);
     assertEquals(1_002, records.size());
     assertEquals(671, encode(0, 1, 0, records, new ShapeAppender(ShapeTable.EMPTY)).length);
   }

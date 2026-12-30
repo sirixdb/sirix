@@ -117,6 +117,9 @@ final class ShapeStore {
    * Whether a shape is loaded. Who learns it here sees the shape. A larger copy of this store has the same directory. The shape for which
    * it was made has no room here, and all that came later stand behind that one, so its end tells whether this store has a shape.
    */
+  // Sonar S1905: the cast to long is the call-site type of the handle read. Without it the call no
+  // longer matches the handle exactly.
+  @SuppressWarnings("java:S1905")
   boolean has(final int shape) {
     final long found = (long) DIRECTORY.getAcquire(directory, shape);
     return found != 0 && endOf(found) <= fieldOfValue.length;

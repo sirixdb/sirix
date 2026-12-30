@@ -506,7 +506,7 @@ final class RowCopyConformanceTest {
           }
           try (final StorageEngineReader reader = session.beginStorageEngineReader()) {
             for (int number = 0; number < 2; number++) {
-              final StringNode text = (StringNode) reader.getRecord(3 + number, IndexType.DOCUMENT, -1);
+              final StringNode text = (StringNode) reader.getRecord(3L + number, IndexType.DOCUMENT, -1);
               assertEquals("a sentence that is much like the others, number " + number,
                   new String(text.getRawValue(), StandardCharsets.UTF_8));
               reader.getRecord(2_000, IndexType.DOCUMENT, -1);
@@ -812,13 +812,14 @@ final class RowCopyConformanceTest {
         for (final JsonNodeReadOnlyTrx cursor : new JsonNodeReadOnlyTrx[] {slots, older
             ? olderRows
             : rows}) {
-          final DataRecord record = record(cursor, key);
-          assertEquals(there, record != null, "node " + key);
+          final DataRecord dataRecord = record(cursor, key);
+          assertEquals(there, dataRecord != null, "node " + key);
           if (there) {
-            assertEquals(key, record.getNodeKey());
-            assertEquals(slots.getKind(), record.getKind(), "node " + key);
-            assertEquals(slots.getParentKey(), ((Node) record).getParentKey(), "node " + key);
-            assertEquals(slots.getPreviousRevisionNumber(), ((Node) record).getPreviousRevisionNumber(), "node " + key);
+            assertEquals(key, dataRecord.getNodeKey());
+            assertEquals(slots.getKind(), dataRecord.getKind(), "node " + key);
+            assertEquals(slots.getParentKey(), ((Node) dataRecord).getParentKey(), "node " + key);
+            assertEquals(slots.getPreviousRevisionNumber(), ((Node) dataRecord).getPreviousRevisionNumber(), "node "
+                + key);
           }
         }
         absent += there

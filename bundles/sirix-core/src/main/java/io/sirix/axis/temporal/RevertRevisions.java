@@ -39,7 +39,8 @@ final class RevertRevisions {
    * A resource that never published a revert answers from the store features in memory, without
    * reading a page. Otherwise a call loads one revision root for each revert between {@code after}
    * and {@code maxRevision} that no earlier call has seen: every root names the last revert at or
-   * before its revision.
+   * before its revision. A greater {@code maxRevision} than the one of the last call extends the
+   * reverts it found by those above it; the earlier ones are kept.
    *
    * @param rtx a transaction opened after the caller fixed {@code maxRevision}; its store features
    *        are then at least as new as that revision
@@ -51,8 +52,12 @@ final class RevertRevisions {
       if ((reader.getUberPage().getFeatures().readOnlyCompat() & StoreFeatures.CONDITIONAL_WRITE_METADATA) == 0) {
         return NONE;
       }
-      reverts = between(reader, after, maxRevision);
-      descending = reverts;
+      if (reverts == null) {
+        reverts = between(reader, after, maxRevision);
+        descending = reverts;
+      } else {
+        reverts.addAll(0, between(reader, Math.max(bound, after), maxRevision));
+      }
       bound = maxRevision;
     }
     while (!reverts.isEmpty()) {
@@ -65,12 +70,20 @@ final class RevertRevisions {
     return NONE;
   }
 
+  /**
+   * The revisions after {@code after} and at most {@code maxRevision} that published a revert, newest
+   * first. The root of a revert at {@code after + 1} ends the walk: the root below it is the one of
+   * {@code after}, whose last revert cannot lie after {@code after}.
+   */
   private static IntArrayList between(final StorageEngineReader reader, final int after, final int maxRevision) {
     final IntArrayList found = new IntArrayList();
-    int revert = Math.max(reader.loadRevRoot(maxRevision).getLastRevertRevision(), after);
-    while (revert != after) {
+    int revert = reader.loadRevRoot(maxRevision).getLastRevertRevision();
+    while (revert > after + 1) {
       found.add(revert);
-      revert = Math.max(reader.loadRevRoot(revert - 1).getLastRevertRevision(), after);
+      revert = reader.loadRevRoot(revert - 1).getLastRevertRevision();
+    }
+    if (revert == after + 1) {
+      found.add(revert);
     }
     return found;
   }

@@ -165,11 +165,11 @@ public final class RowScanCounts {
     writer.moveToDocumentRoot();
     writer.moveToFirstChild();
     boolean found = writer.moveToFirstChild();
-    for (int record = 0; found; record++) {
+    for (int recordIndex = 0; found; recordIndex++) {
       final long key = writer.getNodeKey();
-      if (record % NUMBERS_STEP == commit * 4) {
+      if (recordIndex % NUMBERS_STEP == commit * 4) {
         writer.moveToFirstChild();
-        writer.setNumberValue(record + commit);
+        writer.setNumberValue(recordIndex + commit);
         writer.moveTo(key);
       }
       found = writer.moveToRightSibling();
@@ -213,11 +213,11 @@ public final class RowScanCounts {
                         .forEach(query -> queries.put(query.index(),
                             JsonBenchQueries.wrap(JsonBenchSchema.DATABASE, JsonBenchSchema.RESOURCE, query.jsoniq())));
       case "NUMBERS" -> {
-        final String record = "jn:doc('db','r')[]";
-        queries.put(1, "avg(for $r in " + record + " return $r.f8)");
-        queries.put(2, "count(for $r in " + record + " where $r.f12 gt 7000 return $r)");
-        queries.put(3, "sum(for $r in " + record + " return $r.f13)");
-        queries.put(4, "avg(for $r in " + record + " return $r.f0)");
+        final String recordText = "jn:doc('db','r')[]";
+        queries.put(1, "avg(for $r in " + recordText + " return $r.f8)");
+        queries.put(2, "count(for $r in " + recordText + " where $r.f12 gt 7000 return $r)");
+        queries.put(3, "sum(for $r in " + recordText + " return $r.f13)");
+        queries.put(4, "avg(for $r in " + recordText + " return $r.f0)");
       }
       default -> throw new IllegalArgumentException("unknown workload " + workload);
     }

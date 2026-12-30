@@ -87,20 +87,20 @@ final class PackedColumnPropertyTest {
     final RowPage rows = page.rows();
     assertNotNull(rows);
     final List<RowRecordFixture> byColumn = new ArrayList<>(records);
-    byColumn.sort(Comparator.comparingInt((final RowRecordFixture record) -> record.name())
+    byColumn.sort(Comparator.comparingInt((final RowRecordFixture fixture) -> fixture.name())
                             .thenComparingInt(RowRecordFixture::slot));
     final List<RowRecordFixture> shuffled = new ArrayList<>(records);
     Collections.shuffle(shuffled, random);
     final RowRecord reader = new RowRecord();
     final byte[] target = new byte[64];
     for (final List<RowRecordFixture> order : List.of(byColumn, records, shuffled)) {
-      for (final RowRecordFixture record : order) {
-        assertEquals(record.kind(), reader.moveTo(rows, record.slot()));
-        assertEquals((page.getPageKey() << 10) + record.slot(), reader.nodeKey());
-        final byte[] stored = record.value();
-        if (stored != null && record.kind() == PackedColumnFixture.TEXT) {
+      for (final RowRecordFixture fixture : order) {
+        assertEquals(fixture.kind(), reader.moveTo(rows, fixture.slot()));
+        assertEquals((page.getPageKey() << 10) + fixture.slot(), reader.nodeKey());
+        final byte[] stored = fixture.value();
+        if (stored != null && fixture.kind() == PackedColumnFixture.TEXT) {
           final byte[] text = RowRecordFixture.textOf(stored);
-          assertEquals(record.name(), reader.nameKey());
+          assertEquals(fixture.name(), reader.nameKey());
           // Once on the first question for the place of the texts, and once after it.
           for (int i = 0; i < 2; i++) {
             assertArrayEquals(text, reader.text());
@@ -123,14 +123,14 @@ final class PackedColumnPropertyTest {
     final RowPage rows = page.rows();
     final RowRecord reader = new RowRecord();
     byte[] before = {};
-    for (final RowRecordFixture record : records) {
-      RowPageReaderPropertyTest.requireRecord(rows, reader, record, page.getPageKey() << 10);
-      final byte[] stored = record.value();
+    for (final RowRecordFixture fixture : records) {
+      RowPageReaderPropertyTest.requireRecord(rows, reader, fixture, page.getPageKey() << 10);
+      final byte[] stored = fixture.value();
       if (stored == null) {
         continue;
       }
       final long reference = reader.valueReference();
-      if (record.kind() == PackedColumnFixture.NUMBER) {
+      if (fixture.kind() == PackedColumnFixture.NUMBER) {
         if (stored[0] == 5) {
           final BigDecimal expected = (BigDecimal) NodeKind.deserializeNumber(Bytes.wrapForRead(stored));
           assertEquals(expected, rows.numberValue(reference));

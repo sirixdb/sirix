@@ -294,12 +294,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private volatile @Nullable LongFunction<GlobalStringDictionaries> documentStringDictionaryFactory;
 
   /** The shapes this transaction adds, once it needs the table. */
+  // Sonar S3077: volatile publishes the appender, which synchronizes itself.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable ShapeAppender shapeAppender;
 
   /** Gives document pages their form when their images are made; {@code null} for a resource without a row form. */
   private final @Nullable DocumentPageForms documentPageForms;
 
   /** The same for the pages that storage epochs spill, once there is one; made by the thread of the transaction. */
+  // Sonar S3077: volatile publishes the object, which one thread makes. Its own fields are safe for all.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable DocumentPageForms spilledPageForms;
 
   /** Told each encoded document leaf's key, so a segment-scoped dictionary knows when it may seal. */
@@ -1808,7 +1812,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @Override
   // Captured deletions use an identity sentinel and return null, matching checkItemIfDeleted
   // and the reader fallback despite getRecord's existing nonnull contract.
-  @SuppressWarnings({"ReferenceEquality", "NullAway"})
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"ReferenceEquality", "NullAway", "java:S3776"})
   public <V extends DataRecord> V getRecord(final long recordKey, final IndexType indexType, final int index) {
     ReplayWorkDiagnostics.recordVisited(indexType);
     storageEngineReader.assertNotClosed();
@@ -6022,6 +6028,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   /**
    * Prepare a record page in the bit-decomposed keyed trie.
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private PageContainer prepareRecordPageViaKeyedTrie(final long recordPageKey, final int indexNumber,
       final IndexType indexType) {
 
@@ -6605,8 +6614,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     if (listener != null) {
       listener.run();
       if (ValuePage.hasProjectionValues(getValuePage(newRevisionRootPage))) {
-        final DataRecord record = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
-        if (record instanceof SegmentDictionaryDirectoryNode directory) {
+        final DataRecord stored = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
+        if (stored instanceof SegmentDictionaryDirectoryNode directory) {
           storageEngineReader.installLiveLaneDictionaries(new SegmentScopedReadDictionaries(this, directory));
         }
       }

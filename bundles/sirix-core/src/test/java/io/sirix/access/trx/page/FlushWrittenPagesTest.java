@@ -31,6 +31,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -270,8 +271,8 @@ final class FlushWrittenPagesTest {
     int nameLeaves = 0;
     int deadNameLeaves = 0;
     for (final StoredPage page : census.pages()) {
-      assertTrue(page.kind != PageKind.OVERFLOWPAGE, () -> "a short record on an overflow page at " + page.offset);
-      if (page.kind != PageKind.KEYVALUELEAFPAGE || page.commit == 0) {
+      assertNotSame(PageKind.OVERFLOWPAGE, page.kind, () -> "a short record on an overflow page at " + page.offset);
+      if (!page.hasRecords() || page.commit == 0) {
         continue;
       }
       if (page.index == IndexType.NAME) {

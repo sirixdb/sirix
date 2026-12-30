@@ -83,14 +83,14 @@ final class RowPageAllocationBudgetTest {
     final byte[] stored = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
     final ShapeTable table = shapes.table();
     final RowPageImage image = RowPageCheck.check(stored, table);
-    final byte[] record = new byte[2_048];
+    final byte[] recordBytes = new byte[2_048];
     final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
         "the records of a row page", OPERATIONS, 3, (operations, plantedObjects) -> {
           long bytes = 0;
           for (int i = 0; i < operations; i++) {
             final RowPageDecoder decoder = image.decode(table);
             for (int next = 0; next < decoder.records(); next++) {
-              bytes += decoder.writeRecord(next, record);
+              bytes += decoder.writeRecord(next, recordBytes);
             }
             if (i < plantedObjects) {
               ZeroAllocationBudget.plant();

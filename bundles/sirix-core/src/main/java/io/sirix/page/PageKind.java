@@ -97,7 +97,6 @@ import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.PooledBytesOut;
 import io.sirix.node.PooledGrowingSegment;
-import io.sirix.node.SegmentAccess;
 
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -1932,6 +1931,9 @@ public enum PageKind {
      * @param choice asks for the row form when enough is known; {@code null} if the slotted form is certain
      * @return {@code false} if the page takes the row form. The sink is then where it was
      */
+    // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+    // Splitting it changes what the compiler inlines there.
+    @SuppressWarnings("java:S3776")
     private static boolean writeSlottedPage(final ResourceConfiguration resourceConfig, final BytesOut<?> sink,
         final KeyValueLeafPage keyValueLeafPage, final MemorySegment slottedPage,
         final @Nullable RegionTable disposableWriterTable, final boolean chunkedBody,
@@ -7334,6 +7336,9 @@ public enum PageKind {
   private static final ThreadLocal<int[]> NUMBER_REGION_SLOT_SCRATCH =
       ThreadLocal.withInitial(() -> new int[PageLayout.SLOT_COUNT]);
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<byte[]> NUMBER_TAG_SCRATCH =
       ThreadLocal.withInitial(() -> new byte[PageLayout.SLOT_COUNT]);
 

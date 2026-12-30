@@ -107,8 +107,8 @@ final class RowRecords {
   private boolean exact;
 
   /** The node key of a record. */
-  long key(final int record) {
-    return firstKey + slot[record];
+  long key(final int recordIndex) {
+    return firstKey + slot[recordIndex];
   }
 
   /**
@@ -142,21 +142,21 @@ final class RowRecords {
   private @Nullable String parseRecords(final MemorySegment page, final long pageKey) {
     source = page;
     firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
-    int record = 0;
+    int recordIndex = 0;
     for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
       for (long slots = PageLayout.getBitmapWord(page, word); slots != 0; slots &= slots - 1) {
         final int found = word << 6 | Long.numberOfTrailingZeros(slots);
         final long entry = PageLayout.getDirEntry(page, found);
-        final long start = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
-        if (!parse(record, found, start, PageLayout.dirEntryDataLength(entry), firstKey + found)
-            || directoryKind(record) != PageLayout.dirEntryNodeKindId(entry)) {
+        final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
+        if (!parse(recordIndex, found, image, PageLayout.dirEntryDataLength(entry), firstKey + found)
+            || directoryKind(recordIndex) != PageLayout.dirEntryNodeKindId(entry)) {
           count = 0;
           return "a record is not in the form that the row form gives back";
         }
-        record++;
+        recordIndex++;
       }
     }
-    count = record;
+    count = recordIndex;
     return null;
   }
 
@@ -178,10 +178,10 @@ final class RowRecords {
   }
 
   /** The kind that the slot directory has for a record: a removed marker has none. */
-  int directoryKind(final int record) {
-    return kind[record] == REMOVED
+  int directoryKind(final int recordIndex) {
+    return kind[recordIndex] == REMOVED
         ? 0
-        : kind[record];
+        : kind[recordIndex];
   }
 
   /**
@@ -196,20 +196,25 @@ final class RowRecords {
     firstKey = others.firstKey;
     count = others.count;
     boolean all = true;
-    for (int record = 0; record < count && all; record++) {
-      all = parse(record, others.slot[record], starts[record], starts[record + 1] - starts[record], others.key(record));
+    for (int recordIndex = 0; recordIndex < count && all; recordIndex++) {
+      all = parse(recordIndex, others.slot[recordIndex], starts[recordIndex],
+          starts[recordIndex + 1] - starts[recordIndex], others.key(recordIndex));
     }
     return all;
   }
 
   /** Read one record image. */
-  private boolean parse(final int record, final int recordSlot, final long image, final int length, final long key) {
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
+  private boolean parse(final int recordIndex, final int recordSlot, final long image, final int length,
+      final long key) {
     if (length < 1) {
       return false;
     }
     final int recordKind = source.get(ValueLayout.JAVA_BYTE, image) & 0xFF;
     final int fields = RowRecordKinds.fields(recordKind);
-    reset(record, recordSlot, recordKind);
+    reset(recordIndex, recordSlot, recordKind);
     if (recordKind == REMOVED) {
       return length == 1;
     }
@@ -227,21 +232,21 @@ final class RowRecords {
     if ((fields & SIBLINGS) != 0) {
       for (int which = PARENT; which <= LEFT; which++) {
         requireField(table, data, field++);
-        link[which][record] = readLink(key);
+        link[which][recordIndex] = readLink(key);
       }
     }
     if ((fields & CONTAINER) != 0) {
       for (int which = FIRST; which <= LAST; which++) {
         requireField(table, data, field++);
-        link[which][record] = readLink(key);
+        link[which][recordIndex] = readLink(key);
       }
       if (recordKind == DOCUMENT_ROOT) {
         requireField(table, data, field++);
-        children[record] = readCount();
+        children[recordIndex] = readCount();
         requireField(table, data, field);
         // The field is empty in a resource without descendant counts: the next one starts there too.
         final int next = source.get(ValueLayout.JAVA_BYTE, table + field + 1);
-        descendants[record] = next == (byte) (at - data)
+        descendants[recordIndex] = next == (byte) (at - data)
             ? COUNT_ABSENT
             : readUnsigned();
         field++;
@@ -249,51 +254,51 @@ final class RowRecords {
     }
     if ((fields & NAME) != 0) {
       requireField(table, data, field++);
-      name[record] = readInteger();
+      name[recordIndex] = readInteger();
     }
     if ((fields & PATH) != 0) {
       requireField(table, data, field++);
       final long target = readLink(key);
       exact &= target <= Integer.MAX_VALUE;
-      path[record] = (int) target;
+      path[recordIndex] = (int) target;
     }
     requireField(table, data, field++);
-    previousRevision[record] = readInteger();
+    previousRevision[recordIndex] = readInteger();
     requireField(table, data, field++);
-    lastRevision[record] = readInteger();
+    lastRevision[recordIndex] = readInteger();
     if ((fields & CONTAINER) != 0) {
       requireField(table, data, field++);
       readHash();
       if (recordKind != DOCUMENT_ROOT) {
         requireField(table, data, field++);
-        children[record] = readCount();
+        children[recordIndex] = readCount();
         requireField(table, data, field);
-        descendants[record] = at == end
+        descendants[recordIndex] = at == end
             ? COUNT_ABSENT
             : readUnsigned();
       }
-      exact &= descendants[record] >= COUNT_ABSENT;
+      exact &= descendants[recordIndex] >= COUNT_ABSENT;
     }
     if ((fields & VALUE) != 0) {
       requireField(table, data, field);
-      readValue(record, fields);
+      readValue(recordIndex, fields);
     }
     return exact && at == end;
   }
 
-  private void reset(final int record, final int recordSlot, final int recordKind) {
-    slot[record] = recordSlot;
-    kind[record] = recordKind;
-    valueClass[record] = ValueClass.NONE;
-    name[record] = 0;
-    path[record] = 0;
+  private void reset(final int recordIndex, final int recordSlot, final int recordKind) {
+    slot[recordIndex] = recordSlot;
+    kind[recordIndex] = recordKind;
+    valueClass[recordIndex] = ValueClass.NONE;
+    name[recordIndex] = 0;
+    path[recordIndex] = 0;
     for (int which = 0; which < LINKS; which++) {
-      link[which][record] = NO_LINK;
+      link[which][recordIndex] = NO_LINK;
     }
-    children[record] = 0;
-    descendants[record] = 0;
-    previousRevision[record] = 0;
-    lastRevision[record] = 0;
+    children[recordIndex] = 0;
+    descendants[recordIndex] = 0;
+    previousRevision[recordIndex] = 0;
+    lastRevision[recordIndex] = 0;
   }
 
   private void requireField(final long table, final long data, final int field) {
@@ -357,7 +362,7 @@ final class RowRecords {
     at += HASH_BYTES;
   }
 
-  private void readValue(final int record, final int fields) {
+  private void readValue(final int recordIndex, final int fields) {
     if (at >= end) {
       exact = false;
       return;
@@ -365,45 +370,45 @@ final class RowRecords {
     final int first = source.get(ValueLayout.JAVA_BYTE, at++);
     if ((fields & BOOLEAN) != 0) {
       exact &= first == 0 || first == 1;
-      valueClass[record] = ValueClass.BOOLEAN;
-      number[record] = first;
+      valueClass[recordIndex] = ValueClass.BOOLEAN;
+      number[recordIndex] = first;
     } else if ((fields & NUMBER) != 0) {
-      readNumber(record, first);
+      readNumber(recordIndex, first);
     } else {
-      readText(record, first);
+      readText(recordIndex, first);
     }
   }
 
-  private void readNumber(final int record, final int tag) {
+  private void readNumber(final int recordIndex, final int tag) {
     switch (tag) {
       case NUMBER_INTEGER -> {
-        valueClass[record] = ValueClass.INTEGER;
-        number[record] = readInteger();
+        valueClass[recordIndex] = ValueClass.INTEGER;
+        number[recordIndex] = readInteger();
       }
       case NUMBER_LONG -> {
-        valueClass[record] = ValueClass.LONG;
-        number[record] = readSigned();
+        valueClass[recordIndex] = ValueClass.LONG;
+        number[recordIndex] = readSigned();
       }
       case NUMBER_DOUBLE -> {
-        valueClass[record] = ValueClass.DOUBLE;
+        valueClass[recordIndex] = ValueClass.DOUBLE;
         exact &= end - at == Double.BYTES;
         if (exact) {
-          number[record] = source.get(LE.LONG, at);
+          number[recordIndex] = source.get(LE.LONG, at);
           at = end;
         }
       }
       case NUMBER_FLOAT, NUMBER_BIG_INTEGER, NUMBER_BIG_DECIMAL -> {
-        valueClass[record] = ValueClass.NUMBER_BYTES;
+        valueClass[recordIndex] = ValueClass.NUMBER_BYTES;
         final int length = (int) (end - at + 1);
         // Behind the texts without their compression, if there are any: all bytes of a page are in one memory.
-        textAt[record] = symbols == null
+        textAt[recordIndex] = symbols == null
             ? at - 1
             : keepBytes(at - 1, length);
-        textLength[record] = length;
+        textLength[recordIndex] = length;
         exact &= isNumberOfBytes(source, at - 1, length);
         at = end;
       }
-      case NUMBER_OVERFLOW -> valueClass[record] = ValueClass.OVERFLOW_NUMBER;
+      case NUMBER_OVERFLOW -> valueClass[recordIndex] = ValueClass.OVERFLOW_NUMBER;
       default -> exact = false;
     }
   }
@@ -445,10 +450,10 @@ final class RowRecords {
     return -1;
   }
 
-  private void readText(final int record, final int form) {
+  private void readText(final int recordIndex, final int form) {
     final int length = readInteger();
     if (form == TEXT_OVERFLOW) {
-      valueClass[record] = ValueClass.OVERFLOW_TEXT;
+      valueClass[recordIndex] = ValueClass.OVERFLOW_TEXT;
       exact &= length == 0;
       return;
     }
@@ -457,15 +462,15 @@ final class RowRecords {
       return;
     }
     if (symbols != null) {
-      readPlainText(record, form, length, symbols);
+      readPlainText(recordIndex, form, length, symbols);
       return;
     }
-    readText(record, source, at, length);
+    readText(recordIndex, source, at, length);
     at = end;
   }
 
   /** Put a text behind the others in {@link #plainTexts}, without its compression. */
-  private void readPlainText(final int record, final int form, final int length, final byte[][] table) {
+  private void readPlainText(final int recordIndex, final int form, final int length, final byte[][] table) {
     final int text = plainTexts.size;
     int textEnd = text + length;
     if (form == TEXT_COMPRESSED) {
@@ -485,7 +490,7 @@ final class RowRecords {
     at = end;
     plainTexts.size = textEnd;
     takePlainMemory();
-    readText(record, plainMemory, text, plainLength);
+    readText(recordIndex, plainMemory, text, plainLength);
   }
 
   /** Put bytes of the record behind the others in {@link #plainTexts} as they are, and say where. */
@@ -503,25 +508,25 @@ final class RowRecords {
     }
   }
 
-  private void readText(final int record, final MemorySegment memory, final long offset, final int length) {
+  private void readText(final int recordIndex, final MemorySegment memory, final long offset, final int length) {
     final int found = TimestampText.classOf(memory, offset, length);
     final long time = found == ValueClass.TEXT
         ? TimestampText.NOT_A_TIME
         : TimestampText.parse(memory, offset, found);
     if (time == TimestampText.NOT_A_TIME) {
-      valueClass[record] = ValueClass.TEXT;
-      textAt[record] = offset;
-      textLength[record] = length;
+      valueClass[recordIndex] = ValueClass.TEXT;
+      textAt[recordIndex] = offset;
+      textLength[recordIndex] = length;
     } else {
-      valueClass[record] = found;
-      number[record] = time;
+      valueClass[recordIndex] = found;
+      number[recordIndex] = time;
     }
   }
 
   /** The most bytes that {@link #write} takes for a record. */
-  int maxBytes(final int record) {
-    return MAX_FIXED_BYTES + (ValueClass.isBytes(valueClass[record])
-        ? textLength[record]
+  int maxBytes(final int recordIndex) {
+    return MAX_FIXED_BYTES + (ValueClass.isBytes(valueClass[recordIndex])
+        ? textLength[recordIndex]
         : 0);
   }
 
@@ -531,9 +536,9 @@ final class RowRecords {
    * @param target has at least {@link #maxBytes} bytes
    * @return the length of the image, which starts at 0
    */
-  int write(final int record, final byte[] target) {
-    final long key = key(record);
-    final int recordKind = kind[record];
+  int write(final int recordIndex, final byte[] target) {
+    final long key = key(recordIndex);
+    final int recordKind = kind[recordIndex];
     target[0] = (byte) recordKind;
     if (recordKind == REMOVED) {
       return 1;
@@ -545,55 +550,55 @@ final class RowRecords {
     if ((fields & SIBLINGS) != 0) {
       for (int which = PARENT; which <= LEFT; which++) {
         target[field++] = (byte) (to - data);
-        to = writeLink(target, to, link[which][record], key);
+        to = writeLink(target, to, link[which][recordIndex], key);
       }
     }
     if ((fields & CONTAINER) != 0) {
       for (int which = FIRST; which <= LAST; which++) {
         target[field++] = (byte) (to - data);
-        to = writeLink(target, to, link[which][record], key);
+        to = writeLink(target, to, link[which][recordIndex], key);
       }
       if (recordKind == DOCUMENT_ROOT) {
         target[field++] = (byte) (to - data);
-        to = VarInt.writeSigned(target, to, children[record]);
+        to = VarInt.writeSigned(target, to, children[recordIndex]);
         target[field++] = (byte) (to - data);
-        to = writeDescendants(target, to, record);
+        to = writeDescendants(target, to, recordIndex);
       }
     }
     if ((fields & NAME) != 0) {
       target[field++] = (byte) (to - data);
-      to = VarInt.writeSigned(target, to, name[record]);
+      to = VarInt.writeSigned(target, to, name[recordIndex]);
     }
     if ((fields & PATH) != 0) {
       target[field++] = (byte) (to - data);
-      to = writeLink(target, to, path[record], key);
+      to = writeLink(target, to, path[recordIndex], key);
     }
     target[field++] = (byte) (to - data);
-    to = VarInt.writeSigned(target, to, previousRevision[record]);
+    to = VarInt.writeSigned(target, to, previousRevision[recordIndex]);
     target[field++] = (byte) (to - data);
-    to = VarInt.writeSigned(target, to, lastRevision[record]);
+    to = VarInt.writeSigned(target, to, lastRevision[recordIndex]);
     if ((fields & CONTAINER) != 0) {
       target[field++] = (byte) (to - data);
       Arrays.fill(target, to, to + HASH_BYTES, (byte) 0);
       to += HASH_BYTES;
       if (recordKind != DOCUMENT_ROOT) {
         target[field++] = (byte) (to - data);
-        to = VarInt.writeSigned(target, to, children[record]);
+        to = VarInt.writeSigned(target, to, children[recordIndex]);
         target[field] = (byte) (to - data);
-        to = writeDescendants(target, to, record);
+        to = writeDescendants(target, to, recordIndex);
       }
     }
     if ((fields & VALUE) != 0) {
       target[field] = (byte) (to - data);
-      to = writeValue(target, to, record);
+      to = writeValue(target, to, recordIndex);
     }
     return to;
   }
 
-  private int writeDescendants(final byte[] target, final int to, final int record) {
-    return descendants[record] == COUNT_ABSENT
+  private int writeDescendants(final byte[] target, final int to, final int recordIndex) {
+    return descendants[recordIndex] == COUNT_ABSENT
         ? to
-        : VarInt.writeUnsigned(target, to, descendants[record]);
+        : VarInt.writeUnsigned(target, to, descendants[recordIndex]);
   }
 
   private static int writeLink(final byte[] target, final int to, final long link, final long key) {
@@ -602,11 +607,11 @@ final class RowRecords {
         : zigZag(link - key) + 1);
   }
 
-  private int writeValue(final byte[] target, final int offset, final int record) {
+  private int writeValue(final byte[] target, final int offset, final int recordIndex) {
     int to = offset;
-    final long value = number[record];
-    final int length = textLength[record];
-    switch (valueClass[record]) {
+    final long value = number[recordIndex];
+    final int length = textLength[recordIndex];
+    switch (valueClass[recordIndex]) {
       case ValueClass.BOOLEAN -> target[to++] = (byte) value;
       case ValueClass.INTEGER -> {
         target[to++] = NUMBER_INTEGER;
@@ -623,14 +628,14 @@ final class RowRecords {
         }
       }
       case ValueClass.NUMBER_BYTES -> {
-        System.arraycopy(textArray, (int) textAt[record], target, to, textLength[record]);
+        System.arraycopy(textArray, (int) textAt[recordIndex], target, to, textLength[recordIndex]);
         to += length;
       }
       case ValueClass.OVERFLOW_NUMBER -> target[to++] = NUMBER_OVERFLOW;
       case ValueClass.TEXT -> {
         target[to++] = TEXT_RAW;
         to = VarInt.writeSigned(target, to, length);
-        System.arraycopy(textArray, (int) textAt[record], target, to, textLength[record]);
+        System.arraycopy(textArray, (int) textAt[recordIndex], target, to, textLength[recordIndex]);
         to += length;
       }
       case ValueClass.OVERFLOW_TEXT -> {
@@ -639,8 +644,8 @@ final class RowRecords {
       }
       default -> {
         target[to++] = TEXT_RAW;
-        to = VarInt.writeSigned(target, to, TimestampText.length(valueClass[record]));
-        to += TimestampText.write(value, valueClass[record], target, to);
+        to = VarInt.writeSigned(target, to, TimestampText.length(valueClass[recordIndex]));
+        to += TimestampText.write(value, valueClass[recordIndex], target, to);
       }
     }
     return to;

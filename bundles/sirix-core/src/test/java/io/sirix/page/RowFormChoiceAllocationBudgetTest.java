@@ -47,7 +47,7 @@ final class RowFormChoiceAllocationBudgetTest {
   private static KeyValueLeafPage pageWithOverflowPages(final int letters) {
     final KeyValueLeafPage page = page(letters);
     for (int i = 1; i <= 3; i++) {
-      page.setPageReference(1_020 + i, new PageReference().setKey(4_096L * i));
+      page.setPageReference(1_020L + i, new PageReference().setKey(4_096L * i));
     }
     return page;
   }

@@ -37,21 +37,21 @@ final class RowPageFixture {
   /** A page of the document index with these records and an overflow reference where one needs it. */
   static KeyValueLeafPage page(final long pageKey, final int revision, final List<RowRecordFixture> records) {
     final KeyValueLeafPage page = new KeyValueLeafPage(pageKey, IndexType.DOCUMENT, CONFIG, revision, null, null);
-    for (final RowRecordFixture record : records) {
-      final long nodeKey = (pageKey << 10) + record.slot();
-      if (isOverflow(record)) {
+    for (final RowRecordFixture fixture : records) {
+      final long nodeKey = (pageKey << 10) + fixture.slot();
+      if (isOverflow(fixture)) {
         page.setPageReference(nodeKey, new PageReference().setKey(8L * nodeKey + 512));
       }
-      page.setSlotWithNodeKind(MemorySegment.ofArray(record.image(pageKey << 10)), record.slot(), record.kind() == 5
+      page.setSlotWithNodeKind(MemorySegment.ofArray(fixture.image(pageKey << 10)), fixture.slot(), fixture.kind() == 5
           ? 0
-          : record.kind());
+          : fixture.kind());
     }
     return page;
   }
 
-  static boolean isOverflow(final RowRecordFixture record) {
-    final byte[] value = record.value();
-    return value != null && ((record.kind() == 50 && value[0] == 2) || (record.kind() == 49 && value[0] == 0x7F));
+  static boolean isOverflow(final RowRecordFixture fixture) {
+    final byte[] value = fixture.value();
+    return value != null && ((fixture.kind() == 50 && value[0] == 2) || (fixture.kind() == 49 && value[0] == 0x7F));
   }
 
   /** The division into rows by the rules of FMT-261, applied record by record: first slot and length. */
@@ -94,30 +94,30 @@ final class RowPageFixture {
     return records.get(i).slot() == records.get(i - 1).slot() + 1;
   }
 
-  private static boolean isPlain(final RowRecordFixture record) {
-    return record.kind() >= 27 && record.kind() <= 30;
+  private static boolean isPlain(final RowRecordFixture fixture) {
+    return fixture.kind() >= 27 && fixture.kind() <= 30;
   }
 
   private static boolean starts(final long pageKey, final List<RowRecordFixture> records, final int start,
       final int i) {
-    final RowRecordFixture record = records.get(i);
+    final RowRecordFixture fixture = records.get(i);
     final RowRecordFixture front = records.get(i - 1);
-    if (!follows(records, i) || record.kind() == 24 || record.kind() == 31) {
+    if (!follows(records, i) || fixture.kind() == 24 || fixture.kind() == 31) {
       return true;
     }
-    if (record.kind() == 5 || front.kind() == 5) {
-      return record.kind() != front.kind();
+    if (fixture.kind() == 5 || front.kind() == 5) {
+      return fixture.kind() != front.kind();
     }
-    if (record.previous() != front.previous() || record.last() != front.last()) {
+    if (fixture.previous() != front.previous() || fixture.last() != front.last()) {
       return true;
     }
-    final long parent = record.links()[0];
+    final long parent = fixture.links()[0];
     final long key = pageKey << 10;
-    final boolean inRow = parent >= key + records.get(start).slot() && parent < key + record.slot();
+    final boolean inRow = parent >= key + records.get(start).slot() && parent < key + fixture.slot();
     if (!inRow && parent != records.get(start).links()[0]) {
       return true;
     }
-    if (!isPlain(record)) {
+    if (!isPlain(fixture)) {
       return false;
     }
     for (int k = 1; k <= 8; k++) {

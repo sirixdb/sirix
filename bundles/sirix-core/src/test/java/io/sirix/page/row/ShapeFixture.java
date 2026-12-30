@@ -50,9 +50,9 @@ public final class ShapeFixture {
   }
 
   /** Damage a table: give a record behind the first one of a shape a parent that no writer stores. */
-  public static void setParent(final ShapeTable table, final int shape, final int record, final int distance) {
+  public static void setParent(final ShapeTable table, final int shape, final int recordIndex, final int distance) {
     final long[] entries = table.entries();
-    final int at = table.firstLong(shape) + record * ShapeEntry.LONGS + ShapeEntry.NAME;
+    final int at = table.firstLong(shape) + recordIndex * ShapeEntry.LONGS + ShapeEntry.NAME;
     entries[at] = ShapeEntry.name(ShapeEntry.nameKey(entries[at]), distance, ShapeEntry.rightSibling(entries[at]));
   }
 
@@ -241,7 +241,7 @@ public final class ShapeFixture {
     };
   }
 
-  private static int link(final Random random, final int record, final int records, final boolean parent) {
+  private static int link(final Random random, final int recordIndex, final int records, final boolean parent) {
     final int mark = random.nextInt(6);
     if (mark == 0) {
       return NONE;
@@ -260,9 +260,9 @@ public final class ShapeFixture {
           : -distance;
     }
     final int target = random.nextInt(records);
-    return (target >= record
+    return (target >= recordIndex
         ? target + 1
-        : target) - record;
+        : target) - recordIndex;
   }
 
   /** Read a shape through the interface that a page reader uses. */
@@ -270,13 +270,14 @@ public final class ShapeFixture {
     final long[] longs = table.entries();
     final List<Entry> entries = new ArrayList<>();
     int values = 0;
-    for (int record = 0, at = table.firstLong(number); record < table.records(number); record++, at += 4) {
+    for (int recordIndex = 0, at = table.firstLong(number); recordIndex < table.records(number); recordIndex++,
+        at += 4) {
       final int valueClass = ShapeEntry.valueClass(longs[at]);
       final int index = ShapeEntry.valueIndex(longs[at]);
       if (index != (valueClass == 0
           ? ShapeEntry.NO_VALUE
           : values++)) {
-        throw new AssertionError("shape " + number + ", record " + record + ": value index " + index);
+        throw new AssertionError("shape " + number + ", record " + recordIndex + ": value index " + index);
       }
       entries.add(new Entry(ShapeEntry.kind(longs[at]), valueClass, ShapeEntry.parent(longs[at + 1]),
           ShapeEntry.rightSibling(longs[at + 1]), ShapeEntry.leftSibling(longs[at + 2]),

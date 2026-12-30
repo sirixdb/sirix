@@ -130,9 +130,9 @@ final class RankTableReadViewTest {
         zero[7] = 0;
         assertThrows(IllegalArgumentException.class,
             () -> GlobalValueDictionary.attachRankTable(headerKey, zero, writer), "rank 0 is not a position");
+        final int[] tooShort = Arrays.copyOf(rankByMint, prefix);
         assertThrows(IllegalArgumentException.class,
-            () -> GlobalValueDictionary.attachRankTable(headerKey, Arrays.copyOf(rankByMint, prefix), writer),
-            "one mint short");
+            () -> GlobalValueDictionary.attachRankTable(headerKey, tooShort, writer), "one mint short");
         final ValueDictionaryHeaderNode untouched = GlobalValueDictionary.header(headerKey, writer);
         assertNotNull(untouched);
         assertFalse(untouched.hasRankTable(), "a refused attach leaves the header alone");

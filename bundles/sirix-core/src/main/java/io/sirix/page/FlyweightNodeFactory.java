@@ -82,14 +82,14 @@ public final class FlyweightNodeFactory {
   /**
    * Create a node with everything that a record of a row page has. It does not refer to the page.
    *
-   * @param record neither a removed marker nor one with its value in an overflow page
+   * @param rowRecord neither a removed marker nor one with its value in an overflow page
    * @param hashFunction the hash function from resource config
    */
-  public static FlyweightNode createFromRow(final RowRecord record, final LongHashFunction hashFunction) {
+  public static FlyweightNode createFromRow(final RowRecord rowRecord, final LongHashFunction hashFunction) {
     // By their class and not by the interface, whose table is searched at each call.
     final AbstractFlyweightNode node =
-        (AbstractFlyweightNode) createShell(record.kind(), record.nodeKey(), hashFunction);
-    node.copyRow(record);
+        (AbstractFlyweightNode) createShell(rowRecord.kind(), rowRecord.nodeKey(), hashFunction);
+    node.copyRow(rowRecord);
     return node;
   }
 
@@ -97,13 +97,13 @@ public final class FlyweightNodeFactory {
    * Create a node for a record of a row page that reads the page when it is asked and does not hold it, see
    * {@link FlyweightNode#referToRow}.
    *
-   * @param record neither a removed marker nor one with its value in an overflow page
+   * @param rowRecord neither a removed marker nor one with its value in an overflow page
    * @param hashFunction the hash function from resource config
    */
-  public static FlyweightNode createForRow(final RowRecord record, final LongHashFunction hashFunction) {
+  public static FlyweightNode createForRow(final RowRecord rowRecord, final LongHashFunction hashFunction) {
     final AbstractFlyweightNode node =
-        (AbstractFlyweightNode) createShell(record.kind(), record.nodeKey(), hashFunction);
-    node.referToRow(record);
+        (AbstractFlyweightNode) createShell(rowRecord.kind(), rowRecord.nodeKey(), hashFunction);
+    node.referToRow(rowRecord);
     return node;
   }
 

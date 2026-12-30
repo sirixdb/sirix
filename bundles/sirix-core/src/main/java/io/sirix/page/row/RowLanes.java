@@ -285,11 +285,11 @@ public final class RowLanes {
       if (ShapeEntry.nameKey(all[at]) != name) {
         continue;
       }
-      final int record = (at - firstLong) / ShapeEntry.LONGS;
-      if (isNamed(firstLong, record, 0)) {
-        if (isOnPath(firstLong, record, 0)) {
+      final int recordIndex = (at - firstLong) / ShapeEntry.LONGS;
+      if (isNamed(firstLong, recordIndex, 0)) {
+        if (isOnPath(firstLong, recordIndex, 0)) {
           repeated |= first != NO_FIELD;
-          first = record;
+          first = recordIndex;
         } else {
           without = ON_ANOTHER_PATH;
         }
@@ -311,30 +311,31 @@ public final class RowLanes {
       return at;
     }
     for (int field = 0; field < fields; field++) {
-      final int record = templateRecords[at + 2 + field];
-      if (record != MISSING) {
-        templateHeads[at + 2 + field] = entries[firstLong + record * ShapeEntry.LONGS];
+      final int recordIndex = templateRecords[at + 2 + field];
+      if (recordIndex != MISSING) {
+        templateHeads[at + 2 + field] = entries[firstLong + recordIndex * ShapeEntry.LONGS];
       }
     }
     return at;
   }
 
-  private boolean isField(final int firstLong, final int record, final int field) {
-    return isNamed(firstLong, record, field) && isOnPath(firstLong, record, field);
+  private boolean isField(final int firstLong, final int recordIndex, final int field) {
+    return isNamed(firstLong, recordIndex, field) && isOnPath(firstLong, recordIndex, field);
   }
 
-  private boolean isNamed(final int firstLong, final int record, final int field) {
-    final int at = firstLong + record * ShapeEntry.LONGS;
+  private boolean isNamed(final int firstLong, final int recordIndex, final int field) {
+    final int at = firstLong + recordIndex * ShapeEntry.LONGS;
     return ShapeEntry.nameKey(entries[at + ShapeEntry.NAME]) == names[field]
         && RowRecordKinds.has(ShapeEntry.kind(entries[at]), RowRecordKinds.NAME);
   }
 
-  private boolean isOnPath(final int firstLong, final int record, final int field) {
-    return paths[field] == -1 || ShapeEntry.pathNodeKey(entries[firstLong + record * ShapeEntry.LONGS]) == paths[field];
+  private boolean isOnPath(final int firstLong, final int recordIndex, final int field) {
+    return paths[field] == -1
+        || ShapeEntry.pathNodeKey(entries[firstLong + recordIndex * ShapeEntry.LONGS]) == paths[field];
   }
 
-  private int valueClass(final int firstLong, final int record) {
-    return ShapeEntry.valueClass(entries[firstLong + record * ShapeEntry.LONGS]);
+  private int valueClass(final int firstLong, final int recordIndex) {
+    return ShapeEntry.valueClass(entries[firstLong + recordIndex * ShapeEntry.LONGS]);
   }
 
   /**
@@ -342,6 +343,9 @@ public final class RowLanes {
    * them are records of the shape, one behind the other, and no name of a field that is wanted comes
    * twice. Nor may one be an array: what a comparison with an array says depends on its elements.
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private boolean findObject(final int firstLong, final int records, final int first, final int at) {
     Arrays.fill(templateRecords, at + 3, at + 2 + fields, MISSING);
     final int parent = ShapeEntry.parent(entries[firstLong + first * ShapeEntry.LONGS + ShapeEntry.NAME]);
@@ -428,10 +432,10 @@ public final class RowLanes {
     int covered = 0;
     if (all * codeWidth <= Long.SIZE) {
       // The codes of a page with few rows are in one word, which is read once.
-      long codes = page.word(codesAt);
+      long word = page.word(codesAt);
       final int mask = (1 << codeWidth) - 1;
-      for (int row = 0; row < all; row++, codes >>>= codeWidth) {
-        covered += countRow((int) codes & mask);
+      for (int row = 0; row < all; row++, word >>>= codeWidth) {
+        covered += countRow((int) word & mask);
       }
       return covered;
     }
@@ -553,11 +557,11 @@ public final class RowLanes {
    */
   public void slots(final int group, final int field, final int[] target) {
     final RowPage page = page();
-    final int record = templateRecords[template[group] + 2 + field];
+    final int recordIndex = templateRecords[template[group] + 2 + field];
     final int firstRecord = templateRecords[template[group]];
     final int lastRecord = templateRecords[template[group] + 1];
     Arrays.fill(target, 0, rows[group], -1);
-    if (record == MISSING) {
+    if (recordIndex == MISSING) {
       return;
     }
     final int count = takeRuns(page);
@@ -566,7 +570,7 @@ public final class RowLanes {
       final int rowSlot = RowPage.rowSlot(run);
       if (RowPage.shape(run) == shapes[group] && RowPage.first(run) <= rowSlot + firstRecord
           && RowPage.last(run) >= rowSlot + lastRecord && !isAnyHidden(rowSlot + firstRecord, rowSlot + lastRecord)) {
-        target[RowPage.rank(run)] = rowSlot + record;
+        target[RowPage.rank(run)] = rowSlot + recordIndex;
       }
     }
   }
@@ -607,7 +611,8 @@ public final class RowLanes {
     final RowPage page = page();
     final int at = template[group] + 2 + field;
     if (templateRecords[at] == MISSING) {
-      return valueClass = MISSING;
+      valueClass = MISSING;
+      return MISSING;
     }
     final long shape = page.shapeAt(shapes[group]);
     final long head = templateHeads[at];
@@ -926,6 +931,9 @@ public final class RowLanes {
    *        live
    * @return how many texts there are
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public int textsOfPage(final long[] target, final long[] taken) {
     final RowPage page = page();
     if (!allLive || !page.hasValues()) {

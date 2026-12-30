@@ -256,12 +256,12 @@ final class RowPageOwnershipConformanceTest {
         assertNotNull(reader.getRecord(PAGE + 1, IndexType.DOCUMENT, -1));
         final KeyValueLeafPage page = reader.getCurrentPage();
         assertTrue(page.holdsRows());
-        final DataRecord record = reader.readDetachedRecord(page, key);
-        assertEquals(there, record != null, "node " + key);
-        if (record != null) {
-          assertEquals(key, record.getNodeKey());
-          assertEquals(cursor.getKind(), record.getKind());
-          assertFalse(record instanceof FlyweightNode copy && copy.isBound(), "node " + key);
+        final DataRecord dataRecord = reader.readDetachedRecord(page, key);
+        assertEquals(there, dataRecord != null, "node " + key);
+        if (dataRecord != null) {
+          assertEquals(key, dataRecord.getNodeKey());
+          assertEquals(cursor.getKind(), dataRecord.getKind());
+          assertFalse(dataRecord instanceof FlyweightNode copy && copy.isBound(), "node " + key);
         }
       }
     }

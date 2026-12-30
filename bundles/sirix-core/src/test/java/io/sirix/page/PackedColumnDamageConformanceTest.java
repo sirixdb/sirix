@@ -248,13 +248,13 @@ final class PackedColumnDamageConformanceTest {
       final RowPage rows = page.rows();
       final RowRecord reader = new RowRecord();
       final byte[] target = new byte[256];
-      for (final RowRecordFixture record : records) {
-        if (record.value() == null || !rows.covers(record.slot())
-            || reader.moveTo(rows, record.slot()) != record.kind()) {
+      for (final RowRecordFixture fixture : records) {
+        if (fixture.value() == null || !rows.covers(fixture.slot())
+            || reader.moveTo(rows, fixture.slot()) != fixture.kind()) {
           continue;
         }
         final long reference = reader.valueReference();
-        if (record.kind() == PackedColumnFixture.NUMBER) {
+        if (fixture.kind() == PackedColumnFixture.NUMBER) {
           rows.numberValue(reference);
         } else {
           final byte[] text = rows.text(reference);

@@ -100,7 +100,7 @@ final class ShapeCodecPropertyTest {
     try {
       table(count, bytes);
       return true;
-    } catch (final IllegalStateException refused) {
+    } catch (final IllegalStateException _) {
       return false;
     }
   }

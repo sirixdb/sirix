@@ -235,8 +235,8 @@ final class ShapeTableHistoryPropertyTest {
 
   private static Shape fields(final int name, final int records) {
     final List<Entry> entries = new ArrayList<>(records);
-    for (int record = 0; record < records; record++) {
-      entries.add(record == 0
+    for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+      entries.add(recordIndex == 0
           ? Entry.leaf(51, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, name, 1)
           : Entry.leaf(51, 0, ShapeFixture.AS_ROOT, ShapeFixture.NONE, -1, name, 1));
     }

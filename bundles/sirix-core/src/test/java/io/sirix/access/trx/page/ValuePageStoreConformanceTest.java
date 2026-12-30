@@ -422,10 +422,11 @@ final class ValuePageStoreConformanceTest {
       addValue(writer, "a value");
       final StorageEngineWriter failed = writer.getStorageEngineWriter();
       failed.markTransactionRollbackOnly(new IllegalStateException("a failed operation"));
-      assertThrows(SirixIOException.class, () -> ValuePage.addSymbolTable(bytes("later"), failed));
+      final byte[] later = bytes("later");
+      final ValueDictionaryEntryNode entry = new ValueDictionaryEntryNode(1, later);
+      assertThrows(SirixIOException.class, () -> ValuePage.addSymbolTable(later, failed));
       assertThrows(SirixIOException.class, () -> ValuePage.reserveProjectionValueKeys(1, failed));
-      assertThrows(SirixIOException.class,
-          () -> ValuePage.putProjectionValue(new ValueDictionaryEntryNode(1, bytes("later")), failed));
+      assertThrows(SirixIOException.class, () -> ValuePage.putProjectionValue(entry, failed));
       writer.rollback();
       assertEquals(1, addTable(writer, "after the rollback"));
       writer.commit();
@@ -658,7 +659,7 @@ final class ValuePageStoreConformanceTest {
    * page.
    */
   @Test
-  void aLoadReadsItsOwnValuesWhenItsPagesWereWrittenOutBeforeTheCommit() throws IOException {
+  void aLoadReadsItsOwnValuesWhenItsPagesWereWrittenOutBeforeTheCommit() {
     final int records = 3_072;
     final Random random = new Random(1);
     final StringBuilder json = new StringBuilder(records * 100).append('[');

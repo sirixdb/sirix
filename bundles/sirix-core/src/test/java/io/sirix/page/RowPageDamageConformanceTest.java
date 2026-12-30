@@ -232,19 +232,20 @@ final class RowPageDamageConformanceTest {
   }
 
   /** Objects and fields: three rows of two records, whose links are those of page 1, all of them right there. */
-  private static List<RowRecordFixture> pairs(final int slot, final int record, final int link, final int distance) {
+  private static List<RowRecordFixture> pairs(final int slot, final int recordIndex, final int link,
+      final int distance) {
     final List<RowRecordFixture> records = new ArrayList<>();
     for (int row = 0; row < 3; row++) {
       final int root = slot + row * 300;
-      final long key = 1_024 + root;
+      final long key = 1_024L + root;
       // A lane has distances only if they are shorter than the node keys, so no other parent stands beside these.
-      final long[] ofRoot = {record == 1 && link == 0
+      final long[] ofRoot = {recordIndex == 1 && link == 0
           ? -1
           : 9_000, -1, -1, key + 1, key + 1};
       final long[] ofField = {key, -1, -1, -1, -1};
-      (record == 0
+      (recordIndex == 0
           ? ofRoot
-          : ofField)[link] = key + record + distance;
+          : ofField)[link] = key + recordIndex + distance;
       records.add(new RowRecordFixture(root, 24, ofRoot, 1, 1, -1, -1, -1, 1, null));
       records.add(new RowRecordFixture(root + 1, 53, ofField, 0, 0, 1, 1, -1, 1, null));
     }
@@ -261,15 +262,15 @@ final class RowPageDamageConformanceTest {
   @CsvSource({"0, -1", "0, -64", "0, -65", "0, -900", "5, -5", "5, -6", "5, -7", "20, -300", "62, -62", "62, -63",
       "62, -64", "63, -63", "63, -64", "64, -64", "64, -65", "64, -66", "200, -200", "200, -201", "200, -202", "290, 3"})
   void aLinkInFrontOfTheFirstNodeIsFoundWhenThePageIsOpened(final int slot, final int distance) {
-    for (int record = 0; record < 2; record++) {
+    for (int recordIndex = 0; recordIndex < 2; recordIndex++) {
       for (int link = 0; link < 5; link++) {
         final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-        final byte[] image = image(1, pairs(slot, record, link, distance), shapes);
+        final byte[] image = image(1, pairs(slot, recordIndex, link, distance), shapes);
         RowPageReaderPropertyTest.open(image, shapes.table()).close();
         assertEquals(1, image[3], "the page key");
         image[3] = 0;
-        final long target = slot + record + distance;
-        final String what = "link " + link + " of record " + record;
+        final long target = (long) slot + recordIndex + distance;
+        final String what = "link " + link + " of record " + recordIndex;
         if (target < 0) {
           final String refusal = String.valueOf(assertThrows(SirixIOException.class,
               () -> RowPageReaderPropertyTest.open(image, shapes.table()), what).getMessage());
@@ -277,7 +278,7 @@ final class RowPageDamageConformanceTest {
         } else {
           final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
           final RowRecord reader = new RowRecord();
-          assertTrue(reader.moveTo(page.rows(), slot + record) > 0);
+          assertTrue(reader.moveTo(page.rows(), slot + recordIndex) > 0);
           assertEquals(target, link(reader, link), what);
           page.close();
         }
@@ -285,13 +286,13 @@ final class RowPageDamageConformanceTest {
     }
   }
 
-  private static long link(final RowRecord record, final int link) {
+  private static long link(final RowRecord rowRecord, final int link) {
     return switch (link) {
-      case 0 -> record.parentKey();
-      case 1 -> record.rightSiblingKey();
-      case 2 -> record.leftSiblingKey();
-      case 3 -> record.firstChildKey();
-      default -> record.lastChildKey();
+      case 0 -> rowRecord.parentKey();
+      case 1 -> rowRecord.rightSiblingKey();
+      case 2 -> rowRecord.leftSiblingKey();
+      case 3 -> rowRecord.firstChildKey();
+      default -> rowRecord.lastChildKey();
     };
   }
 
@@ -371,17 +372,17 @@ final class RowPageDamageConformanceTest {
   /** A reader takes a width up to the limit, although the writer never gives one that is too large. */
   @Test
   void aTextColumnHasAWidthOfUpTo31() {
-    final RowRecordFixture record = new RowRecordFixture(0, 50, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, 0, 1,
+    final RowRecordFixture fixture = new RowRecordFixture(0, 50, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 1, 1, 0, 1,
         RowRecordFixture.text("ab"));
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final String image = HexFormat.of().formatHex(image(0, List.of(record), shapes));
+    final String image = HexFormat.of().formatHex(image(0, List.of(fixture), shapes));
     // Own texts of width 2; a start of 2 bits and a length of 2 bits; the text.
     final String end = "0402" + "08" + "6162";
     assertTrue(image.endsWith(end), image);
     final String start = image.substring(0, image.length() - end.length());
     final RowPageDecoder decoder = open(start + "041f" + "0800000000" + "6162", shapes.table());
     final byte[] back = new byte[decoder.maxBytes(0)];
-    assertArrayEquals(record.image(0), Arrays.copyOf(back, decoder.writeRecord(0, back)));
+    assertArrayEquals(fixture.image(0), Arrays.copyOf(back, decoder.writeRecord(0, back)));
     final String message = String.valueOf(assertThrows(SirixIOException.class,
         () -> open(start + "0420" + "0800000000" + "6162", shapes.table())).getMessage());
     assertTrue(message.contains("a text column has an impossible width"), message);
@@ -461,7 +462,7 @@ final class RowPageDamageConformanceTest {
     try {
       RowPageCheck.check(image, shapes);
       return false;
-    } catch (final UnsupportedFormatVersionException refusal) {
+    } catch (final UnsupportedFormatVersionException _) {
       return true; // the version that every page has (FMT-201)
     } catch (final SirixIOException refusal) {
       assertTrue(String.valueOf(refusal.getMessage()).startsWith("Damaged row page "), refusal::getMessage);

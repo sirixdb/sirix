@@ -143,6 +143,19 @@ what a part adds on top was carried over by hand.
 * **Two inputs of main's restore window test.** It changed the settings file without its checksum (CONF-114) and stored node
   histories that go down (`2004, 1008`), which VER-207 excludes and FMT-241 refuses to write. The test now writes a settings
   file with its checksum and ascending histories. What it asserts is unchanged.
+* **One-call JSON version storage (#1734).** Main `6257a6bfa`, merged on 2026-12-29 without a conflict.
+* **Creation failures and the close of a worker (#1735).** Main `4def09dc1`, merged on 2026-12-30. Both sides had taken the
+  number TXN-617. Main keeps it, with TXN-618 behind it; the requirement of part 7, stored references point backward, is
+  [TXN-619](../spec/TXN-transactions-durability.md#txn-619--stored-references-point-backward) now. No stored byte and no read
+  code is touched.
+* **Order labels of projection rows (#1713, FMT-310).** Main `d2b4de4c8`, merged on 2026-12-30; only the table of reviewed
+  mutants conflicted, and both sides stay in it. Its product code meets part 3 in `ProjectionIndexHOTStorage` and the two
+  codecs. The rewrite of the labels of a whole cluster (`ProjectionOrderLabelPatch`) publishes the keys segment and the
+  descriptor of a row group through `putColumnSegmentSlot` and `putBlob`, which keep at most 512 bytes of a value in a leaf
+  and put a longer one into an overflow page, as before part 3. The projection index has no limit on leaf bytes; only the
+  change log has one. Its suites (`ProjectionOrder*`, `ProjectionStructuralOrderAllocationTest`, `SirixDeweyID*`, the query
+  histories of `ProjectionOrderHistoryPropertyTest`) pass on the joined format, as built and with the
+  [33,024 line](#small-aggregate-trees) for the aggregate trees. It is the comparison base for the commit counts of projections.
 
 ### Errors the joined tests found
 
@@ -250,6 +263,31 @@ hashing them takes two million instructions. Less these, the commit of one recor
 took 9.0 % more. Three causes are removed: the hash of the library, which called a method for each 8 bytes; a search of the
 whole leaf for each entry that a commit carries forward; and a key array and a search for each entry when a leaf is rebuilt
 from its fragments.
+
+### Counted again with the counters of a processor
+
+The table above comes from callgrind. On 2026-12-30 the same store was counted on a machine with counters, main
+`d2b4de4c8` → branch `8c9db4a3a` with the shortcut of the point lookup: instructions in user mode of the thread that
+calls, after a warm-up in the same process, median of three processes that differ by at most 0.7 %.
+
+| Read | First revision | Last revision |
+|---|---:|---:|
+| Point read of a text | 13,768 → 14,640 (+6.3 %) | 14,228 → 14,503 (+1.9 %) |
+| Point read of a number | 12,839 → 12,942 (+0.8 %) | 12,714 → 12,991 (+2.2 %) |
+| Point read of an absent number | 8,937 → 8,936 (0.0 %) | 9,074 → 9,115 (+0.4 %) |
+| Range of 1,000 records | 2,591,075 → 2,514,015 (−3.0 %) | 2,598,347 → 2,586,130 (−0.5 %) |
+| Scan of a value index | 211.2 → 214.8 million (+1.7 %) | 229.7 → 222.2 million (−3.3 %) |
+
+| Commit to the same store | Calling thread | All threads of the program | Allocated |
+|---|---:|---:|---:|
+| 1 record | 67.05 → 58.19 million (−13.2 %) | 75.01 → 59.51 million (−20.7 %) | 4,386,605 → 3,981,868 |
+| 200 records | 1,158.7 → 1,123.9 million (−3.0 %) | 1,162.4 → 1,128.8 million (−2.9 %) | 105,118,838 → 89,400,140 |
+
+Three costs of reads were found by this count and removed; they are
+[listed with the index leaves](HOT_LEAF_SECTIONS.md#what-was-removed). A commit takes fewer instructions than on main here, with
+the checksums of M1 in it, counted after 3,000 commits of one record and 400 of 200 records in the same process. The
+callgrind count above had +2.9 % for one record, against an older main and after fewer commits; which of the two makes
+the difference was not examined.
 
 ### Allocated bytes per operation
 
@@ -509,7 +547,10 @@ revision. The histories draw no half surrogate pairs, because the store refuses 
   repairs made after it (`dcbc62e10`: a history read ends at the revision that created the node, `jn:last-existing` asks
   the newest revision first), and the repairs of the two findings its review had left open (`459a340d3`: the all-time
   axis of the query functions starts at the creating revision; a prepared reader keeps the histories that need no pruned
-  revision). VER-104, VER-207 and TXN-406 are still `proposed`.
+  revision). Two repairs of cost that its review had made later are here as well: a history read asks the session, not
+  the settings, whether the resource stores node histories, so that `sdb:item-history` of an XML resource created with
+  `storeNodeHistory(true)` opens no reader for each revert; and a walk over the reverts keeps those it knows when its
+  bound grows ([VER-208](../spec/VER-versioning-bitemporal.md)). VER-104, VER-207 and TXN-406 are still `proposed`.
 * `jn:load` tests of the query module fail when `io.sirix.query.function.jn.diff.DiffTest` runs before them in the
   same process, on main too.
 * Three tests of `io.sirix.query.MainTest` store in `bundles/sirix-query/build/sirix-data` and do not clean up, so they

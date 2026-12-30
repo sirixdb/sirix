@@ -105,9 +105,9 @@ public interface FlyweightNode extends DataRecord {
    * is read from the page when somebody asks for it, so the page has to stay open until then or until
    * the cursor leaves it.
    *
-   * @param record a record of the kind of this node, whose value is not in an overflow page
+   * @param rowRecord a record of the kind of this node, whose value is not in an overflow page
    */
-  default void bindRow(final RowRecord record) {
+  default void bindRow(final RowRecord rowRecord) {
     throw new UnsupportedOperationException("A row page has no record of kind " + getKind());
   }
 
@@ -115,8 +115,8 @@ public interface FlyweightNode extends DataRecord {
    * {@link #bindRow} for a node that outlives the page: everything is read at once, and nothing of the page is needed
    * afterwards.
    */
-  default void copyRow(final RowRecord record) {
-    bindRow(record);
+  default void copyRow(final RowRecord rowRecord) {
+    bindRow(rowRecord);
   }
 
   /**
@@ -125,8 +125,8 @@ public interface FlyweightNode extends DataRecord {
    * {@code true} until {@link #unbind()} or a setter reads the rest. If the page was given back before that,
    * the node fails with an {@link IllegalStateException}.
    */
-  default void referToRow(final RowRecord record) {
-    copyRow(record);
+  default void referToRow(final RowRecord rowRecord) {
+    copyRow(rowRecord);
   }
 
   /**

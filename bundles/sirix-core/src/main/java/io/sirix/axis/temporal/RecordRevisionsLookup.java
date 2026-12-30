@@ -1,5 +1,6 @@
 package io.sirix.axis.temporal;
 
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.index.IndexType;
@@ -13,9 +14,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>
  * Used by {@link AllTimeAxis} (and similar temporal axes) to skip past the prefix of revisions that
- * pre-date the node's creation. Returns {@code null} when the resource was created without
- * {@code storeNodeHistory} (the index is absent), so callers can fall back to the linear scan that
- * pre-dates this optimization.
+ * pre-date the node's creation. Returns {@code null} when the resource keeps no stored node history
+ * (the index is absent), so callers can fall back to the linear scan that pre-dates this
+ * optimization.
  *
  * <h2>Why this matters</h2>
  *
@@ -35,8 +36,7 @@ public final class RecordRevisionsLookup {
    * The history of {@code nodeKey} at the revision the cursor reads (VER-207): the ascending list,
    * without repeats, of the revisions up to that one in which the node was created, written, removed,
    * or brought back or taken away by a revert. Returns {@code null} when the resource stores no node
-   * history ({@code storeNodeHistory} off, or a writer that records none) or the node changed in no
-   * revision.
+   * history or the node changed in no revision.
    *
    * <p>
    * When no revert was published at or before that revision, this is one lookup and the returned
@@ -45,13 +45,7 @@ public final class RecordRevisionsLookup {
    * through a {@link RevertLineage} and the array is a new one.
    */
   public static int @Nullable [] revisionsFor(final NodeReadOnlyTrx rtx, final long nodeKey) {
-    // Resources without storeNodeHistory have no RECORD_TO_REVISIONS index. The
-    // underlying trie infrastructure is shared across index types, so a lookup
-    // there can still return a stale / unrelated record — guard up-front.
-    if (!rtx.getResourceSession().getResourceConfig().storeNodeHistory()) {
-      return null;
-    }
-    return complete(rtx.getStorageEngineReader(), nodeKey);
+    return revisionsFor(rtx.getStorageEngineReader(), nodeKey);
   }
 
   /**
@@ -62,10 +56,11 @@ public final class RecordRevisionsLookup {
    * (VER-207).
    */
   public static int firstRevisionOf(final NodeReadOnlyTrx rtx, final long nodeKey, final int unknown) {
-    if (!rtx.getResourceSession().getResourceConfig().storeNodeHistory()) {
+    final StorageEngineReader reader = rtx.getStorageEngineReader();
+    if (!storesNodeHistory(reader)) {
       return unknown;
     }
-    final int[] stored = storedRevisions(rtx.getStorageEngineReader(), nodeKey);
+    final int[] stored = storedRevisions(reader, nodeKey);
     return stored == null
         ? unknown
         : stored[0];
@@ -73,10 +68,18 @@ public final class RecordRevisionsLookup {
 
   /** As {@link #revisionsFor(NodeReadOnlyTrx, long)}, for the revision {@code reader} reads. */
   public static int @Nullable [] revisionsFor(final StorageEngineReader reader, final long nodeKey) {
-    if (!reader.getResourceSession().getResourceConfig().storeNodeHistory()) {
+    // A resource that keeps no node history has no RECORD_TO_REVISIONS index. The
+    // underlying trie infrastructure is shared across index types, so a lookup
+    // there can still return a stale / unrelated record — guard up-front.
+    if (!storesNodeHistory(reader)) {
       return null;
     }
     return complete(reader, nodeKey);
+  }
+
+  /** Whether the resource {@code reader} reads keeps a stored node history (VER-207). */
+  private static boolean storesNodeHistory(final StorageEngineReader reader) {
+    return ((InternalResourceSession<?, ?>) reader.getResourceSession()).storesNodeHistory();
   }
 
   /**
@@ -87,7 +90,7 @@ public final class RecordRevisionsLookup {
    */
   public static int @Nullable [] revisionsFor(final StorageEngineReader reader, final @Nullable RevertLineage lineage,
       final long nodeKey) {
-    if (!reader.getResourceSession().getResourceConfig().storeNodeHistory()) {
+    if (!storesNodeHistory(reader)) {
       return null;
     }
     final int[] stored = storedRevisions(reader, nodeKey);

@@ -800,6 +800,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * extracted and stored in a type-appropriate array for SIMD equality search.
    * </p>
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void buildPextIndex() {
     // Collect all discriminative bit positions among adjacent suffix pairs.
     // Bit positions are in MSB-first convention (byte 0, bit 0 = MSB of first suffix byte).
@@ -3797,6 +3800,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     olderFragmentChecksums = checksums;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private HOTLeafPage copyInternal(final long targetPageKey, final int targetRevision, final boolean cowCopy) {
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final MemorySegment newSlotMemory = Objects.requireNonNull(allocator.allocate(DEFAULT_SIZE));

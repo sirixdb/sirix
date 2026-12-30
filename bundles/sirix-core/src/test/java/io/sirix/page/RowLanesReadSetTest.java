@@ -68,10 +68,10 @@ final class RowLanesReadSetTest {
           + (texts
               ? 2
               : 0);
-      records.add(new RowRecordFixture(slot++, 24, new long[] {5_000, last + 1, -1, root + 1, last}, last - root,
-          last - root, 0, 0, -1, 3, null));
+      records.add(new RowRecordFixture(slot++, 24, new long[] {5_000, last + 1, -1, root + 1, last}, (long) last - root,
+          (long) last - root, 0, 0, -1, 3, null));
       if (number) {
-        records.add(field(slot, 49, root, last, NUMBER, RowRecordFixture.number(2, 7 * row)));
+        records.add(field(slot, 49, root, last, NUMBER, RowRecordFixture.number(2, 7L * row)));
         slot++;
         rowsOfNumber++;
       }
@@ -122,7 +122,7 @@ final class RowLanesReadSetTest {
         if (scan.getAsLong() != answer) {
           read.set(at);
         }
-      } catch (final RuntimeException damaged) {
+      } catch (final RuntimeException _) {
         read.set(at);
       }
       memory.set(ValueLayout.JAVA_BYTE, at, old);

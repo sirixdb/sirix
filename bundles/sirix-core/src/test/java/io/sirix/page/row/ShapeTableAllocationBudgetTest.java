@@ -133,12 +133,12 @@ final class ShapeTableAllocationBudgetTest {
     final ShapeBatch[] pages = new ShapeBatch[256];
     for (int page = 0; page < pages.length; page++) {
       final List<ShapeFixture.Entry> entries = new ArrayList<>();
-      for (int record = 0; record < 1_000; record++) {
-        entries.add(ShapeFixture.Entry.leaf(51, 0, record == 0
+      for (int recordIndex = 0; recordIndex < 1_000; recordIndex++) {
+        entries.add(ShapeFixture.Entry.leaf(51, 0, recordIndex == 0
             ? ShapeFixture.LANE
-            : ShapeFixture.NONE, record == 0
+            : ShapeFixture.NONE, recordIndex == 0
                 ? ShapeFixture.LANE
-                : ShapeFixture.NONE, record == 0
+                : ShapeFixture.NONE, recordIndex == 0
                     ? ShapeFixture.LANE
                     : ShapeFixture.NONE, page, 0));
       }
@@ -221,8 +221,9 @@ final class ShapeTableAllocationBudgetTest {
         if (store.has(shape)) {
           final int at = ShapeStore.firstLongOf(store.directory[shape]);
           assertEquals(48, ShapeStore.recordsOf(store.directory[shape]));
-          for (int record = 0; record < 48; record++) {
-            assertEquals(shape + record, ShapeEntry.nameKey(store.entries[at + record * ShapeEntry.LONGS + ShapeEntry.NAME]));
+          for (int recordIndex = 0; recordIndex < 48; recordIndex++) {
+            assertEquals(shape + recordIndex, ShapeEntry.nameKey(store.entries[at + recordIndex * ShapeEntry.LONGS
+                + ShapeEntry.NAME]));
           }
         } else {
           refused++;
@@ -285,14 +286,14 @@ final class ShapeTableAllocationBudgetTest {
     final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
     for (int name = 0; name < 1_000; name++) {
       final List<ShapeFixture.Entry> entries = new ArrayList<>();
-      for (int record = 0; record < 48; record++) {
-        entries.add(ShapeFixture.Entry.leaf(51, 0, record == 0
+      for (int recordIndex = 0; recordIndex < 48; recordIndex++) {
+        entries.add(ShapeFixture.Entry.leaf(51, 0, recordIndex == 0
             ? ShapeFixture.LANE
-            : -record, record == 0
+            : -recordIndex, recordIndex == 0
                 ? ShapeFixture.LANE
-                : ShapeFixture.NONE, record == 0
+                : ShapeFixture.NONE, recordIndex == 0
                     ? ShapeFixture.LANE
-                    : ShapeFixture.NONE, name + record, 1));
+                    : ShapeFixture.NONE, name + recordIndex, 1));
       }
       assertEquals(name, ShapeFixture.add(appender, new ShapeFixture.Shape(entries)));
     }

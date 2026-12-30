@@ -215,6 +215,8 @@ final class PageReferenceCommitTest {
    */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
+  // Sonar S5778: either flush, or the wait for it, may be the one that refuses.
+  @SuppressWarnings("java:S5778")
   @Verifies("FMT-249")
   void aPageWithoutTheChecksumsOfItsOlderFragmentsIsNotWrittenAhead(final boolean indexLeaf) {
     final PageReference reference = new PageReference();

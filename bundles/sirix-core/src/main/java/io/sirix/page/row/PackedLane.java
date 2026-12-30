@@ -214,6 +214,9 @@ public final class PackedLane {
     }
   }
 
+  // Sonar S1905: the cast to long is the call-site type of the handle read. Without it the call no
+  // longer matches the handle exactly.
+  @SuppressWarnings("java:S1905")
   private void selectLetters(final int rows, final byte[] text, final long[] target) {
     final int length = text.length;
     // The end of the text comes first: texts of one length often have their front in common.

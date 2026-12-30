@@ -1950,11 +1950,10 @@ public final class StringRegion {
           final int length = lengths[entry];
           final ValueStore store = tagStores[tag][entry];
           final int offset = tagOffsets[tag][entry];
-          if (length > TimestampText.BEHIND_YEAR) {
-            if (TimestampText.mayBeTime(length, store.byteAt(offset + TimestampText.BEHIND_YEAR))
-                && bound.takesTime(store.segment(), offset, length)) {
-              continue;
-            }
+          if (length > TimestampText.BEHIND_YEAR
+              && TimestampText.mayBeTime(length, store.byteAt(offset + TimestampText.BEHIND_YEAR))
+              && bound.takesTime(store.segment(), offset, length)) {
+            continue;
           }
           bound.takeText(store.segment(), offset, length);
           different++;

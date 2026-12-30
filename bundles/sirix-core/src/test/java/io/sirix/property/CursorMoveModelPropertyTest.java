@@ -90,7 +90,7 @@ class CursorMoveModelPropertyTest {
             case CHANGE -> change(store, writer, children, at, text("changed ", random));
             case INSERT -> insertAfter(store, writer, children, at, text("inserted ", random));
             case REMOVE -> remove(store, writer, children, at);
-            default -> {
+            default -> { // nothing to do for the others
             }
           }
         }

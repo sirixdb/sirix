@@ -51,8 +51,8 @@ public final class RowPageForms {
 
   private void records(final RowPageDirectory directory) {
     for (int shape = 0; shape < directory.shapes; shape++) {
-      for (int record = 0; record < directory.recordsOfShape[shape]; record++) {
-        final long head = directory.entries[directory.firstLongOfShape[shape] + record * ShapeEntry.LONGS];
+      for (int recordIndex = 0; recordIndex < directory.recordsOfShape[shape]; recordIndex++) {
+        final long head = directory.entries[directory.firstLongOfShape[shape] + recordIndex * ShapeEntry.LONGS];
         forms.accept("row-record:" + NodeKind.getKind((byte) ShapeEntry.kind(head)).name());
         final int valueClass = ShapeEntry.valueClass(head);
         if (valueClass != ValueClass.NONE) {

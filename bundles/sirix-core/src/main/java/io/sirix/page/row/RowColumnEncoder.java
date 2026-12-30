@@ -75,19 +75,19 @@ final class RowColumnEncoder {
     bytesOfTexts = 0;
     for (int row = 0; row < rows.rows; row++) {
       int place = columns.firstPlace[rows.shapeOfRow[row]];
-      for (int record = rows.firstRecord[row]; record < rows.firstRecord[row + 1]; record++) {
-        final int valueClass = records.valueClass[record];
+      for (int recordIndex = rows.firstRecord[row]; recordIndex < rows.firstRecord[row + 1]; recordIndex++) {
+        final int valueClass = records.valueClass[recordIndex];
         if (valueClass == ValueClass.NONE) {
           continue;
         }
         if (columns.columnOfPlace[place] != RowColumns.NO_COLUMN) {
           final int value = columns.firstValueOfPlace[place] + rows.rankOfRow[row];
           if (ValueClass.isBytes(valueClass)) {
-            numbers[value] = records.textAt[record];
-            lengths[value] = records.textLength[record];
-            bytesOfTexts += records.textLength[record];
+            numbers[value] = records.textAt[recordIndex];
+            lengths[value] = records.textLength[recordIndex];
+            bytesOfTexts += records.textLength[recordIndex];
           } else {
-            numbers[value] = records.number[record];
+            numbers[value] = records.number[recordIndex];
           }
         }
         place++;
@@ -160,7 +160,7 @@ final class RowColumnEncoder {
         tableOfTexts[slot] = stored;
         kept += length;
       }
-      codes[value] = stored - 1;
+      codes[value] = stored - 1L;
       all += length;
     }
     final long ownBits = ownBits(values, all, meanOfRow);

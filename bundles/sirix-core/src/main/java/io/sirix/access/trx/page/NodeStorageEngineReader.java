@@ -333,8 +333,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /** The shape table of the revision once somebody asked for it. */
   private @Nullable ShapeTable shapes;
   /** Where the shapes of the pages come from that this reader opens, {@code null} for {@link #shapes()}. */
+  // Sonar S3077: volatile publishes the function. The table that it gives synchronizes itself.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable Supplier<ShapeTable> shapesOfPages;
   /** The same for pages of a spill file. */
+  // Sonar S3077: volatile publishes the function. The table that it gives synchronizes itself.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable Supplier<ShapeTable> shapesOfSpilledPages;
   /** Reads single records from pages of rows; the thread that uses the reader has it. */
   private @Nullable RowRecord rowRecord;
@@ -722,15 +726,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * {@link #getRecord} for the document tree, apart from the other indexes because it is the hot one: neither the
    * route nor the exponent of the page key has to be looked up.
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private @Nullable DataRecord getDocumentRecord(final long recordKey, final int index) {
     final long recordPageKey = pageKeyDocument(recordKey);
     if (guardedPage != null) {
       final RowPage rowsOfPage = guardedRows;
       if (rowsOfPage != null && rowsOfPage.isPageOf(recordKey)) {
         // The page of the last record, whose rows nobody can take away: the rest was looked at when they were kept.
-        final RowRecord record = requireNonNull(rowRecord);
-        if (record.moveToKey(rowsOfPage, recordKey) > 0) {
-          return copy(record);
+        final RowRecord currentRow = requireNonNull(rowRecord);
+        if (currentRow.moveToKey(rowsOfPage, recordKey) > 0) {
+          return copy(currentRow);
         }
       }
       final KeyValueLeafPage page = heldDocumentPage(recordPageKey);
@@ -755,9 +762,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (page.holdsRows() && guardedPage == page) {
       final RowPage rows = keepRows(page);
       if (rows != null) {
-        final RowRecord record = requireNonNull(rowRecord);
-        if (record.moveToRow(rows, recordKey) > 0) {
-          return copy(record);
+        final RowRecord currentRow = requireNonNull(rowRecord);
+        if (currentRow.moveToRow(rows, recordKey) > 0) {
+          return copy(currentRow);
         }
       }
     }
@@ -977,18 +984,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * field or two, so the node reads those when they are wanted. A write transaction makes each of its nodes free of the
    * page at once, and the reader of rows, which has just been there, gives everything for less.
    */
-  private DataRecord copy(final RowRecord record) {
+  private DataRecord copy(final RowRecord currentRow) {
     return (DataRecord) (trxIntentLog == null
-        ? FlyweightNodeFactory.createForRow(record, resourceConfig.nodeHashFunction)
-        : FlyweightNodeFactory.createFromRow(record, resourceConfig.nodeHashFunction));
+        ? FlyweightNodeFactory.createForRow(currentRow, resourceConfig.nodeHashFunction)
+        : FlyweightNodeFactory.createFromRow(currentRow, resourceConfig.nodeHashFunction));
   }
 
   /** The same record, which needs its page no longer. */
-  private static @Nullable DataRecord freeOfPage(final @Nullable DataRecord record) {
-    if (record instanceof FlyweightNode copy) {
+  private static @Nullable DataRecord freeOfPage(final @Nullable DataRecord dataRecord) {
+    if (dataRecord instanceof FlyweightNode copy) {
       copy.unbind();
     }
-    return record;
+    return dataRecord;
   }
 
   /**
@@ -999,12 +1006,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private @Nullable DataRecord getRecordFromRows(final KeyValueLeafPage page, final RowPage rows, final long nodeKey,
       final int offset) {
     RowFormDiagnostics.longWay();
-    RowRecord record = rowRecord;
-    if (record == null) {
-      record = new RowRecord();
-      rowRecord = record;
+    RowRecord currentRow = rowRecord;
+    if (currentRow == null) {
+      currentRow = new RowRecord();
+      rowRecord = currentRow;
     }
-    return switch (record.moveTo(rows, offset)) {
+    return switch (currentRow.moveTo(rows, offset)) {
       case RowRecord.NO_ROW -> {
         final KeyValueLeafPage rest = page.slottedRest();
         yield rest == null
@@ -1014,7 +1021,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       case RowRecord.REMOVED -> new DeletedNode(
           new NodeDelegate(nodeKey, 0, resourceConfig.nodeHashFunction, 0, 0, (SirixDeweyID) null));
       case RowRecord.OVERFLOW -> null;
-      default -> copy(record);
+      default -> copy(currentRow);
     };
   }
 
@@ -1601,8 +1608,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (!ValuePage.hasProjectionValues(getValuePage(getActualRevisionRootPage()))) {
       return null;
     }
-    final DataRecord record = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
-    if (!(record instanceof SegmentDictionaryDirectoryNode directory)) {
+    final DataRecord stored = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
+    if (!(stored instanceof SegmentDictionaryDirectoryNode directory)) {
       return null; // no lane ever sealed here — the trie lane's own anchors decide from here on
     }
     return new SegmentScopedReadDictionaries(this, directory);
@@ -1745,6 +1752,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param nodeKey the key of a document node; not negative
    * @return the page, guarded once for the caller, or {@code null} if the revision has no such page
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   public @Nullable KeyValueLeafPage acquireDocumentPage(final long nodeKey) {
     // A writer copies pages whole and must not meet one that is expanded in part; its cursor resolves
     // pages through the writer and never comes here.
@@ -1969,6 +1979,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * of this revision (FMT-272, rule 3) before a cache or another thread sees it; if it is damaged it is
    * closed, and the error leaves this method.
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private @Nullable KeyValueLeafPage opened(final @Nullable Page page, final PageReference reference) {
     final KeyValueLeafPage recordPage = (KeyValueLeafPage) page;
     if (recordPage != null && recordPage.needsShapes()) {
@@ -2744,6 +2757,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return true;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   @Override
   public RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(final IndexLogKey indexLogKey,
       final int regionKindMask, final boolean rowsToo) {
@@ -2840,6 +2856,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
   }
 
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private RegionsOnlyPage ofRows(final KeyValueLeafPage rows, final PageReference reference) {
     try {
       return RegionsOnlyPage.ofRows(rows, shapesOfPage(reference));
@@ -2850,6 +2869,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** Put a fragment of rows where the page is put together from, which is what comes next. */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private void keepFragmentOfRows(final KeyValueLeafPage page, final PageReference reference) {
     final PageReference key =
         new PageReference().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
@@ -3122,7 +3144,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         }
         mostRecentValuePages[index] = entry;
       }
-      default -> {
+      default -> { // the other pages have no place of their own
       }
     }
   }
@@ -3593,10 +3615,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** The record itself, or its copy if it refers to a page, whose memory can be another page's soon. */
-  private static @Nullable DataRecord withoutPage(final @Nullable DataRecord record) {
-    return record instanceof FlyweightNode node && node.isBound()
+  private static @Nullable DataRecord withoutPage(final @Nullable DataRecord dataRecord) {
+    return dataRecord instanceof FlyweightNode node && node.isBound()
         ? node.toSnapshot()
-        : record;
+        : dataRecord;
   }
 
   private DataRecord deserializeDetachedRecord(final byte[] data, final long recordKey, final int offset,
@@ -3982,6 +4004,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** Open the pages of rows among pages that nobody else knows yet. If one is damaged, all are retired. */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private void openRows(final Page[] loaded, final PageReference[] references) {
     try {
       for (int i = 0; i < loaded.length; i++) {
@@ -4861,6 +4886,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param fragments the cleanup-owned window; element 0 is the caller's first page
    * @throws SirixIOException when a fragment is absent, not a HOT leaf, or carries another revision
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void loadChainFragmentsGuarded(final List<PageFragmentKey> pageFragments, final long @Nullable [] checksums,
       final List<HOTLeafPage> fragments) {
     final int count = pageFragments.size();

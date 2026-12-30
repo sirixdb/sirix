@@ -405,6 +405,9 @@ final class PackedTexts {
    * @param target gets them from index 0 on, and has room for the longest letters
    * @return how many
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   static int write(final MemorySegment memory, final long body, final long first, final long where, final int rank,
       final boolean decimals, final byte[] target, final long pageKey) {
     if (isLetters(where)) {

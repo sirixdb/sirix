@@ -35,7 +35,11 @@ public final class ResourceShapes {
   /** The tables of so many revisions are kept besides the newest. */
   private static final int KEPT = 64;
 
+  // Sonar S3077: volatile publishes the table. A table loads its shapes under a lock of its own.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable ShapeTable newest;
+  // Sonar S3077: volatile publishes the array, whose elements are atomic.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable AtomicReferenceArray<ShapeTable> others;
   private @Nullable ShapeCredits credits;
   private final DocumentPageForms.Guess guess = new DocumentPageForms.Guess();

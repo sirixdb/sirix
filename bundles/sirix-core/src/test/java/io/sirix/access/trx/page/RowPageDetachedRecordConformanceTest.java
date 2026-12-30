@@ -139,10 +139,10 @@ final class RowPageDetachedRecordConformanceTest {
         assertNotNull(page);
         assertTrue(storage.isReadOnlyPageForRead(page), "the page was written out");
         assertTrue(page.holdsRows() && page.slottedRest() != null, "the page has fragments of both forms");
-        final DataRecord record = storage.getDetachedRecordForRead(page, key);
-        assertNotNull(record);
-        assertEquals(key, record.getNodeKey());
-        assertFalse(record instanceof final FlyweightNode node && node.isBound(), "member " + member);
+        final DataRecord dataRecord = storage.getDetachedRecordForRead(page, key);
+        assertNotNull(dataRecord);
+        assertEquals(key, dataRecord.getNodeKey());
+        assertFalse(dataRecord instanceof final FlyweightNode node && node.isBound(), "member " + member);
         storage.releasePageForRead(page);
       }
     });

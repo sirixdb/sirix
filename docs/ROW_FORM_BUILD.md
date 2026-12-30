@@ -244,9 +244,30 @@ seldom compete for a place. Two runs each, on the final code; they agree within 
 | Generated contracts, every tenth object | 77.3 → 62.3 (−19 %) | 6,498 → 3,787 (−42 %) |
 | SH1, the encoder alone | 5.6 → 4.9 (−12 %) | 181 → 128 |
 
-The +5.6 % of the SH1 load is above the base. It is not the encoder. About half of it is in functions that execute exactly the same number of instructions
-in both builds, so the same code finds its data in the cache less often. The likely reason is where the objects of the load lie on the heap; that is
-not proven, and the measurement on the quiet machine has to show whether it costs time.
+The +5.6 % of the SH1 load is above the base. An earlier text here called the place of the objects on the heap the likely reason and said that the encoder has no part
+in it. A profile by method showed that both were wrong. The load was counted again, main `6257a6bf` against the joined branch, in four positions of the heap
+(young generation of 380, 390, 400 and 410 MB) for each size of cache; 72 pages, 4,215 → 3,668 million instructions (−13.0 %):
+
+| First cache for data | L1 data misses in the four positions, million | Mean |
+|---|---|---:|
+| 32 kB, 64 ways | 29.7, 31.4, 29.6, 28.9 → 30.9, 32.0, 31.0, 30.7 | 29.9 → 31.2 (+4.2 %) |
+| 48 kB, 12 ways, as in the fast cores of the laptop | 8.6, 8.0, 10.1, 9.4 → 9.8, 8.4, 9.4, 9.7 | 9.05 → 9.32 (+3.0 %) |
+| 64 kB, 64 ways | 2.54, 2.42, 2.32, 2.47 → 2.43, 2.46, 2.39, 2.56 | 2.44 → 2.46 (+1.0 %) |
+
+- **At 32 kB it repeats:** it is above main in each position. At 48 kB one position is 7 % below main and one 14 % above it, and main itself differs by 27 % between
+  two positions, so nothing smaller than that is certain. At 64 kB there is no difference.
+- **The choice and the encoder of rows** have 0.41 to 0.43 million misses, in each size the same (`RowRecords.reset` 0.10, `RowColumnEncoder.collect` and
+  `RowSplitter.link` 0.04 each). They read a page into arrays of their own, which do not stay in 32 kB. The encoder of the slotted form, which they stand for, had 0.15 (48 kB) to 0.27
+  million (32 kB) more than now. What is left, about 0.15 to 0.25 million, belongs to the row form.
+- **The rest is code that does the same work as before.** Methods with exactly the same number of instructions have 0.2 to 0.3 million more, and others go up in one position
+  and down in the next. That they find less of their data after a page was encoded
+  would explain it and is not proven. No single method carries it.
+- **Smaller arrays did not help.** A trial with revisions as `int` and without child links for records that have no children took 0.03 to 0.05 million misses from the encoder
+  and gave none in the sum (48 kB: 9.4 → 9.9 million). It is not in the code.
+- Misses of the last level are equal within 1 % (321 to 326 thousand for the whole load), and misses for instructions go from 101.9 to 103.7 million (+1.8 %).
+
+So the load saves 550 million instructions and pays with 0.3 to 1.1 million lines that come from the second level. Whether that costs time is for the measurement on the quiet machine;
+the counts do not say that it does.
 
 Five numbers of the table are above the base. All have one of three reasons:
 
@@ -1108,8 +1129,8 @@ The scans were written before the packed columns, and the packed columns before 
 
 ### For the sessions whose branches are part of this one
 
-This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`ba085878d`), the scans (`9fb8608d7`), the
-joined format with main (`71826f2d8`) and the [storage base](STORAGE_BASE.md) (`849b24a39`). Whoever goes on with one of them takes this branch first. What is different here:
+This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`b795e4b86`), the
+joined format with main (`936e1592e`), the storage base (`dc6adfb33`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
@@ -1250,9 +1271,10 @@ and back. In half of the histories three of the fields repeat three texts each, 
 | 1 to 12, with a symbol table as well | 2,304 | 20,682 | 73,486 | 548,542 | 434,611 · 291,107 |
 | 21 to 26, with a symbol table as well, with the reader of rows at `de4fd803` | 1,152 | 10,214 | 36,776 | 275,470 | 217,737 · 157,300 |
 | 27 to 29, with a symbol table as well, with the scans merged (`cc15a295`) | 576 | 5,691 | 18,936 | 144,292 | 103,359 · 78,135 |
-| 30 to 32, with a symbol table as well, on the last state (`ef473eb8`) | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
+| 30 to 32, with a symbol table as well, at `ef473eb8` | 576 | 4,499 | 17,942 | 135,211 | 111,348 · 71,537 |
+| 33 to 35, with a symbol table as well, on the last state (`ba085878`) | 576 | 5,351 | 18,276 | 137,143 | 114,293 · 65,323 |
 
-*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 16,023 of the row pages
+*With a symbol table.* One more setting for each restore window of each versioning type has a resource that compresses texts by FSST, with sentences and numbers of every kind (`ModelHistory.Values.WORDS`). 18,001 of the row pages
 above have such a table. Without the repair of `RowRecords.readNumber` each of these settings fails at the first seed.
 
 The first two lines packed 161,925 with letters, 79,208 with letters in a dictionary, 85,284 with numbers, 80,200 with numbers in a dictionary, 167,041 with decimals; the third 108,262, 55,870, 54,150, 56,539 and 111,736.
@@ -1297,7 +1319,8 @@ the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). Wha
 - `ForeignColumnPageReleaseTest` mocked the read of columns that a scan called before; it answers the one that is called now, and the refusal and the release that it checks are in order.
 - `MainTest` (3) needs a directory `build/sirix-data` without the databases of a run before. It fails in the second run after a build that is not clean, on main too, and passes without them.
 
-@@INDEX@@
+The packages of `io.sirix.index` (356 classes) ran at `ba085878` without `io.sirix.index.hot`, whose long property tests touch no row page. At the same state the packages page and `access.trx.page`, the scans of
+the query module and `MainTest` ran once more; nothing failed.
 
 ## Mutation testing
 
@@ -1336,6 +1359,11 @@ After the merge with the new reader and the repair for FSST, the lines of both g
   record. The third was the size of an array that is taken once; the code asks whether it is there.
 - Two were loads that no budget counted: the code of a dictionary and the smallest number of a column. `RowRecordWorkBudgetTest` has them. While it was written it showed that a decimal read both longs of its value twice.
 - Two, in `RowPage.findText`, change nothing that can be observed and have their entries.
+
+A last run at `ef473eb8`, over the lines that the merges with the reader changed again, found one more: only a time is read at once from the memory with the texts, and no test had one where that memory grows. The test of
+the first page of a thread has times now, and fails without the call.
+After it 33 of 36 were found at `ba085878`: two are the entries of `RowPage.findText`, and the third was in the read of a single decimal by its slot. `RowLeafConformanceTest`, which asks a page of rows everything that a slotted
+page answers, had no packed columns; it has them now, and fails with this mutant in place (tried by hand).
 
 Since then `findText` was split and reads a text of a row with one load, and the choice of a dictionary goes by its bits. The changed methods gave 174 mutants. 171 are found; the three others are the two of `findText` and the
 direction in which the encoder searches its table, which change nothing that can be observed and had their entries before.
@@ -1407,7 +1435,7 @@ their numbers, which must not make a list of them. A condition in `RowPageImage.
 ## Timing it
 
 ```
-SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> \
+SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> taskset -c <performance cores> \
   bundles/sirix-benchmarks/scripts/row-form-timing.sh <old SHA> <new SHA> <output directory> [stage...]
 ```
 

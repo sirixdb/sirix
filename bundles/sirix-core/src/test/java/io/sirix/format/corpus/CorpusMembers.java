@@ -201,31 +201,31 @@ final class CorpusMembers {
     final JsonArray records = new JsonArray(count);
     for (int i = 0; i < count; i++) {
       final String second = start.plusSeconds(i * 86_461L).toString();
-      final JsonObject record = new JsonObject();
-      record.addProperty("id", i);
-      record.addProperty("steps", i * 1_000);
-      record.addProperty("large", 10_000_000_000L + i);
-      record.addProperty("real", i / 8.0);
-      record.addProperty("price", new BigDecimal("1.10").add(BigDecimal.valueOf(i)));
-      record.addProperty("active", i % 3 == 0);
-      record.addProperty("text", "text number " + i);
-      record.addProperty("group", "group " + i % 5);
-      record.addProperty("day", second.substring(0, 10));
-      record.addProperty("local", second.substring(0, 19));
-      record.addProperty("spaced", second.substring(0, 19).replace('T', ' '));
-      record.addProperty("at", second);
-      record.addProperty("exactly", second.substring(0, 19) + ".125Z");
-      record.add("nothing", JsonNull.INSTANCE);
+      final JsonObject jsonRecord = new JsonObject();
+      jsonRecord.addProperty("id", i);
+      jsonRecord.addProperty("steps", i * 1_000);
+      jsonRecord.addProperty("large", 10_000_000_000L + i);
+      jsonRecord.addProperty("real", i / 8.0);
+      jsonRecord.addProperty("price", new BigDecimal("1.10").add(BigDecimal.valueOf(i)));
+      jsonRecord.addProperty("active", i % 3 == 0);
+      jsonRecord.addProperty("text", "text number " + i);
+      jsonRecord.addProperty("group", "group " + i % 5);
+      jsonRecord.addProperty("day", second.substring(0, 10));
+      jsonRecord.addProperty("local", second.substring(0, 19));
+      jsonRecord.addProperty("spaced", second.substring(0, 19).replace('T', ' '));
+      jsonRecord.addProperty("at", second);
+      jsonRecord.addProperty("exactly", second.substring(0, 19) + ".125Z");
+      jsonRecord.add("nothing", JsonNull.INSTANCE);
       final JsonArray tags = new JsonArray();
       tags.add("tag " + i % 7);
       tags.add(i);
       tags.add(true);
       tags.add(JsonNull.INSTANCE);
-      record.add("tags", tags);
+      jsonRecord.add("tags", tags);
       if (i % 2 == 0) {
-        record.add("within", JsonHistory.record("{\"id\":" + i + "}"));
+        jsonRecord.add("within", JsonHistory.record("{\"id\":" + i + "}"));
       }
-      records.add(record);
+      records.add(jsonRecord);
     }
     return records;
   }
@@ -235,15 +235,16 @@ final class CorpusMembers {
     final SplittableRandom random = new SplittableRandom(SEED);
     final JsonArray records = new JsonArray(count);
     for (int i = 0; i < count; i++) {
-      final JsonObject record = new JsonObject();
-      record.addProperty("digest", "%016x%016x".formatted(random.nextLong(), random.nextLong()));
-      record.addProperty("account", Long.toString(10_000_000_000_000L + random.nextInt(1 << 30)));
-      record.addProperty("steps", Long.toString(random.nextInt(1 << 20) * 1_000L));
-      record.addProperty("price", BigDecimal.valueOf(random.nextLong(1L << 40), 2));
-      record.addProperty("group", "%016x%016x".formatted(Long.rotateLeft(SEED, i % 3), Long.rotateRight(SEED, i % 3)));
-      record.addProperty("branch", Long.toString(SEED >>> i % 3));
-      record.addProperty("rate", BigDecimal.valueOf(SEED >>> i % 3, 4));
-      records.add(record);
+      final JsonObject jsonRecord = new JsonObject();
+      jsonRecord.addProperty("digest", "%016x%016x".formatted(random.nextLong(), random.nextLong()));
+      jsonRecord.addProperty("account", Long.toString(10_000_000_000_000L + random.nextInt(1 << 30)));
+      jsonRecord.addProperty("steps", Long.toString(random.nextInt(1 << 20) * 1_000L));
+      jsonRecord.addProperty("price", BigDecimal.valueOf(random.nextLong(1L << 40), 2));
+      jsonRecord.addProperty("group", "%016x%016x".formatted(Long.rotateLeft(SEED, i % 3), Long.rotateRight(SEED,
+          i % 3)));
+      jsonRecord.addProperty("branch", Long.toString(SEED >>> i % 3));
+      jsonRecord.addProperty("rate", BigDecimal.valueOf(SEED >>> i % 3, 4));
+      records.add(jsonRecord);
     }
     return records;
   }

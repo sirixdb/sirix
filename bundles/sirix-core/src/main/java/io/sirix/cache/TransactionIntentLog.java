@@ -864,6 +864,9 @@ public final class TransactionIntentLog implements AutoCloseable {
    * @param ref the page reference key
    * @param value the page container with complete and modified versions
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public void put(final PageReference ref, final PageContainer value) {
     HftBoundaryTelemetry.tilWrite();
     noteDocumentPagePut(value);
@@ -2193,6 +2196,9 @@ public final class TransactionIntentLog implements AutoCloseable {
    *
    * @throws SirixIOException if any KVL entry is missing a disk offset (background write incomplete)
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public void cleanupSnapshot() {
     if (snapshotEntries == null) {
       return;

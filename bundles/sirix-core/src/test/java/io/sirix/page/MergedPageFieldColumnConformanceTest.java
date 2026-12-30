@@ -56,7 +56,7 @@ final class MergedPageFieldColumnConformanceTest {
     }
     for (int revision = 0; revision < 2; revision++) {
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-        for (long key = 100 + revision; key < 5_000; key += 97) {
+        for (long key = 100L + revision; key < 5_000; key += 97) {
           if (writer.moveTo(key) && writer.isNumberValue()) {
             writer.setNumberValue(revision - 7);
           }

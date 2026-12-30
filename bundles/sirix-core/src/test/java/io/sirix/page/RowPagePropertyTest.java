@@ -55,10 +55,10 @@ final class RowPagePropertyTest {
     assertEquals(RowPageFixture.rows(pageKey, records), model.rows);
     assertEquals(records.size(), model.records.size());
     int next = 0;
-    for (final Map.Entry<Integer, byte[]> record : model.records.entrySet()) {
+    for (final Map.Entry<Integer, byte[]> recordEntry : model.records.entrySet()) {
       final RowRecordFixture expected = records.get(next++);
-      assertEquals(expected.slot(), record.getKey());
-      assertArrayEquals(expected.image(pageKey << 10), record.getValue(), () -> expected.toString());
+      assertEquals(expected.slot(), recordEntry.getKey());
+      assertArrayEquals(expected.image(pageKey << 10), recordEntry.getValue(), () -> expected.toString());
     }
     return model;
   }

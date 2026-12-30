@@ -54,7 +54,11 @@ class Portal:
             with urllib.request.urlopen(request, timeout=60) as response:
                 return response.read().decode()
         except urllib.error.HTTPError as error:
-            raise PortalError(f'{method} {path}: HTTP {error.code} {error.read().decode(errors="replace")}') from error
+            try:
+                body = error.read().decode(errors='replace')
+            finally:
+                error.close()
+            raise PortalError(f'{method} {path}: HTTP {error.code} {body}') from error
         except OSError as error:
             raise PortalError(f'{method} {path}: {error}') from error
 

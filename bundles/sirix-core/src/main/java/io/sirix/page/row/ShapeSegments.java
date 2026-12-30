@@ -15,6 +15,8 @@ import io.sirix.page.ShapeTablePage;
  * @param shapes the shapes of each segment
  * @param bytes the shape bytes of each segment
  */
+// Sonar S6218: a carrier inside the package that is never compared, hashed or printed.
+@SuppressWarnings("java:S6218")
 record ShapeSegments(long[] keys, long[] hashes, int[] shapes, int[] bytes) {
 
   static final ShapeSegments NONE = new ShapeSegments(new long[0], new long[0], new int[0], new int[0]);

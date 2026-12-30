@@ -46,9 +46,12 @@ final class ShapeCodec {
    * @param target has at least {@link #maxBytes} bytes behind {@code offset}
    * @return where the next shape starts in the target
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   static int write(final long[] entries, final int first, final int records, final byte[] target, final int offset) {
     int at = VarInt.writeUnsigned(target, offset, records);
-    for (int record = 0, entry = first; record < records; record++, entry += LONGS) {
+    for (int recordIndex = 0, entry = first; recordIndex < records; recordIndex++, entry += LONGS) {
       final long head = entries[entry + HEAD];
       final int kind = ShapeEntry.kind(head);
       final int fields = RowRecordKinds.fields(kind);
@@ -58,7 +61,7 @@ final class ShapeCodec {
       }
       final long name = entries[entry + ShapeEntry.NAME];
       final long links = entries[entry + LINKS];
-      if (record > 0 && (fields & RowRecordKinds.SIBLINGS) != 0) {
+      if (recordIndex > 0 && (fields & RowRecordKinds.SIBLINGS) != 0) {
         at = writeLink(target, at, ShapeEntry.parent(name));
         at = writeLink(target, at, ShapeEntry.rightSibling(name));
         at = writeLink(target, at, ShapeEntry.leftSibling(links));
@@ -76,7 +79,7 @@ final class ShapeCodec {
       }
       if (container) {
         final long counts = entries[entry + COUNTS];
-        at = VarInt.writeUnsigned(target, at, ShapeEntry.childCount(counts) + STORED_CHILDREN);
+        at = VarInt.writeUnsigned(target, at, (long) ShapeEntry.childCount(counts) + STORED_CHILDREN);
         final int descendants = ShapeEntry.descendantCount(counts);
         at = VarInt.writeUnsigned(target, at, descendants == ShapeEntry.COUNT_LISTED
             ? STORED_COUNT_LISTED

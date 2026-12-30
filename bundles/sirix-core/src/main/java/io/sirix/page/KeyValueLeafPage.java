@@ -1415,6 +1415,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * that is bound to its old one: a write singleton is in no list from which it could be unbound. An
    * update that finds no room leaves its record in {@link #records} for {@link #processEntries}.
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private void reclaimHeap() {
     if (slottedPageCapacity != MAX_SLOTTED_PAGE_CAPACITY || cachedHeapEnd - cachedHeapUsed < LEAST_GARBAGE
         || needsGlobalStringResolution()) {
@@ -3172,9 +3175,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /** Whether the record of a slot of this kind has its value elsewhere, whoever has the reference to it. */
   boolean hasOverflowForm(final int slotNumber, final int nodeKindId) {
-    final MemorySegment record = scanRecordSegment(slotNumber);
-    return record != null && getSlotNodeKindId(slotNumber) == nodeKindId
-        && isFusedOverflowDescriptor(record, scanRecordBase(record, slotNumber), Integer.MAX_VALUE, nodeKindId);
+    final MemorySegment recordSegment = scanRecordSegment(slotNumber);
+    return recordSegment != null && getSlotNodeKindId(slotNumber) == nodeKindId
+        && isFusedOverflowDescriptor(recordSegment, scanRecordBase(recordSegment, slotNumber), Integer.MAX_VALUE,
+            nodeKindId);
   }
 
   /**
@@ -3686,9 +3690,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       final RowLeaf rows = rowsAsSlots();
-      return rows == null
-          ? false
-          : rows.booleanValue(slotNumber);
+      return rows != null && rows.booleanValue(slotNumber);
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDBOOL_VALUE) & 0xFF;
@@ -3832,9 +3834,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       final RowLeaf rows = rowsAsSlots();
-      return rows == null
-          ? false
-          : rows.isDecimal(slotNumber);
+      return rows != null && rows.isDecimal(slotNumber);
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
@@ -3902,6 +3902,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /** The double that is exactly this decimal number, or NaN when there is none. */
+  // Sonar S2111: the exact value of the double is what is asked for, not its shortest text.
+  @SuppressWarnings("java:S2111")
   public static double exactDouble(final BigDecimal number) {
     final double d = number.doubleValue();
     return Double.isFinite(d) && number.compareTo(new BigDecimal(d)) == 0
@@ -3926,9 +3928,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final MemorySegment sp = scanRecordSegment(slotNumber);
     if (sp == null) {
       final RowLeaf rows = rowsAsSlots();
-      return rows == null
-          ? false
-          : rows.isCompressed(slotNumber);
+      return rows != null && rows.isCompressed(slotNumber);
     }
     final long recordBase = scanRecordBase(sp, slotNumber);
     final int fieldOff = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
@@ -5176,6 +5176,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     openRows(shapes, true);
   }
 
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private void openRows(final ShapeTable shapes, final boolean forScan) {
     final RowLeaf leaf = rowLeaf;
     if (leaf == null) {
@@ -5243,11 +5246,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       throw new IllegalArgumentException("Source page " + recordPageKey + " does not have rows alone");
     }
     ensureSlottedPage();
-    final int bytes = leaf.take(recordPageKey, wanted);
-    if (PageLayout.HEAP_START + (long) cachedHeapEnd + bytes > MAX_SLOTTED_PAGE_CAPACITY) {
+    final int rowBytes = leaf.take(recordPageKey, wanted);
+    if (PageLayout.HEAP_START + (long) cachedHeapEnd + rowBytes > MAX_SLOTTED_PAGE_CAPACITY) {
       return false;
     }
-    while (slottedPageCapacity - PageLayout.HEAP_START - cachedHeapEnd < bytes) {
+    while (slottedPageCapacity - PageLayout.HEAP_START - cachedHeapEnd < rowBytes) {
       growSlottedPage();
     }
     for (int word = 0; word < BITMAP_WORDS; word++) {
@@ -5263,8 +5266,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
     }
     cachedPopulatedCount += RowLeaf.copyTaken(slottedPage, cachedHeapEnd);
-    updateHeapEnd(cachedHeapEnd + bytes);
-    updateHeapUsed(cachedHeapUsed + bytes);
+    updateHeapEnd(cachedHeapEnd + rowBytes);
+    updateHeapUsed(cachedHeapUsed + rowBytes);
     updatePopulatedCount(cachedPopulatedCount);
     invalidateNumberRegion();
     invalidateStringRegion();
@@ -8380,7 +8383,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         // building, and would answer from a stale payload (or none). The slot is one of this frame, so
         // the methods that look for the frame of a slot are not asked either: this runs for each field
         // of each page that is merged.
-        final long recordBase = PageLayout.HEAP_START + heapOffsetOf(sp, slot);
+        final long recordBase = (long) PageLayout.HEAP_START + heapOffsetOf(sp, slot);
         nameKeys[count] = nameKeyOfRecord(sp, recordBase, isFusedStructuralKindId(slotKind)
             ? NodeFieldLayout.FUSED_STRUCTURAL_NAME_KEY_FIELD
             : NodeFieldLayout.FUSED_PRIMITIVE_NAME_KEY_FIELD);

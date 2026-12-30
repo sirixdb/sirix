@@ -179,6 +179,11 @@ final class RowBodyEncoder {
     }
   }
 
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S135", "java:S3776"})
   private void writeValueWords(final int shape) {
     final RowColumns columns = values.columns;
     final int count = rows.rowsOfShape[shape];

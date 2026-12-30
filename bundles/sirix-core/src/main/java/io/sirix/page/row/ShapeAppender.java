@@ -26,6 +26,9 @@ public final class ShapeAppender {
 
   private final ShapeTable base;
   /** Has at least {@link #visible} shapes, as it is written before that field and read behind it. */
+  // Sonar S3077: shapes are added under the lock and are seen by who reads the number of visible shapes,
+  // which is written behind them.
+  @SuppressWarnings("java:S3077")
   private volatile ShapeStore store;
   private volatile int visible;
 

@@ -159,6 +159,9 @@ public final class RowPage {
    * @param sourcesAt where the frame has for each shape which one of its body it is, or {@link #SHAPES_AS_IN_BODY}
    * @param slots how many slots its runs have
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   RowPage(final MemorySegment frame, final int usedBytes, final long pageKey, final ShapeTable table,
       final long[] entries, final int blocksAt, final int blockShift, final int fragments, final int shapesAt,
       final int shapes, final int sourcesAt, final int slots) {
@@ -1275,6 +1278,9 @@ public final class RowPage {
   }
 
   /** Whether these bytes stand at a place of the frame. Eight are compared at a time, the last ones twice. */
+  // Sonar S1905: the cast to long is the call-site type of the handle read. Without it the call no
+  // longer matches the handle exactly.
+  @SuppressWarnings("java:S1905")
   private boolean hasBytes(final long at, final byte[] expected) {
     final MemorySegment here = frame; // the checks of the segment are made once then
     if (expected.length >>> 3 == 0) {

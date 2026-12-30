@@ -301,6 +301,11 @@ public final class EngineWorkCounters {
       WorkCounter.gated("hot.checkedWordLoads", "one word of a stored leaf read with a check of each byte's place",
           HOTLeafPage::checkedWordLoads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
 
+  /** Suffix words of stored leaves that were compared outside a search (FMT-236). */
+  public static final WorkCounter HOT_PACKED_COMPARISON_READS =
+      WorkCounter.gated("hot.packedComparisonReads", "one suffix word of a stored leaf compared outside a search",
+          HOTLeafPage::packedComparisonReads, "-Dsirix.hot.mergeDiag=true", VersioningType::hotMergeDiagEnabled);
+
   /** Side-reference map accesses, including absent overflow references of inline slots. */
   public static final WorkCounter HOT_SIDE_REFERENCE_READS =
       WorkCounter.gated("hot.sideReferenceReads", "one overflow-reference map probe", HOTLeafPage::sideReferenceReads,

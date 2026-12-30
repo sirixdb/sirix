@@ -146,6 +146,9 @@ public final class RowRecord {
    * @return the kind of the record, or {@link #NO_ROW}, {@link #GONE}, {@link #OVERFLOW} or {@link #OTHER_PAGE}, and
    *         then the reader stands where it stood
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   public int moveToRow(final RowPage target, final long key) {
     final long keyOfPage = target.firstKey;
     final long inPage = key - keyOfPage;

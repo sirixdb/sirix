@@ -39,6 +39,9 @@ final class RowFormChoice {
   private static final String TOO_LARGE = "the row form does not save a tenth";
   private static final String TABLE_FULL = "the shape table is full";
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<RowFormChoice> SCRATCH = ThreadLocal.withInitial(RowFormChoice::new);
 
   private final RowPageEncoder encoder = RowPageEncoder.current();
@@ -293,14 +296,14 @@ final class RowFormChoice {
     final long pageKey = page.getPageKey();
     final long[] references = OverflowReferences.slots(pageKey, page.getReferencesMap());
     boolean twice = false;
-    for (int record = 0; record < encoder.records(); record++) {
-      final int slot = encoder.slot(record);
+    for (int recordIndex = 0; recordIndex < encoder.records(); recordIndex++) {
+      final int slot = encoder.slot(recordIndex);
       final boolean hasReference = OverflowReferences.has(references, slot);
-      if (encoder.hasOverflowValue(record) && !hasReference) {
+      if (encoder.hasOverflowValue(recordIndex) && !hasReference) {
         throw new IllegalStateException("The value of slot " + slot + " of page " + pageKey
             + " is in an overflow page, and the page names none");
       }
-      twice |= hasReference && !encoder.hasOverflowValue(record);
+      twice |= hasReference && !encoder.hasOverflowValue(recordIndex);
     }
     return twice
         ? "a record is complete and has an overflow page"

@@ -333,6 +333,7 @@ class RecordPageHeapReuseTest {
       }
       switch (run.end) {
         case GO_ON -> {
+          // The next run writes to the same transaction.
         }
         case COMMIT -> {
           texts.commit();
@@ -372,7 +373,7 @@ class RecordPageHeapReuseTest {
     final StoredPageCensus.StoredPage page =
         census.pages()
               .stream()
-              .filter(stored -> stored.kind == PageKind.KEYVALUELEAFPAGE && stored.index == IndexType.DOCUMENT
+              .filter(stored -> stored.hasRecords() && stored.index == IndexType.DOCUMENT
                   && stored.pageKey == 0 && stored.isLive())
               .reduce((former, later) -> later)
               .orElseThrow();

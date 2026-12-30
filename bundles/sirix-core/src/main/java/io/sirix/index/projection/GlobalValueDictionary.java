@@ -1623,8 +1623,8 @@ public final class GlobalValueDictionary {
       if (!blockIndexLoaded) {
         blockIndexLoaded = true;
         if (blockIndexKey != 0L) {
-          final DataRecord record = ValuePage.projectionValue(blockIndexKey, reader);
-          if (record instanceof ValueDictionaryBlockIndexNode index) {
+          final DataRecord stored = ValuePage.projectionValue(blockIndexKey, reader);
+          if (stored instanceof ValueDictionaryBlockIndexNode index) {
             blockIndex = index;
           }
         }
@@ -2124,13 +2124,13 @@ public final class GlobalValueDictionary {
     if (!ValuePage.hasProjectionValues(reader.getValuePage(reader.getActualRevisionRootPage()))) {
       return null;
     }
-    final DataRecord record = ValuePage.projectionValue(headerNodeKey, reader);
-    if (record == null) {
+    final DataRecord stored = ValuePage.projectionValue(headerNodeKey, reader);
+    if (stored == null) {
       return null;
     }
-    if (!(record instanceof ValueDictionaryHeaderNode header)) {
+    if (!(stored instanceof ValueDictionaryHeaderNode header)) {
       throw new IllegalStateException(
-          "record at value dictionary header key " + headerNodeKey + " is a " + record.getKind() + ", not a header");
+          "record at value dictionary header key " + headerNodeKey + " is a " + stored.getKind() + ", not a header");
     }
     // An unknown layout is "no dictionary I can read", not a failure: a resource written by a newer
     // build must make an older one decline, never misparse.
@@ -2204,12 +2204,12 @@ public final class GlobalValueDictionary {
         ? index
         : index - records;
     final long key = rankTableKey + index;
-    final DataRecord record = ValuePage.projectionValue(key, reader);
-    if (!(record instanceof ValueDictionaryRankTableNode table)) {
+    final DataRecord stored = ValuePage.projectionValue(key, reader);
+    if (!(stored instanceof ValueDictionaryRankTableNode table)) {
       throw new IllegalStateException("rank table record " + index + " of value dictionary " + headerNodeKey
-          + " at key " + key + " is " + (record == null
+          + " at key " + key + " is " + (stored == null
               ? "missing"
-              : "a " + record.getKind()));
+              : "a " + stored.getKind()));
     }
     final int expectedFirstKey = 1 + (withinRun << ValueDictionaryRankTableNode.ENTRIES_PER_RECORD_SHIFT);
     final int expectedCount = Math.min(ValueDictionaryRankTableNode.ENTRIES_PER_RECORD,

@@ -53,10 +53,10 @@ public final class RegionsOnlyPage implements AutoCloseable {
   /** Revision the page fragment was written in. */
   private final int revision;
 
-  /** The regions the caller asked for; kinds not requested are absent. */
   /** The columns of every fragment of rows: none. It is never closed. */
   private static final RegionTable NO_COLUMNS = new RegionTable();
 
+  /** The regions the caller asked for; kinds not requested are absent. */
   private final RegionTable regions;
 
   /**

@@ -253,27 +253,27 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
   }
 
   @Override
-  public void bindRow(final RowRecord record) {
-    readRowLinks(record);
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
     lazyFieldsParsed = false;
-    lazySource = record;
+    lazySource = rowRecord;
   }
 
   @Override
-  public void copyRow(final RowRecord record) {
-    readRowLinks(record);
-    parseRowFields(record);
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    parseRowFields(rowRecord);
     lazySource = null;
   }
 
   @Override
-  public void referToRow(final RowRecord record) {
+  public void referToRow(final RowRecord rowRecord) {
     page = null;
     ownerPage = null;
-    nodeKey = record.nodeKey();
+    nodeKey = rowRecord.nodeKey();
     lazyFieldsParsed = true;
-    lazySource = record.page();
-    lazyOffset = record.run();
+    lazySource = rowRecord.page();
+    lazyOffset = rowRecord.run();
   }
 
   /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
@@ -313,16 +313,16 @@ public final class ArrayNode extends AbstractTrailingCountFlyweightNode
   }
 
   /** What a view of a row page and a copy both have at once. */
-  private void readRowLinks(final RowRecord record) {
+  private void readRowLinks(final RowRecord rowRecord) {
     page = null;
     ownerPage = null;
-    nodeKey = record.nodeKey();
-    parentKey = record.parentKey();
-    rightSiblingKey = record.rightSiblingKey();
-    leftSiblingKey = record.leftSiblingKey();
-    firstChildKey = record.firstChildKey();
-    lastChildKey = record.lastChildKey();
-    pathNodeKey = record.pathNodeKey();
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
+    firstChildKey = rowRecord.firstChildKey();
+    lastChildKey = rowRecord.lastChildKey();
+    pathNodeKey = rowRecord.pathNodeKey();
   }
 
   /** What a view of a row page reads when somebody asks. */

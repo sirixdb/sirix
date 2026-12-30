@@ -84,16 +84,43 @@ final class RevertRevisionsTest {
     final List<Integer> rootsRead = new ArrayList<>();
     assertEquals(List.of(3, 5, 7, 9, 11, 13, 15, 17, 19, 21), future(1, () -> HEAD, rootsRead));
     // The root of the bound names the newest revert; the root before each revert names the next one.
-    assertEquals(List.of(21, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2), rootsRead);
+    // Below the revert of revision 3 no revert can follow revision 1, so the root of 2 is not read.
+    assertEquals(List.of(21, 20, 18, 16, 14, 12, 10, 8, 6, 4), rootsRead);
   }
 
   /** The newest revision is 6 when the walk begins and 9 from its second step on. */
   @Test
   void aWalkFollowsTheRevertsCommittedWhileItRuns() {
     final int[] asked = new int[1];
+    final List<Integer> rootsRead = new ArrayList<>();
     assertEquals(List.of(5, 7, 9), future(3, () -> asked[0]++ == 0
         ? 6
-        : 9, new ArrayList<>()));
+        : 9, rootsRead));
+    // The first bound names the revert of revision 5; the greater one adds those above revision 6.
+    assertEquals(List.of(6, 9, 8), rootsRead);
+  }
+
+  /**
+   * A bound that grows mid-walk reads the roots above the bound it had and no other: the reverts the
+   * walk already knows are not looked for again (VER-208).
+   */
+  @Test
+  void aBoundThatGrowsReadsOnlyTheRootsAboveTheOldOne() {
+    final List<Integer> rootsRead = new ArrayList<>();
+    final RevertRevisions reverts = new RevertRevisions();
+    try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(HEAD)) {
+      final JsonNodeReadOnlyTrx noting = noting(at, rootsRead);
+      assertEquals(5, reverts.nextAfter(noting, 4, 6), "the first revert after revision 4");
+      assertEquals(List.of(6), rootsRead, "the root of the bound names the revert of revision 5");
+      rootsRead.clear();
+      assertEquals(7, reverts.nextAfter(noting, 6, 9), "the first revert after revision 6");
+      assertEquals(List.of(9, 8), rootsRead, "only the roots above the bound of the first call");
+      rootsRead.clear();
+      assertEquals(9, reverts.nextAfter(noting, 8, 9), "the revert of revision 9 is known");
+      assertEquals(List.of(), rootsRead, "a bound that stands still reads no root");
+      assertEquals(11, reverts.nextAfter(noting, 10, 13), "the first revert after revision 10");
+      assertEquals(List.of(13, 12), rootsRead, "the root of revision 10 is not read a second time");
+    }
   }
 
   @Test

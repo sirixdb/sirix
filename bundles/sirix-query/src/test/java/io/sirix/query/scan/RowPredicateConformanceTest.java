@@ -119,11 +119,11 @@ final class RowPredicateConformanceTest {
   private static List<Map<String, Object>> records(final Random random, final StringBuilder json) {
     final List<Map<String, Object>> records = new ArrayList<>();
     for (int i = 0; i < RECORDS; i++) {
-      final Map<String, Object> record = new HashMap<>();
+      final Map<String, Object> fieldValues = new HashMap<>();
       json.append(i == 0
           ? "[{\"id\":"
           : ",{\"id\":").append(i);
-      record.put("id", (long) i);
+      fieldValues.put("id", (long) i);
       for (final String field : FIELDS) {
         final String[] values = VALUES.get(field);
         // Most records have all fields, so that a page has few shapes and lanes of several rows.
@@ -132,11 +132,11 @@ final class RowPredicateConformanceTest {
               ? values.length
               : Math.min(4, values.length))].replace("#", Integer.toString(random.nextInt(1_000)));
           json.append(",\"").append(field).append("\":").append(value);
-          record.put(field, parse(value));
+          fieldValues.put(field, parse(value));
         }
       }
       json.append('}');
-      records.add(record);
+      records.add(fieldValues);
     }
     json.append(']');
     return records;
@@ -159,20 +159,21 @@ final class RowPredicateConformanceTest {
    * What a predicate says of a record; a comparison with a value of another type, or with none, is
    * false.
    */
-  private static boolean isMatch(final PredicateNode predicate, final Map<String, Object> record) {
+  private static boolean isMatch(final PredicateNode predicate, final Map<String, Object> fieldValues) {
     return switch (predicate) {
-      case PredicateNode.And and -> and.children().stream().allMatch(child -> isMatch(child, record));
-      case PredicateNode.Or or -> or.children().stream().anyMatch(child -> isMatch(child, record));
-      case PredicateNode.Not not -> !isMatch(not.child(), record);
-      case PredicateNode.BoolRef flag -> Boolean.TRUE.equals(record.get(flag.field()));
-      case PredicateNode.NumCmp number -> isInOrder(number.op(), record.get(number.field()), number.value());
-      case PredicateNode.FpCmp number -> isInOrder(number.op(), record.get(number.field()), number.value());
-      case PredicateNode.DecCmp number -> isInOrder(number.op(), record.get(number.field()), number.value());
-      case PredicateNode.StrEq text -> text.value().equals(record.get(text.field()));
-      case PredicateNode.StrNe text -> record.get(text.field()) instanceof String value && !value.equals(text.value());
+      case PredicateNode.And and -> and.children().stream().allMatch(child -> isMatch(child, fieldValues));
+      case PredicateNode.Or or -> or.children().stream().anyMatch(child -> isMatch(child, fieldValues));
+      case PredicateNode.Not not -> !isMatch(not.child(), fieldValues);
+      case PredicateNode.BoolRef flag -> Boolean.TRUE.equals(fieldValues.get(flag.field()));
+      case PredicateNode.NumCmp number -> isInOrder(number.op(), fieldValues.get(number.field()), number.value());
+      case PredicateNode.FpCmp number -> isInOrder(number.op(), fieldValues.get(number.field()), number.value());
+      case PredicateNode.DecCmp number -> isInOrder(number.op(), fieldValues.get(number.field()), number.value());
+      case PredicateNode.StrEq text -> text.value().equals(fieldValues.get(text.field()));
+      case PredicateNode.StrNe text -> fieldValues.get(text.field()) instanceof String value
+          && !value.equals(text.value());
       case PredicateNode.StrContains text ->
-        record.get(text.field()) instanceof String value && value.contains(text.value());
-      case PredicateNode.StrCmp text -> record.get(text.field()) instanceof String value
+        fieldValues.get(text.field()) instanceof String value && value.contains(text.value());
+      case PredicateNode.StrCmp text -> fieldValues.get(text.field()) instanceof String value
           && holds(text.op(), Arrays.compareUnsigned(value.getBytes(StandardCharsets.UTF_8),
               text.value().getBytes(StandardCharsets.UTF_8)));
       case PredicateNode.AlwaysTrue _ -> true;
@@ -298,18 +299,18 @@ final class RowPredicateConformanceTest {
     cursor.moveToDocumentRoot();
     assertTrue(cursor.moveToFirstChild(), "no array");
     assertTrue(cursor.moveToFirstChild(), "no record");
-    int record = 0;
+    int recordIndex = 0;
     do {
       final long object = cursor.getNodeKey();
       if (cursor.moveToFirstChild()) {
         do {
-          records.put(cursor.getNodeKey(), record);
+          records.put(cursor.getNodeKey(), recordIndex);
         } while (cursor.moveToRightSibling());
       }
       cursor.moveTo(object);
-      record++;
+      recordIndex++;
     } while (cursor.moveToRightSibling());
-    assertEquals(expected, record);
+    assertEquals(expected, recordIndex);
     return records;
   }
 
@@ -319,10 +320,10 @@ final class RowPredicateConformanceTest {
     final StringBuilder json = new StringBuilder();
     final List<Map<String, Object>> records = records(random, json);
     final List<String> queries = new ArrayList<>(List.of("jn:store('db','r','" + json + "')"));
-    for (final int record : new int[] {700, 300, 299, 90}) {
+    for (final int recordIndex : new int[] {700, 300, 299, 90}) {
       // The rows that are gone match some predicates, too.
-      queries.add("let $d := " + DOCUMENT + " return delete json $d[" + record + "]");
-      records.remove(record);
+      queries.add("let $d := " + DOCUMENT + " return delete json $d[" + recordIndex + "]");
+      records.remove(recordIndex);
     }
     write(queries);
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve("db"));
@@ -341,7 +342,7 @@ final class RowPredicateConformanceTest {
           if (compiled.fieldNames.length == 0) {
             continue;
           }
-        } catch (final QueryException withoutAnchor) {
+        } catch (final QueryException _) {
           predicate = new PredicateNode.And(List.of(new PredicateNode.NumCmp("id", "ge", 5), predicate));
           compiled = executor.compile(predicate);
         }
@@ -378,10 +379,10 @@ final class RowPredicateConformanceTest {
         if (slots[row] < 0) {
           continue; // gone
         }
-        final int record = recordOfField.get(firstKey + slots[row]);
-        assertTrue(records.get(record).containsKey(first));
-        inLanes.set(record);
-        expected.set(record, isMatch(predicate, records.get(record)));
+        final int recordIndex = recordOfField.get(firstKey + slots[row]);
+        assertTrue(records.get(recordIndex).containsKey(first));
+        inLanes.set(recordIndex);
+        expected.set(recordIndex, isMatch(predicate, records.get(recordIndex)));
       }
     }
     final BitSet found = new BitSet();
@@ -459,8 +460,8 @@ final class RowPredicateConformanceTest {
           : ",{").append("\"a\":").append(i).append(",\"m\":1,\"n\":2,\"o\":3}");
     }
     final List<String> queries = new ArrayList<>(List.of("jn:store('db','r','" + json + "]')"));
-    for (final int record : new int[] {3, 90, 400}) {
-      queries.add("let $d := " + DOCUMENT + " return insert json {\"z\":5} into $d[" + record + ']');
+    for (final int recordIndex : new int[] {3, 90, 400}) {
+      queries.add("let $d := " + DOCUMENT + " return insert json {\"z\":5} into $d[" + recordIndex + ']');
     }
     writeFragments(queries);
     assertEquals("3", answer("count(for $u in " + DOCUMENT + "[] where $u.a ge 0 and $u.z eq 5 return $u)"));

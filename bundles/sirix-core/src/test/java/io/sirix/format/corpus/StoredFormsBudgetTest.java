@@ -37,7 +37,7 @@ final class StoredFormsBudgetTest {
   /** One member whose document pages are rows, one with slotted pages only. */
   @ParameterizedTest
   @CsvSource({"json-full-8, row-record:OBJECT", "json-temporal-aggregate, NodeKind.OBJECT"})
-  void manyPageMemberUsesConstantNativeScratch(final String name, final String record) throws Exception {
+  void manyPageMemberUsesConstantNativeScratch(final String name, final String recordText) throws Exception {
     // Oracle: the scanner budget in FMT-corpus-inventory, independent of page count.
     // A per-body output allocation (the reported failure) exceeds this bound.
     final CorpusMember member = CorpusMembers.all()
@@ -67,7 +67,7 @@ final class StoredFormsBudgetTest {
       final CountingAllocator allocator = new CountingAllocator(arena);
       final SortedSet<String> forms = StoredForms.of(declared, resource, allocator);
       assertTrue(forms.contains("PageKind.KEYVALUELEAFPAGE"));
-      assertTrue(forms.contains(record));
+      assertTrue(forms.contains(recordText));
       assertTrue(allocator.bytes > 0, "allocation counter must observe the scan");
       assertTrue(allocator.bytes <= 2L * (8 << 20) + 64, "native bytes: " + allocator.bytes);
       assertEquals(forms, StoredForms.of(declared, resource));

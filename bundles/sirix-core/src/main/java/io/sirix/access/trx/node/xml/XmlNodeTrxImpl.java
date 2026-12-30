@@ -1944,6 +1944,9 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  // Sonar S3776: runs for every node that is renamed and is kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   @Override
   public XmlNodeTrx setName(final QNm name) {
     requireNonNull(name);
@@ -2081,6 +2084,9 @@ final class XmlNodeTrxImpl extends
     }
   }
 
+  // Sonar S3776: runs for every value that is set and is kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   @Override
   public XmlNodeTrx setValue(final String value) {
     requireNonNull(value);

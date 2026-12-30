@@ -72,6 +72,8 @@ final class FlushPowerLossSimulationTest {
 
   @ParameterizedTest
   @MethodSource("stores")
+  // Sonar S2093: the inner statement closes the history; the outer one undoes what surrounds it.
+  @SuppressWarnings("java:S2093")
   void aPowerLossAtAnyWriteOrSyncLosesNothingThatWasCommitted(final Store store, final long seed) throws IOException {
     assumeTrue("true".equals(System.getProperty("sirix.crash.run")), "opt-in via -Dsirix.crash.run=true");
 

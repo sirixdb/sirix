@@ -60,7 +60,7 @@ final class NotEqualOverMixedNumbersTest {
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       store.create("db", "r", document(other));
       assertEquals(expected, count(chain, context, "$u.v ne " + literal));
-      assertEquals(RECORDS - expected, count(chain, context, "not($u.v ne " + literal + ")"));
+      assertEquals((long) RECORDS - expected, count(chain, context, "not($u.v ne " + literal + ")"));
       assertEquals(expectedAbove, count(chain, context, "$u.v ne " + literal + " and $u.id gt 100"));
     }
   }
@@ -93,7 +93,7 @@ final class NotEqualOverMixedNumbersTest {
   private static void requireNe(final SirixCompileChain chain, final SirixQueryContext context, final String literal,
       final int expected) {
     assertEquals(expected, count(chain, context, "$u.v ne " + literal));
-    assertEquals(100 - expected, count(chain, context, "not($u.v ne " + literal + ") and $u.id ge 0"));
+    assertEquals(100L - expected, count(chain, context, "not($u.v ne " + literal + ") and $u.id ge 0"));
   }
 
   private static long count(final SirixCompileChain chain, final SirixQueryContext context, final String predicate) {

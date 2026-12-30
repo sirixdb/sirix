@@ -61,7 +61,7 @@ final class LargeRowPageConformanceTest {
     for (int slot = 0; slot < objects * width; slot += width) {
       records.add(new RowRecordFixture(slot, 24, new long[] {5_000, slot + width, slot == 0
           ? -1
-          : slot - width, slot + 1, slot + width - 1}, width - 1, width - 1, 0, 0, -1, 1, null));
+          : slot - width, slot + 1, slot + (long) width - 1}, (long) width - 1, width - 1, 0, 0, -1, 1, null));
       for (int field = 1; field < width; field++) {
         records.add(new RowRecordFixture(slot + field, 50, new long[] {slot, -1, -1, -1, -1}, 0, 0, field, field, -1, 1,
             RowRecordFixture.text(field == 1
@@ -74,8 +74,8 @@ final class LargeRowPageConformanceTest {
 
   private static void requireRecords(final RowPage page, final List<RowRecordFixture> records) {
     final RowRecord reader = new RowRecord();
-    for (final RowRecordFixture record : records) {
-      RowPageReaderPropertyTest.requireRecord(page, reader, record, 0);
+    for (final RowRecordFixture fixture : records) {
+      RowPageReaderPropertyTest.requireRecord(page, reader, fixture, 0);
     }
   }
 
@@ -129,8 +129,8 @@ final class LargeRowPageConformanceTest {
     }
     // Each fragment has a third of the rows, which are two slots wide.
     final long[] live = new long[3 * 16];
-    for (final RowRecordFixture record : records) {
-      final int slot = record.slot();
+    for (final RowRecordFixture fixture : records) {
+      final int slot = fixture.slot();
       live[slot / 2 % 3 * 16 + (slot >>> 6)] |= 1L << slot;
     }
     final RowPage merged = RowPageOpener.current().merge(fragments, shapes.table(), live);

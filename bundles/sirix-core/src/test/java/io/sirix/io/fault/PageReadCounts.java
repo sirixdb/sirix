@@ -90,6 +90,7 @@ public final class PageReadCounts implements AutoCloseable {
         return future.thenApply(page -> count(method, page));
       }
       case null, default -> {
+        // No page was read.
       }
     }
     return result;

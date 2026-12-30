@@ -54,6 +54,8 @@ class FlushHistoryPropertyTest {
   }
 
   @Property(tries = 100)
+  // Sonar S2093: the inner statement closes the history; the outer one undoes what surrounds it.
+  @SuppressWarnings("java:S2093")
   void everyRevisionReadsAsTheModelSays(@ForAll("stores") final Store store, @ForAll("steps") final List<Step> steps)
       throws IOException {
     final Path directory = Files.createTempDirectory("sirix-flush-history-");

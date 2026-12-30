@@ -975,8 +975,8 @@ public final class ProjectionIndexCatalog {
     if (anchors == null || anchors.length == 0) {
       return null;
     }
-    final DataRecord record = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, reader);
-    return record instanceof SegmentDictionaryDirectoryNode directory
+    final DataRecord stored = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, reader);
+    return stored instanceof SegmentDictionaryDirectoryNode directory
         ? directory.segmentStarts()
         : null;
   }

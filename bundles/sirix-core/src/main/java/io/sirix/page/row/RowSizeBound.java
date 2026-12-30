@@ -219,7 +219,7 @@ public final class RowSizeBound {
     Arrays.fill(table, 0);
     int columns = 0;
     for (int i = 0; i < count; i++) {
-      final long key = (long) paths[i] << Byte.SIZE | classes[i];
+      final long key = (long) paths[i] << Byte.SIZE | classes[i] & 0xFFL;
       int slot = RowColumns.place(paths[i], classes[i]) & TABLE - 1;
       int stored;
       while ((stored = table[slot]) != 0 && keys[stored - 1] != key) {
