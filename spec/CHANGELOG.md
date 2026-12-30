@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
+  [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
+  Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page
+  unchanged, and a refused single-node call leaves the mutation count and automatic-commit state unchanged.
 - Add [FMT-274](FMT-disk-format.md#fmt-274--value-page) to FMT-277 and amend FMT-227 and FMT-307: the symbol
   tables and the whole text values of projections stand below a value page of their own, revision root slot 15,
   page kind 24 and index type 15, at the same numbers in JSON and XML. The name page holds names and NAME

@@ -72,4 +72,38 @@ final class UnstorableNumberTest {
       }
     }
   }
+
+  @ParameterizedTest
+  @MethodSource("numbers")
+  @Verifies("TXN-921")
+  void aRefusedNumberDoesNotTriggerAutoCommit(final Number number) {
+    final Path path = directory.resolve("store");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").build());
+      try (final JsonResourceSession session = database.beginResourceSession("data")) {
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,{\"a\":2}]"), JsonNodeTrx.Commit.NO);
+          writer.commit();
+        }
+        try (final JsonNodeTrx writer = session.beginNodeTrx(1)) {
+          final int revision = session.getMostRecentRevisionNumber();
+          writer.moveToFirstChild();
+          writer.moveToFirstChild();
+          writer.setNumberValue(7);
+          final long node = writer.getNodeKey();
+          final long sequence = writer.getMutationSequence();
+          assertThrows(SirixUsageException.class, () -> writer.setNumberValue(number));
+          assertThrows(SirixUsageException.class, () -> writer.insertNumberValueAsRightSibling(number));
+          assertEquals(revision, session.getMostRecentRevisionNumber());
+          assertEquals(sequence, writer.getMutationSequence());
+          assertEquals(node, writer.getNodeKey());
+          writer.rollback();
+          final StringWriter out = new StringWriter();
+          new JsonSerializer.Builder(session, out).build().call();
+          assertEquals("[1,{\"a\":2}]", out.toString());
+        }
+      }
+    }
+  }
 }

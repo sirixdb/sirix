@@ -4,7 +4,10 @@
 package io.sirix.access.trx.node.json;
 
 import io.brackit.query.atomic.QNm;
+import io.sirix.exception.UnstorableTextException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -61,5 +64,19 @@ final class ObjectNameQNmCacheTest {
     final var cache = new JsonNodeTrxImpl.ObjectNameQNmCache();
 
     assertThrows(NullPointerException.class, () -> cache.qNmFor(null));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void refusesUnstorableNamesOnBothCacheRoutes(final boolean oversized) {
+    final var cache = new JsonNodeTrxImpl.ObjectNameQNmCache();
+    final QNm valid = cache.qNmFor("valid");
+    final String invalid = (oversized
+        ? "x".repeat(JsonNodeTrxImpl.ObjectNameQNmCache.MAX_CACHED_NAME_LENGTH)
+        : "") + "\uD800";
+
+    assertThrows(UnstorableTextException.class, () -> cache.qNmFor(invalid));
+    assertEquals(1, cache.size());
+    assertSame(valid, cache.qNmFor("valid"));
   }
 }

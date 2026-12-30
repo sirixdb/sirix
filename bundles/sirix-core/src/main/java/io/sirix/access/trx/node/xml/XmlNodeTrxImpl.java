@@ -1586,8 +1586,6 @@ final class XmlNodeTrxImpl extends
         throw new SirixUsageException("Insert is not allowed if current node is not an ElementNode!");
       }
 
-      checkAccessAndCommitForInsert();
-
       final ElementNode element = (ElementNode) nodeReadOnlyTrx.getStructuralNode();
       final long elementKey = element.getNodeKey();
       for (int i = 0, namespCount = element.getNamespaceCount(); i < namespCount; i++) {
@@ -1599,6 +1597,7 @@ final class XmlNodeTrxImpl extends
         }
       }
       moveTo(elementKey);
+      checkAccessAndCommitForInsert();
 
       final long pathNodeKey = buildPathSummary
           ? pathSummaryWriter.getPathNodeKey(name, NodeKind.NAMESPACE)
