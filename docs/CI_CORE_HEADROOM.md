@@ -84,6 +84,40 @@ These estimates exclude runner setup, discovery and cleanup. Each job still has 
 No savings are assumed for shortening the four decoder diagnostic loops to 10 warmups and
 100 samples each. Dispatch and round-trip checks still run.
 
+## Test-task timeouts (2026-12-30)
+
+The Linux x86 `TestCore` job is 35 minutes. The [non-index hang](https://github.com/sirixdb/sirix/actions/runs/52424755584/job/162171560095)
+ran past that with no failing test: the log stopped in
+`CacheSizeMetricsIntegrationTest` during BufferManager reinit (ClockSweeper start/interrupt),
+then ~27 minutes of silence. The exact lock is not known; the change is diagnostics, not a
+product hang fix. `CacheSizeMetricsIntegrationTest` has a 60-second JUnit timeout with
+`TimeoutThreadDumpExtension`. `:sirix-core:test` itself is also capped so a hang fails the
+task instead of GitHub cancelling the job.
+
+Overhead from the [storage-lane split](#linux-storage-lane-2026-12-29): about 87 s to the first
+executor plus about 200 s of isolated prerequisite tasks, ~4.8 minutes. A 30-minute task
+timeout would leave almost no margin inside 35 minutes. Healthy non-index is about 20–22
+minutes. The Linux x86 cap is therefore **27 minutes** (~3 minutes of job margin after
+overhead; ~5–7 minutes above a healthy non-index run). Isolated prerequisite tasks are
+separate Test tasks (`copyTo` does not copy `timeout`); each is capped at **8 minutes** when
+`coreTestLane` is set. Together they were ~200 s.
+
+That 27-minute cap must **not** apply when `coreTestLane` is set on the cross-platform jobs
+(Windows, macOS, Linux arm64). Those jobs pass `-PexcludeHeavyTests` and have a 60-minute
+limit. A healthy [Windows core-non-index](https://github.com/sirixdb/sirix/actions/runs/52424755584/job/162171560278)
+run spent about 30 m 36 s in `:sirix-core:test`. Cross-platform lanes (`excludeHeavyTests`)
+get **50 minutes**. Unpartitioned local runs (no `coreTestLane`) stay uncapped.
+
+```bash
+./gradlew -q :sirix-core:printCoreTestTimeout
+./gradlew -q :sirix-core:printCoreTestTimeout -PcoreTestLane=non-index
+./gradlew -q :sirix-core:printCoreTestTimeout -PcoreTestLane=hot-property
+./gradlew -q :sirix-core:printCoreTestTimeout -PcoreTestLane=non-index -PexcludeHeavyTests=true
+./gradlew -q :sirix-core:printCoreTestTimeout -PcoreTestLane=index -PexcludeHeavyTests=true
+```
+
+prints `core-test-timeout=none`, `27m`, `27m`, `50m`, `50m`.
+
 ## Coverage and gating
 
 All Linux x86 lanes invoke the existing `:sirix-core:test` task, with all of its existing

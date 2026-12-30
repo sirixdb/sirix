@@ -1,4 +1,5 @@
 import java.io.File
+import java.time.Duration
 import org.gradle.api.GradleException
 import org.gradle.api.tasks.util.PatternSet
 import org.gradle.testing.jacoco.tasks.JacocoReport
@@ -162,6 +163,15 @@ tasks.register('verifyCoreTestLanes') {
     }
 }
 
+tasks.register('printCoreTestTimeout') {
+    group = 'verification'
+    description = 'Print the :sirix-core:test timeout for the current coreTestLane and excludeHeavyTests'
+    doLast {
+        def timeout = tasks.named('test', Test).get().timeout.orNull
+        println(timeout == null ? 'core-test-timeout=none' : "core-test-timeout=${timeout.toMinutes()}m")
+    }
+}
+
 test {
     // Inline fault injection redefines shared hot classes; run those isolated suites last.
     systemProperty 'junit.jupiter.testclass.order.default', 'org.junit.jupiter.api.ClassOrderer$OrderAnnotation'
@@ -170,6 +180,14 @@ test {
     def coreTestLane = providers.gradleProperty('coreTestLane').orNull
     // Cross-platform jobs omit heavy tests and keep all non-index packages together.
     def excludeHeavy = project.hasProperty('excludeHeavyTests')
+    // Hang diagnostics: a hung worker must fail the task instead of GitHub cancelling the job
+    // with no failing test (CacheSizeMetricsIntegrationTest / ClockSweeper reinit, run
+    // 52424755584). Caps and the Linux x86 versus cross-platform split:
+    // docs/CI_CORE_HEADROOM.md#test-task-timeouts-2026-12-30. Unpartitioned local runs stay
+    // uncapped. Per-test dump: that class's @Timeout.
+    if (coreTestLane != null) {
+        timeout = Duration.ofMinutes(excludeHeavy ? 50 : 27)
+    }
     if (coreTestLane == 'remaining') {
         exclude hotPropertyClasses
     } else if (coreTestLane != null) {
@@ -641,6 +659,12 @@ gradle.projectsEvaluated {
             if (isolatedTest.name != 'durabilityTest') {
                 isolatedTest.enabled = !(providers.gradleProperty('coreTestLane').orNull in
                         ['hot-property', 'remaining-index', 'storage', 'index'])
+            }
+            // copyTo does not copy AbstractTestTask.timeout. Bound a hung prerequisite so it
+            // cannot consume the whole Linux 35-minute job (CI_CORE_HEADROOM.md: ~200 s for all
+            // isolated tasks together). Local unpartitioned runs stay uncapped.
+            if (providers.gradleProperty('coreTestLane').orNull != null) {
+                isolatedTest.timeout = Duration.ofMinutes(8)
             }
         }
     }
