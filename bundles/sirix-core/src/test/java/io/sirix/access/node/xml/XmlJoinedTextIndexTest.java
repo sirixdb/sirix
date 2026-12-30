@@ -20,7 +20,7 @@ import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.roaringbitmap.longlong.LongIterator;
 
 import java.nio.file.Path;
@@ -76,17 +76,22 @@ final class XmlJoinedTextIndexTest {
   @TempDir
   Path directory;
 
+  /** A resource can keep a value index, path statistics or both; neither depends on the other. */
   @ParameterizedTest
-  @EnumSource(Edit.class)
-  void aJoinedTextIsNotIndexedAnyMore(final Edit edit) {
+  @CsvSource({"REMOVE,true,true", "REMOVE,true,false", "REMOVE,false,true", "MOVE_AWAY,true,true",
+      "MOVE_AWAY,true,false", "MOVE_AWAY,false,true", "REPLACE_BY_TEXT,true,true", "REPLACE_BY_TEXT,true,false",
+      "REPLACE_BY_TEXT,false,true"})
+  void aJoinedTextIsNotIndexedAnyMore(final Edit edit, final boolean indexed, final boolean statistics) {
     Databases.createXmlDatabase(new DatabaseConfiguration(directory.resolve("db")));
     try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(directory.resolve("db"))) {
       database.createResource(
-          ResourceConfiguration.newBuilder("r").buildPathSummary(true).buildPathStatistics(true).build());
+          ResourceConfiguration.newBuilder("r").buildPathSummary(true).buildPathStatistics(statistics).build());
       try (final XmlResourceSession session = database.beginResourceSession("r");
           final XmlNodeTrx writer = session.beginNodeTrx()) {
         final IndexDef values = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, IndexDef.DbType.XML);
-        session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(values), writer);
+        if (indexed) {
+          session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(values), writer);
+        }
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r><t/><p>left<e/>right</p></r>"),
             XmlNodeTrx.Commit.No);
         writer.commit();
@@ -110,14 +115,20 @@ final class XmlJoinedTextIndexTest {
         assertEquals(1, writer.getChildCount());
         writer.moveToFirstChild();
         assertEquals(joined, writer.getValue());
-        assertEquals(List.of(), lookup(writer, values, "left"));
-        assertEquals(List.of(), lookup(writer, values, "right"));
-        assertEquals(List.of(left), lookup(writer, values, joined));
+        if (indexed) {
+          assertEquals(List.of(), lookup(writer, values, "left"));
+          assertEquals(List.of(), lookup(writer, values, "right"));
+          assertEquals(List.of(left), lookup(writer, values, joined));
+        }
         writer.commit();
-        // The statistics of a writer wait for its commit.
-        assertEquals(List.of(), lookup(writer, values, "right"));
-        assertEquals(List.of(left), lookup(writer, values, joined));
-        assertEquals(1, valuesBelow(writer, parent));
+        if (indexed) {
+          assertEquals(List.of(), lookup(writer, values, "right"));
+          assertEquals(List.of(left), lookup(writer, values, joined));
+        }
+        if (statistics) {
+          // The statistics of a writer wait for its commit.
+          assertEquals(1, valuesBelow(writer, parent));
+        }
       }
     }
   }
