@@ -438,4 +438,19 @@ final class CompactReferenceBlockTest {
     out.writeBytes(second);
     return out.toByteArray();
   }
+
+  /** A child is found in the caches by its key and the identifiers of its resource. */
+  @Test
+  @Verifies("FMT-228")
+  void everyChildOfAnIndexParentGetsTheIdentifiersOfItsResource() {
+    final HOTIndirectPage parent = HOTIndirectPage.createBiNode(11, 5, 3, new PageReference().setKey(8_000),
+        new PageReference().setKey(16_000));
+
+    PageUtils.fixupPageReferenceIds(parent, 17, 19);
+
+    for (int child = 0; child < 2; child++) {
+      assertEquals(17, parent.getChildReference(child).getDatabaseId());
+      assertEquals(19, parent.getChildReference(child).getResourceId());
+    }
+  }
 }

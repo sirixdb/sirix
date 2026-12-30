@@ -5,6 +5,7 @@ package io.sirix.page;
 
 import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
+import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
@@ -13,6 +14,7 @@ import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.OlderFragmentChecksumsWireTest.Kind;
 import io.sirix.page.interfaces.Page;
 import io.sirix.spec.Verifies;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -92,6 +94,35 @@ final class OlderFragmentChecksumsAllocationBudgetTest {
     for (final int older : new int[] {1, 2, 7, 255}) {
       assertEquals(arrayBytes(older), bytesOf(new Decode(image(kind, checksums(older)))) - plain,
           kind + " with " + older + " older fragments");
+    }
+  }
+
+  /**
+   * A commit copies each index leaf that it changes. The map of the side pages is made once, in its
+   * final size, and a leaf with up to two side pages has room for them without another map.
+   */
+  @Test
+  void aCopyOfAnIndexLeafMakesItsSideMapOnce() {
+    ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
+    final long without = copyBytes(0);
+    final long perSidePage = copyBytes(1) - without;
+    assertEquals(2 * perSidePage, copyBytes(2) - without);
+    for (final int sidePages : new int[] {3, 17, 100}) {
+      assertEquals(sidePages * perSidePage + bytesOf(() -> new Long2ObjectOpenHashMap<PageReference>(sidePages)),
+          copyBytes(sidePages) - without, sidePages + " side pages");
+    }
+  }
+
+  private static long copyBytes(final int sidePages) {
+    try (HOTLeafPage leaf = new HOTLeafPage(42, 4, IndexType.PROJECTION)) {
+      for (int i = 0; i < sidePages; i++) {
+        leaf.setPageReference(1L << 16 | i, new PageReference().setKey(4_096L + 8L * i));
+      }
+      return bytesOf(() -> {
+        try (HOTLeafPage copy = leaf.copyForRevision(5)) {
+          return copy;
+        }
+      });
     }
   }
 
