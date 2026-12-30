@@ -631,11 +631,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Document record reads that went to a page this transaction had already written out (diagnostics).
    */
   static final LongAdder DURABLE_DOCUMENT_RECORD_READS = new LongAdder();
-  // Swizzled overflow payloads are not bounded by a page's native allocation. Preserve the
-  // immediate-release route when that diagnostic mode explicitly requests retaining them.
   private static final boolean CACHE_RECORD_READ_PAGES =
-      !"false".equals(System.getProperty("sirix.writer.cacheRecordReadPages"))
-          && !Boolean.getBoolean("sirix.overflow.swizzleIndexPages");
+      !"false".equals(System.getProperty("sirix.writer.cacheRecordReadPages"));
 
   @Nullable
   WriterRecordPageCache cachedRecordReadPagesForTesting() {
@@ -4783,8 +4780,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private void restoreOverflowRecords(final KeyValueLeafPage page) {
     for (final Map.Entry<Long, PageReference> entry : page.referenceEntrySet()) {
       final long key = entry.getKey();
-      if (page.getRecord(StorageEngineReader.recordPageOffset(key)) != null
-          || (carriesSymbolTable(page) && !IOStorage.isSpillKey(entry.getValue().getKey()))) {
+      final long storageKey = entry.getValue().getKey();
+      // Stored carriers are canonical raw and independent of the leaf's FSST table. Restore
+      // spills and missing unwritten records for final encoding.
+      if ((!IOStorage.isSpillKey(storageKey) && storageKey != Constants.NULL_ID_LONG)
+          || page.getRecord(StorageEngineReader.recordPageOffset(key)) != null) {
         continue;
       }
       final DataRecord record = storageEngineReader.readDetachedRecord(page, key);

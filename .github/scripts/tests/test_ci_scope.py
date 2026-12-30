@@ -724,8 +724,8 @@ class ArtifactRetryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp)
             modules = {'sirix-core': ['A.java'], 'sirix-rest-api': ['B.java']}
-            changed = {'sirix-core': {'A.java': list(range(1, 4002))},
-                       'sirix-rest-api': {'B.java': list(range(1, 4002))}}
+            changed = {'sirix-core': {'A.java': list(range(1, 25602))},
+                       'sirix-rest-api': {'B.java': list(range(1, 25602))}}
             (output / 'selection.json').write_text(json.dumps({'modules': modules, 'changed_lines': changed}))
             return pr_mutation.list_parts(output)
 
@@ -755,7 +755,7 @@ class ArtifactRetryTest(unittest.TestCase):
         self.assertEqual({upload.name for key, upload in core.items() if key[0] == 'Verdict'}, {'ci-verdict'})
         self.assertEqual({upload.name for key, upload in core.items() if key[0] == 'MutationParts'},
                          {f'{lane}-part-{number}' for lane in ('pr-mutation', 'pr-mutation-rest')
-                          for number in range(1, 11)})
+                          for number in range(1, 65)})
         self.assertEqual({upload.name for upload in digest.values()},
                          {'corpus-ubuntu-latest', 'corpus-ubuntu-24.04-arm',
                           'corpus-macos-latest', 'corpus-windows-latest'})
