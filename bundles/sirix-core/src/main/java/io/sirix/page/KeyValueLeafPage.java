@@ -4777,7 +4777,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * Immutable once built. For a read-only resource session the page's content doesn't change, so
    * invalidation isn't needed.
    */
-  private volatile Int2ObjectOpenHashMap<int[]> objectKeySlotsByName;
+  volatile Int2ObjectOpenHashMap<int[]> objectKeySlotsByName;
   private static final int[] EMPTY_INT_ARRAY = new int[0];
 
   /** Thread-local scratch for SIMD findMatchingSlots output. Avoids per-page int[] alloc. */

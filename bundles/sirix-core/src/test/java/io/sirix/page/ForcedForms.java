@@ -212,6 +212,11 @@ public final class ForcedForms implements AutoCloseable {
     throw new IllegalStateException("No bit of the page damages a link and nothing else");
   }
 
+  /** Whether somebody has asked a loaded page for the records of a name, which a scan of lanes does not need. */
+  public static boolean isSearchedByName(final KeyValueLeafPage page) {
+    return page.objectKeySlotsByName != null;
+  }
+
   /** Whether a stored image is a row page, for tests that look into a file. */
   public static boolean isRowPage(final Page page) {
     return page instanceof KeyValueLeafPage leaf && leaf.holdsRows();

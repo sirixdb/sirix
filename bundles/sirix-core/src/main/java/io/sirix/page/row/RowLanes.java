@@ -41,6 +41,9 @@ import java.util.Objects;
  */
 public final class RowLanes {
 
+  /** Of {@link #textsOfWholePage}: the page has to be opened. */
+  public static final int NOT_KNOWN = -1;
+
   /** The field is in no row of the group: it is missing from their objects. */
   public static final int MISSING = -1;
 
@@ -1037,7 +1040,7 @@ public final class RowLanes {
    *
    * @param next a page of which nothing is beside its rows
    * @param target gets each text of the field once; it has room for {@link RowRecords#SLOTS}
-   * @return how many texts there are; -1 if the page has to be opened, because the field has other values or no dictionary, or nobody knows that
+   * @return how many texts there are; {@link #NOT_KNOWN} if the page has to be opened, because the field has other values or no dictionary, or nobody knows that
    *         the rows are live
    */
   public int textsOfWholePage(final RowPage next, final long[] target) {
@@ -1045,7 +1048,7 @@ public final class RowLanes {
     groups = 0;
     otherCount = 0;
     if (!next.isWhole() || !next.hasValues() || fields != 1 || paths[0] <= 0) {
-      return -1;
+      return NOT_KNOWN;
     }
     useTableOf(next);
     final int usedShapes = next.usedShapes();
@@ -1058,13 +1061,13 @@ public final class RowLanes {
       }
       final long head = templateHeads[at + 2];
       if (templateRecords[at] == ONE_BY_ONE || ShapeEntry.valueClass(head) != ValueClass.TEXT) {
-        return -1;
+        return NOT_KNOWN;
       }
       if (!found) {
         found = true;
         toTexts(next, shape, head);
         if (different() == 0) {
-          return -1;
+          return NOT_KNOWN;
         }
       }
     }
