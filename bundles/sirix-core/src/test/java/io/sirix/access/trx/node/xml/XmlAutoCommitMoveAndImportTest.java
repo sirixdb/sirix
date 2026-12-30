@@ -13,6 +13,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.counts.CountModel;
 import io.sirix.service.xml.serialize.XmlSerializer;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.spec.Verifies;
 import io.brackit.query.atomic.QNm;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,13 +25,14 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Two XML defects of an auto-committing write transaction, both met when the automatic commit falls
- * inside the operation:
+ * Three XML defects of an auto-committing write transaction, both met when the automatic commit
+ * falls inside the operation:
  *
  * <ul>
  * <li>a subtree move read the moved record, and for a sibling move the anchor, before the check
@@ -38,7 +40,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * relinked from stale records;</li>
  * <li>a subtree import switched per-insert hash and count maintenance off and repaired both in one
  * pass after the shredder, which cannot reach a revision an automatic commit already
- * published.</li>
+ * published;</li>
+ * <li>a removal between two texts merged them through a public value update, whose check could
+ * commit while the removed subtree was gone but still linked.</li>
  * </ul>
  *
  * <p>
@@ -119,6 +123,46 @@ final class XmlAutoCommitMoveAndImportTest {
         settings + " import, maxNodes " + maxNodes + ", " + afterCommit);
   }
 
+  @ParameterizedTest(name = "{0} maxNodes={1}")
+  @CsvSource({"COUNTS_ROLLING,1", "COUNTS_ROLLING,2", "COUNTS_ROLLING,3", "COUNTS_ROLLING,4", "COUNTS_ROLLING,5",
+      "COUNTS_ROLLING,6", "COUNTS_ROLLING,7", "COUNTS_NONE,1", "COUNTS_NONE,2", "COUNTS_NONE,3", "COUNTS_NONE,4",
+      "COUNTS_NONE,5", "COUNTS_NONE,6", "COUNTS_NONE,7"})
+  @DisplayName("no automatic commit publishes half of a removal that merges two texts")
+  @Verifies("TXN-309")
+  void removalThatMergesTextsAcrossAnAutoCommit(final CountModel.Settings settings, final int maxNodes)
+      throws Exception {
+    final Path database =
+        CountModel.XML.create(Files.createDirectories(temporary.resolve("remove" + settings + maxNodes)), settings);
+    final int head;
+    try (final Database<?> db = CountModel.XML.open(database);
+        final ResourceSession<?, ?> session = CountModel.XML.session(db);
+        final XmlNodeTrx writer = (XmlNodeTrx) session.beginNodeTrx(maxNodes)) {
+      writer.moveToDocumentRoot();
+      writer.insertElementAsFirstChild(new QNm("r"));
+      writer.insertElementAsFirstChild(new QNm("a"));
+      writer.insertTextAsFirstChild("one");
+      writer.insertElementAsRightSibling(new QNm("b"));
+      final long removed = writer.getNodeKey();
+      writer.insertTextAsRightSibling("two");
+      writer.moveTo(removed);
+      writer.remove();
+      writer.commit();
+      head = session.getMostRecentRevisionNumber();
+    }
+    final List<String> states = List.of("<r/>", "<r><a/></r>", "<r><a>one</a></r>", "<r><a>one<b/></a></r>",
+        "<r><a>one<b/>two</a></r>", "<r><a>onetwo</a></r>");
+    int state = 0;
+    for (int revision = 1; revision <= head; revision++) {
+      final String document = serialized(database, revision);
+      final int found = states.indexOf(document);
+      assertTrue(found >= state, "revision " + revision + " is no state the edits passed through: " + document);
+      state = found;
+    }
+    assertEquals(states.size() - 1, state, "the last revision holds the removal");
+    CountModel.XML.assertEveryRevisionExactAfterColdReopen(database,
+        settings + " removal between texts, maxNodes " + maxNodes);
+  }
+
   private static final int A = 0;
   private static final int B = 1;
   private static final int C = 2;
@@ -142,11 +186,19 @@ final class XmlAutoCommitMoveAndImportTest {
   }
 
   private static String serialized(final Path database) throws Exception {
+    return serialized(database, -1);
+  }
+
+  /** The document in a revision, or in the latest one for a negative number. */
+  private static String serialized(final Path database, final int revision) throws Exception {
     Databases.clearGlobalCaches();
     try (final Database<?> db = CountModel.XML.open(database);
         final XmlResourceSession session = (XmlResourceSession) CountModel.XML.session(db)) {
       final ByteArrayOutputStream output = new ByteArrayOutputStream();
-      XmlSerializer.newBuilder(session, output).build().call();
+      final XmlSerializer.XmlSerializerBuilder serializer = revision < 0
+          ? XmlSerializer.newBuilder(session, output)
+          : XmlSerializer.newBuilder(session, output, revision);
+      serializer.build().call();
       return output.toString(StandardCharsets.UTF_8);
     }
   }

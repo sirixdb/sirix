@@ -237,6 +237,10 @@
   difference of 0 to 64 bits, sums of up to 128 bits. This replaces the eight-byte form (format 5) and
   the integer and string items of group keys, which the change log shares;
   [FMT-404](FMT-disk-format.md#fmt-404--one-form-of-every-persisted-structure) lists both as removed.
+  A part states its widths and counts as octets and the lengths of its numbers as half bytes, all at
+  places that its kind and the declared lanes fix, so a reader checks them eight bytes at a time and
+  finds a number by adding lengths. A point read names the lanes it asks for and reads no base, sum,
+  vector or candidate of another.
 - Add [FMT-241](FMT-disk-format.md#fmt-241--node-history-page),
   [FMT-242](FMT-disk-format.md#fmt-242--refusal-of-a-damaged-node-history-page) and
   [FMT-243](FMT-disk-format.md#fmt-243--node-history-is-read-in-place).
@@ -343,6 +347,38 @@
   reference count is the number of records naming the class, and the summary equals the one a fresh
   import of the same document builds. A rename that splits or merges path classes re-attributes the
   whole renamed subtree.
+- Add [TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision):
+  what is true after each write, short write, file extension and force of a commit fails, in the
+  order of the writes; what the next commit does in the same and in a new process; that an open goes
+  back to the newest complete revision, says so in the log and refuses a store whose intact beacons
+  name an unreadable revision; that a commit without its diff file returns and a later diff is
+  computed; that closing a finished writer releases it; and that a failure in a derived resource does
+  not keep the database from closing.
+- Specify [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry)
+  in seven clauses and implement it: when the outcome of a commit is unknown (a failed durability
+  barrier in any phase, or any failure between the start of hardening and the commit point), the
+  fields of `CommitOutcomeUnknownException`, the fence that refuses every write and issues no
+  further force until the open database closes, which revision a session opened during the fence
+  shows, what close does, how a reopen ends the fence, the
+  resolution by `ResourceSession.resolveCommitOutcome`, and what REST, MCP, the command line and the
+  query store report. The first recovery after a reopen writes both beacons of the accepted frontier
+  again, so that the resolved outcome survives a power failure; a truncation whose barrier failed
+  leaves the history in doubt and refuses every write until the reopen; a timed commit is reported by the next
+  operation or the close; and an operation refused because of another transaction's commit is told
+  apart from that commit. [TXN-704](TXN-transactions-durability.md#txn-704--unknown-async-outcome-fences-the-resource)
+  moves from designed to partial; a failure inside hardening leaves
+  [TXN-305](TXN-transactions-durability.md#txn-305--known-pre-commit-point-failure).
+  [JAPI-106](JAPI-java-api.md#japi-106--errors-preserve-outcome-distinctions) gains the three
+  declarations in the stable manifest, and
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) the response of an unknown
+  outcome.
+- Amend [CONV-202](CONV-conventions.md#conv-202--pr-mutation-verdict-with-dispositions) with one
+  exception to "an uncovered mutant is never dispositioned": a mutant that removes a call which ends
+  the JVM (`System.exit`, `Runtime.exit`, `Runtime.halt`) may have a `killed-out-of-lane` entry,
+  whose named test runs the program in its own process. The reporter decides it from the reported
+  mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
+  and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
+  other uncovered mutant stays refused.
 - Add [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary) and
   [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary). The first writes
   down what a column's string dictionary promises in every revision. The second bounds what a

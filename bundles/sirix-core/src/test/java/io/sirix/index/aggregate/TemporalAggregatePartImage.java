@@ -14,7 +14,7 @@ import java.util.TreeSet;
 
 /**
  * A plain model of a stored aggregate part, written from FMT-601 alone: ordinary collections, exact
- * numbers and one bit at a time. It shares no code with the engine's encoder or reader.
+ * numbers and one bit or one byte at a time. It shares no code with the engine's encoder or reader.
  */
 final class TemporalAggregatePartImage {
   /** One signed interval change. A null value means that the record has none in this lane. */
@@ -277,6 +277,9 @@ final class TemporalAggregatePartImage {
     return BigInteger.valueOf(value).bitLength();
   }
 
+  /**
+   * An unsigned LEB128 number of minimal length, the form of the numbers of a group head (FMT-602).
+   */
   static void unsigned(final ByteArrayOutputStream out, final BigInteger value) {
     BigInteger rest = value;
     while (rest.bitLength() > 7) {
@@ -286,40 +289,57 @@ final class TemporalAggregatePartImage {
     out.write(rest.intValue());
   }
 
-  static void signed(final ByteArrayOutputStream out, final long value) {
+  /** A signed number as the unsigned one that is stored: 0, -1, 1, -2 become 0, 1, 2, 3. */
+  static BigInteger zigzag(final long value) {
     final BigInteger doubled = BigInteger.valueOf(value).shiftLeft(1);
-    unsigned(out, value < 0
+    return value < 0
         ? doubled.negate().subtract(BigInteger.ONE)
-        : doubled);
+        : doubled;
   }
 
-  private static void describe(final ByteArrayOutputStream out, final Column column) {
-    out.write(column.width);
-    signed(out, column.base.longValueExact());
+  /**
+   * The bytes before the packed region: kind, height and lanes, the octets, a half byte with the
+   * length of each number, then the numbers in their fewest bytes.
+   */
+  static byte[] header(final int kind, final int height, final int lanes, final List<Integer> octets,
+      final List<BigInteger> numbers) {
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.write(kind);
+    out.write(height);
+    out.write(lanes);
+    octets.forEach(out::write);
+    for (int number = 0; number < numbers.size(); number += 2) {
+      final int low = (numbers.get(number).bitLength() + 7) / 8;
+      final int high = number + 1 < numbers.size()
+          ? (numbers.get(number + 1).bitLength() + 7) / 8
+          : 0;
+      out.write(low + 16 * high);
+    }
+    for (final BigInteger number : numbers) {
+      for (int at = 0; at < (number.bitLength() + 7) / 8; at++) {
+        out.write(number.shiftRight(8 * at).intValue() & 255);
+      }
+    }
+    return out.toByteArray();
   }
 
   byte[] encode() {
-    final ByteArrayOutputStream out = new ByteArrayOutputStream();
-    out.write(tree
-        ? 1
-        : 2);
-    out.write(height);
-    out.write(lanes.size());
-    unsigned(out, BigInteger.valueOf(endpoints.size()));
-    final ByteArrayOutputStream descriptors = new ByteArrayOutputStream();
+    final List<Integer> octets = new ArrayList<>();
+    final List<BigInteger> numbers = new ArrayList<>();
     final Bits packed = new Bits();
-    if (!endpoints.isEmpty()) {
-      totalsTables(descriptors, packed);
+    numbers.add(BigInteger.valueOf(endpoints.size()));
+    totalsTables(octets, numbers, packed);
+    if (!tree) {
+      candidateTables(octets, numbers, packed);
+    } else if (lanes.stream().anyMatch(Lane::extrema)) {
+      final int vectorBits = treeTables(octets, numbers, packed);
+      numbers.add(1, BigInteger.valueOf(nodes.size()));
+      numbers.add(2, BigInteger.valueOf(vectorBits));
     }
-    if (tree) {
-      unsigned(out, BigInteger.valueOf(nodes.size()));
-      if (!nodes.isEmpty()) {
-        treeTables(out, descriptors, packed);
-      }
-    } else {
-      candidateTables(out, descriptors, packed);
-    }
-    out.writeBytes(descriptors.toByteArray());
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    out.writeBytes(header(tree
+        ? 1
+        : 2, height, lanes.size(), octets, numbers));
     final byte[] region = new byte[(packed.size + 7) / 8];
     final byte[] set = packed.bits.toByteArray();
     System.arraycopy(set, 0, region, 0, set.length);
@@ -343,7 +363,7 @@ final class TemporalAggregatePartImage {
     return weight;
   }
 
-  private void totalsTables(final ByteArrayOutputStream descriptors, final Bits packed) {
+  private void totalsTables(final List<Integer> octets, final List<BigInteger> numbers, final Bits packed) {
     long all = 0;
     for (final long endpoint : endpoints) {
       all |= endpoint;
@@ -353,23 +373,25 @@ final class TemporalAggregatePartImage {
         : BigInteger.valueOf(all).getLowestSetBit();
     final List<Long> shifted = endpoints.stream().map(endpoint -> endpoint >> shift).toList();
     final Column coordinates = column(shifted, 63);
-    descriptors.write(shift);
-    descriptors.write(coordinates.width);
-    unsigned(descriptors, coordinates.base);
+    octets.add(shift);
+    octets.add(coordinates.width);
+    numbers.add(coordinates.base);
     shifted.forEach(endpoint -> packed.add(endpoint, coordinates));
     final Column count = column(counts, 64);
-    describe(descriptors, count);
+    octets.add(count.width);
+    numbers.add(zigzag(count.base.longValueExact()));
     final List<Column> absent = new ArrayList<>();
     final List<Column> totals = new ArrayList<>();
     for (int lane = 0; lane < lanes.size(); lane++) {
       absent.add(column(missing.get(lane), 64));
-      describe(descriptors, absent.getLast());
+      octets.add(absent.getLast().width);
+      numbers.add(zigzag(absent.getLast().base.longValueExact()));
       totals.add(new Column(sums.get(lane), minimumWidth));
       if (lanes.get(lane).sum()) {
         final BigInteger base = totals.getLast().base;
-        descriptors.write(totals.getLast().width);
-        signed(descriptors, base.longValue());
-        signed(descriptors, base.shiftRight(64).longValueExact() - (base.longValue() >> 63));
+        octets.add(totals.getLast().width);
+        numbers.add(zigzag(base.longValue()));
+        numbers.add(zigzag(base.shiftRight(64).longValueExact() - (base.longValue() >> 63)));
       }
     }
     for (int row = 0; row < endpoints.size(); row++) {
@@ -383,10 +405,11 @@ final class TemporalAggregatePartImage {
     }
   }
 
-  private void treeTables(final ByteArrayOutputStream out, final ByteArrayOutputStream descriptors, final Bits packed) {
+  /** The columns and tables of the nodes and their vectors; returns the bits of the vector table. */
+  private int treeTables(final List<Integer> octets, final List<BigInteger> numbers, final Bits packed) {
     final Column identity = column(nodes.stream().map(Node::id).toList(), 63);
-    descriptors.write(identity.width);
-    unsigned(descriptors, identity.base);
+    octets.add(identity.width);
+    numbers.add(identity.base);
     final List<Column> sizes = new ArrayList<>();
     final List<Column> values = new ArrayList<>();
     final List<Column> excess = new ArrayList<>();
@@ -407,9 +430,11 @@ final class TemporalAggregatePartImage {
       values.add(column(value, 64));
       excess.add(column(over, 64));
       if (lanes.get(lane).extrema()) {
-        descriptors.write(sizes.getLast().width);
-        describe(descriptors, values.getLast());
-        describe(descriptors, excess.getLast());
+        octets.add(sizes.getLast().width);
+        octets.add(values.getLast().width);
+        numbers.add(zigzag(values.getLast().base.longValueExact()));
+        octets.add(excess.getLast().width);
+        numbers.add(zigzag(excess.getLast().base.longValueExact()));
       }
     }
     final Bits vectors = new Bits();
@@ -428,7 +453,6 @@ final class TemporalAggregatePartImage {
         }
       }
     }
-    unsigned(out, BigInteger.valueOf(vectors.size));
     for (final Node node : nodes) {
       packed.add(node.id(), identity);
       packed.add(BigInteger.valueOf(node.left() + 1L), bits(nodes.size()));
@@ -446,21 +470,19 @@ final class TemporalAggregatePartImage {
     for (int bit = 0; bit < vectors.size; bit++) {
       packed.bits.set(packed.size++, vectors.bits.get(bit));
     }
+    return vectors.size;
   }
 
-  private void candidateTables(final ByteArrayOutputStream out, final ByteArrayOutputStream descriptors,
-      final Bits packed) {
+  private void candidateTables(final List<Integer> octets, final List<BigInteger> numbers, final Bits packed) {
     for (int lane = 0; lane < lanes.size(); lane++) {
       if (!lanes.get(lane).extrema()) {
         continue;
       }
       final List<Candidate> rows = candidates.get(lane);
-      out.write(rows.size());
-      if (rows.isEmpty()) {
-        continue;
-      }
       final Column value = column(rows.stream().map(Candidate::value).toList(), 64);
-      describe(descriptors, value);
+      octets.add(rows.size());
+      octets.add(value.width);
+      numbers.add(zigzag(value.base.longValueExact()));
       for (final Candidate row : rows) {
         packed.add(BigInteger.valueOf(row.from()), bits(endpoints.size() - 1L));
         packed.add(BigInteger.valueOf(row.to()), bits(endpoints.size() - 1L));

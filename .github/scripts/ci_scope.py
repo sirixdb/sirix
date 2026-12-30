@@ -14,8 +14,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 PULL_REQUEST, DEPLOYING, NOT_PULL_REQUEST = 'pull_request', 'push or schedule', 'not pull_request'
 
@@ -359,6 +362,85 @@ def own_result(need):
     return 'failure' if need['result'] == 'success' and outcome != 'success' else need['result']
 
 
+JOB_PAGE_SIZE = 25
+JOB_FETCH_SECONDS = 240  # Leave time for checkout, judgment and artifact upload in the five-minute job.
+
+
+def rate_limited(error):
+    return error.code == 429 or (error.code == 403 and (
+        'Retry-After' in error.headers or error.headers.get('X-RateLimit-Remaining') == '0'
+        or b'secondary rate limit' in error.read().lower()))
+
+
+def retry_delay(error, attempt, limited):
+    delay = 2 ** attempt
+    if limited:
+        if 'Retry-After' in error.headers:
+            delay = max(delay, int(error.headers['Retry-After']))
+        elif error.headers.get('X-RateLimit-Remaining') == '0':
+            delay = max(delay, int(error.headers['X-RateLimit-Reset']) - time.time())
+        else:
+            delay *= 60
+    return delay
+
+
+def read_job_page(request, deadline):
+    for attempt in range(4):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('job evidence fetch exceeded its time budget')
+        limited = False
+        try:
+            with urlopen(request, timeout=min(10, remaining)) as response:
+                return json.load(response)
+        except HTTPError as error:
+            limited = rate_limited(error)
+            if not (500 <= error.code < 600 or limited):
+                raise
+            failure = error
+        except URLError as error:
+            if not isinstance(error.reason, TimeoutError):
+                raise
+            failure = error
+        except TimeoutError as error:
+            failure = error
+        if attempt == 3:
+            raise failure
+        delay = retry_delay(failure, attempt, limited)
+        if time.monotonic() + delay >= deadline:
+            raise TimeoutError('job evidence retry exceeds its time budget') from failure
+        print(f'ci_scope: retrying job page in {delay}s after {failure}', file=sys.stderr)
+        time.sleep(delay)
+
+
+def fetch_jobs(api, repository, run_id, token):
+    """Fetch every attempt, refusing incomplete evidence or a changing total before judgment."""
+    deadline = time.monotonic() + JOB_FETCH_SECONDS
+    pages, seen = [], set()
+    total = None
+    fetched = 0
+    while total is None or fetched < total:
+        page = len(pages) + 1
+        request = Request(f'{api}/repos/{repository}/actions/runs/{run_id}/jobs'
+                          f'?filter=all&per_page={JOB_PAGE_SIZE}&page={page}',
+                          headers={'Authorization': f'Bearer {token}',
+                                   'Accept': 'application/vnd.github+json'})
+        evidence = read_job_page(request, deadline)
+        count, jobs = evidence['total_count'], evidence['jobs']
+        if type(count) is not int or count < 0 or (total is not None and count != total):
+            raise ValueError('job evidence total_count is invalid or changed between pages')
+        total = count
+        if len(jobs) != min(JOB_PAGE_SIZE, total - fetched):
+            raise ValueError('job evidence page size disagrees with total_count')
+        for job in jobs:
+            if job['id'] in seen:
+                raise ValueError('duplicate job ID in paginated evidence')
+            seen.add(job['id'])
+        fetched += len(jobs)
+        pages.append(evidence)
+    return pages
+
+
 def latest_job_results(pages, run_id, current_attempt, declared_checks):
     if run_id <= 0 or current_attempt <= 0:
         raise ValueError('invalid workflow run identity')
@@ -390,8 +472,11 @@ def run_verdict(args):
         plan = {name: {'run': True, 'reason': 'there is no plan'} for name in JOBS}
     individual = {}
     parts = json.loads(os.environ.get('MUTATION_PARTS') or '[]')
-    if args.jobs:
-        individual = latest_job_results(json.loads(args.jobs.read_text()),
+    if args.fetch_jobs or args.jobs:
+        pages = (fetch_jobs(os.environ['GITHUB_API_URL'], os.environ['GITHUB_REPOSITORY'],
+                            int(os.environ['GITHUB_RUN_ID']), os.environ['GH_TOKEN'])
+                 if args.fetch_jobs else json.loads(args.jobs.read_text()))
+        individual = latest_job_results(pages,
                                         int(os.environ['GITHUB_RUN_ID']),
                                         int(os.environ['GITHUB_RUN_ATTEMPT']),
                                         {check for name in JOBS for check in check_names(name, parts)})
@@ -419,7 +504,9 @@ def main(arguments=None):
     verdict.add_argument('--output', type=Path, required=True)
     verdict.add_argument('--advisory', action='append', default=[], choices=sorted(JOBS),
                          help='a job whose failure is reported and does not fail the verdict')
-    verdict.add_argument('--jobs', type=Path)
+    evidence = verdict.add_mutually_exclusive_group()
+    evidence.add_argument('--jobs', type=Path)
+    evidence.add_argument('--fetch-jobs', action='store_true')
     verdict.set_defaults(action=run_verdict)
     args = parser.parse_args(arguments)
     try:

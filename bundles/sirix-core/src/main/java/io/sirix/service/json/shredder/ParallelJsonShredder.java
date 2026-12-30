@@ -10,7 +10,9 @@ import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
+import io.sirix.exception.SirixIOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -336,7 +338,7 @@ public final class ParallelJsonShredder {
     try {
       if (firstFailure != null) {
         if (shutdown.terminated()) {
-          rollback(database, created, firstFailure);
+          firstFailure = rollback(database, created, firstFailure);
         } else {
           firstFailure.addSuppressed(new SirixException("rollback skipped for database '" + database.getName()
               + "' because the parallel-shred pool still has live workers after the shutdown timeout"));
@@ -518,17 +520,38 @@ public final class ParallelJsonShredder {
     return first;
   }
 
-  /** Best-effort removal of every resource this call created; cleanup errors attach as suppressed. */
-  private static void rollback(final Database<JsonResourceSession> database, final List<String> created,
+  /**
+   * Best-effort removal of every resource this call created; cleanup errors attach as suppressed.
+   *
+   * <p>
+   * A commit whose outcome is unknown ({@code spec: TXN-705}) is resolved by the removal: once every
+   * created resource is gone, nothing of this call exists, and the failure returned is an ordinary
+   * one. If a removal fails, the report of the unknown outcome stays the failure.
+   *
+   * @return the failure to throw
+   */
+  private static Throwable rollback(final Database<JsonResourceSession> database, final List<String> created,
       final Throwable primary) {
+    boolean removedAll = true;
     for (final String name : created) {
       try {
         database.removeResource(name);
       } catch (final RuntimeException removeEx) {
+        removedAll = false;
         primary.addSuppressed(
             new SirixException("rollback: failed to remove partially-created resource '" + name + "'", removeEx));
       }
     }
+    final CommitOutcomeUnknownException unknown = CommitOutcomeUnknownException.findIn(primary);
+    if (unknown == null || !removedAll) {
+      return primary;
+    }
+    final SirixIOException removed = new SirixIOException(
+        "parallel shred failed for database '" + database.getName()
+            + "': a commit could not be made durable. Every resource this call created was removed.",
+        unknown.getCause());
+    removed.addSuppressed(primary);
+    return removed;
   }
 
   private static ThreadFactory namedDaemonFactory() {

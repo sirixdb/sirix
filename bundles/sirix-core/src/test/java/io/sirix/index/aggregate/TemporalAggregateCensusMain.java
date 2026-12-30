@@ -159,30 +159,44 @@ public final class TemporalAggregateCensusMain {
         + TemporalAggregatePacking.unsignedSize(head.deltaWeight()) + TemporalAggregatePacking.unsignedSize(base);
   }
 
-  /** Reads the numbers of one part header after the other. */
+  /** The octets and the numbers of one part (FMT-601), each list read from its start. */
   private static final class Header {
     private final byte[] bytes;
+    private final int lengths;
+    private final int numbers;
+    private int octet = 3;
+    private int number;
+    /** The first byte of the next number. */
     private int at;
 
-    private Header(final byte[] bytes) {
+    private Header(final byte[] bytes, final int octets, final int numbers) {
       this.bytes = bytes;
+      this.numbers = numbers;
+      lengths = 3 + octets;
+      at = lengths + (numbers + 1) / 2;
     }
 
     private int octet() {
-      return bytes[at++] & 0xFF;
+      return bytes[octet++] & 0xFF;
     }
 
     private long number() {
-      final long value = TemporalAggregatePacking.unsignedAt(bytes, at);
-      at += TemporalAggregatePacking.unsignedSize(value);
+      final int size = bytes[lengths + number / 2] >> 4 * (number % 2) & 15;
+      number++;
+      long value = 0;
+      for (int index = size - 1; index >= 0; index--) {
+        value = value << 8 | bytes[at + index] & 0xFF;
+      }
+      at += size;
       return value;
     }
 
-    /** The width of a column whose base follows it. */
-    private int column() {
-      final int width = octet();
-      number();
-      return width;
+    /** The first byte behind the last number, where the packed region starts. */
+    private int end() {
+      while (number < numbers) {
+        number();
+      }
+      return at;
     }
   }
 
@@ -199,49 +213,54 @@ public final class TemporalAggregateCensusMain {
     total[1] += rows;
   }
 
-  /** Splits a part by its header (FMT-601), which always lies in its first chunk. */
+  /** Splits a part by its octets and numbers (FMT-601), which always lie in its first chunk. */
   private void part(final byte[] first, final String shape) {
-    final Header header = new Header(first);
-    final boolean raw = header.octet() == 2;
-    header.octet();
-    header.octet();
+    final boolean raw = first[0] == 2;
+    final char[] lane = shape.toCharArray();
+    int sums = 0;
+    int withExtrema = 0;
+    for (final char each : lane) {
+      if (each == 'S' || each == 'B') {
+        sums++;
+      }
+      if (extrema(each)) {
+        withExtrema++;
+      }
+    }
+    final boolean tree = !raw && withExtrema != 0;
+    final Header header = new Header(first, 3 + lane.length + sums + (raw
+        ? 2 * withExtrema
+        : tree
+            ? 1 + 3 * withExtrema
+            : 0),
+        3 + lane.length + 2 * sums + (raw
+            ? withExtrema
+            : tree
+                ? 3 + 2 * withExtrema
+                : 0));
     final String kind = raw
         ? "delta "
         : "tree ";
     bits = 0;
     rounded = 0;
     final long endpoints = header.number();
-    final char[] lane = shape.toCharArray();
-    final int[] candidates = new int[lane.length];
-    long nodes = 0;
-    long vectors = 0;
-    if (raw) {
-      for (int at = 0; at < lane.length; at++) {
-        candidates[at] = extrema(lane[at])
-            ? header.octet()
-            : 0;
-      }
-    } else {
-      nodes = header.number();
-      vectors = nodes == 0
-          ? 0
-          : header.number();
-    }
-    if (endpoints != 0) {
-      header.octet();
-      column(kind + "endpoints", endpoints, header.column());
-      column(kind + "count", endpoints, header.column());
-      for (final char each : lane) {
-        column(kind + "missing values", endpoints, header.column());
-        if (each == 'S' || each == 'B') {
-          final int width = header.column();
-          header.number();
-          column(kind + "sums", endpoints, width);
-        }
+    final long nodes = tree
+        ? header.number()
+        : 0;
+    final long vectors = tree
+        ? header.number()
+        : 0;
+    header.octet();
+    column(kind + "endpoints", endpoints, header.octet());
+    column(kind + "count", endpoints, header.octet());
+    for (final char each : lane) {
+      column(kind + "missing values", endpoints, header.octet());
+      if (each == 'S' || each == 'B') {
+        column(kind + "sums", endpoints, header.octet());
       }
     }
-    if (nodes != 0) {
-      column("tree node ids", nodes, header.column());
+    if (tree) {
+      column("tree node ids", nodes, header.octet());
       column("tree node links", 2 * nodes, TemporalAggregatePacking.bits(nodes));
       int entry = 0;
       int roundedEntry = 0;
@@ -249,8 +268,8 @@ public final class TemporalAggregateCensusMain {
         if (extrema(each)) {
           column("tree node vector sizes", nodes, header.octet());
           column("tree node vector positions", nodes, TemporalAggregatePacking.bits(vectors));
-          final int value = header.column();
-          final int excess = header.column();
+          final int value = header.octet();
+          final int excess = header.octet();
           entry += value + excess;
           roundedEntry += (value + 7) / 8 * 8 + (excess + 7) / 8 * 8;
         }
@@ -262,17 +281,22 @@ public final class TemporalAggregateCensusMain {
           : vectors / entry * roundedEntry;
       columnBits.computeIfAbsent("tree frequency vectors", ignored -> new long[2])[0] += vectors;
     }
-    for (final int count : candidates) {
-      if (count != 0) {
-        column("delta candidates: ranks", 2L * count, TemporalAggregatePacking.bits(endpoints - 1));
-        column("delta candidates: values", count, header.column());
-        column("delta candidates: signs", count, 1);
+    if (raw) {
+      for (final char each : lane) {
+        if (extrema(each)) {
+          final int count = header.octet();
+          final int width = header.octet();
+          column("delta candidates: ranks", 2L * count, TemporalAggregatePacking.bits(endpoints - 1));
+          column("delta candidates: values", count, width);
+          column("delta candidates: signs", count, 1);
+        }
       }
     }
-    final long length = header.at + (bits + 7) / 8;
-    add("8 " + kind + "header and descriptors", header.at);
-    add("8 " + kind + "packed columns", length - header.at);
-    add("8 whole-byte widths instead of bits, all parts", header.at + rounded / 8);
+    final int start = header.end();
+    final long length = start + (bits + 7) / 8;
+    add("8 " + kind + "header and descriptors", start);
+    add("8 " + kind + "packed columns", length - start);
+    add("8 whole-byte widths instead of bits, all parts", start + rounded / 8);
     add("9 " + kind + "parts by bytes " + bucket((int) length), length);
     add("9 " + kind + "parts by endpoints " + bucket((int) endpoints), length);
   }

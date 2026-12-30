@@ -65,7 +65,8 @@ public final class AuditLog implements AutoCloseable {
    *
    * @param toolName the MCP tool name
    * @param params tool parameters (values may be redacted)
-   * @param status "success", "error", or "denied"
+   * @param status "success", "error", "denied", "unknown" (the outcome of the call's commit is
+   *        unknown), or "refused" (an earlier commit of the resource has an unknown outcome)
    * @param detail additional detail (error message, result count, etc.)
    */
   public void log(String toolName, @Nullable Map<String, ?> params, String status, @Nullable String detail) {

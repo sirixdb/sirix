@@ -1,0 +1,9 @@
+# Bug: CI rejected a lesson fragment and Windows truncation cases
+
+- Fix / issue: PR #1709, CI findings ci-1 and ci-2.
+- Symptom: the fragment collector rejected the resource-lifecycle lesson; the Windows truncation factory failed before returning its cases.
+- Trigger: run the fragment check, or execute FailedTruncationConformanceTest on Windows.
+- Root cause: the lesson omitted the required `kind: note` front matter. The truncation test identified known TXN-404 failures by global trace ordinals, although settings renames and directory barriers use native calls on Windows and provider calls on POSIX. Earlier platform-specific calls shifted every later ordinal.
+- Why tests missed it: the lesson was not passed through its real consumer; Linux execution preserved the ordinals hard-coded in the test.
+- Regression test: the existing fragment checker reproduces ci-1; the Windows CI report records ci-2's fail-before evidence. The existing truncation factory asserts that every known fault is exercised, and each dynamic case verifies history, writer admission and cold reopen against TXN-404/TXN-705. Fault identities now count occurrences of the same operation on the same file, preserving the distinction between the two beacon writes without depending on unrelated settings operations. Local commands: `python3 .github/scripts/changelog_fragments.py check --base-sha 31d7b0d9e50966200b147dfbc2832ff1cd822135` and `./gradlew :sirix-core:test --tests io.sirix.access.trx.node.FailedTruncationConformanceTest`. The fragment check passed; the freshly compiled truncation suite passed all 298 cases locally. The full core task prerequisites also passed. Windows execution remains for the outer executor.
+- Lesson: use the real fragment consumer and platform-independent identities for fault cases; see [lessons](../LESSONS.md).

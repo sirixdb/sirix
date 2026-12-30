@@ -29,6 +29,7 @@ import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
 import io.brackit.query.util.serialize.SubtreePrinter;
 import org.jspecify.annotations.Nullable;
+import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixRuntimeException;
 import io.sirix.index.cas.CASFilter;
 import io.sirix.index.cas.CASFilterRange;
@@ -46,6 +47,8 @@ import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -232,13 +235,19 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
 
   @Override
   public void serialize(final OutputStream out) {
+    requireNonNull(out);
+    // spec: TXN-706 clause 1 -- a PrintStream swallows what its stream throws. It therefore only fills
+    // memory, and the catalogue reaches the file through a write whose failure is seen.
+    final ByteArrayOutputStream catalogue = new ByteArrayOutputStream();
     try {
-      final SubtreePrinter serializer =
-          new SubtreePrinter(new PrintStream(requireNonNull(out), false, StandardCharsets.UTF_8));
+      final SubtreePrinter serializer = new SubtreePrinter(new PrintStream(catalogue, false, StandardCharsets.UTF_8));
       serializer.print(indexes.materialize());
       serializer.end();
+      catalogue.writeTo(out);
     } catch (final DocumentException e) {
       throw new SirixRuntimeException(e);
+    } catch (final IOException e) {
+      throw new SirixIOException("Index definitions couldn't be written!", e);
     }
   }
 
@@ -674,6 +683,14 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     final ChangeListener[] activeListeners = listenerSnapshot;
     for (int i = 0; i < activeListeners.length; i++) {
       activeListeners[i].structuralChange();
+    }
+  }
+
+  @Override
+  public void validateStructuralChange() {
+    final ChangeListener[] activeListeners = listenerSnapshot;
+    for (int i = 0; i < activeListeners.length; i++) {
+      activeListeners[i].validateStructuralChange();
     }
   }
 

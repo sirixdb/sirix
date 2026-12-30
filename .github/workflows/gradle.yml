@@ -1180,8 +1180,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           MUTATION_BLOCKING: ${{ vars.MUTATION_BLOCKING }}
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/jobs.json"
-          options=(--jobs "$RUNNER_TEMP/jobs.json" --output "$RUNNER_TEMP/ci-verdict.json")
+          options=(--fetch-jobs --output "$RUNNER_TEMP/ci-verdict.json")
           if [[ "$MUTATION_BLOCKING" != 'true' ]]; then
             options+=(--advisory MutationTesting --advisory MutationTestingRest --advisory MutationParts)
           fi
