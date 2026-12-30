@@ -259,6 +259,7 @@ final class ArrayContainsScopeDifferentialTest {
 
   @Test
   @DisplayName("a page whose element staging was refused is declined, not served as zero")
+  @SlottedPages("the column of array members and its seams between pages")
   void refusedStagingIsDeclinedNotServedAsZero() throws Exception {
     final String res = "f1.jn";
     final int n = 600;
@@ -315,6 +316,7 @@ final class ArrayContainsScopeDifferentialTest {
 
   @Test
   @DisplayName("a spilled array whose orphan run holds numbers still finds its last string")
+  @SlottedPages("the column of array members and its seams between pages")
   void spilledArrayWithNumericOrphansFindsItsLastString() throws Exception {
     final String res = "w3.jn";
     store(res, w3Corpus());
@@ -361,6 +363,7 @@ final class ArrayContainsScopeDifferentialTest {
 
   @Test
   @DisplayName("an object before the array in every record is served, not declined as unclaimed values")
+  @SlottedPages("the column of array members and its seams between pages")
   void nestedObjectBeforeTheArrayIsServed() throws Exception {
     final String res = "r2.jn";
     final int n = 1_500;

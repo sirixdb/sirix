@@ -1172,6 +1172,17 @@ queries, which are filters, aggregates, groups and sorted scans, have to give th
 The suite runs one history for each versioning type, and `-Dsirix.rowform.scanHistories=N` runs N. A run of 25 each, on stores
 with rows everywhere and with a mixture of both forms, found no difference.
 
+### Whole stores with every index kind
+
+`WholeFormatHistoryDifferentialTest` compares every revision of random histories with a plain model: the document, the name, path, value,
+valid-time, projection and vector indexes, the temporal aggregates, the change log and the revisions of single records, for the four
+versioning types with windows of 1, 2, 3 and 8, with reverts, truncates, rollbacks and reopened databases. Its records have eight more fields now: letters and
+numbers as texts, decimals, each once with values that differ and once with three that repeat, and a text that is now and then too long for its page. Scans compare each of them.
+
+Nothing chooses a form for these stores. At the end `StoredForms`, the scanner of the corpus, reads the stored bytes, and the test fails unless the store has slotted
+pages, row pages, a shape table, overflow texts and all nine forms of a text column. A store whose records have order labels has no rows (FMT-265), and
+the test asks it only for the rest. `-Dsirix.history.seed=N` gives other histories.
+
 ### Forms that a test chooses
 
 The histories run with the writer's own choice, and with the slotted form, the row form or a random one of both forced
