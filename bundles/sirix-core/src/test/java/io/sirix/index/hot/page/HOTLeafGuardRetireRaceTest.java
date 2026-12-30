@@ -22,9 +22,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * The interleaving is the counterexample of {@code docs/model-checking/reader-page-safety}, model
- * {@code PageGuards} with {@code Kind = "hot"}: one reader gives back the last guard, a second reader
- * takes a guard, the page is retired, and only then does the first reader look whether the page is
- * retired. The first reader must not free what the second holds.
+ * {@code PageGuards} with {@code Kind = "hot"}: one reader gives back the last guard, a second
+ * reader takes a guard, the page is retired, and only then does the first reader look whether the
+ * page is retired. The first reader must not free what the second holds.
  * </p>
  */
 public final class HOTLeafGuardRetireRaceTest {
