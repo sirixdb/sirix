@@ -1,5 +1,6 @@
 package io.sirix.service.json.replay;
 
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -16,7 +17,7 @@ public final class JsonReplayHistory {
 
   public static void importChanges(final JsonNodeReadOnlyTrx source, final StorageEngineWriter target,
       final JsonReplayManifest manifest) {
-    if (!source.getResourceSession().getResourceConfig().storeNodeHistory()) {
+    if (!((InternalResourceSession<?, ?>) source.getResourceSession()).storesNodeHistory()) {
       return;
     }
     final int offset = manifest.targetRevision() - manifest.destinationRevision();
