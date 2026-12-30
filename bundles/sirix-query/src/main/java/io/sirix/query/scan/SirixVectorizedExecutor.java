@@ -10342,9 +10342,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final RowPredicate rowPredicate = structuralSourceMatcher == null
           ? RowPredicate.of(cp, anchorPathNodeKey)
           : null;
-      if (rowPredicate != null && rowPredicate.isOfOneField()) {
-        headerScratch.rowsOfFragments = rowPredicate;
-      }
+      headerScratch.rowsOfFragments = rowPredicate; // which a plan of several fields does not ask, see countFragmentedPageColumnar
       if (useBatch) {
         final EvalBatch batch = new EvalBatch(cp.fieldNames.length, cp.ops.length, Constants.INP_REFERENCE_COUNT);
         final long[] rootOut = new long[batch.bitmapStride];

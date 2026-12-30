@@ -60,6 +60,7 @@ final class RowScanWorkBudgetTest {
       "for $u in " + RECORD + " where $u.id gt 9 let $n := $u.name group by $n order by $n "
           + "return {\"n\":$n,\"s\":sum($u.id)}",
       "count(for $v in distinct-values(for $u in " + RECORD + " return $u.own) return $v)",
+      "count(for $v in distinct-values(for $u in " + RECORD + " return $u.name) return $v)",
       "for $u in " + RECORD + " where $u.id lt 4000 order by $u.price descending, $u.id return $u.id");
 
   @TempDir

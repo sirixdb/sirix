@@ -270,6 +270,29 @@ final class RowLanesReadSetTest {
     assertTrue(lines(read) <= LINES_OF_SHAPES + 2 + 2 + 2 + 1, () -> "the texts depend on " + lines(read) + " lines");
   }
 
+  /** Rule 5: once a scan has found that all rows of a page are live, the next one looks at no row and at no code of one. */
+  @Test
+  void theTextsOfAPageThatIsKnownToBeWholeDependOnItsShapesAndTheDictionary() {
+    new RowRecord().moveToRow(rows, 0); // the places of the values are written
+    final long[] found = new long[1_024];
+    RowLanes.ofField(TEXT, TEXT).open(rows);
+    final RowLanes texts = RowLanes.ofField(TEXT, TEXT);
+    final int[] count = new int[1];
+    final BitSet read = bytesOf(() -> {
+      count[0] = texts.textsOfWholePage(rows, found);
+      long sum = 0;
+      for (int i = 0; i < count[0]; i++) {
+        for (int at = 0; at < found[i] >>> 32; at++) {
+          sum = 31 * sum + texts.memory().get(ValueLayout.JAVA_BYTE, (found[i] & 0xFFFF_FFFFL) + at);
+        }
+      }
+      return sum;
+    });
+    assertEquals(4, count[0]);
+    // The texts and their offsets on two lines each at most, and the two longs of one value.
+    assertTrue(lines(read) <= LINES_OF_SHAPES + 2 + 2 + 1, () -> "the texts depend on " + lines(read) + " lines");
+  }
+
   @Test
   void aSearchInADictionaryDoesNotDependOnOtherTexts() {
     final RowLanes texts = RowLanes.ofField(TEXT, -1);

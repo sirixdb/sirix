@@ -338,7 +338,7 @@ public final class RowPage {
   }
 
   /** Whether some scan has found that the page is one body with all rows live. */
-  public boolean isWhole() {
+  boolean isWhole() {
     return whole;
   }
 
