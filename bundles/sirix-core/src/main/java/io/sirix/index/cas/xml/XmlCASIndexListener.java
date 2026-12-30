@@ -1,7 +1,7 @@
 package io.sirix.index.cas.xml;
 
 import io.sirix.access.trx.node.IndexController;
-import io.sirix.index.PathNodeKeyChangeListener;
+import io.sirix.index.XmlPathDependentIndexListener;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.ValueNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
@@ -11,7 +11,7 @@ import io.brackit.query.atomic.Str;
 import io.sirix.index.cas.CASIndexListener;
 import org.jspecify.annotations.Nullable;
 
-public final class XmlCASIndexListener implements PathNodeKeyChangeListener {
+public final class XmlCASIndexListener implements XmlPathDependentIndexListener {
 
   private final CASIndexListener indexListenerDelegate;
 
