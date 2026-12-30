@@ -2017,11 +2017,14 @@ final class XmlNodeTrxImpl extends
             }
           }
 
-          // Adapt path summary.
+          // Adapt path summary. A leaf without attributes or namespaces has only the root posting,
+          // already maintained by the notifications bracketing the rename.
           if (buildPathSummary) {
             pathSummaryWriter.adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey,
                 PathSummaryWriter.OPType.SETNAME,
                 currentKind == NodeKind.ELEMENT && (indexController.hasPathIndex() || indexController.hasCASIndex())
+                    && (nodeReadOnlyTrx.hasFirstChild() || nodeReadOnlyTrx.getAttributeCount() != 0
+                        || nodeReadOnlyTrx.getNamespaceCount() != 0)
                     ? indexController : null);
           }
 

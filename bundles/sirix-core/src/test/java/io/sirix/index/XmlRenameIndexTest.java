@@ -109,6 +109,34 @@ final class XmlRenameIndexTest {
   }
 
   @Test
+  void leafRenameMaintainsAttributesAndNamespacesWithoutChildren() throws Exception {
+    final Path directory = Files.createTempDirectory("xml-rename-index-leaf");
+    final Path databasePath = directory.resolve("db");
+    Databases.createXmlDatabase(new DatabaseConfiguration(databasePath));
+    try (var database = Databases.openXmlDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("res").build());
+      try (var session = database.beginResourceSession("res"); var writer = session.beginNodeTrx()) {
+        createIndexes(session, writer, 0);
+        shred(writer, "<r><a xmlns:p='urn:p' p:v='same'/><b xmlns:p='urn:p' p:v='same'/><b/></r>");
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.moveToRightSibling());
+        writer.setName(new QNm("a"));
+        compareFresh(session, writer, 1);
+        assertTrue(writer.moveToRightSibling());
+        writer.setName(new QNm("a"));
+        compareFresh(session, writer, 2);
+        writer.commit();
+        compareRevision(session, 1, 2);
+      }
+    } finally {
+      Databases.removeDatabase(databasePath);
+      Files.deleteIfExists(directory);
+    }
+  }
+
+  @Test
   @Verifies("TXN-913")
   void restrictedIndexesTrackExclusiveRenameMembership() throws Exception {
     final Path directory = Files.createTempDirectory("xml-rename-restricted-index");
