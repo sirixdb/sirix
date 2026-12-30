@@ -2707,7 +2707,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [38]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "8dfae3897c4a4955587315e7056b88fd9838be3c"
 justification = """The comparisons differ only when a payload is exactly as long as the whole slot region. A payload
 lies behind its key length, key and value length inside that region and its length is a u16
 (FMT-210), so no stored or written leaf has such a slot. On a torn read both programs raise a
@@ -3014,10 +3014,10 @@ class = "io.sirix.access.trx.page.NodeStorageEngineReader"
 method = "getSlottedValue"
 descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [74]
+indexes = [67]
 description = "negated conditional"
 kind = "equivalent"
-checked_at = "7399e7f1263ebc64e0f982af21d3bf1c1e61e9e2"
+checked_at = "8dfae3897c4a4955587315e7056b88fd9838be3c"
 justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
 property sets, and all it guards is one line in the log about a record that a page does not have. The method
 returns null behind it either way."""

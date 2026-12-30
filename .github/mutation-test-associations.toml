@@ -170,7 +170,7 @@ tests = ["io.sirix.query.function.sdb.trx.CommitTimestampOutputTest"]
 
 [[association]]
 class = "io.sirix.mcp.ToolHandlers"
-tests = ["io.sirix.mcp.CommitTimestampOutputTest"]
+tests = ["io.sirix.mcp.CommitTimestampOutputTest", "io.sirix.mcp.UnreadablePageToolTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HistoryHandler"
