@@ -270,20 +270,34 @@ final class RowSizeBoundPropertyTest {
     return sizeOf(least(numbers)) - 1 + 2;
   }
 
-  /** Where the text of each row starts, which only texts have that are in the rows; and that lanes end at a byte. */
+  private static int bits(final long value) {
+    return Long.SIZE - Long.numberOfLeadingZeros(value);
+  }
+
+  /**
+   * Of a column that is alone on its page: where the text of each row starts, which only texts have that are in the rows;
+   * that the choice between rows and dictionary takes the mean length for the longest one (FMT-278); and that lanes end at a
+   * byte.
+   */
   private static long unknownOf(final List<String> texts) {
     long all = 0;
     long kept = 0;
+    int longest = 0;
     final HashSet<String> different = new HashSet<>();
     for (final String text : texts) {
       all += text.length();
+      longest = Math.max(longest, text.length());
       kept += different.add(text)
           ? text.length()
           : 0;
     }
-    final boolean inTheRows = different.size() == texts.size() || kept * 10 > all * 8;
+    final long values = texts.size();
+    final long offsets = (different.size() + 1L) * Math.max(1, bits(kept)) + 7 >>> 3;
+    final long meanWidth = Math.max(1, bits(all / values));
+    final boolean inTheRows = different.size() == values
+        || 8 * (5 + kept + offsets) + values * bits(different.size() - 1L) > 8 * (2 + all) + values * meanWidth;
     return inTheRows
-        ? 3 + ((texts.size() + 1L) * (Long.SIZE - Long.numberOfLeadingZeros(all)) + 7 >>> 3)
+        ? 3 + ((values + 1) * bits(all) + values * (bits(longest) - meanWidth) + 7 >>> 3)
         : 1;
   }
 

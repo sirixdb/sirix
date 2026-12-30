@@ -1596,6 +1596,9 @@ public final class HOTIndirectPage implements Page {
    * routing storage are allocated; no borrowed arrays escape. The caller supplies reusable shuffle
    * construction scratch, so even a MultiMask needs no boxed map or temporary extraction arrays.
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static HOTIndirectPage createFoldedNode(final long pageKey, final int revision, final int height,
       final int[] bits, final int bitCount, final int[] partials, final PageReference[] children, final int count,
       final int[] shuffleScratch) {

@@ -375,6 +375,39 @@ final class RowReadAllocationBudgetTest {
     }
   }
 
+  /** A record of another page that is in memory costs one small object more than one of the same page: the hold on the page. */
+  @Test
+  void aCopyFromAnotherPageAllocatesNothingButTheHold() {
+    final Path file = directory.resolve("pages");
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final ForcedForms _ = ForcedForms.rows();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[0" + ",\"text\"".repeat(3_000) + ']'));
+      }
+    }
+    Databases.clearGlobalCaches();
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = cursor.getStorageEngineReader();
+      final long[] keys = {5, 1_500};
+      final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
+      for (int round = 0; round < 20; round++) {
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        for (int i = 0; i < COPIES; i++) {
+          assertTrue(reader.getRecord(keys[i & round & 1], IndexType.DOCUMENT, -1) instanceof StringNode);
+        }
+        least[round & 1] = Math.min(least[round & 1], threads.getCurrentThreadAllocatedBytes() - before);
+      }
+      assertTrue(least[1] - least[0] <= COPIES * 32,
+          "for a page: " + (least[1] - least[0]) / (double) COPIES + " bytes");
+    }
+  }
+
   /** A cursor keeps the bytes of a text on their way into the string. Texts that get longer do not each want a new array. */
   @Test
   void aCursorDoesNotMakeAnArrayForEachLongerText() {

@@ -116,7 +116,8 @@ public final class RowPage {
   /** So large may a frame be, for the references. */
   static final int MAX_FRAME_BYTES = 1 << 26;
 
-  private static final int SHORT_TEXT = 64;
+  /** So long is a text that is copied by loads. A longer one takes fewer instructions with the copy of the platform. */
+  private static final int SHORT_TEXT = 24;
   private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   // A move to a record of another page loads this object from memory. What it reads comes last of each type and the
@@ -1104,26 +1105,38 @@ public final class RowPage {
       return PackedTexts.find(here, body, texts, where, rank, pageKey());
     }
     final long bit = (where & BIT_MASK) + (long) rank * ((int) (where >>> VALUE_STRIDE_SHIFT) & SEVEN_BITS);
+    // Each way is a method of its own, so that the compiler can put it where it is called.
+    return texts < 0
+        ? findInDictionary(here, texts, where, body, bit)
+        : findInRow(here, texts, where, body, bit);
+  }
+
+  private long findInDictionary(final MemorySegment here, final long texts, final long where, final long body,
+      final long bit) {
     final long code = bits(here, body, bit, (int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS);
-    if (texts < 0) {
-      final long different = texts >>> DIFFERENT_SHIFT & TEN_BITS;
-      if (code >= different) {
-        throw damage("a value names text " + code + " of " + different);
-      }
-      final int width = (int) (texts >>> OFFSET_WIDTH_SHIFT) & FIVE_BITS;
-      final long offset = ((texts & PLACE_MASK) << 3) + code * width;
-      // Two offsets have 36 bits at most, so one load has both wherever they start.
-      final long offsets = load(here, body + (offset >>> 3)) >>> (offset & 7);
-      final long mask = (1L << width) - 1;
-      final long start = offsets & mask;
-      return body + (texts >>> TEXTS_SHIFT & PLACE_MASK) + start | (offsets >>> width & mask) - start << 32;
+    final long different = texts >>> DIFFERENT_SHIFT & TEN_BITS;
+    if (code >= different) {
+      throw damage("a value names text " + code + " of " + different);
     }
-    final long group = bits(here, body, bit - (texts >>> OWN_START_BACK_SHIFT & SIX_BITS),
-        (int) (where >>> OWN_START_WIDTH_SHIFT) & FIVE_BITS);
+    final int width = (int) (texts >>> OFFSET_WIDTH_SHIFT) & FIVE_BITS;
+    final long offset = ((texts & PLACE_MASK) << 3) + code * width;
+    // Two offsets have 36 bits at most, so one load has both wherever they start.
+    final long offsets = load(here, body + (offset >>> 3)) >>> (offset & 7);
+    final long mask = (1L << width) - 1;
+    final long start = offsets & mask;
+    return body + (texts >>> TEXTS_SHIFT & PLACE_MASK) + start | (offsets >>> width & mask) - start << 32;
+  }
+
+  /** The start and the two ends are in one word of at most 56 bits (FMT-264), so one load has them all. */
+  private long findInRow(final MemorySegment here, final long texts, final long where, final long body, final long bit) {
+    final int startBack = (int) (texts >>> OWN_START_BACK_SHIFT) & SIX_BITS;
+    final long first = bit - startBack;
+    final long word = load(here, body + (first >>> 3)) >>> (first & 7);
+    final long group = word & (1L << (int) (where >>> OWN_START_WIDTH_SHIFT & FIVE_BITS)) - 1;
     // The text in front in the same group ends where this one starts; its width is 0 when there is none.
-    final long start = group + bits(here, body, bit - (where >>> OWN_FRONT_BACK_SHIFT & SIX_BITS),
-        (int) (where >>> OWN_FRONT_WIDTH_SHIFT) & FIVE_BITS);
-    final long end = group + code;
+    final long start = group + (word >>> startBack - (int) (where >>> OWN_FRONT_BACK_SHIFT & SIX_BITS)
+        & (1L << (int) (where >>> OWN_FRONT_WIDTH_SHIFT & FIVE_BITS)) - 1);
+    final long end = group + (word >>> startBack & (1L << ((int) (where >>> VALUE_WIDTH_SHIFT) & SEVEN_BITS)) - 1);
     if (start > end || end > (texts >>> OWN_BYTES_SHIFT & PLACE_MASK)) {
       throw damage(TEXT_LEAVES_ITS_ROW);
     }

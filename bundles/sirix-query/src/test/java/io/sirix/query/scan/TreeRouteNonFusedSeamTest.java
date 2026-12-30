@@ -4,6 +4,7 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -143,6 +144,7 @@ final class TreeRouteNonFusedSeamTest {
 
   @Test
   @DisplayName("the route DECLINES these pages rather than answering them from a rounded threshold")
+  @SlottedPages("that the predicate tree over the columns of the slotted form refuses")
   void theRouteDeclinesAnUnrepresentableThreshold() throws Exception {
     for (final String predicate : NON_FUSED_SHAPES) {
       SirixVectorizedExecutor.resetRegionOnlyCounters();

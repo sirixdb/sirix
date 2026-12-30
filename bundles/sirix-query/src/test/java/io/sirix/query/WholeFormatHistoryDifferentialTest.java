@@ -217,10 +217,10 @@ final class WholeFormatHistoryDifferentialTest {
         JsonNodeTrx writer = session.beginNodeTrx()) {
       final StringBuilder json = new StringBuilder("[");
       final List<Rec> values = new ArrayList<>();
-      for (int record = 0; record < RECORDS; record++) {
+      for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
         final Rec value = value(random);
         values.add(value);
-        json.append(record == 0
+        json.append(recordIndex == 0
             ? ""
             : ",").append(json(value));
       }
@@ -614,7 +614,7 @@ final class WholeFormatHistoryDifferentialTest {
   // Reading through queries
   // ---------------------------------------------------------------------------------------------
 
-  private void queries(final SplittableRandom random) throws Exception {
+  private void queries(final SplittableRandom random) {
     Databases.clearGlobalCaches();
     final long served = TemporalAggregateRoute.servedCount();
     try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();
@@ -649,7 +649,7 @@ final class WholeFormatHistoryDifferentialTest {
 
   /** Scans that compare the packed columns, and one that reads a text out of its page. */
   private static void moreQueries(final SirixCompileChain chain, final SirixQueryContext context, final State state,
-      final String document, final SplittableRandom random, final String at) throws Exception {
+      final String document, final SplittableRandom random, final String at) {
     final List<Rec> records = List.copyOf(state.records.values());
     final Rec one = records.get(random.nextInt(records.size()));
     for (int field = 0; field < MORE.size(); field++) {
@@ -713,8 +713,7 @@ final class WholeFormatHistoryDifferentialTest {
     return numbers;
   }
 
-  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String text)
-      throws Exception {
+  private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String text) {
     final ByteArrayOutputStream out = new ByteArrayOutputStream();
     try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8)) {
       new Query(chain, text).serialize(context, printer);

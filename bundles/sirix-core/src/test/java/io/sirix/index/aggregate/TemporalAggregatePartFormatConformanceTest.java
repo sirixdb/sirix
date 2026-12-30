@@ -178,7 +178,9 @@ final class TemporalAggregatePartFormatConformanceTest {
         "00" + "8002" + "01" + "02" + "02", "00" + "8102" + "01" + "02" + "02", "00" + "05" + "00" + "02" + "02",
         "00" + "05" + "01" + "02" + "00", "01" + "05" + "01" + "02" + "02")) {
       final TemporalAggregateParts.SummaryBuilder tail = parts.summaryBuilder();
-      assertThrows(IllegalStateException.class, () -> tail.merge(hex(none + damaged), new Budget()), damaged);
+      final var hexValue = hex(none + damaged);
+      final var budget = new Budget();
+      assertThrows(IllegalStateException.class, () -> tail.merge(hexValue, budget), damaged);
     }
   }
 
@@ -327,7 +329,8 @@ final class TemporalAggregatePartFormatConformanceTest {
     assertThrows(ArithmeticException.class, () -> point(parts, 0, stored, stored));
     final TemporalAggregateParts.Builder folded = parts.builder();
     folded.merge(store(stored, stored), 1);
-    assertThrows(ArithmeticException.class, () -> folded.merge(store(stored, stored), 2));
+    final var storeValue = store(stored, stored);
+    assertThrows(ArithmeticException.class, () -> folded.merge(storeValue, 2));
   }
 
   @Test
@@ -504,7 +507,8 @@ final class TemporalAggregatePartFormatConformanceTest {
 
   private static void refusedByFold(final byte[] stored) {
     final TemporalAggregateParts.Builder folded = parts(8, List.of(ALL)).builder();
-    assertThrows(IllegalStateException.class, () -> folded.merge(store(stored), 1));
+    final var storeValue = store(stored);
+    assertThrows(IllegalStateException.class, () -> folded.merge(storeValue, 1));
   }
 
   private static byte[] changed(final byte[] stored, final Consumer<byte[]> damage) {
@@ -557,11 +561,12 @@ final class TemporalAggregatePartFormatConformanceTest {
           ? bytes
           : Arrays.copyOf(bytes, bytes.length - 1);
     };
-    assertThrows(IllegalStateException.class, () -> parts.builder().merge(shortened, 1));
-    assertThrows(RuntimeException.class, () -> parts.builder()
-                                                    .merge((part, chunk) -> chunk == 0
-                                                        ? TemporalAggregateParts.chunk(stored, chunk)
-                                                        : null, 1));
+    final var builderValue = parts.builder();
+    assertThrows(IllegalStateException.class, () -> builderValue.merge(shortened, 1));
+    final var builderValue2 = parts.builder();
+    assertThrows(RuntimeException.class, () -> builderValue2.merge((part, chunk) -> chunk == 0
+        ? TemporalAggregateParts.chunk(stored, chunk)
+        : null, 1));
   }
 
   @Test
@@ -667,7 +672,7 @@ final class TemporalAggregatePartFormatConformanceTest {
       final byte[] damaged = changed(stored, bytes -> bytes[at / 8] ^= (byte) (1 << at % 8));
       try {
         point(parts(8, List.of(ALL)), 15, damaged);
-      } catch (final IllegalStateException refusal) {
+      } catch (final IllegalStateException _) {
         refusals++;
       }
     }

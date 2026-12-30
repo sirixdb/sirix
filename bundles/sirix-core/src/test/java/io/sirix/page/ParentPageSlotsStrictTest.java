@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -61,7 +62,7 @@ final class ParentPageSlotsStrictTest {
       final PageReference[] read = SerializationType.DATA.deserializeFullReferencesPage(input.of(written));
       assertEquals(bytes == 0
           ? 0
-          : 1, Arrays.stream(read).filter(reference -> reference != null).count());
+          : 1, Arrays.stream(read).filter(Objects::nonNull).count());
       for (final int appended : new int[] {1, 3}) {
         final byte[] longer = withZeroBytes(written, bytes, appended);
         final String length = Integer.toString(bytes + appended);

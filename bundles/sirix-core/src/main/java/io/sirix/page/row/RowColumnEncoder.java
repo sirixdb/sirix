@@ -97,6 +97,7 @@ final class RowColumnEncoder {
 
   /** Decide which texts the rows keep, lay these out and write the width of their starts. */
   void placeTexts(final RowSplitter rows, final MemorySegment texts, final RowBytes out) {
+    final long meanOfRow = bytesOfTexts / rows.rows;
     boolean own = false;
     descriptions.size = 0;
     lanes.size = 0;
@@ -104,7 +105,7 @@ final class RowColumnEncoder {
       ownTexts[column] = false;
       formOfColumn[column] = PackedColumnEncoder.NONE;
       if (ValueClass.isBytes(columns.classOfColumn[column])) {
-        findDifferent(column, texts);
+        findDifferent(column, texts, meanOfRow);
         own |= ownTexts[column];
       }
       descriptionEnd[column] = descriptions.size;
@@ -133,16 +134,8 @@ final class RowColumnEncoder {
     out.append(startBits, 1);
   }
 
-  /**
-   * Whether a column has its texts in the rows and no dictionary, which has to save a fifth: a text beside the others
-   * of its row is found without a jump.
-   */
-  static boolean keepsTextsInRows(final int values, final int different, final long all, final long bytesOfDifferent) {
-    return different == values || bytesOfDifferent * 10 > all * 8;
-  }
-
   /** Number the different texts of a column in the order of first use. */
-  private void findDifferent(final int column, final MemorySegment texts) {
+  private void findDifferent(final int column, final MemorySegment texts, final long meanOfRow) {
     final int first = columns.firstValue[column];
     final int values = columns.valuesOfColumn[column];
     final int mask = Math.min(TEXT_TABLE, Integer.highestOneBit(values) << 2) - 1;
@@ -150,7 +143,6 @@ final class RowColumnEncoder {
     int found = 0;
     long all = 0;
     long kept = 0;
-    int longest = 0;
     for (int value = first; value < first + values; value++) {
       final int length = lengths[value];
       int slot = (int) RowBytes.hash(texts, numbers[value], length) & mask;
@@ -167,16 +159,17 @@ final class RowColumnEncoder {
         stored = found;
         tableOfTexts[slot] = stored;
         kept += length;
-        longest = Math.max(longest, length);
       }
       codes[value] = stored - 1;
       all += length;
     }
-    final boolean own = keepsTextsInRows(values, found, all, kept);
+    final long ownBits = ownBits(values, all, meanOfRow);
+    final long dictionaryBits = dictionaryBits(values, found, kept);
+    final boolean own = found == values || dictionaryBits > ownBits;
     packed.choose(columns.classOfColumn[column] == ValueClass.NUMBER_BYTES, texts, numbers, lengths, different, first,
         found, values, own
-            ? ownBits(values, all, longest)
-            : dictionaryBits(values, found, kept));
+            ? ownBits
+            : dictionaryBits);
     if (packed.form != PackedColumnEncoder.NONE) {
       pack(column, found, texts);
     } else if (own) {
@@ -190,11 +183,13 @@ final class RowColumnEncoder {
   }
 
   /**
-   * What a column with own texts counts with when it is compared with a packed form. Its words really depend on the
-   * other texts of the rows.
+   * What a column with own texts counts with. A word has where the text ends, seen from the start of the row, so its width
+   * depends on the texts in front of it.
+   *
+   * @param meanOfRow the bytes of all texts of the page for each row
    */
-  static long ownBits(final int values, final long all, final int longest) {
-    return Byte.SIZE * (2 + all) + (long) values * Math.max(1, bits(longest));
+  static long ownBits(final int values, final long all, final long meanOfRow) {
+    return Byte.SIZE * (2 + all) + (long) values * Math.max(1, bits(meanOfRow));
   }
 
   /** What a column with a dictionary counts with. */

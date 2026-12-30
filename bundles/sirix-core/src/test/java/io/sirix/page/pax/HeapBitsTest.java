@@ -326,12 +326,16 @@ final class HeapBitsTest {
     new HeapBits.Appender(packed, 3).append(-1, 64).append(0b11, 2).finish();
     assertArrayEquals(new byte[] {0x7F, 0x7F, 0x7F, -1, -1, -1, -1, -1, -1, -1, -1, 0b11}, packed);
 
-    assertThrows(IllegalArgumentException.class, () -> new HeapBits.Appender(packed, 0).append(1, 65));
-    assertThrows(IllegalArgumentException.class, () -> new HeapBits.Appender(packed, 0).append(1, -1));
+    final var appenderValue = new HeapBits.Appender(packed, 0);
+    assertThrows(IllegalArgumentException.class, () -> appenderValue.append(1, 65));
+    final var appenderValue2 = new HeapBits.Appender(packed, 0);
+    assertThrows(IllegalArgumentException.class, () -> appenderValue2.append(1, -1));
     assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, 13));
     assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, -1));
-    assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, 5).append(1, 64));
-    assertThrows(IndexOutOfBoundsException.class, () -> new HeapBits.Appender(packed, 12).append(1, 1).finish());
+    final var appenderValue3 = new HeapBits.Appender(packed, 5);
+    assertThrows(IndexOutOfBoundsException.class, () -> appenderValue3.append(1, 64));
+    final var appendValue = new HeapBits.Appender(packed, 12).append(1, 1);
+    assertThrows(IndexOutOfBoundsException.class, appendValue::finish);
   }
 
   @Property(tries = 1000)

@@ -3,6 +3,10 @@
  */
 package io.sirix.access.trx.page;
 
+import io.sirix.access.trx.page.NodeStorageEngineReader.PageReferenceToPage;
+import io.sirix.budget.EngineWorkCounters;
+import io.sirix.cache.IndexLogKey;
+import io.sirix.page.pax.RegionTable;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.access.DatabaseConfiguration;
@@ -44,6 +48,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -195,6 +200,45 @@ final class RowPageOwnershipConformanceTest {
       assertTrue(cursor.moveTo(PAGE + 1));
     }
     requireNothingLeft(before);
+  }
+
+  /**
+   * FMT-279, <em>Work</em>: who asks a page of rows for its columns gets none, and the read that found this out is the only one
+   * when the page itself is loaded next. A page that nobody loads then is given back.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aPageOfRowsThatWasAskedForItsColumnsIsReadOnce(final VersioningType versioning) {
+    final Path file = store(versioning);
+    final int[] before = liveFrames();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
+        final JsonResourceSession session = database.beginResourceSession("r");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx(1)) {
+      assertTrue(cursor.moveTo(1)); // the way to the pages and their shapes are in memory
+      final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
+          cursor.getStorageEngineReader());
+      final int columns = RegionTable.maskOf(RegionTable.KIND_NUMBER);
+      final long reads = EngineWorkCounters.SCRATCH_READ_BORROWS.read();
+      assertNull(reader.getRecordPageRegionsOnly(page(1), columns, 0));
+      assertEquals(reads + 1, EngineWorkCounters.SCRATCH_READ_BORROWS.read());
+      final PageReferenceToPage loaded = reader.getRecordPage(page(1));
+      assertTrue(assertInstanceOf(KeyValueLeafPage.class, loaded.page()).holdsRows());
+      assertEquals(reads + 1, EngineWorkCounters.SCRATCH_READ_BORROWS.read());
+      assertNull(reader.getRecordPageRegionsOnly(page(1), columns, 0));
+      assertEquals(reads + 1, EngineWorkCounters.SCRATCH_READ_BORROWS.read(), "a page in memory");
+
+      assertNull(reader.getRecordPageRegionsOnly(page(2), columns, 0));
+      assertTrue(cursor.moveTo(3 * PAGE + 1)); // another page than the one that was asked
+      assertEquals(3, reader.getRecordPage(page(3)).page() instanceof final KeyValueLeafPage other
+          ? other.getPageKey()
+          : -1);
+      assertNull(reader.getRecordPageRegionsOnly(page(2), columns, 0));
+    }
+    requireNothingLeft(before);
+  }
+
+  private static IndexLogKey page(final long pageKey) {
+    return new IndexLogKey(IndexType.DOCUMENT, pageKey, 0, 1);
   }
 
   /** Whoever reads a record from a page of its own gives the page back at once, so the record must not need it. */

@@ -377,10 +377,10 @@ final class RestoreWindowHistories {
       final List<Long> keys = new ArrayList<>(model.keySet());
       final long updated = keys.get((commit * 7) % keys.size());
       final long removed = keys.get((commit * 7 + 3) % keys.size());
-      final RevisionReferencesNode record =
+      final RevisionReferencesNode revisionRecord =
           writer.prepareRecordForModification(updated, IndexType.RECORD_TO_REVISIONS, 0);
       // A history is strictly ascending (VER-207, FMT-241): behind every value a record is inserted with.
-      record.addRevision(FIRST_UPDATE + commit);
+      revisionRecord.addRevision(FIRST_UPDATE + commit);
       final int[] old = model.get(updated);
       final int[] extended = Arrays.copyOf(old, old.length + 1);
       extended[old.length] = FIRST_UPDATE + commit;
@@ -401,8 +401,8 @@ final class RestoreWindowHistories {
     public Map<String, String> read(final JsonResourceSession session, final JsonNodeReadOnlyTrx rtx) {
       final Map<String, String> content = new TreeMap<>();
       for (long key = 1; key < nextKey; key++) {
-        final DataRecord record = rtx.getStorageEngineReader().getRecord(key, IndexType.RECORD_TO_REVISIONS, 0);
-        if (record instanceof RevisionReferencesNode revisions) {
+        final DataRecord dataRecord = rtx.getStorageEngineReader().getRecord(key, IndexType.RECORD_TO_REVISIONS, 0);
+        if (dataRecord instanceof RevisionReferencesNode revisions) {
           content.put(Long.toString(key), Arrays.toString(revisions.getRevisions()));
         }
       }

@@ -520,20 +520,52 @@ final class RowCopyConformanceTest {
     }
   }
 
-  /** A record of another page that is in memory costs one small object more than one of the same page: the hold on the page. */
+  /**
+   * A longer text in an array is read eight bytes at a time, and the page can go in the middle of it.
+   */
   @Test
-  void aChangeOfThePageAllocatesNothingButTheHold() {
-    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
-    final long[] least = {Long.MAX_VALUE, Long.MAX_VALUE};
-    final long[] keys = {5, KEYS + 5};
-    for (int round = 0; round < 40; round++) {
-      final long before = threads.getCurrentThreadAllocatedBytes();
-      for (int i = 0; i < 1_000; i++) {
-        record(rows, keys[i & round & 1]);
+  void aLongerTextIsNotReadFromAPageThatIsGone() {
+    final Path store = directory.resolve("texts");
+    Databases.createJsonDatabase(new DatabaseConfiguration(store));
+    try (final ForcedForms _ = ForcedForms.rows();
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final JsonResourceSession session = database.beginResourceSession("r")) {
+        try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(
+              JsonShredder.createStringReader("[0" + ",\"a text with more than eight bytes\"".repeat(3_000) + ']'));
+        }
+        Databases.clearGlobalCaches();
+        final byte[] text = "a text with more than eight bytes".getBytes(StandardCharsets.UTF_8);
+        try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          final StringNode compared = (StringNode) record(cursor, 100);
+          assertTrue(compared.isBound());
+          assertTrue(compared.rawValueEquals(text));
+          int read = 0;
+          final int[] left = new int[1];
+          do {
+            final StringNode copy = (StringNode) record(cursor, 100);
+            record(cursor, KEYS + 5);
+            left[0] = ++read;
+            RowFormDiagnostics.atPageRead(() -> {
+              if (--left[0] == 0) {
+                Databases.clearGlobalCaches();
+              }
+            });
+            try {
+              copy.unbind();
+              assertTrue(left[0] > 0, "the page was given back at read " + read);
+              assertArrayEquals(text, copy.getRawValue());
+            } catch (final IllegalStateException gone) {
+              assertTrue(left[0] <= 0 && gone.getMessage().contains("was given back"), gone.getMessage());
+            } finally {
+              RowFormDiagnostics.atPageRead(null);
+            }
+          } while (left[0] <= 0);
+          assertTrue(read > text.length / Long.BYTES, "the text was not read in parts");
+        }
       }
-      least[round & 1] = Math.min(least[round & 1], threads.getCurrentThreadAllocatedBytes() - before);
     }
-    assertTrue(least[1] - least[0] <= 1_000 * 32, "for a page: " + (least[1] - least[0]) / 1_000.0 + " bytes");
   }
 
   /** What can be asked of a node like this, each with an answer that has an equality. */

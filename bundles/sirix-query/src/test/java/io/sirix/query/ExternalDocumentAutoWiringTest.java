@@ -6,6 +6,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.jdm.Sequence;
 import io.sirix.access.Databases;
+import io.sirix.page.SlottedPages;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
 import org.junit.jupiter.api.AfterEach;
@@ -102,6 +103,7 @@ final class ExternalDocumentAutoWiringTest {
 
   @Test
   @DisplayName("an externally bound document reaches the columnar path and agrees with the generic one")
+  @SlottedPages("the pages that slotted columns served are counted; a page of rows has none")
   void externallyBoundDocumentIsAutoWired() throws Exception {
     final long viaGeneric = countExternal(DB_A, DB_A, false);
     SirixVectorizedExecutor.resetRegionOnlyCounters();
