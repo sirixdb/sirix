@@ -43,6 +43,8 @@ The schema covers:
   serialization parameters (`nodeId`, `maxLevel`, `maxChildren`,
   `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`, `withMetaData`
   (see the schema's parameter definition for its accepted values), `prettyPrint`).
+* `dropWhitespaceOnlyText` of the routes that take an XML document, and `prettyPrint` for XML answers
+  ([REST-226](../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest)).
 * The wire formats: the metadata-wrapped node
   (see the schema's `NodeMetadata` definition),
   the multi-revision envelope
@@ -233,6 +235,8 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
   content negotiation above, owned by
   [REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection) —
   yields `<rest:item>`-wrapped output with `rest:id` node keys.
+* **XML answers are not indented unless asked.** The text of a document comes back as it was stored,
+  so an answer without `prettyPrint` has no added line breaks.
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).

@@ -15,11 +15,14 @@
   same way; adding to an existing database went through a parser for collections of elements that
   refuses anything beside the root. A copy of a document node took its first child for the document.
   Query results were written by Brackit's serializer, which prints only the root element of a
-  document. Pretty printing, which the REST server always uses, put line breaks into sentences.
+  document. Pretty printing, which the REST server always used, put line breaks into sentences.
 - Why tests missed it: the rule was known and the tests were built around it. Test documents had no
   spaces at the ends of their texts, the generator of the random documents trimmed its own texts,
   and round trips compared two loads with each other, never the stored content with the document.
-- Regression test: named in [JAPI-313](../../spec/JAPI-java-api.md#japi-313--a-load-keeps-the-content-of-an-xml-document)
-  and [JAPI-314](../../spec/JAPI-java-api.md#japi-314--writing-out-an-xml-document-keeps-its-content).
+- Regression test: `XmlLoadContentTest` (91 of its 133 cases failed before), `XmlWriteContentTest`,
+  `XmlContentPropertyTest`, `XmlQueryContentTest`, `XmlContentRestTest`, `XmlContentCommandTest` and
+  `XmlContentToolTest`, for [JAPI-313](../../spec/JAPI-java-api.md#japi-313--a-load-keeps-the-content-of-an-xml-document),
+  [JAPI-314](../../spec/JAPI-java-api.md#japi-314--writing-out-an-xml-document-keeps-its-content) and
+  [REST-226](../../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest).
 - Lesson: [compare what is stored with what was given, using a parser that is not the one under
   test](../LESSONS.md).

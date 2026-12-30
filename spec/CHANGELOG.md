@@ -10,6 +10,10 @@
   option `dropWhitespaceOnlyText` leaves out texts of white space only. A copy of a document node
   holds all of its children. That indentation is kept by default waits for the maintainer's decision.
   An indented document stores more records than before; the form of a record does not change.
+- Add [REST-226](REST-api.md#rest-226--the-content-of-an-xml-document-over-rest). The REST routes store
+  and answer the content of an XML document as JAPI-313 and JAPI-314 say, and take
+  `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
+  That this is the default waits for the maintainer's decision.
 
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation

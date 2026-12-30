@@ -36,6 +36,102 @@ a dropped text cannot be brought back while a kept one can be ignored. `<b>a</b>
 why a load cannot guess: that single space separates two words. Against it: an indented document
 stores one more record per line.
 
+What keeping it costs, counted on a document of 30,000 sections `<p n="…"><h>…</h><t>…</t></p>`,
+once without white space between the elements and once with one line and an indentation per element
+(2,036,681 and 2,516,682 characters):
+
+| Load | Records | Bytes used in `sirix.data` | Allocated by the load | Per record | By the commit |
+|---|---|---|---|---|---|
+| before, plain | 180,001 | 693,563 | 220,060,784 | 1,222.6 | 395,200 |
+| now, plain | 180,001 | 693,563 | 216,295,128 | 1,201.6 | 394,048 |
+| before, indented | 180,001 | 693,563 | 240,220,920 | 1,334.6 | 394,712 |
+| **now, indented, kept (the default)** | 300,002 | 785,851 | 296,242,840 | 987.5 | 499,176 |
+| now, indented, `dropWhitespaceOnlyText` | 180,001 | 693,563 | 230,695,280 | 1,281.6 | 395,080 |
+
+So for an indented document of small elements the default means 67 % more records and 13 % more
+stored bytes. Pages are compressed, and equal indentation compresses well. A document without
+indentation stores the same bytes and allocates a little less than before.
+
+**Price of the other default.** With `dropWhitespaceOnlyText` as the default those records and bytes
+are saved, but a load silently joins words as in `<b>a</b> <i>b</i>`, and nobody can see afterwards
+that a space was there.
+
+### The form of a REST answer
+
+An XML answer over REST used to be indented always. It is now exact, and `prettyPrint` asks for the
+indented form, as it does for JSON
+([REST-226](../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest)).
+**This too is a proposal and waits for the maintainer's decision.** It changes the look of an answer
+for a client that did not ask for anything. The price of the other one: a client that reads a
+document and stores it again adds white space to it with every round, because a reader cannot tell
+the server's indentation from the document's own.
+
+## What is kept now
+
+Every way in and out follows the same rule. *Kept* means every character of the item.
+
+| Item | Library loader | Query loader |
+|---|---|---|
+| Text, white space at its ends included | kept | kept |
+| Text of white space only, inside the root | kept, left out with `dropWhitespaceOnlyText` | the same; left out too where a DTD in the document declares element content |
+| White space outside the root | not content: XML 1.0, `Misc` | the same |
+| Comment or processing instruction before, inside or after the root | kept, an empty comment too | the same |
+| Characters in a CDATA section, character references, `&amp;` and its kind | kept as characters | the same |
+| Boundary of a CDATA section | not kept: not in the data model | the same |
+| Entity declared in the document | refused, never dropped silently | replaced by its text |
+| Attribute default from the internal subset | **not applied**: this loader does not read the DTD | kept as an attribute |
+| Line break or tab written in an attribute value | changed to a space: XML 1.0, 3.3.3 | the same |
+| Line break or tab as a character reference in an attribute value | kept | the same |
+| Namespace declarations, used or not, `xmlns=""` | kept | kept, in another order |
+| Line endings CR LF and CR | changed to LF: XML 1.0, 2.11 | the same |
+| `<p></p>` and `<p/>` | the same element | the same |
+| XML declaration, document type declaration | not kept | not kept |
+
+Which way uses which loader is said under [Ways in](#ways-in). `XmlSerializer`, `XmlDBSerializer`,
+`SAXSerializer`, `StAXSerializer`, query results as text and REST answers write everything that is
+stored, comments and processing instructions outside the root included, and write a character that
+a parser would change as a reference. Pretty printing adds white space only where an element has no
+text of its own and is not inside one that has.
+
+### Still open
+
+- The library loader does not read a document type definition. That is a protection against external
+  entities. An attribute default in the internal subset is absent without a message.
+- A document stored by a program through Brackit's own `DocumentParser` goes through that parser's
+  rules: it joins neighbouring comments and leaves out empty ones. `XmlDocumentParser` does not.
+  Brackit's query function `bit:parse` cuts the ends of texts; it builds a tree in memory.
+- An XML node inside a JSON value of a query result is written by Brackit, not by SirixDB.
+- `xn:import` changes the stored document into the given one with the edit script of `FMSE`. The
+  given document is read by the same loader. The script itself fails on this branch, with an
+  exception and without a commit, when it has to insert a comment or a processing instruction behind
+  another child or beside the root, and it does not follow a changed namespace. The branch
+  `claude/sirixdb-law-text-faults-pwvc4v` repairs the script. With both branches merged, an import of
+  random documents over random documents ended with exactly the content a load stores.
+- `XMLUpdateShredder` is deprecated and used by tests alone. Where an old and a new text meet it
+  joins them. Its removal is recommended.
+
+## What the paths cost
+
+Bytes allocated, counted per thread in a JVM without a top compilation tier, before and after. Page
+reads and bytes stored are those of the same documents.
+
+| Operation | Before | Now |
+|---|---|---|
+| Library load, an element without a text | 652 | 652 |
+| Library load, its text of six characters | 258 | 210 |
+| Library load, a text with a space at both ends | 306, stored cut | 210 |
+| `XmlSerializer`, the plain document of 180,001 records, in all | 3,518,264 | 3,518,272 |
+| The same with `prettyPrint()` | 11,850,992 | 11,883,016 |
+| `xn:load` into a new database, per record | 2,930.8 | 2,930.6 |
+| `xn:load` into an existing database, per record | 3,625.8 | 3,625.7 |
+| `xn:store` of a stored document, per record | 3,706.7 | 3,706.7 |
+| Query result as text, per record | 694.4 | 694.4 |
+| Query result as text, pretty printed, per record | 694.4 | 940.4 |
+
+Pretty printing a query result costs more, because it now first looks for the elements that have a
+text; without that look it cannot leave their sentences alone. It is asked for, never the default.
+`XmlLoadAllocationBudgetTest` holds the figures of the load.
+
 ## What was lost
 
 Measured on `266721b057` with one small document per item, loaded and written out through each way
@@ -100,6 +196,6 @@ preserve` keeps it. That is the query's text, not a loaded document.
 | `XmlSerializer`, plain | nothing that is stored |
 | `XmlSerializer` with `prettyPrint()`, all REST answers, `sirix-cli … --pretty-print` | white space added inside sentences: `see <b>x</b> of` gets line breaks around `<b>` |
 | `XmlDBSerializer` | nothing that is stored |
-| Query result as text: shell, `xn:serialize`, MCP, `Query.serialize` | everything outside the root of a document; one space added at both ends of a comment |
+| Query result as text: shell, `xn:serialize`, MCP | everything outside the root of a document; one space added at both ends of a comment |
 | `SAXSerializer` | a comment is reported as text |
 | `StAXSerializer` | nothing that is stored |
