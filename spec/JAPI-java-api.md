@@ -487,6 +487,50 @@ When a complete new JSON document is imported over an old one (`jn:import`, [JAP
 
 If an object holds a name more than once, rule 2 applies to the first occurrence in each version.
 
+### JAPI-311 — A store creates only a database that is not there
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Databases.java](../bundles/sirix-core/src/main/java/io/sirix/access/Databases.java):`createAndOpenJsonDatabase`, `createAndOpenXmlDatabase`; [BasicJsonDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/BasicJsonDBStore.java):`createNew`; [BasicXmlDBStore.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/BasicXmlDBStore.java):`createNew`; [NewDatabase.java](../bundles/sirix-query/src/main/java/io/sirix/query/NewDatabase.java); [TakenDatabasePath.java](../bundles/sirix-query/src/main/java/io/sirix/query/TakenDatabasePath.java); [ShredderTarget.java](../bundles/sirix-core/src/main/java/io/sirix/service/ShredderTarget.java); [WikipediaImport.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/WikipediaImport.java)
+- **Verified by:** [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java); [DatabaseCreationFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseCreationFailureTest.java); [UriCreationOwnershipTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UriCreationOwnershipTest.java); [RefusedCreateThenNewVersionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RefusedCreateThenNewVersionTest.java) (beside [JAPI-118](#japi-118--a-new-version-in-one-call))
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Decided by the maintainer on 2026-12-29. Until then every `create` with content removed an existing database, with all its resources, before it read its input, so unreadable input, a full disk or a crash left neither the old content nor the new. Partial until the tests have passed in a default CI lane. A crash during a creation can leave the unfinished new database under its name. For cleanup, including when settings were not written yet, use `Databases.removeDatabase` ([TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed)); store `drop` requires a database with settings.
+
+Every `create` of the two library stores MUST refuse a name under which a database exists: `create`,
+`createFromPaths`, `createFromUris`, `createFromJsonStrings` and `createParallel` of
+`BasicJsonDBStore`, and every `create` of `BasicXmlDBStore`. There MUST NOT be an option that replaces
+the database instead. The refusal MUST come before the call reads its input, opens a file, a URI or a
+stream, or changes anything in the directory. URI creation MUST claim the target before opening any
+URI, including when the path holds an incomplete database. It MUST open every URI before loading any
+resource; an acquisition failure MUST close all acquired inputs and roll back the claimed database.
+The existing database MUST stay readable and writable,
+also for a caller that has it open. The refusal MUST name the database and the two ways on: drop it
+first, or add a resource to it.
+
+Of several callers that create one name at the same time, in one process or in several, exactly one
+MUST succeed. The others MUST be refused, and nothing of the database that was created may change. The
+creator MUST own the database from its creation until it is filled or a failed creation has been
+removed, so no other process can use it before either completes. Rollback MUST preserve the original
+failure, attach cleanup failures (including errors), and restore an interrupt after cleanup.
+
+When a creation fails after it has begun, for example because its input is not well-formed or the disk
+is full, the call MUST remove what it made and nothing else, and the name MUST be free again. A
+resource that another caller put into the database meanwhile MUST stay, and with it the database. When
+that resource has a name the call is about to use, the creation MUST fail and MUST NOT write into it; a
+caller who may not write that resource gets the refusal that
+[REST-210](REST-api.md#rest-210--resource-creation-and-query-import-boundaries) asks for. The
+failure of the creation MUST be raised, with a failure of the removal attached to it. Store exception
+translation MUST retain attached cleanup failures as well as the original reason, including when a
+wrapper has no cause. A resource this call failed to create MUST NOT be reported as belonging to
+another caller or require write authorization. Its unfinished files belong to this call for rollback;
+a resource present before creation (or before a parallel loader announces its names) does not.
+
+The command-line tools `JsonShredder`, `JacksonJsonShredder`, `XmlShredder` and `WikipediaImport` MUST
+refuse an existing target database in the same way, before they open the input file, and give the
+database up when the import is complete. A `WikipediaImport` owns the database it has created: when its
+constructor or its import fails, the database MUST be gone.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -533,3 +577,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-306 | See [JAPI-306 verification](#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second). | partial |
 | JAPI-307 | See [JAPI-307 verification](#japi-307--equal-json-numbers). | partial |
 | JAPI-308 | See [JAPI-308 verification](#japi-308--a-new-version-keeps-the-identity-of-its-fields). | partial |
+| JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |

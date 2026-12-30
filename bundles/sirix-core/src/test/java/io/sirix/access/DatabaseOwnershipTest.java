@@ -605,7 +605,9 @@ final class DatabaseOwnershipTest {
           }
           return invocation.callRealMethod();
         })) {
-      assertFalse(createDatabase(path, type));
+      // TXN-617: an I/O failure is raised, not answered like a taken directory.
+      final SirixIOException failure = assertThrows(SirixIOException.class, () -> createDatabase(path, type));
+      assertEquals("injected creation failure", Objects.requireNonNull(failure.getCause()).getMessage());
       assertTrue(deletingLock.get());
       assertFalse(Files.exists(path));
     } finally {
@@ -663,7 +665,14 @@ final class DatabaseOwnershipTest {
             Databases.removeDatabase(path);
           }
         });
-        assertTrue(failure.getCause() instanceof DirectoryNotEmptyException);
+        final Throwable cause = Objects.requireNonNull(failure.getCause());
+        if (failedCreation) {
+          // The reason of the failed creation comes first, and the failed cleanup is attached to it.
+          assertEquals("injected creation failure", cause.getMessage());
+          assertTrue(cause.getSuppressed()[0] instanceof DirectoryNotEmptyException);
+        } else {
+          assertTrue(cause instanceof DirectoryNotEmptyException);
+        }
         assertTrue(Files.exists(keySelector));
         assertTrue(Files.exists(path.resolve(".lock")));
       }
@@ -698,7 +707,8 @@ final class DatabaseOwnershipTest {
         return invocation.callRealMethod();
       })) {
         if (failedCreation) {
-          assertFalse(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+          // TXN-617: an I/O failure is raised, not answered like a taken directory.
+          assertThrows(SirixIOException.class, () -> Databases.createJsonDatabase(new DatabaseConfiguration(path)));
         } else {
           Databases.removeDatabase(path);
         }

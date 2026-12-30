@@ -1,13 +1,15 @@
 package io.sirix.query;
 
+import static java.util.Objects.requireNonNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.brackit.query.jdm.json.Array;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.io.StorageType;
@@ -15,6 +17,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -86,20 +89,21 @@ final class LoadReaderOwnershipTest {
           assertInstanceOf(QueryException.class, load.get(75, TimeUnit.SECONDS));
           assertTrue(interruptRestored.get(), "the interrupted caller must retain its interrupt status");
           assertTrue(responsesFinished.getCount() > 0, "the input must remain stalled after cancellation returns");
-          try (var database = Databases.openJsonDatabase(databasePath)) {
-            assertThrows(IllegalStateException.class, () -> database.removeResource("resource1"),
-                "the stalled worker must still own its resource session");
-          }
+          assertFalse(Files.exists(databasePath), "the cancelled creation must leave its name free");
           try (var gate = MutationGate.acquireDatabase(databasePath)) {
             assertTrue(load.isDone(), "cancellation must release the database gate while inputs are still live");
           }
+          store.create("database", "again", "[5]");
         } finally {
           releaseSources.countDown();
           assertTrue(responsesFinished.await(10, TimeUnit.SECONDS), "HTTP responses must drain after release");
           caller.join(TimeUnit.SECONDS.toMillis(10));
           assertFalse(caller.isAlive(), "the caller must finish after releasing its inputs");
         }
-        awaitWorkerSessionRelease(databasePath);
+        // The workers of the cancelled load wake up now, and must not reach the new database.
+        requests.shutdown();
+        assertTrue(requests.awaitTermination(10, TimeUnit.SECONDS));
+        assertNewDatabaseIsUntouched(store);
       } finally {
         server.stop(0);
       }
@@ -126,24 +130,11 @@ final class LoadReaderOwnershipTest {
     throw new AssertionError("both workers must hold write transactions before cancellation");
   }
 
-  private static void awaitWorkerSessionRelease(final Path path) throws Exception {
-    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    try (var database = Databases.openJsonDatabase(path)) {
-      for (final Path resource : database.listResources()) {
-        final String name = resource.getFileName().toString();
-        boolean removed = false;
-        while (!removed) {
-          try {
-            database.removeResource(name);
-            removed = true;
-          } catch (final IllegalStateException activeSession) {
-            if (System.nanoTime() >= deadline) {
-              throw activeSession;
-            }
-            Thread.sleep(10);
-          }
-        }
-      }
-    }
+  private static void assertNewDatabaseIsUntouched(final BasicJsonDBStore store) {
+    final var collection = requireNonNull(store.lookup("database"));
+    assertEquals(1, collection.getDatabase().listResources().size());
+    final Array again = (Array) requireNonNull(collection.getDocument("again"));
+    assertEquals(1, again.len());
+    assertEquals("5", String.valueOf(again.at(0)));
   }
 }

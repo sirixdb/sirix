@@ -128,6 +128,9 @@ public final class MMStorage implements IOStorage {
    */
   private final Object remapLock = new Object();
 
+  /** Set once {@link #close()} ran. Guarded by {@link #remapLock}. */
+  private boolean closed;
+
   /**
    * Revision index holder for fast timestamp lookups.
    */
@@ -288,14 +291,18 @@ public final class MMStorage implements IOStorage {
         throw new IllegalStateException("Couldn't acquire semaphore.");
       }
 
-      final Path dataFilePath = createDirectoriesAndFile();
-      final Path revisionsOffsetFilePath = getRevisionFilePath();
-
-      createRevisionsOffsetFileIfItDoesNotExist(revisionsOffsetFilePath);
-
       final ArenaGeneration generation;
 
       synchronized (remapLock) {
+        // spec: TXN-206 -- checked under the lock close() takes, so no late reader can put back a file
+        // that a removal after the close has deleted.
+        if (closed) {
+          throw new IllegalStateException("The storage is closed: " + getDataFilePath());
+        }
+        final Path dataFilePath = createDirectoriesAndFile();
+        final Path revisionsOffsetFilePath = getRevisionFilePath();
+        createRevisionsOffsetFileIfItDoesNotExist(revisionsOffsetFilePath);
+
         final long currentDataFileSize = Files.size(dataFilePath);
         final long currentRevisionsFileSize = Files.size(revisionsOffsetFilePath);
 
@@ -449,6 +456,7 @@ public final class MMStorage implements IOStorage {
   @Override
   public void close() {
     synchronized (remapLock) {
+      closed = true;
       // Close current generation if no readers are using it
       if (currentGeneration != null) {
         if (currentGeneration.getRefCount() == 0) {

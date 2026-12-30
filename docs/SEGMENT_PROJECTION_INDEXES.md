@@ -462,8 +462,9 @@ estimates about 1 % false positives (`#SEG_KIND_STRING_BLOOM`).
 
 `ProjectionStructuralOrderDirectory` mints the projection's own document-order labels (ORDPATH/`SirixDeweyID`
 style), so the projection does not depend on the resource storing DeweyIDs: one slot per projected record and
-per node on a record's root path, value `[u8 1][label bytes ≤ 1 << 14]`, lazy minting, bounded rebalance when a
-label exceeds 8 divisions (`proj/ProjectionStructuralOrderDirectory.java#BASE` through `#FIRST_LOCAL_DIVISION`, `#Accessor`, `#localLabel`, `#putLocalLabel`, `#nextAppendLabel`).
+per node on a record's root path, value `[u8 1][label bytes ≤ 1 << 14]`, lazy minting.
+[FMT-310](../spec/FMT-disk-format.md#fmt-310--order-labels-of-projection-rows) defines label selection and
+shortening (`proj/ProjectionStructuralOrderDirectory.java#mintRun`, `#nextAppendLabel`, `#relabelCluster`).
 
 ### 3.8 The in-memory row-group form
 
@@ -670,17 +671,20 @@ array child produced a row, then replaces the tombstone (`proj/ProjectionBulkLoa
   (`#dirtyRecordKeys` through `#arrayRootInstances`, `#onChangeInternal`, `#recordFirstRootEvent`, `#resolveRecordKey`, `#markDirty`).
 - **Storage-epoch capture and apply timing** follow the
   [incremental maintenance contract](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md#51-unchanged-rows-are-carried-over).
-- **Apply** (`beforeCommit`, `beforePageFlush`, structural hooks) classifies each dirty record
-  (`proj/ProjectionIndexChangeListener.java#applyIncremental`):
+- **Apply** (`beforeCommit`, `beforePageFlush`, structural hooks) classifies each dirty record on the
+  general membership path (`proj/ProjectionIndexChangeListener.java#applyIncremental`):
 
   | Persisted row? | Still a root? | Evidence | Outcome |
   |---|---|---|---|
   | no | yes | first INSERT or structural entry | insertion |
   | yes | no | DELETE or structural exit | removal |
-  | yes | yes | structural enter/exit or relabel | remove + insert (move) |
+  | yes | yes | structural enter/exit or fallback relabel | remove + insert (move) |
   | yes | yes | otherwise | column-only update |
   | any other combination | | | inconsistent → the transaction fails |
 
+- **Label-only shortening** follows
+  [FMT-310 clause 7](../spec/FMT-disk-format.md#fmt-310--order-labels-of-projection-rows),
+  including its fallback to the membership path.
 - **Membership edits and column-only updates** follow the
   [incremental maintenance contract](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md), including
   append eligibility and folding an open tail before a column patch.

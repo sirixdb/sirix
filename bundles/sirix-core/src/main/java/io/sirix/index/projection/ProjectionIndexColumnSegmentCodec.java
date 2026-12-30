@@ -2127,10 +2127,10 @@ public final class ProjectionIndexColumnSegmentCodec {
             ProjectionIndexRowGroupCodec.getLongLE(view.segment(), view.orderBitsOffset() + word * Long.BYTES);
       }
     }
-    final int[] orderLabelOffsets = new int[view.recordKeys().length + 1];
-    view.orderLabels().copyOffsetsInto(orderLabelOffsets);
+    final int[] orderLabelOffsets =
+        ProjectionIndexRowGroupCodec.takeLabelOffsets(view.orderLabels(), view.recordKeys().length + 1);
     return new KeysSlice(view.firstRecordKey(), view.lastRecordKey(), view.recordKeys(), orderExceptionBits,
-        view.orderLabels().materializeLabelBytes(), orderLabelOffsets);
+        ProjectionIndexRowGroupCodec.takeLabelBytes(view.orderLabels()), orderLabelOffsets);
   }
 
   private static void validateKeysView(final int rowCount, final long firstRecordKey, final long lastRecordKey,

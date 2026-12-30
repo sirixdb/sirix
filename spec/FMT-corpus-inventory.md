@@ -552,7 +552,7 @@ long list.
 | `ProjectionIndexMetadata.StaleReason.GLOBAL_DICTIONARY_BUDGET_EXCEEDED` | `json-stale-projection` |
 | `ProjectionIndexMetadata.StaleReason.UNSPECIFIED` | left out: only a revision committed in the middle of a bulk load would hold it, and the loader commits none |
 | `ProjectionIndexRowGroupCodec.ORDER_LABEL_MARKER_FRONT_CODED` | `json-projection-of-inserts` |
-| `ProjectionIndexRowGroupCodec.ORDER_LABEL_MARKER_SYNTHESIZED` | `json-temporal-aggregate` |
+| `ProjectionIndexRowGroupCodec.ORDER_LABEL_MARKER_SYNTHESIZED` | `json-projection-of-inserts`, `json-temporal-aggregate` |
 | `ProjectionIndexRowGroupPage.COLUMN_FLAG_NON_INTEGRAL` | `json-temporal-aggregate` |
 | `ProjectionIndexRowGroupPage.COLUMN_FLAG_PURE_DOUBLE_SOURCE` | `json-real-numbers` |
 | `ProjectionIndexRowGroupPage.COLUMN_FLAG_PURE_UTC_TIMESTAMP` | `json-temporal-aggregate` |
