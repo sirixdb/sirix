@@ -61,9 +61,7 @@ final class OwnedRecordPageChecksumConformanceTest {
   void aDamagedFragmentIsRefused(final boolean rows) {
     final Path path = directory.resolve("database");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
-    try (final ForcedForms _ = rows
-        ? ForcedForms.rows()
-        : ForcedForms.slotted();
+    try (final ForcedForms _ = ForcedForms.on((_, _) -> rows);
         final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
                                                    .maxNumberOfRevisionsToRestore(FRAGMENTS)
