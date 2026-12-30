@@ -163,7 +163,10 @@ final class ChangeLogVersioningTest {
     }
   }
 
-  /** The files of an open database without its lock file, which Windows does not let a second handle read. */
+  /**
+   * The files of an open database without its lock file, which Windows does not let a second handle
+   * read.
+   */
   private static void copy(final Path source, final Path target) throws IOException {
     try (Stream<Path> paths = Files.walk(source)) {
       paths.filter(path -> !path.endsWith(".lock")).forEach(path -> {

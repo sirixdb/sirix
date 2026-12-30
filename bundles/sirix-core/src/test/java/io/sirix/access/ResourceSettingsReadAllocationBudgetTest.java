@@ -38,8 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class ResourceSettingsReadAllocationBudgetTest {
 
   /**
-   * Of one read without the JDK's share: the 12,288 bytes that bounded the whole read on Linux less the
-   * 2,307 of that share. Parsing the file a second time for its check costs 6,135 bytes more.
+   * Of one read without the JDK's share: the 12,288 bytes that bounded the whole read on Linux less
+   * the 2,307 of that share. Parsing the file a second time for its check costs 6,135 bytes more.
    */
   private static final long BUDGET = 12_288 - 2_307;
   private static final int READS = 200;
@@ -89,7 +89,10 @@ final class ResourceSettingsReadAllocationBudgetTest {
         bytes + " bytes for one read: " + read + " in all, " + share + " of them for the files and the random number");
   }
 
-  /** The calls of one read into the file system and the random generator, and nothing of the read itself. */
+  /**
+   * The calls of one read into the file system and the random generator, and nothing of the read
+   * itself.
+   */
   private static void shareOfTheJdk(final Path resource, final Path resourceSettings, final Path databaseSettings,
       final SecureRandom random) {
     try {

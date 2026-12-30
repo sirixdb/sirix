@@ -687,8 +687,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // Overflow page fallback
     final PageReference reference = page.getPageReference(nodeKey);
     if (isReadableOverflowReference(reference)) {
-      return getDataRecord(nodeKey, offset, requireStoredForm(readOverflowPage(reference, page, nodeKey).getData(), nodeKey),
-          page);
+      return getDataRecord(nodeKey, offset,
+          requireStoredForm(readOverflowPage(reference, page, nodeKey).getData(), nodeKey), page);
     }
     if (KeyValueLeafPage.DEBUG_MEMORY_LEAKS) {
       LOGGER.error(
