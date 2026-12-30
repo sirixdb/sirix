@@ -204,11 +204,11 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
    * is measured through {@code ZeroAllocationBudget}; this bounded comparison shares its no-top-tier
    * fork to exclude compile-request allocations, but stays outside the exact-zero contract. The bound
    * uses full pages for the opaque fixture so the shared writer's decision is measured with at most
-   * eight child lanes, whose routing is allocation-free without the top tier (CONV-310). The aggregate
-   * writer's smaller production leaf limit is tested separately by FMT-604. The bound
-   * also holds where the writer still copies the leaf into the log before it decides, which it has
-   * to: this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would
-   * leave the fail-before proofs of this change (CONV-308) without a base arm. Measured over
+   * eight child lanes, whose routing is allocation-free without the top tier (CONV-310). The
+   * aggregate writer's smaller production leaf limit is tested separately by FMT-604. The bound also
+   * holds where the writer still copies the leaf into the log before it decides, which it has to:
+   * this fork runs before every filtered run of {@code :sirix-core:test}, so a red one would leave
+   * the fail-before proofs of this change (CONV-308) without a base arm. Measured over
    * {@link #GROUP_KEYS} puts: 0 bytes with the fix, 888 and in another run 1,464 without it, where
    * the leaf is in the log and renews its slot memory in a lump now and then, and 10,280 when every
    * put copies the value.
@@ -313,8 +313,8 @@ final class HotWriterLeafRetentionAllocationBudgetTest {
         }
         load.commit();
         try (StorageEngineReader reader = session.beginStorageEngineReader(1)) {
-          final PageReference root = reader.getTemporalAggregateIndexPage(reader.getActualRevisionRootPage())
-              .getIndexReference(INDEX_NUMBER);
+          final PageReference root =
+              reader.getTemporalAggregateIndexPage(reader.getActualRevisionRootPage()).getIndexReference(INDEX_NUMBER);
           final HOTIndirectPage branch = assertInstanceOf(HOTIndirectPage.class, reader.loadHOTPage(root));
           assertTrue(branch.getNumChildren() <= Long.BYTES,
               "the no-top-tier budget needs routing that allocates nothing in that tier");
