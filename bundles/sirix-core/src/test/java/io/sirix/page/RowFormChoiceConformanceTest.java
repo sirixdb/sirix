@@ -30,6 +30,7 @@ import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
@@ -210,63 +211,72 @@ final class RowFormChoiceConformanceTest {
       }
       stored.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, value));
     }
-    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, stored)) {
-      page.setFsstSymbolTable(symbols);
-      page.setFsstSymbolTableId(1);
-      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-      final byte[] image;
-      try (final ExecutorService thread = Executors.newSingleThreadExecutor()) {
-        image = thread.submit(() -> RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes)).get();
-      }
-      final RowPageDecoder decoder = RowPageCheck.check(image, shapes.table()).decode(shapes.table());
-      assertEquals(texts.size(), decoder.records());
-      for (int slot = 0; slot < texts.size(); slot++) {
-        final byte[] record = new byte[decoder.maxBytes(slot)];
-        assertArrayEquals(plain.get(slot), Arrays.copyOf(record, decoder.writeRecord(slot, record)), "slot " + slot);
-      }
+    final List<byte[]> read = throughARowPage(stored, symbols);
+    assertEquals(stored.size(), read.size());
+    for (int slot = 0; slot < read.size(); slot++) {
+      assertArrayEquals(plain.get(slot), read.get(slot), "slot " + slot);
     }
   }
 
   /**
-   * Numbers that are stored as bytes, among texts that are compressed. The texts before a number are longer or shorter
-   * than the records before it, so its place in the page is inside and outside of the texts without their compression.
+   * The first page with a symbol table that a thread writes, with texts and then numbers of 40 bytes. The memory for all of
+   * these bytes grows while the page is read, at another record of each page and at the last one, too.
    */
-  @ParameterizedTest
-  @ValueSource(ints = {1, 12})
-  void numbersOfAPageWithASymbolTableAreAsTheyWere(final int repeats) {
-    final List<byte[]> texts = new ArrayList<>();
-    for (int i = 0; i < 150; i++) {
-      texts.add(("text " + i + " of a page has the same words as others").repeat(repeats).getBytes(StandardCharsets.UTF_8));
-    }
-    final byte[] symbols = FSSTCompressor.buildSymbolTable(texts);
-    final List<byte[]> numbers = PackedColumnFixture.decimals("1.50", "-7E-3", "12345678901234567890.123", "0.10", "99.99");
-    numbers.add(new byte[] {1, 0, 0, -64, 63}); // the float 1.5
-    numbers.add(new byte[] {4, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9}); // a whole number of nine bytes
-    final List<RowRecordFixture> stored = new ArrayList<>();
-    final List<byte[]> plain = new ArrayList<>();
+  @Test
+  void theFirstPageWithASymbolTableOfAThreadIsAsItWas() throws InterruptedException {
+    final byte[] text = "all texts of a page have the same words".getBytes(StandardCharsets.UTF_8);
+    final byte[] symbols = FSSTCompressor.buildSymbolTable(Collections.nCopies(100, text));
+    final byte[] compressed = RowRecordFixture.text(FSSTCompressor.encode(text, FSSTCompressor.parseSymbolTable(symbols)));
+    compressed[0] = 1;
     final long[] links = {5_000, -1, -1, -1, -1};
-    for (int slot = 0; slot < 2 * texts.size(); slot += 2) {
-      final byte[] text = texts.get(slot / 2);
-      plain.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, RowRecordFixture.text(text)).image(0));
-      final byte[] value = RowRecordFixture.text(FSSTCompressor.encode(text, FSSTCompressor.parseSymbolTable(symbols)));
-      value[0] = 1;
-      stored.add(new RowRecordFixture(slot, 50, links, 0, 0, 1, 1, -1, 1, value));
-      final RowRecordFixture number =
-          new RowRecordFixture(slot + 1, 49, links, 0, 0, 2, 2, -1, 1, numbers.get(slot / 2 % numbers.size()));
-      plain.add(number.image(0));
-      stored.add(number);
+    for (int texts = 0; texts <= 6; texts++) {
+      for (int numbers = 0; numbers <= 6; numbers++) {
+        final int first = texts;
+        final List<RowRecordFixture> stored = new ArrayList<>();
+        final List<byte[]> plain = new ArrayList<>();
+        for (int slot = 0; slot < first + numbers; slot++) {
+          final byte[] number = new byte[42];
+          Arrays.fill(number, (byte) (slot + 1));
+          number[0] = 4;
+          number[1] = 40;
+          final int kind = slot < first
+              ? 50
+              : 49;
+          stored.add(new RowRecordFixture(slot, kind, links, 0, 0, 1, 1, -1, 1, slot < first
+              ? compressed
+              : number));
+          plain.add(new RowRecordFixture(slot, kind, links, 0, 0, 1, 1, -1, 1, slot < first
+              ? RowRecordFixture.text(text)
+              : number).image(0));
+        }
+        if (stored.isEmpty()) {
+          continue;
+        }
+        final List<byte[]> read = new ArrayList<>();
+        final Thread thread = new Thread(() -> read.addAll(throughARowPage(stored, symbols)));
+        thread.start();
+        thread.join();
+        assertEquals(plain.size(), read.size(), "a page of " + first + " texts and " + numbers + " numbers was not written");
+        for (int slot = 0; slot < plain.size(); slot++) {
+          assertArrayEquals(plain.get(slot), read.get(slot), "slot " + slot + " behind " + first + " texts");
+        }
+      }
     }
+  }
+
+  private static List<byte[]> throughARowPage(final List<RowRecordFixture> stored, final byte[] symbols) {
     try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, stored)) {
       page.setFsstSymbolTable(symbols);
       page.setFsstSymbolTableId(1);
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
       final RowPageDecoder decoder = RowPageCheck.check(image, shapes.table()).decode(shapes.table());
-      assertEquals(stored.size(), decoder.records());
-      for (int slot = 0; slot < stored.size(); slot++) {
+      final List<byte[]> records = new ArrayList<>();
+      for (int slot = 0; slot < decoder.records(); slot++) {
         final byte[] record = new byte[decoder.maxBytes(slot)];
-        assertArrayEquals(plain.get(slot), Arrays.copyOf(record, decoder.writeRecord(slot, record)), "slot " + slot);
+        records.add(Arrays.copyOf(record, decoder.writeRecord(slot, record)));
       }
+      return records;
     }
   }
 

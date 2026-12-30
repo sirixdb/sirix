@@ -134,6 +134,7 @@ final class RowRecords {
     plainTexts.size = 0;
     final String reason = parseRecords(page, pageKey);
     symbols = null;
+    takePlainMemory();
     texts = plainMemory;
     return reason;
   }
@@ -451,7 +452,7 @@ final class RowRecords {
     final int text = plainTexts.size;
     int textEnd = text + length;
     if (form == TEXT_COMPRESSED) {
-      if (storedText.length < length) {
+      if (storedText.length == 0) {
         storedText = new byte[PageConstants.MAX_RECORD_SIZE];
       }
       MemorySegment.copy(source, ValueLayout.JAVA_BYTE, at, storedText, 0, length);
@@ -475,10 +476,10 @@ final class RowRecords {
     final int place = plainTexts.size;
     plainTexts.reserve(length);
     plainTexts.appendText(source, from, length);
-    takePlainMemory();
     return place;
   }
 
+  /** Whoever reads from {@link #plainMemory} calls this first, because the array of the texts may have become another one. */
   private void takePlainMemory() {
     if (plainMemory.byteSize() != plainTexts.bytes.length) {
       plainMemory = MemorySegment.ofArray(plainTexts.bytes);

@@ -3856,12 +3856,26 @@ before."""
 [[mutant]]
 class = "io.sirix.page.row.RowPage"
 method = "findText"
-descriptor = "(JJI)J"
+descriptor = "(JJJI)J"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [55]
+indexes = [11]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "1aa1fd879aafc90f167904ed48577f4b0c389246"
+checked_at = "1356e80750bc7378a9123ca2f1b9953726cecd2a"
+justification = """The sign of the word says whether the column is packed. The two conditions differ only for a word of 0.
+The lowest bits of the word are the place of the first value in the body, counted in bits from its start,
+where the header of eight bytes lies. The place is therefore 64 or more, whatever the width of the
+values, and so is the word. The same instructions run."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowPage"
+method = "findText"
+descriptor = "(JJJI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [59]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1356e80750bc7378a9123ca2f1b9953726cecd2a"
 justification = """The sign of the word says whether the texts have a dictionary. The two conditions differ only for a word
 of 0, and the word holds the place of the texts in the page, counted from its start, where the header
 lies. The place is therefore above 0 for every column of texts, and so is the word. The same instructions
