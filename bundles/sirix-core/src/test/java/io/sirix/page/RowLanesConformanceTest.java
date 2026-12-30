@@ -9,6 +9,7 @@ import io.sirix.page.pax.DoubleRegion;
 import io.sirix.exception.SirixIOException;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;
+import io.sirix.page.row.RowPageForms;
 import io.sirix.page.row.RowRecord;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
@@ -38,6 +39,8 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -257,6 +260,48 @@ final class RowLanesConformanceTest {
     }
   }
 
+  /**
+   * A merge that leaves the shapes their numbers makes no list of them, which would be memory for the page and a line to read for
+   * each scan; one that gives them others has to make it. In a thread of its own, whose scratch has seen no other page.
+   */
+  @Test
+  void onlyAMergeThatRenumbersShapesListsThem() throws Exception {
+    final List<RowRecordFixture> older = new ArrayList<>();
+    final int narrow = addObject(older, 0, 2);
+    final int second = addObject(older, narrow, 1);
+    addObject(older, second, 1);
+    try (ExecutorService thread = Executors.newSingleThreadExecutor()) {
+      assertTrue(thread.submit(() -> hasShapesAsInBody(older, second, 1_000)).get(), "both shapes have a row left");
+      assertTrue(thread.submit(() -> hasShapesAsInBody(older, narrow, 1_000)).get(), "the first shape is left");
+      assertFalse(thread.submit(() -> hasShapesAsInBody(older, 0, narrow)).get(), "the second shape is left");
+    }
+  }
+
+  /** Whether a page has its shapes as in its body when the slots of a range are removed. */
+  private static boolean hasShapesAsInBody(final List<RowRecordFixture> older, final int from, final int to) {
+    final KeyValueLeafPage page = below(older, from, to, new ShapeAppender(ShapeTable.EMPTY));
+    try {
+      return RowPageForms.hasShapesAsInBody(page.rows());
+    } finally {
+      page.close();
+    }
+  }
+
+  /** A page of rows under a slotted fragment that removes the records of some slots. */
+  private static KeyValueLeafPage below(final List<RowRecordFixture> older, final int from, final int to,
+      final ShapeAppender shapes) {
+    final byte[] image;
+    try (KeyValueLeafPage slotted = RowPageFixture.page(0, 1, older)) {
+      image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    }
+    try (KeyValueLeafPage rows = RowPageReaderPropertyTest.read(image);
+        KeyValueLeafPage newer =
+            RowPageFixture.page(0, 2, IntStream.range(from, to).mapToObj(RowRecordFixture::removed).toList())) {
+      rows.openRows(shapes.table());
+      return RowLeaf.merge(List.of(newer, rows), 77, shapes.table());
+    }
+  }
+
   /** Add an object with some fields that have a number. @return the slot behind it */
   private static int addObject(final List<RowRecordFixture> records, final int object, final int fields) {
     records.add(new RowRecordFixture(object, 24, new long[] {-1, -1, -1, object + 1, object + fields}, fields, fields, -1, -1, -1, 1,
@@ -273,21 +318,9 @@ final class RowLanesConformanceTest {
   }
 
   private void checkFieldsBelow(final Random random, final List<RowRecordFixture> older, final int removed) {
-    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
-    final byte[] image;
-    try (KeyValueLeafPage slotted = RowPageFixture.page(0, 1, older)) {
-      image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
-    }
     final Map<Integer, RowRecordFixture> left = new TreeMap<>();
     older.stream().filter(record -> record.slot() >= removed).forEach(record -> left.put(record.slot(), record));
-    final KeyValueLeafPage page;
-    try (KeyValueLeafPage rows = RowPageReaderPropertyTest.read(image);
-        KeyValueLeafPage newer =
-            RowPageFixture.page(0, 2, IntStream.range(0, removed).mapToObj(RowRecordFixture::removed).toList())) {
-      rows.openRows(shapes.table());
-      page = RowLeaf.merge(List.of(newer, rows), 77, shapes.table());
-    }
-    checkFields(random, page, left);
+    checkFields(random, below(older, 0, removed, new ShapeAppender(ShapeTable.EMPTY)), left);
   }
 
   /** On a page without gaps, one pass has all texts of all shapes, with one dictionary or with texts of their own. */

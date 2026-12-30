@@ -1407,6 +1407,11 @@ Two were open until 2026-12-29. Both are found by a test of the behaviour now, w
   condition only costs more. That was wrong: a page with a record beside its frame and no reference would have kept it in place of
   the row (`RowCopyConformanceTest.aRowTakesThePlaceOfARecordBesideTheFrame`).
 
+The joined state was asked again for the lines that the merges changed: the merge of fragments and what it says about the numbers of the shapes, the
+opening for one scan, and the list of checksums of a row page. Three gaps have a test now. A page opened for a scan, whose runs are asked for after another
+page was opened (the test asked for something else first); a value without its overflow page that a scan meets first; and a merge that leaves the shapes
+their numbers, which must not make a list of them. A condition in `RowPageImage.readFront` could be left out: with or without a list one more byte is needed.
+
 ## Timing it
 
 ```

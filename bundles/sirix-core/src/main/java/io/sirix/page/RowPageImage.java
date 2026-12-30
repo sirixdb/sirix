@@ -232,9 +232,7 @@ final class RowPageImage {
     if ((flags & ~ALLOWED_FLAGS) != 0) {
       flags = readExtensionsOrRefuse(source, flags);
     }
-    if ((flags & OlderFragmentChecksums.FLAG) != 0) {
-      requireRemaining(source, -1, 1);
-    }
+    requireRemaining(source, -1, 1); // the number of checksums, or the first byte of the page key
     final long[] olderFragmentChecksums = OlderFragmentChecksums.read(source, flags);
     final long pageKey = readVarint(source, -1, "page key", MAX_PAGE_KEY);
     final int revision = (int) readVarint(source, pageKey, "revision", Integer.MAX_VALUE);
