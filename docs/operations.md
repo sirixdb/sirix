@@ -137,6 +137,7 @@ metadata caches have fixed entry counts. Startup system properties change both.
 |---|---|---|---|
 | `RecordPageCache` | no cap: shares the frame budget | — | Most-recent record-page versions — primary data cache |
 | `RecordPageFragmentCache` | no cap: shares the frame budget | — | Older revision fragments needed to reconstruct historical records |
+| `StoredOverflowPages` | [JVM-wide heap budget (MEM-204)](../spec/MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget) | — | Written document overflow payloads, accounted separately from page frames |
 | `PageCache` | 50,000 entries | `sirix.cache.page.max.entries` | Metadata pages, not records; count cap rather than a heap byte limit |
 | `RevisionRootPageCache` | 20,000 entries | `sirix.cache.revisionRoot.max.entries` | Revision root pointers |
 | `HOTLookupCache` | [Budget-derived and heap-share bounded](HOT_INDEX_SPECIFICATION.md#61-behaviour) | `sirix.hotLookupCache.maxEntries` | Memoized committed-revision point lookups (`0` disables) |
