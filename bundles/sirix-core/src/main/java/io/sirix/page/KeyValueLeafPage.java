@@ -1283,9 +1283,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(offset);
     }
-    if (!references.isEmpty()) {
-      references.remove(nodeKey);
-    }
+    removeOverflowReference(nodeKey);
 
     // Bind flyweight — all subsequent mutations go directly to page memory
     fn.bind(slottedPage, absOffset, nodeKey, offset);
@@ -1452,7 +1450,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       removeSideSlot(slotOffset);
     }
     if (!references.isEmpty() && !isFusedOverflowDescriptor(slottedPage, absOffset, recordBytes, nodeKindId)) {
-      references.remove(nodeKey);
+      removeOverflowReference(nodeKey);
     }
 
     // NOTE: Caller is responsible for binding the flyweight and setting ownerPage.
@@ -1495,9 +1493,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(offset);
     }
-    if (!references.isEmpty()) {
-      references.remove(nodeKey);
-    }
+    removeOverflowReference(nodeKey);
     objectKeySlotsByName = null;
   }
 
@@ -1535,6 +1531,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * <p>
    * <b>HFT note</b>: Zero allocations. Uses {@link MemorySegment#copy} (AVX/SSE intrinsics). Cold
    * path — only called on varint width change, which is rare (~5% of mutations).
+   *
+   * The flyweight describes a complete inline record; overflow descriptors are resolved before
+   * binding.
    *
    * @param fn the bound flyweight node (must be bound to this page's slotted page)
    * @param nodeKey the node's key
@@ -1798,7 +1797,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       final MemorySegment sourceImage = sourceSidecar.image(slotIndex);
       final int sourceLength = sourceSidecar.imageLength(slotIndex);
       final long token = prepareSideSlot(sourceSidecar.kind(slotIndex), sourceImage, sourceLength);
-      references.put(recordKey, companion);
+      setPageReference(recordKey, companion);
       publishSideSlot(slotIndex, token);
       clearInlineSlotForOverflow(slotIndex);
       return;
@@ -1858,7 +1857,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // growth and companion validation completed above; install the map entry before the fixed-size
     // memory/directory publication below.
     if (sourceCompanion != null) {
-      references.put(recordKey, sourceCompanion);
+      setPageReference(recordKey, sourceCompanion);
     }
 
     // Copy raw bytes (record body + DeweyID trailer) from source to destination heap
@@ -1922,7 +1921,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   private void removeOverflowReference(final long recordKey) {
     // Avoid boxing keys on the common inline-only path.
     if (!references.isEmpty()) {
-      references.remove(recordKey);
+      StoredOverflowPages.GLOBAL.release(references.remove(recordKey));
     }
   }
 
@@ -1940,7 +1939,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
       final MemorySegment sourceImage = srcPage.asSlice(srcAbs, srcTotalLen);
       final long token = prepareSideSlot(srcNodeKindId, sourceImage, srcTotalLen);
-      references.put(recordKey, companion);
+      setPageReference(recordKey, companion);
       publishSideSlot(slotIndex, token);
       clearInlineSlotForOverflow(slotIndex);
       return;
@@ -2677,7 +2676,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (!references.isEmpty() && !isFusedOverflowDescriptor(slottedPage,
         PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slottedPage, slotNumber)), data.byteSize(),
         nodeKindId)) {
-      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber);
+      removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber);
     }
   }
 
@@ -2778,7 +2777,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // then switch the scan-visible carrier with metadata-only operations.
     addedReferences = false;
     clearSerializedCache();
-    references.put((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber, replacementReference);
+    setPageReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber, replacementReference);
     clearSlotPreservation(slotNumber);
     if (sideToken != 0L) {
       publishSideSlot(slotNumber, sideToken);
@@ -4634,9 +4633,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     if (overflowSlotSidecar != null) {
       removeSideSlot(slotNumber);
     }
-    if (!references.isEmpty()) {
-      references.remove((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber);
-    }
+    removeOverflowReference((recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotNumber);
   }
 
 
@@ -5848,6 +5845,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     // Check guard count - pages in active use cannot be closed
     int currentGuardCount = guardCount.get();
     if (currentGuardCount > 0) {
+      if ((currentFlags & ORPHANED_BIT) != 0) {
+        releaseStoredOverflowReferences();
+      }
       if (LOGGER.isDebugEnabled()) {
         LOGGER.debug("Close skipped for guarded page: pageKey={}, type={}, guardCount={}", recordPageKey, indexType,
             currentGuardCount);
@@ -5931,6 +5931,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       }
       overflowSlotSidecar = null;
     }
+    releaseStoredOverflowReferences();
     references.clear();
     clearSerializedCache();
     hashCode = null;
@@ -7760,7 +7761,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public void setPageReference(final long key, final PageReference reference) {
-    references.put(key, reference);
+    final PageReference previous = references.put(key, reference);
+    if (previous != reference) {
+      StoredOverflowPages.GLOBAL.release(previous);
+    }
   }
 
   @Override
@@ -7874,6 +7878,14 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     } while (!STATE_FLAGS_HANDLE.compareAndSet(this, current, current | ORPHANED_BIT));
   }
 
+  private void releaseStoredOverflowReferences() {
+    if (!references.isEmpty()) {
+      for (final PageReference reference : references.values()) {
+        StoredOverflowPages.GLOBAL.release(reference);
+      }
+    }
+  }
+
   /**
    * Check if this page is orphaned.
    *
@@ -7977,6 +7989,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     clearSideSlots();
 
     // Clear references
+    releaseStoredOverflowReferences();
     references.clear();
     addedReferences = false;
 

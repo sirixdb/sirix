@@ -117,11 +117,20 @@ final class FullPageWritePropertyTest {
 
   @Property(tries = 40)
   void everyWriteTakesEffect(@ForAll("scenarios") final Scenario scenario) throws IOException {
+    System.out.println("Full-page history: " + scenario);
     if (scenario.xml()) {
       new History<>(scenario, new Xml()).run();
     } else {
       new History<>(scenario, new Json()).run();
     }
+  }
+
+  static void runOverflowHeapRegression() throws IOException {
+    final Scenario scenario =
+        new Scenario(true, new Settings(VersioningType.INCREMENTAL, 1, StringCompressionType.FSST, false, true, true),
+            3, AfterCommitState.KEEP_OPEN, Lengths.LIMITS, 1_100,
+            List.of(new Step(Kind.REMOVE, 30, 365_526, 4), new Step(Kind.REMOVE, 6, 667_817, 30)));
+    new History<>(scenario, new Xml()).run(Runtime.getRuntime().maxMemory() / 2);
   }
 
   /** What a record of the model is. */
@@ -176,6 +185,10 @@ final class FullPageWritePropertyTest {
     }
 
     private void run() throws IOException {
+      run(Long.MAX_VALUE);
+    }
+
+    private void run(final long maxLiveHeapBytes) throws IOException {
       final Path directory = Files.createTempDirectory("sirix-full-page-");
       final Path path = directory.resolve("db");
       try {
@@ -185,7 +198,7 @@ final class FullPageWritePropertyTest {
         }
         int next = 0;
         do {
-          next = write(path, next);
+          next = write(path, next, maxLiveHeapBytes);
           Databases.clearGlobalCaches();
           read(path);
         } while (next < scenario.steps().size());
@@ -210,7 +223,7 @@ final class FullPageWritePropertyTest {
     }
 
     /** Applies the steps up to the next reopen in one write transaction. */
-    private int write(final Path path, final int first) {
+    private int write(final Path path, final int first, final long maxLiveHeapBytes) {
       int next = first;
       try (final var database = format.open(path);
           final S session = database.beginResourceSession(RESOURCE);
@@ -223,6 +236,9 @@ final class FullPageWritePropertyTest {
           final Random random = new Random(scenario.initial());
           for (int i = 0; i < scenario.initial(); i++) {
             insert(wtx, random.nextInt(2_000), random);
+            if (maxLiveHeapBytes != Long.MAX_VALUE && (i + 1) % 100 == 0) {
+              checkLiveHeap(maxLiveHeapBytes, i + 1);
+            }
           }
         } else {
           checkAll(wtx, "in the new transaction");
@@ -244,8 +260,19 @@ final class FullPageWritePropertyTest {
           checkAll(wtx, "after step " + next);
         }
         wtx.commit();
+        if (maxLiveHeapBytes != Long.MAX_VALUE) {
+          checkLiveHeap(maxLiveHeapBytes, scenario.initial());
+        }
       }
       return next;
+    }
+
+    private static void checkLiveHeap(final long bound, final int records) {
+      System.gc();
+      final Runtime runtime = Runtime.getRuntime();
+      final long used = runtime.totalMemory() - runtime.freeMemory();
+      assertTrue(used < bound, "Live heap after " + records + " initial records: " + used + " B, bound " + bound);
+      System.out.println("Live heap after " + records + " initial records: " + used + " B");
     }
 
     private void read(final Path path) {

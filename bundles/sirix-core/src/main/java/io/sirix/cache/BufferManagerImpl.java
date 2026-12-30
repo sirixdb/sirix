@@ -13,7 +13,9 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.StoredOverflowPages;
 import io.sirix.page.interfaces.Page;
+import io.sirix.settings.Constants;
 import io.sirix.utils.ConfigurationProperties;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -961,6 +963,7 @@ public final class BufferManagerImpl implements BufferManager {
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   public void clearAllCaches() {
+    StoredOverflowPages.GLOBAL.clear(Constants.NULL_ID_LONG, Constants.NULL_ID_LONG);
     Throwable failure = null;
     try {
       pageCache.clear();
@@ -1140,6 +1143,7 @@ public final class BufferManagerImpl implements BufferManager {
 
   @Override
   public void clearCachesForDatabase(long databaseId) {
+    StoredOverflowPages.GLOBAL.clear(databaseId, Constants.NULL_ID_LONG);
     // try/catch/finally around the WHOLE body, not just around the HOT page sweep. The body's
     // exception is CAPTURED rather than left to propagate on its own, because a bare finally that
     // itself throws discards it outright — not even as a suppressed cause — and the body's failure is
@@ -1248,6 +1252,7 @@ public final class BufferManagerImpl implements BufferManager {
 
   @Override
   public void clearCachesForResource(long databaseId, long resourceId) {
+    StoredOverflowPages.GLOBAL.clear(databaseId, resourceId);
     // Before anything else, and unconditionally: the dictionary-derived caches are keyed by
     // (databaseId, resourceId, ...) and a resource recreated with the same ids would otherwise be
     // served its predecessor's verdicts, records and warm markers.

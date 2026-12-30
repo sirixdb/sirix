@@ -1828,10 +1828,9 @@ q31 5.6 | 3.9, **q32 39.6 | 30.2** (hot: a 16-pass budget collapse, `liveMB` ≈
 
 ## 2026-09-02 ~02:35: SWZ1 + SWZ2 — swizzle DOCUMENT overflow pages only; verified at 100M
 
-Fix: `readOverflowPage(reference, ownerPage)` swizzles only when the owner's index type is DOCUMENT (kill
-switch `-Dsirix.overflow.swizzleIndexPages=true` restores the old behaviour; witnesses
-`overflowPagesSwizzled()` / `overflowPagesReadUnpinned()`; `OverflowPageSwizzleTest` — mutation- and
-switch-checked — reads a 3,000-entry dictionary unpinned and an 8,000-byte DOCUMENT value swizzled).
+These measurements used the then-current document-only overflow swizzle and its A/B switch.
+The switch and swizzle counter have since been removed; the current retention contract is
+[MEM-204](../spec/MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
 
 **SWZ1** (q16-18, q27-28, q31-35, 3 tries): 10/10 dumps `cmp`-identical to
 `clickbench-100m-campaign-20260831-0257/results-vec`. Cold | hot: q16 17.77 | 10.16, q17 10.25 | 10.69,
