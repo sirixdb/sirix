@@ -13688,20 +13688,25 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static int addDistinctTexts(final RowFieldScan rowScan, final LongOpenHashSet hashes, final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();
+    addHashes(rowScan, rowScan.textsOfPage(), hashes, scratch);
     int taken = 0;
     for (int group = 0; group < rowScan.groups(); group++) {
-      if (lanes.liveCount(group) == 0 || rowScan.isCounted(group)) {
+      if (rowScan.isCounted(group)) {
+        taken += lanes.liveCount(group);
+        continue;
+      }
+      if (lanes.liveCount(group) == 0) {
         continue;
       }
       final int valueClass = lanes.lane(group, 0);
       if (valueClass == ValueClass.TEXT && lanes.different() != 0) {
         final int different = rowScan.countTexts(group);
+        taken += lanes.liveCount(group);
         for (int code = 0; code < different; code++) {
           if (rowScan.counts[code] != 0) {
             final long text = lanes.textOfCode(code);
             final int length = (int) (text >>> 32);
             hashes.add(fnv1a64(stageDictEntry(lanes.memory(), (int) text, length), 0, length));
-            taken += rowScan.counts[code];
           }
         }
       } else if (valueClass == ValueClass.TEXT || ValueClass.isTime(valueClass)) {
@@ -13731,8 +13736,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return taken;
     }
     final int taken = rowScan.ownTexts(group);
+    addHashes(rowScan, taken, hashes, scratch);
+    return taken;
+  }
+
+  /** Put the first texts of {@link RowFieldScan#values} into a set of hashes. */
+  private static void addHashes(final RowFieldScan rowScan, final int count, final LongOpenHashSet hashes,
+      final byte[] scratch) {
+    final RowLanes lanes = rowScan.lanes();
     boolean hasEmpty = false;
-    for (int i = 0; i < taken; i++) {
+    for (int i = 0; i < count; i++) {
       final long text = rowScan.values[i];
       final int length = (int) (text >>> 32);
       if (length == 0) {
@@ -13744,7 +13757,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (hasEmpty) {
       hashes.add(fnv1a64(scratch, 0, 0));
     }
-    return taken;
   }
 
   /**

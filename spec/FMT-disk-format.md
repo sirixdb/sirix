@@ -3008,6 +3008,8 @@ name or a path, not for one node key.
    A comparison of such a lane with a text MUST be made in numbers: the text is turned into a bound once for
    each class, also when it is not of the form of the class. A comparison of a lane with a dictionary tests each text of the
    dictionary at most once for each scan of the page, whatever the comparison is, and then only codes.
+   Who wants to know which texts a path has takes them in one pass over the shapes of a page: every text of a dictionary
+   that a row has once, and those of rows with texts of their own.
 
 6. *A page without the path.* A page of which no shape has the path has no value of it. A scan MUST
    find that out from the shapes of the page and MUST NOT read its rows or its values.

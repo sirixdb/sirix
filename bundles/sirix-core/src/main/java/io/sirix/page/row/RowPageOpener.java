@@ -95,11 +95,14 @@ public final class RowPageOpener {
     pageOfDirectory = null;
     directory.open(image, 0, bodyBytes, pageKey, table);
     clear();
+    final boolean hasOverflow = directory.columns.hasOverflow;
     for (int row = 0; row < directory.rows; row++) {
       final int first = directory.slotOfRow[row];
       final int shape = directory.shapeOfRow[row];
       addRun(run(first, first, first + directory.recordsOfShape[shape] - 1, shape, directory.rankOfRow[row], row));
-      overflowValues += directory.overflowValues(shape);
+      if (hasOverflow) {
+        overflowValues += directory.overflowValues(shape);
+      }
     }
     shapes = directory.shapes;
     final int used = place(aligned(bodyBytes), 1, directory.columns.places, 0);
@@ -287,18 +290,24 @@ public final class RowPageOpener {
         mergedShape[shape] = shapes++;
         values += valueBytes(fragment, shape) / VALUE_BYTES;
       }
-      int end = slot + 1;
-      while (end <= RowPage.last(run) && isLive(live, number, end)) {
-        end++;
-      }
+      final int end = Math.min(RowPage.last(run) + 1, nextDead(live, number, slot));
       addRun(run(RowPage.rowSlot(run), slot, end - 1, mergedShape[shape], RowPage.rank(run), RowPage.row(run)));
       slot = nextLive(live, number, end);
     }
     return values;
   }
 
-  private static boolean isLive(final long[] live, final int fragment, final int slot) {
-    return (live[fragment * WORDS + (slot >>> 6)] >>> slot & 1) != 0;
+  /** The first slot from {@code slot} on that is not live, or the number of slots. */
+  private static int nextDead(final long[] live, final int fragment, final int slot) {
+    int word = slot >>> 6;
+    long rest = ~live[fragment * WORDS + word] & -1L << slot;
+    while (rest == 0) {
+      if (++word == WORDS) {
+        return RowRecords.SLOTS;
+      }
+      rest = ~live[fragment * WORDS + word];
+    }
+    return (word << 6) + Long.numberOfTrailingZeros(rest);
   }
 
   /** The first live slot from {@code slot} on, or the number of slots. */

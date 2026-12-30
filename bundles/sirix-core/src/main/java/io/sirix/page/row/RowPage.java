@@ -413,16 +413,33 @@ public final class RowPage {
    * @param bitmap 16 words
    */
   public void addCoveredTo(final long[] bitmap) {
-    for (int slot = 0; slot < RowRecords.SLOTS;) {
-      final long run = run(slot);
-      if (run >= 0) {
-        slot++;
-        continue;
-      }
-      for (final int last = last(run); slot <= last; slot++) {
-        bitmap[slot >>> 6] |= 1L << slot;
+    if (slots == RowRecords.SLOTS) {
+      Arrays.fill(bitmap, 0, RowRecords.SLOTS >>> 6, -1L);
+      return;
+    }
+    // One pass over the blocks, as in copyRuns: a merge asks this of every fragment.
+    for (int i = 0; i < RowRecords.SLOTS >>> blockShift; i++) {
+      final long block = blocksAt + (long) i * BLOCK_BYTES;
+      final int starts = Long.bitCount(word(block));
+      if (starts != 0) {
+        final long runs = starts <= RUNS_IN_BLOCK
+            ? block + BLOCK_RUNS
+            : word(block + BLOCK_ELSEWHERE);
+        for (int next = 1; next <= starts; next++) {
+          final long run = word(runs + (long) next * Long.BYTES);
+          addRange(bitmap, first(run), last(run));
+        }
       }
     }
+  }
+
+  private static void addRange(final long[] bitmap, final int first, final int last) {
+    final int lastWord = last >>> 6;
+    long from = -1L << first;
+    for (int word = first >>> 6; word < lastWord; word++, from = -1L) {
+      bitmap[word] |= from;
+    }
+    bitmap[lastWord] |= from & -1L >>> ~last;
   }
 
   /** The record kind of a slot, 0 when no row covers it. */
