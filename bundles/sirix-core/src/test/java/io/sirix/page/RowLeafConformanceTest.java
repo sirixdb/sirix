@@ -198,6 +198,10 @@ final class RowLeafConformanceTest {
       }
       forPage(fragments, seed - 9, seed - 1, comparison, ofFragments);
     }
+    for (int seed = 13; seed <= 18; seed++) {
+      final Random ofColumns = new Random(seed);
+      forPage(List.of(PackedColumnFixture.random(ofColumns)), NONE, seed - 1, comparison, ofColumns);
+    }
   }
 
   /**
@@ -561,6 +565,31 @@ final class RowLeafConformanceTest {
         new BigDecimal(BigInteger.valueOf(Long.MIN_VALUE), 3), new BigDecimal(BigInteger.ONE.shiftLeft(63), 2),
         new BigDecimal(BigInteger.valueOf(125), 15), new BigDecimal(BigInteger.valueOf(125), -2),
         new BigDecimal(BigInteger.ONE.shiftLeft(90), 5), 2.25, 2.25f, 3, 4L, BigInteger.TEN);
+    requireDecimalsOfTheSlottedForm(numbers);
+    final int[] scale = new int[1];
+    forFields(49, List.of(RowPageFixture.stored(numbers.getFirst())), (_, page, slot, _) -> {
+      assertEquals(225, page.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scale));
+      assertEquals(2, scale[0]);
+    });
+  }
+
+  /** The same for columns that are packed: with one number of digits behind the point or several, and with a dictionary. */
+  @Test
+  void aPackedNumberOfAFieldIsTheDecimalOfTheSlottedForm() {
+    final List<Number> prices = new ArrayList<>();
+    final List<Number> scales = new ArrayList<>();
+    final List<Number> repeated = new ArrayList<>();
+    for (int row = 0; row < 200; row++) {
+      prices.add(BigDecimal.valueOf(40_009L * row - 1_000_000, 2));
+      scales.add(BigDecimal.valueOf(40_009L * row, row % 4));
+      repeated.add(BigDecimal.valueOf(1_234_567_891L * (1 + row % 5), 3));
+    }
+    requireDecimalsOfTheSlottedForm(prices);
+    requireDecimalsOfTheSlottedForm(scales);
+    requireDecimalsOfTheSlottedForm(repeated);
+  }
+
+  private static void requireDecimalsOfTheSlottedForm(final List<Number> numbers) {
     final int[] expectedScale = new int[1];
     final int[] scale = new int[1];
     forFields(49, numbers.stream().map(RowPageFixture::stored).toList(), (slotted, page, slot, i) -> {
@@ -571,10 +600,6 @@ final class RowLeafConformanceTest {
       assertEquals(expectedScale[0], scale[0], message);
       assertEquals(slotted.getFusedObjectNamedNumberValueDoubleFromSlot(slot),
           page.getFusedObjectNamedNumberValueDoubleFromSlot(slot), message);
-      if (i == 0) {
-        assertEquals(225, page.getFusedObjectNamedNumberValueDecimalFromSlot(slot, scale));
-        assertEquals(2, scale[0]);
-      }
     });
   }
 
