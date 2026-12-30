@@ -3,6 +3,7 @@ package io.sirix.rest.crud
 import com.sun.net.httpserver.HttpServer
 import io.brackit.query.atomic.Str
 import io.brackit.query.node.parser.DocumentParser
+import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.io.StorageType
 import io.sirix.query.SirixCompileChain
@@ -309,6 +310,7 @@ class ContentImportAuthorizationTest {
         if (json) {
             BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
                 if (initialize) {
+                    if (Databases.existsDatabase(directory.resolve("auth"))) store.drop("auth")
                     if (empty) {
                         store.create("auth").database.createResource(ResourceConfiguration.newBuilder("doc")
                             .storageType(StorageType.FILE_CHANNEL).build())
@@ -330,6 +332,7 @@ class ContentImportAuthorizationTest {
         } else {
             BasicXmlDBStore.newBuilder().location(directory).build().use { store ->
                 if (initialize) {
+                    if (Databases.existsDatabase(directory.resolve("auth"))) store.drop("auth")
                     if (empty) {
                         store.create("auth").database.createResource(ResourceConfiguration.newBuilder("doc")
                             .storageType(StorageType.FILE_CHANNEL).build())

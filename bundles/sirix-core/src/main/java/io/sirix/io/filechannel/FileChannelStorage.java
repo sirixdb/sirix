@@ -288,6 +288,11 @@ public final class FileChannelStorage implements IOStorage {
       final FileChannel dataFileChannel;
       final FileChannel revisionsOffsetFileChannel;
       synchronized (readerChannelLock) {
+        // spec: TXN-206 -- checked under the lock close() takes, so no late reader can put back a file
+        // that a removal after the close has deleted.
+        if (readerPoolClosed) {
+          throw new IllegalStateException("The storage is closed: " + dataFile);
+        }
         // A borrow cancels any pending linger close. If the task already started it will block on
         // this monitor and then find borrowingReaders > 0, so it cannot close under this reader.
         cancelLingerClose();

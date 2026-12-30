@@ -11,6 +11,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class SirixDeweyIDRelationsTest {
   @Test
+  void decodingASliceKeepsItsImplicitRootAndCountsOnlyOddDivisions() {
+    final int[] divisions = {1, 2, 17, 127, 16511, 2113663, 270549119, 4, 6, 8, 10, 12, 13};
+    final byte[] payload = new SirixDeweyID(divisions).toBytes();
+    final byte[] slot = new byte[payload.length + 2];
+    slot[0] = 4;
+    System.arraycopy(payload, 0, slot, 1, payload.length);
+    slot[slot.length - 1] = 8;
+    final SirixDeweyID decoded = new SirixDeweyID(slot, 1, payload.length);
+    assertArrayEquals(divisions, decoded.getDivisionValues());
+    assertEquals(6, decoded.getLevel());
+    assertEquals(0, new SirixDeweyID(slot, 1, 0).getLevel());
+    assertArrayEquals(new int[] {1, 3}, new SirixDeweyID(slot, 0, 1).getDivisionValues());
+  }
+
+  @Test
   void ancestorChainsPreserveOrderAndStopAtTheRoot() {
     final SirixDeweyID empty = new SirixDeweyID(new int[0]);
     final SirixDeweyID root = new SirixDeweyID("1");

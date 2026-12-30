@@ -112,6 +112,32 @@
   a failed open of a read transaction, a path summary or a storage reader releases everything it
   acquired and leaves the session usable, also after an interrupted read closed a shared file
   channel or a grown file could not be mapped.
+- Add [TXN-206](TXN-transactions-durability.md#txn-206--a-closed-resource-opens-and-creates-nothing).
+  Once a resource is closed, no reader can be opened on it, and an attempt creates no file. The name
+  of a removed database or resource is free when the removal returns.
+- Add [TXN-617](TXN-transactions-durability.md#txn-617--creating-a-database-says-why-it-failed).
+  Creating a database answers `false` only if the target is taken. A filesystem failure is raised
+  with its path and cause, and a store no longer removes a database because of one.
+- Add [TXN-618](TXN-transactions-durability.md#txn-618--a-close-gives-up-only-on-a-worker-that-has-not-ended).
+  Closing a database fails for the sake of its derived-index worker only if that worker has not
+  ended within 30 seconds or the closing thread is interrupted, and can then be repeated.
+- Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
+  sirix-query the database handle owns a resource session, and the code that opens a reader closes
+  it on success, refusal and exception unless the value it returns reads through it. Closing one
+  leaves the session and the readers of other threads open. QRY-803 stays the `jn:diff` case.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
+  refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
+  transaction it opened on the source's session.
+- Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
+  `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
+  nothing it did not open. The other functions found keeping a document's reader are named in its
+  note and not claimed.
+- Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  After every write and every commit, every link a path node stores resolves in both directions,
+  every record with a path names a live path node of its kind and name below its parent's, every
+  reference count is the number of records naming the class, and the summary equals the one a fresh
+  import of the same document builds. A rename that splits or merges path classes re-attributes the
+  whole renamed subtree.
 - Add [TXN-706](TXN-transactions-durability.md#txn-706--a-failing-disk-costs-no-committed-revision):
   what is true after each write, short write, file extension and force of a commit fails, in the
   order of the writes; what the next commit does in the same and in a new process; that an open goes
@@ -144,28 +170,15 @@
   mutator and description. [CONV-103](CONV-conventions.md#conv-103--specification-before-implementation)
   and [CONV-201](CONV-conventions.md#conv-201--mutation-disposition-record) name that test; every
   other uncovered mutant stays refused.
-- Add [QRY-804](QRY-query-execution.md#qry-804--every-reader-a-query-opens-has-one-owner): in
-  sirix-query the database handle owns a resource session, and the code that opens a reader closes
-  it on success, refusal and exception unless the value it returns reads through it. Closing one
-  leaves the session and the readers of other threads open. QRY-803 stays the `jn:diff` case.
-- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): `copySubtreeAs`
-  refuses a source on an attribute or a namespace, and every copy, refused or not, closes the read
-  transaction it opened on the source's session.
-- Add [QRY-803](QRY-query-execution.md#qry-803--jndiff-releases-the-read-transactions-it-opens):
-  `jn:diff` closes every read transaction it opens, on both routes and when it fails, and closes
-  nothing it did not open. The other functions found keeping a document's reader are named in its
-  note and not claimed.
-- Add [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
-  After every write and every commit, every link a path node stores resolves in both directions,
-  every record with a path names a live path node of its kind and name below its parent's, every
-  reference count is the number of records naming the class, and the summary equals the one a fresh
-  import of the same document builds. A rename that splits or merges path classes re-attributes the
-  whole renamed subtree.
 - Add [FMT-307](FMT-disk-format.md#fmt-307--contents-of-the-global-value-dictionary) and
   [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary). The first writes
   down what a column's string dictionary promises in every revision. The second bounds what a
   transaction writes for it: the values added count, the number of flushes does not. No stored byte
   changes its form.
+- Add [FMT-310](FMT-disk-format.md#fmt-310--order-labels-of-projection-rows): the rows of a projection
+  are in document order in every revision, and its maintenance does not fail however many commits
+  insert or move records, however many each of them holds and wherever they are placed. States the
+  label length, amortized relabelling budget and scratch space reuse. The stored form is unchanged.
 
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
@@ -186,6 +199,9 @@
 - Add [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact): a copy of an XML subtree
   equals its source node by node, white space, empty comments and attribute order included. Imports
   keep trimming character data; the requirement names the calls that do.
+- Add [JAPI-311](JAPI-java-api.md#japi-311--a-store-creates-only-a-database-that-is-not-there).
+  Every `create` of the library stores refuses the name of an existing database, before it reads its
+  input. It used to remove that database first. A creation that fails leaves its name free.
 - Add XML valid time: [VER-402](VER-versioning-bitemporal.md#ver-402--xml-valid-time-records) and
   [VER-403](VER-versioning-bitemporal.md#ver-403--xml-valid-time-index) (records and index),
   [CONF-112](CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource) (paths of an XML
