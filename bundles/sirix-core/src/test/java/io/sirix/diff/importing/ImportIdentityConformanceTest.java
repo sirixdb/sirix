@@ -217,6 +217,53 @@ final class ImportIdentityConformanceTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({"false, false", "true, false", "false, true", "true, true"})
+  void aNestedRepeatedIdDoesNotTakeItsAncestorsKey(final boolean intermediate, final boolean reverse) {
+    final String paragraph = "<p id=\"x\">unique unchanged text</p>";
+    final String contents = intermediate
+        ? "<q>" + paragraph + "</q>"
+        : paragraph;
+    final String repeated = "<l><s id=\"x\">" + contents + "</s></l>";
+    final String unique = "<l><s id=\"y\">" + contents + "</s></l>";
+    final Identity identity = ImportFixture.xmlWithId(directory, reverse
+        ? unique
+        : repeated, reverse
+            ? repeated
+            : unique);
+
+    final Place before = requireNonNull(identity.before().get("unique unchanged text"));
+    final Place after = requireNonNull(identity.after().get("unique unchanged text"));
+    assertEquals(before.key(), after.key());
+    assertEquals(before.parent(), after.parent());
+    assertNotEquals(before.section(), after.parent());
+  }
+
+  @Test
+  void aUniqueNestedIdKeepsItsElementWhenItsTextAndAncestorIdChange() {
+    final Identity identity = ImportFixture.xmlWithId(directory,
+        "<l><s id=\"a\"><p id=\"x\">original words</p></s></l>",
+        "<l><s id=\"b\"><p id=\"x\">entirely different content</p></s></l>");
+
+    assertEquals(requireNonNull(identity.before().get("original words")).parent(),
+        requireNonNull(identity.after().get("entirely different content")).parent());
+  }
+
+  @Test
+  void nestedIdOwnershipSurvivesSnapshotGrowth() {
+    final String paragraph = "<p id=\"x\">unique unchanged text</p>";
+    final String siblings = "<q/>".repeat(80);
+    final Identity identity = ImportFixture.xmlWithId(directory,
+        "<l><s id=\"x\">" + paragraph + siblings + "</s></l>",
+        "<l><s id=\"y\">" + paragraph + siblings + "</s></l>");
+
+    final Place before = requireNonNull(identity.before().get("unique unchanged text"));
+    final Place after = requireNonNull(identity.after().get("unique unchanged text"));
+    assertEquals(before.key(), after.key());
+    assertEquals(before.parent(), after.parent());
+    assertNotEquals(before.section(), after.parent());
+  }
+
   /** After an exchange each entry is still the one with its text. */
   @ParameterizedTest
   @EnumSource(Format.class)

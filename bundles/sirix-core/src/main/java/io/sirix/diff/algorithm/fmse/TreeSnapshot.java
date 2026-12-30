@@ -47,6 +47,8 @@ public final class TreeSnapshot {
   /** Hash of the nearest id at or above a node, or zero; {@code null} as long as there is no id. */
   private long[] ids;
 
+  private boolean[] ownIds;
+
   private int size;
 
   private TreeSnapshot(final NodeContent content) {
@@ -106,8 +108,10 @@ public final class TreeSnapshot {
     final long id = content.id();
     if (id != 0 && ids == null) {
       ids = new long[keys.length];
+      ownIds = new boolean[keys.length];
     }
     if (ids != null) {
+      ownIds[size] = id != 0;
       ids[size] = id != 0 || parent < 0
           ? id
           : ids[parent];
@@ -125,6 +129,7 @@ public final class TreeSnapshot {
     weights = Arrays.copyOf(weights, capacity);
     if (ids != null) {
       ids = Arrays.copyOf(ids, capacity);
+      ownIds = Arrays.copyOf(ownIds, capacity);
     }
   }
 
@@ -214,7 +219,7 @@ public final class TreeSnapshot {
 
   /** Whether the node has an id itself. */
   boolean hasOwnId(final int node) {
-    return id(node) != 0 && (node == 0 || ids[node] != ids[parents[node]]);
+    return ownIds != null && ownIds[node];
   }
 
   /** Whether any node has an id. */

@@ -93,7 +93,7 @@ Before, an XML import of 400 equal entries took about 6,800 bytes for a node. Th
 measured in a clean JVM: in the common one, tests that mock classes of the engine had rewritten them, and
 the same import counted 7,185 bytes for a node.
 
-The arrays of a tree are 44 bytes for each node, and 8 more if an id attribute is given. The rest
+The arrays of a tree are 44 bytes for each node, and 9 more if an id attribute is given. The rest
 are the values read from the store. No object is made for a node or a pair.
 
 ## Decisions taken here, open to the maintainer
