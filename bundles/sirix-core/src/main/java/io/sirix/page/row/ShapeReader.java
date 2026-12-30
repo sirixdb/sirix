@@ -21,7 +21,7 @@ public final class ShapeReader {
   /** Five groups of seven bits hold every number of a shape. */
   private static final int MAX_VARINT_BITS = 35;
   private static final int WINDOW_BYTES = 1 << 12;
-  private static final int FIRST_RECORDS = 64;
+  private static final int FIRST_RECORDS = 128;
 
   private final MemorySegment bytes;
   private final int length;
@@ -31,7 +31,7 @@ public final class ShapeReader {
   private int windowEnd;
   private int position;
 
-  private long[] entries = new long[FIRST_RECORDS * ShapeEntry.LONGS];
+  private long[] entries = {};
 
   ShapeReader(final MemorySegment bytes) {
     this.bytes = bytes;
@@ -75,7 +75,11 @@ public final class ShapeReader {
       throw damage("a shape of " + records + " records in " + (length - position) + " bytes");
     }
     if (entries.length < records * ShapeEntry.LONGS) {
-      entries = new long[Math.min(ShapeEntry.MAX_COUNT, 2 * records) * ShapeEntry.LONGS];
+      // The shapes of a table are often of nearly the same length.
+      final int room = entries.length == 0
+          ? Math.max(FIRST_RECORDS, records + (records >>> 3))
+          : 2 * records;
+      entries = new long[Math.min(ShapeEntry.MAX_COUNT, room) * ShapeEntry.LONGS];
     }
     int values = 0;
     for (int record = 0; record < records; record++) {

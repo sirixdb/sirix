@@ -2688,7 +2688,8 @@ revision that names a shape is opened, because it says where the other segments 
 when a page names a shape of it, and never before. In a segment that was read the shapes are taken up to the
 largest number that was asked for; the others stay as they were stored. So what a cold read spends on shapes
 grows with the shapes that its pages name and not with those that the resource has. This is true of memory as well: the room for
-loaded shapes doubles when it is full, and does not grow beyond what the whole table seems to need.
+loaded shapes is made for those that the first page names, doubles when it is full, and does not grow beyond what the whole table
+seems to need.
 A segment that a table in memory has too is not read again. A process keeps the table with the most shapes,
 whatever older ones are read, and up to 64 others; a page of a table that it keeps is not read again, also not when
 several transactions ask for it at the same time. A reader of shapes that are loaded takes no lock and allocates
