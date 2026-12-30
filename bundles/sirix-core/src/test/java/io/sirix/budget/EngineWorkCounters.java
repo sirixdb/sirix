@@ -500,6 +500,8 @@ public final class EngineWorkCounters {
       "one width of a link lane compared with the best form so far", RowFormDiagnostics::laneWidths);
   public static final WorkCounter ROW_PLACES_OF_VALUES = rowForm("rowform.placesOfValues",
       "the place of one value written into the table of an opened row page", RowFormDiagnostics::placesOfValues);
+  public static final WorkCounter ROW_TEXTS_WRITTEN_OUT = rowForm("rowform.textsWrittenOut",
+      "one text of a packed column written out behind the body of an opened row page", RowFormDiagnostics::textsWrittenOut);
   public static final List<WorkCounter> ROW_READS =
       List.of(ROW_PAGE_LOOKUPS, ROW_LONG_WAYS_TO_PAGES, ROW_LOOKUPS, ROW_LONG_WAYS, ROW_SHAPE_LONGS, ROW_PAGE_LONGS);
 

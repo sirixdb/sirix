@@ -47,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * values, and nobody can see from an answer who came to the page first.
  */
 @Verifies("FMT-272")
+@Verifies("FMT-278")
 @Verifies("FMT-279")
 @Isolated
 final class RowPagePlacesConformanceTest {
@@ -58,6 +59,8 @@ final class RowPagePlacesConformanceTest {
   /** What a scan that comes back to a page writes beside its lanes, if so many are missing. */
   private static final int PLACES_OF_A_SCAN = 64;
   private static final int LAST_NAME = 100 + COLUMNS - 1;
+  private static final int ROWS_WITH_ACCOUNTS = 240;
+  private static final long[] ACCOUNTS = new Random(7).longs(ROWS_WITH_ACCOUNTS, 0, 1L << 40).toArray();
 
   private final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
   private final List<KeyValueLeafPage> pages = new ArrayList<>();
@@ -220,6 +223,55 @@ final class RowPagePlacesConformanceTest {
     assertEquals(0, placesOf(() -> {
       reader.moveTo(rows, 900);
       new RowRecord().moveTo(rows, 5);
+      scan(ofFirst, rows);
+    }));
+  }
+
+  /** Account numbers in the rows of three shapes, which have one column and, if few numbers come again, one dictionary. */
+  private RowPage accounts(final int different) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    int slot = 0;
+    for (int row = 0; row < ROWS_WITH_ACCOUNTS; row++) {
+      final int fields = 1 + row % SHAPES;
+      final int root = slot++;
+      records.add(new RowRecordFixture(root, 24, new long[] {5_000, root + fields + 1, -1, root + 1, root + fields}, fields,
+          fields, 0, 0, -1, 3, null));
+      for (int field = 0; field < fields; field++, slot++) {
+        records.add(new RowRecordFixture(slot, field == 0
+            ? 50
+            : 49,
+            new long[] {root, field == fields - 1
+                ? -1
+                : slot + 1,
+                field == 0
+                    ? -1
+                    : slot - 1,
+                -1, -1},
+            0, 0, 100 + field, 100 + field, -1, 3, field == 0
+                ? RowRecordFixture.text(Long.toString(10_000_000_000_000L + ACCOUNTS[row % different]))
+                : RowRecordFixture.number(2, row)));
+      }
+    }
+    return page(records).rows();
+  }
+
+  private static long textsOf(final Runnable work) {
+    assertTrue(RowFormDiagnostics.ENABLED, "run with -Dsirix.rowform.workDiag=true");
+    final long before = EngineWorkCounters.ROW_TEXTS_WRITTEN_OUT.read();
+    work.run();
+    return EngineWorkCounters.ROW_TEXTS_WRITTEN_OUT.read() - before;
+  }
+
+  /** FMT-278: a reader writes each different text of a packed column once, however many shapes and scans ask for it. */
+  @ParameterizedTest
+  @ValueSource(ints = {5, 40, ROWS_WITH_ACCOUNTS})
+  void aReaderWritesEachTextOfAPackedColumnOnce(final int different) {
+    final RowPage[] opened = new RowPage[1];
+    assertEquals(0, textsOf(() -> opened[0] = accounts(different)), "opening the page only leaves the room");
+    final RowPage rows = opened[0];
+    assertEquals(different, textsOf(() -> new RowRecord().moveTo(rows, 1)));
+    assertEquals(0, textsOf(() -> {
+      new RowRecord().moveTo(rows, 1);
       scan(ofFirst, rows);
     }));
   }

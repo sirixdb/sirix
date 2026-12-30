@@ -1070,6 +1070,7 @@ final class RowPageDirectory {
       }
     }
     MemorySegment.copy(texts, 0, memory, ValueLayout.JAVA_BYTE, bodyAt + writtenAt[column] + (long) first * distance, bytes);
+    RowFormDiagnostics.textsWrittenOut(count);
     dictionaryWritten[column] = inDictionary; // last, so that a damaged one is refused each time
   }
 

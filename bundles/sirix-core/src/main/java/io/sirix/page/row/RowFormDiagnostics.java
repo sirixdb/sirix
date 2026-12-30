@@ -26,6 +26,7 @@ public final class RowFormDiagnostics {
   private static final LongAdder LANE_WIDTHS = new LongAdder();
   private static final LongAdder LINKS_CHECKED = new LongAdder();
   private static final LongAdder PLACES_OF_VALUES = new LongAdder();
+  private static final LongAdder TEXTS_WRITTEN_OUT = new LongAdder();
 
   /** What a test does in the middle of a read. */
   // Sonar S3077: volatile publishes the test callback reference. It does not protect mutable callback state.
@@ -107,6 +108,17 @@ public final class RowFormDiagnostics {
     if (ENABLED) {
       PLACES_OF_VALUES.increment();
     }
+  }
+
+  static void textsWrittenOut(final int count) {
+    if (ENABLED) {
+      TEXTS_WRITTEN_OUT.add(count);
+    }
+  }
+
+  /** Texts of packed columns that were written out behind the bodies of opened pages. */
+  public static long textsWrittenOut() {
+    return TEXTS_WRITTEN_OUT.sum();
   }
 
   /** Places of values that were written into the tables of opened pages. */
