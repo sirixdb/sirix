@@ -333,9 +333,16 @@ A maintainer could decide each of these differently.
 
 ## What a branch that joins this must know
 
-State of 2026-12-30. Tried with `git merge-tree` against `claude/row-form-writer-3rk4ar` (`cc15a295`),
-`claude/sirixdb-valuepage-refactor-ma8sq2` (`58454cdd`) and the base, `claude/sirixdb-format-main-integration-eze5x5`, which went on
-from `143e8279` to `8c9db4a3`. The base conflicts only in `.github/mutation-test-associations.toml`: keep the tests of both sides.
+State of 2026-12-30. Tried with `git merge-tree` against `claude/row-form-writer-3rk4ar` (`745b4587`),
+`claude/sirixdb-valuepage-refactor-ma8sq2` (`a3e4b912`) and the base, `claude/sirixdb-format-main-integration-eze5x5`, which went on
+from `143e8279` to `71826f2d`. Both other branches contain that state of the base.
+
+**The base.** Take this branch's side of every conflict. In `ReferenceBlock` and `NodeHistoryFrame` the base only added
+`@SuppressWarnings` with a reason in front of `readFragments` and `read`: put them back, with the signature of this branch. In
+`CompactReferenceBlockStrictTest`, `CompactReferenceBlockTest` and `StoredXmlHistoryTest` it tidied tests that this branch changed or moved.
+`.github/mutation-test-associations.toml` keeps the tests of both sides. Without a Git conflict: `StoredHistoryPowerLossTest` needs the import of
+`ArrayList` again. Joined this way in a separate tree, core and query compile with their tests, and the 108 tests of the
+checksum lists, the reference blocks and the XML histories pass. The whole suites were not run on that joined state.
 
 **For every branch**
 
@@ -350,8 +357,8 @@ from `143e8279` to `8c9db4a3`. The base conflicts only in `.github/mutation-test
 - Hash form 3 of a reference block replaces form 1. Overflow references still use form 1.
 - Stores written by the other branch cannot be read. Golden pins and archives with a chain have to be made again.
 
-**The row form (page kind 22)** conflicts in one place each of `NodeStorageEngineReader`, `NodeStorageEngineWriter`, `PageKind` and
-`VersioningType`. Page kind 22 is stored in fragments, so it needs the list too, and Git shows no conflict where that is missing:
+**The row form (page kind 22)** conflicts, besides the base, in three places of `NodeStorageEngineReader` and one each of
+`NodeStorageEngineWriter`, `PageKind` and `VersioningType`. Page kind 22 is stored in fragments, so it needs the list too, and Git shows no conflict where that is missing:
 
 | Place on that branch | What it needs |
 |---|---|
@@ -359,11 +366,12 @@ from `143e8279` to `8c9db4a3`. The base conflicts only in `.github/mutation-test
 | `RowPageImage.renumber`, used when a spilled page is copied | the list is stepped over and copied; it is final when the page is spilled |
 | the choice of the form in `PageKind` | the flag is set for the slotted form, as here, and for the row form in the image; the size that decides between them has the same list on both sides, so it cannot change the choice |
 | `opened` in `NodeStorageEngineReader` | both: `requireChecksumsOfHead` first, then the shapes. Damage is refused before the shape table is looked up |
+| `readRegionsOrKeepRows` in `NodeStorageEngineReader`, two calls | `requireChecksumsOfHead` on what it returns, a page of columns or of rows, before an older fragment is read. Without it a query over columns reads the older fragments unchecked, and no test that reads whole pages sees it |
 | `encodeSpilledPage` in `NodeStorageEngineWriter` | `OlderFragmentChecksums.requireStorable` in front of the write; the hunk of this branch only added that line |
 | `VersioningType` | keep both methods, they are independent |
 | `FragmentReplacementTest`, `OlderFragmentChecksumsReadTest` | page kind 22 as a fourth kind |
 
-**The storage base** conflicts in one import of `NodeStorageEngineWriter` and in the list of
+**The storage base** conflicts, besides the base, in one import of `NodeStorageEngineWriter` and in the list of
 `.github/mutation-test-associations.toml` (keep both sides of each), and in the tests of `io.sirix.durability` and
 `StoredHistoryPowerLossTest`. Both branches made the XML history usable for power losses there; take the files of the storage base. Nothing
 in them knows the checksum lists.
