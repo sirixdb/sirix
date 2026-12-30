@@ -1256,9 +1256,11 @@ public final class RowPage {
 
   /** A number that is stored as its tag and its bytes. */
   private Number bytesNumber(final long at, final long body, final int rank) {
-    final long found = findText(at, body, rank);
+    final long texts = word(at);
+    final long where = word(at + Long.BYTES);
+    final long found = findText(texts, where, body, rank);
     if (found == PackedTexts.PACKED) {
-      return PackedTexts.decimalNumber(frame, body, load(frame, at), load(frame, at + Long.BYTES), rank, pageKey());
+      return PackedTexts.decimalNumber(frame, body, texts, where, rank, pageKey());
     }
     return numberAt(found);
   }

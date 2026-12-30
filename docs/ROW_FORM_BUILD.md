@@ -355,26 +355,27 @@ dictionary, and a divisor (`row-text:*` in the [inventory](../spec/FMT-corpus-in
 | A scan compares a constant in a column of letters as bytes | Coding the constant: it saves nothing, because the texts are written out and at one distance |
 | A held page is read through a view with the scope that all frames share | Reading the frame itself: its scope is an object of its own, and a read of another page misses one line more. The view is 40 bytes for each opened page |
 
-*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build with the reader of the writer's
-head `de4fd803`:
+*Whole reads on a held page*, instructions / lines missed in the first cache, both sides with the same harness of about 400 instructions; main at `b04b5164`, the build at `1356e807`:
 
 | Text | One record after the other, main | now | Random order, main | now |
 |---|---|---|---|---|
-| 8 letters | 1,042 / 4.09 | 815 / 2.07 | 2,038 / 16.42 | 1,520 / 13.46 |
-| 24 letters | 1,056 / 4.60 | 945 / 2.54 | 2,052 / 16.81 | 1,652 / 14.28 |
-| 59 letters | 1,082 / 5.76 | 1,031 / 3.74 | 2,078 / 17.85 | 1,737 / 15.19 |
-| 128 letters | 1,076 / 7.89 | 871 / 5.79 | 2,072 / 20.39 | 1,578 / 16.91 |
-| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,672 / 14.08 |
-| a plain text of 40 to 79 letters | 1,087 / 5.78 | **1,177** / 3.83 | 2,083 / 17.89 | 1,829 / 16.02 |
+| 8 letters | 1,042 / 4.09 | 849 / 2.05 | 2,038 / 16.42 | 1,501 / 13.38 |
+| 24 letters | 1,056 / 4.60 | 957 / 2.54 | 2,052 / 16.81 | 1,608 / 13.67 |
+| 59 letters | 1,082 / 5.76 | 1,059 / 3.73 | 2,078 / 17.85 | 1,710 / 14.82 |
+| 128 letters | 1,076 / 7.89 | 891 / 5.78 | 2,072 / 20.39 | 1,542 / 16.63 |
+| a whole number | 1,060 / 4.53 | 967 / 2.49 | 2,056 / 16.84 | 1,618 / 13.91 |
+| a plain text of 40 to 79 letters | 1,087 / 5.78 | **1,145** / 3.83 | 2,083 / 17.89 | 1,796 / 15.74 |
 
-Each number is the mean of five runs, of three for the plain text, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Every packed form takes fewer instructions and fewer lines than main in
-both orders: 5 % to 22 % and 16 % to 25 % fewer instructions, 2.0 to 3.5 fewer lines. With the first reader of rows the random order was a tie.
+Each number is the mean of three to five runs, with a first cache of 32 kB and 64 ways, so that the addresses of a run count less. Every packed form takes fewer instructions and fewer lines than main in
+both orders: 2 % to 19 % fewer instructions in order and 18 % to 26 % in random order, 2.0 to 3.8 fewer lines. With the first reader of rows the random order was a tie.
 
-A **plain** text costs 90 instructions more than on main when one record follows the other, and touches two lines less. This is the row form and not packed columns: these have the short way of `RowRecord.findText`, which
-needs the second long alone. Plain columns with one length could have it too; nobody has built it.
+A **plain** text costs 58 instructions (5 %) more than on main when one record follows the other, and touches two lines less. This is the row form and not packed columns. A quiet machine has to say what it is in time.
 
-The read as a string takes 1,072 to 1,309 instructions in order (main 1,275 to 1,318) and 1,787 to 2,020 in random order (main 2,271 to 2,313), and the comparison with a text 882 to 913 (main 1,110 to 1,144) and 1,532 to
-1,563 (main 2,105 to 2,140), for 8 and 59 letters and a number, with fewer lines each time. Of a plain text only the string in order is dearer as well, 1,453 to 1,329. Nothing in it uses vectors, so a machine without them has the same counts. `GapTextReads` makes these numbers.
+The other ways of the same reads, instructions in order and in random order: a string takes 1,124 to 1,312 and 1,785 to 1,964 (main 1,275 to 1,327 and 2,271 to 2,323), a comparison with the same text 833 to 842 and 1,484 to
+1,493 (main 1,110 to 1,144 and 2,105 to 2,140), each form below its own on main and with fewer lines. Of the plain text the string in order is dearer as well, 1,407 to 1,329.
+
+Nothing in it uses vectors, so a machine without them has the same counts. `GapTextReads` makes these numbers.
+
 *A column by `PackedLane`*, for each row, in columns of nine rows on average, with opening the column (39 instructions of the 45 to 118): length 45 to 49; comparison with a text 84, of a number
 118; the number of a text 76; a decimal with its scale 78. Nothing is allocated. `GapLaneReads` makes them.
 
@@ -1274,6 +1275,13 @@ fault. With the test repaired, eleven more survivors came to light; tests find t
 - Two were loops that could go one step too far unseen. They count now.
 - One was a value that no page could return; the branch is gone.
 - One, in `RowPage.findText`, changes nothing that can be observed and has its entry.
+
+After the merge with the new reader and the repair for FSST, the lines of both gave 184 mutants once more, and 177 were found. The other seven:
+
+- Three belong to `RowRecords`. The memory with the texts was taken in two places where one was enough, so either could go unseen. Now whoever reads takes it, and a test writes the first page of a thread, whose memory grows at any
+  record. The third was the size of an array that is taken once; the code asks whether it is there.
+- Two were loads that no budget counted: the code of a dictionary and the smallest number of a column. `RowRecordWorkBudgetTest` has them. While it was written it showed that a decimal read both longs of its value twice.
+- Two, in `RowPage.findText`, change nothing that can be observed and have their entries.
 
 **Scans.** The scans add `RowLanes`, `LaneKernels`, `RowPredicate`, `RowFieldScan`, `RowComparison`, `RowSlots` and `TimeBounds` with
 1,159 mutants. Eight live in the last reports. Five of them change nothing that can be observed. The other three only cost
