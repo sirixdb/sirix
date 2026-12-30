@@ -191,6 +191,10 @@ than an entry of a fragment list lost. Now an entry holds a revision and a key a
 in its final size, setting the identifiers of the children of an index node makes no list, and the side map of an index leaf starts with
 2 entries and not 16.
 
+With verification switched off, a scan reads the first 256 bytes of a page and its column table. A long list made it read the whole page:
+26 of 32 fragments with restore window 32. The first read now grows with the restore window from window 6 on, by 8 bytes for each
+revision, and all 32 are read in part as before ([write-up](postmortems/2026-12-30-checksum-list-in-front-of-a-bounded-read.md)).
+
 ### Reads
 
 Store of web analytics with 400 commits, SLIDING_SNAPSHOT, window 3; mean of the same random records in both stores.
@@ -267,6 +271,8 @@ chains with up to 8 pages, and does this to each:
 | one byte of the checksum list changed | 318 | 318 |
 | replaced by another fragment of the same page, older or newer | 958 | 958 |
 | replaced by a valid page of another place | 2,030 | 2,030 |
+
+`OlderFragmentChecksumsColumnReadTest` does the same to a chain of which a scan reads only the columns.
 
 A read that needs the page ends with the corruption error; none gave an answer. In the default suite the same tests run with fewer damages.
 

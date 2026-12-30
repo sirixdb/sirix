@@ -64,7 +64,7 @@ tests = ["io.sirix.crash.TwoCrashRecoveryTest"]
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelReader"
-tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDiscoveryWorkBudgetTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.page.OlderFragmentChecksumsWireTest"]
+tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.budget.FormatDiscoveryWorkBudgetTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
 
 [[association]]
 class = "io.sirix.io.ResourceFormatCompatibility"
@@ -112,7 +112,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEnc
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
-tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.page.OlderFragmentChecksumsWireTest"]
+tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
 
 [[association]]
 class = "io.sirix.access.InMemoryResources"
@@ -319,7 +319,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.Directory
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.HeldRecordReadTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.format.FragmentReplacementTest"]
+tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.HeldRecordReadTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.format.FragmentReplacementTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
@@ -1495,8 +1495,12 @@ tests = ["io.sirix.budget.ReferenceBlockWriteAllocationBudgetTest", "io.sirix.pa
 
 # FMT-249: the checksums of older fragments are tested through stored pages and their readers.
 [[association]]
+class = "io.sirix.page.OlderFragmentChecksums"
+tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
+
+[[association]]
 class = "io.sirix.page.RegionsOnlyPage"
-tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.page.OlderFragmentChecksumsWireTest"]
+tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest"]
 
 [[association]]
 class = "io.sirix.page.pax.DocumentLongColumn"

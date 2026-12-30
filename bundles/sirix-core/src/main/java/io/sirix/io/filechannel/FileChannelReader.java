@@ -543,10 +543,11 @@ public final class FileChannelReader extends AbstractReader {
     final long regionOffset;
     final long[] probe = PROBE_OUT.get();
     final long[] bitmap = PROBE_BITMAP.get();
-    final ScratchLease lease = borrow(4 + REGION_PROBE_BYTES);
+    final int probeBytes = regionProbeBytes(resourceConfiguration);
+    final ScratchLease lease = borrow(4 + probeBytes);
     try {
       final ByteBuffer header = lease.buffer();
-      header.clear().limit(4 + REGION_PROBE_BYTES);
+      header.clear().limit(4 + probeBytes);
       readAtMost(header, position);
       header.flip();
       if (header.remaining() < 8) {
