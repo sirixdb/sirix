@@ -25,9 +25,10 @@ final class IndexDefinitionTextTest {
   @Test
   @Verifies("TXN-921")
   void aNameWithHalfASurrogatePairIsRefused() {
+    final Set<QNm> names = Set.of(PAIR, HALF);
     for (final IndexDef.DbType type : IndexDef.DbType.values()) {
-      assertThrows(SirixUsageException.class, () -> IndexDefs.createSelectiveNameIdxDef(Set.of(PAIR, HALF), 0, type));
-      assertThrows(SirixUsageException.class, () -> IndexDefs.createFilteredNameIdxDef(Set.of(PAIR, HALF), 0, type));
+      assertThrows(SirixUsageException.class, () -> IndexDefs.createSelectiveNameIdxDef(names, 0, type));
+      assertThrows(SirixUsageException.class, () -> IndexDefs.createFilteredNameIdxDef(names, 0, type));
       assertTrue(IndexDefs.createSelectiveNameIdxDef(Set.of(PAIR), 0, type).getIncluded().contains(PAIR));
       assertTrue(IndexDefs.createFilteredNameIdxDef(Set.of(PAIR), 0, type).getExcluded().contains(PAIR));
     }
@@ -39,9 +40,9 @@ final class IndexDefinitionTextTest {
     final Path<QNm> half = new Path<QNm>().childObjectField(PAIR).childObjectField(HALF);
     final Path<QNm> whole = new Path<QNm>().childObjectField(PAIR);
     final IndexDef.DbType json = IndexDef.DbType.JSON;
-    assertThrows(SirixUsageException.class, () -> IndexDefs.createPathIdxDef(Set.of(whole, half), 0, json));
-    assertThrows(SirixUsageException.class,
-        () -> IndexDefs.createCASIdxDef(false, Type.STR, Set.of(whole, half), 0, json));
+    final Set<Path<QNm>> paths = Set.of(whole, half);
+    assertThrows(SirixUsageException.class, () -> IndexDefs.createPathIdxDef(paths, 0, json));
+    assertThrows(SirixUsageException.class, () -> IndexDefs.createCASIdxDef(false, Type.STR, paths, 0, json));
     assertTrue(IndexDefs.createPathIdxDef(Set.of(whole), 0, json).getPaths().contains(whole));
     assertTrue(IndexDefs.createCASIdxDef(false, Type.STR, Set.of(whole), 0, json).getPaths().contains(whole));
   }

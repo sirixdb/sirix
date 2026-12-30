@@ -25,8 +25,16 @@ public final class Compression {
    * One per thread: readers decompress at the same time, and the state of one value must not reach
    * another.
    */
+  // Sonar S5164: the state of a thread is kept for its next value, and ends with the thread. Removing
+  // it
+  // would build a native stream for every value.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<Deflater> COMPRESSOR = ThreadLocal.withInitial(Deflater::new);
 
+  // Sonar S5164: the state of a thread is kept for its next value, and ends with the thread. Removing
+  // it
+  // would build a native stream for every value.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<Inflater> DECOMPRESSOR = ThreadLocal.withInitial(Inflater::new);
 
   /** Private constructor to prevent from instantiation. */

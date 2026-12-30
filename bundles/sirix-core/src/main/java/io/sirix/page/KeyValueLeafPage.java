@@ -1423,6 +1423,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * that is bound to its old one: a write singleton is in no list from which it could be unbound. An
    * update that finds no room leaves its record in {@link #records} for {@link #processEntries}.
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private void reclaimHeap() {
     if (slottedPageCapacity != MAX_SLOTTED_PAGE_CAPACITY || cachedHeapEnd - cachedHeapUsed < LEAST_GARBAGE
         || needsGlobalStringResolution()) {

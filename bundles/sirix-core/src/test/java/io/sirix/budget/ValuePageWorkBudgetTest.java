@@ -262,10 +262,10 @@ final class ValuePageWorkBudgetTest {
       try (final JsonResourceSession session = database.beginResourceSession("resource");
           final JsonNodeTrx writer = session.beginNodeTrx()) {
         final StringBuilder json = new StringBuilder("[");
-        for (int record = 0; record < RECORDS; record++) {
-          json.append(record == 0
+        for (int row = 0; row < RECORDS; row++) {
+          json.append(row == 0
               ? ""
-              : ",").append("{\"n\":").append(record).append(",\"t\":\"").append(text(kind, record)).append("\"}");
+              : ",").append("{\"n\":").append(row).append(",\"t\":\"").append(text(kind, row)).append("\"}");
         }
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()),
             JsonNodeTrx.Commit.NO);
@@ -320,11 +320,11 @@ final class ValuePageWorkBudgetTest {
     final int texts = kind == Store.SYMBOL_TABLES
         ? RECORDS
         : 1;
-    for (int record = 0; record < texts; record++) {
+    for (int row = 0; row < texts; row++) {
       final long key = writer.getNodeKey();
       writer.moveToFirstChild();
       writer.moveToRightSibling();
-      writer.setStringValue(text(kind, number * RECORDS + record));
+      writer.setStringValue(text(kind, number * RECORDS + row));
       writer.moveTo(key);
       writer.moveToRightSibling();
     }

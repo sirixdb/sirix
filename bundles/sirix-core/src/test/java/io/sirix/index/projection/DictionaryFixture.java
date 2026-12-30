@@ -41,7 +41,6 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -238,9 +237,9 @@ public final class DictionaryFixture {
           ? 0L
           : valuePage.getLargestKey(ValuePage.PROJECTION_VALUES);
       for (long key = 1; key <= last; key++) {
-        final DataRecord record = ValuePage.projectionValue(key, reader);
-        assertFalse(record == null, "no reserved key is left without a record: " + key);
-        records.merge(record.getClass().getSimpleName(), 1, Integer::sum);
+        final DataRecord value = ValuePage.projectionValue(key, reader);
+        assertNotNull(value, "no reserved key is left without a record: " + key);
+        records.merge(value.getClass().getSimpleName(), 1, Integer::sum);
       }
       assertEquals(0L, last == 0
           ? 0L

@@ -58,12 +58,12 @@ final class UnstorableNumberTest {
         assertEquals(item, writer.getNodeKey());
         writer.moveToRightSibling();
         final long object = writer.getNodeKey();
-        assertThrows(SirixUsageException.class,
-            () -> writer.insertObjectRecordAsFirstChild("b", new NumberValue(number)));
+        final NumberValue value = new NumberValue(number);
+        assertThrows(SirixUsageException.class, () -> writer.insertObjectRecordAsFirstChild("b", value));
         assertEquals(object, writer.getNodeKey());
         writer.moveToFirstChild();
         assertThrows(SirixUsageException.class, () -> writer.setNumberValue(number));
-        assertThrows(SirixUsageException.class, () -> writer.replaceObjectRecordValue(new NumberValue(number)));
+        assertThrows(SirixUsageException.class, () -> writer.replaceObjectRecordValue(value));
         assertEquals(records, writer.getMaxNodeKey());
         writer.setNumberValue(7);
         writer.commit();

@@ -150,6 +150,9 @@ public final class PageUtils {
    * @param databaseId the database ID to set
    * @param resourceId the resource ID to set
    */
+  // Sonar S3776: runs for every page that is loaded and is kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static void fixupPageReferenceIds(Page page, long databaseId, long resourceId) {
     if (page == null) {
       return;

@@ -1346,8 +1346,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (!ValuePage.hasProjectionValues(getValuePage(getActualRevisionRootPage()))) {
       return null;
     }
-    final DataRecord record = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
-    if (!(record instanceof SegmentDictionaryDirectoryNode directory)) {
+    final DataRecord stored = ValuePage.projectionValue(SegmentDictionaryDirectoryNode.DIRECTORY_KEY, this);
+    if (!(stored instanceof SegmentDictionaryDirectoryNode directory)) {
       return null; // no lane ever sealed here — the trie lane's own anchors decide from here on
     }
     return new SegmentScopedReadDictionaries(this, directory);
@@ -2499,6 +2499,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return true;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   @Override
   public RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(final IndexLogKey indexLogKey,
       final int regionKindMask) {
@@ -4497,6 +4500,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * @param fragments the cleanup-owned window; element 0 is the caller's first page
    * @throws SirixIOException when a fragment is absent, not a HOT leaf, or carries another revision
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void loadChainFragmentsGuarded(final List<PageFragmentKey> pageFragments, final long @Nullable [] checksums,
       final List<HOTLeafPage> fragments) {
     final int count = pageFragments.size();

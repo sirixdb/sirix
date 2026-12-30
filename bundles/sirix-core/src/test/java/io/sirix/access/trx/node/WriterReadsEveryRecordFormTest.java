@@ -73,7 +73,7 @@ final class WriterReadsEveryRecordFormTest {
           final String value = "x".repeat(length);
           children.addFirst(new Child(writer.insertStringValueAsFirstChild(value).getNodeKey(), value));
         }
-        addTwoPages(writer, root, () -> writer.insertArrayAsRightSibling());
+        addTwoPages(writer, root, writer::insertArrayAsRightSibling);
         writer.commit();
 
         changeAndRead(writer, root, children, writer::setStringValue, writer::getValue, writer::remove);

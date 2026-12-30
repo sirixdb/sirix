@@ -561,10 +561,10 @@ public final class XmlSerializer extends AbstractSerializer<XmlNodeReadOnlyTrx, 
       }
       final int uriKey = keyOf(rtx, METADATA_URI, NodeKind.NAMESPACE);
       if (serializeRest || serializeRestSequence) {
-        namespaceScope.putIfAbsent(keyOf(rtx, "rest", NodeKind.NAMESPACE), (long) uriKey);
+        namespaceScope.putIfAbsent(keyOf(rtx, "rest", NodeKind.NAMESPACE), uriKey);
       }
       if (!serializeRestSequence && revisionCount() != 1) {
-        namespaceScope.putIfAbsent(keyOf(rtx, "sdb", NodeKind.NAMESPACE), (long) uriKey);
+        namespaceScope.putIfAbsent(keyOf(rtx, "sdb", NodeKind.NAMESPACE), uriKey);
       }
       namespaceScopeInitialized = true;
     }

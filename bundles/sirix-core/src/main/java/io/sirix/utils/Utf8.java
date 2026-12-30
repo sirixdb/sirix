@@ -125,6 +125,9 @@ public final class Utf8 {
    * UTF-8 has. A search for such a text therefore finds nothing instead of the texts with a
    * {@code ?}.
    */
+  // Sonar S127: the loop moves its own position by what it consumed. A second variable would add a
+  // store to every step.
+  @SuppressWarnings("java:S127")
   public static byte[] encodeAny(final String text) {
     final byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
     if (!hasQuestionMark(encoded) || questionMarks(encoded) == questionMarks(text)) {

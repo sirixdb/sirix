@@ -203,9 +203,9 @@ final class OlderFragmentChecksumsWireTest {
   /** A copy that stands for the page in memory has its list; a page that starts anew has none. */
   @Property(tries = 20)
   void aCopyOfAPageHasItsList(@ForAll("lists") final long[] checksums) {
-    try (final KeyValueLeafPage record = (KeyValueLeafPage) Kind.RECORD.page()) {
-      record.setOlderFragmentChecksums(checksums);
-      try (final KeyValueLeafPage copy = record.deepCopy()) {
+    try (final KeyValueLeafPage leaf = (KeyValueLeafPage) Kind.RECORD.page()) {
+      leaf.setOlderFragmentChecksums(checksums);
+      try (final KeyValueLeafPage copy = leaf.deepCopy()) {
         assertArrayEquals(checksums, copy.getOlderFragmentChecksums());
       }
     }

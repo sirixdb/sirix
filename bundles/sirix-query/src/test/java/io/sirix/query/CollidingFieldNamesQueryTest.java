@@ -50,7 +50,7 @@ final class CollidingFieldNamesQueryTest {
   @ParameterizedTest
   @CsvSource({"Aa,BB,false", "BB,Aa,false", "AaBB,BBAa,false", "Aa,BB,true", "BB,Aa,true", "?,'',false", "a/b,a,false"})
   @Verifies("TXN-921")
-  void eachQueryReadsItsOwnField(final String first, final String second, final boolean projection) throws Exception {
+  void eachQueryReadsItsOwnField(final String first, final String second, final boolean projection) {
     final StringBuilder json = new StringBuilder("[");
     long firstSum = 0;
     long secondSum = 0;

@@ -113,7 +113,8 @@ final class ValuePagePropertyTest {
       @ForAll("later") final int number) {
     final TreeMap<Integer, SubTrie> later = new TreeMap<>(subTries);
     later.put(number, new SubTrie(reference(1 << 13, 7), 1, 0));
-    final String message = assertThrows(IllegalStateException.class, () -> decode(image(later))).getMessage();
+    final byte[] image = image(later);
+    final String message = assertThrows(IllegalStateException.class, () -> decode(image)).getMessage();
     assertTrue(message.contains("Unknown sub-trie " + number + " "), message);
   }
 
@@ -131,7 +132,7 @@ final class ValuePagePropertyTest {
     final ValuePage page;
     try {
       page = decode(damaged);
-    } catch (final IllegalStateException | IndexOutOfBoundsException refusal) {
+    } catch (final IllegalStateException | IndexOutOfBoundsException _) {
       return;
     }
     for (int number = 0; number < 2; number++) {

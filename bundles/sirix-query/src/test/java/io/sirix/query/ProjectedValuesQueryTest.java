@@ -71,16 +71,16 @@ final class ProjectedValuesQueryTest {
     };
   }
 
-  private String record() {
-    final StringBuilder record = new StringBuilder("{");
+  private String object() {
+    final StringBuilder json = new StringBuilder("{");
     if (random.nextInt(20) != 0) {
-      record.append("\"w\":").append(number(WHOLE, true)).append(',');
+      json.append("\"w\":").append(number(WHOLE, true)).append(',');
     }
     if (random.nextInt(20) != 0) {
-      record.append("\"r\":").append(number(REAL, false)).append(',');
+      json.append("\"r\":").append(number(REAL, false)).append(',');
     }
-    record.append("\"t\":\"").append(TEXT[random.nextInt(TEXT.length)]).append("\",\"b\":");
-    return record.append(random.nextInt(8) == 0
+    json.append("\"t\":\"").append(TEXT[random.nextInt(TEXT.length)]).append("\",\"b\":");
+    return json.append(random.nextInt(8) == 0
         ? "null"
         : random.nextBoolean()).append('}').toString();
   }
@@ -88,13 +88,13 @@ final class ProjectedValuesQueryTest {
   @ParameterizedTest
   @ValueSource(longs = {1, 2, 3, 4})
   @Verifies("TXN-921")
-  void everyFieldIsReadAsGiven(final long seed) throws Exception {
+  void everyFieldIsReadAsGiven(final long seed) {
     random = new SplittableRandom(seed);
     final StringBuilder json = new StringBuilder("[");
     for (int i = 0; i < 1_500; i++) {
       json.append(i == 0
           ? ""
-          : ",").append(record());
+          : ",").append(object());
     }
     final JsonArray records = JsonParser.parseString(json.append(']').toString()).getAsJsonArray();
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
@@ -112,7 +112,7 @@ final class ProjectedValuesQueryTest {
   }
 
   private static void executor(final BasicJsonDBStore store, final SirixCompileChain chain,
-      final SirixQueryContext context, final JsonArray records, final String how) throws Exception {
+      final SirixQueryContext context, final JsonArray records, final String how) {
     try (final JsonResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r")) {
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
@@ -137,8 +137,8 @@ final class ProjectedValuesQueryTest {
         case "b" -> "true";
         default -> "7";
       };
-      for (final JsonElement record : records) {
-        final JsonElement value = record.getAsJsonObject().get(field);
+      for (final JsonElement object : records) {
+        final JsonElement value = object.getAsJsonObject().get(field);
         if (value != null) {
           given.add(text(value));
           if (text(value).equals(text(JsonParser.parseString(wanted)))) {
@@ -155,11 +155,11 @@ final class ProjectedValuesQueryTest {
           how + " " + field + " = " + wanted);
     }
     final List<String> rows = new ArrayList<>();
-    records.forEach(record -> rows.add(text(record)));
+    records.forEach(object -> rows.add(text(object)));
     same(rows, answer(chain, context, "[" + all + "return $r]"), how);
     final List<String> pairs = new ArrayList<>();
-    for (final JsonElement record : records) {
-      pairs.add(text(record.getAsJsonObject().get("t")) + text(record.getAsJsonObject().get("b")));
+    for (final JsonElement object : records) {
+      pairs.add(text(object.getAsJsonObject().get("t")) + text(object.getAsJsonObject().get("b")));
     }
     final List<String> read = new ArrayList<>();
     for (final JsonElement pair : parse(chain, context, "[" + all + "return {\"t\":$r.t,\"b\":$r.b}]")) {

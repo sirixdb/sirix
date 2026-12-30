@@ -318,9 +318,9 @@ public final class StoredHistory implements ModelledHistory {
   /** Puts phrases of the era into some records, or into all of them. */
   private void phrases(final JsonNodeTrx writer, final State state) {
     final int share = 1 + random.nextInt(3);
-    for (final Node record : state.document.children.getFirst().children) {
+    for (final Node recordNode : state.document.children.getFirst().children) {
       if (random.nextInt(share) == 0) {
-        for (final Node phrase : record.always("phrases").children) {
+        for (final Node phrase : recordNode.always("phrases").children) {
           text(writer, phrase, Phrases.of(random, era()));
         }
       }

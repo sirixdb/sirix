@@ -24,6 +24,10 @@ final class NumberText {
   }
 
   /** @param shortest the shortest text of Java, which reads back as the number */
+  // Sonar S3776: runs for every number of an answer and is kept as one compiled unit. Splitting it
+  // changes
+  // what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static String text(final double value, final double magnitude, final String shortest) {
     if (Double.isNaN(value)) {
       return "NaN";

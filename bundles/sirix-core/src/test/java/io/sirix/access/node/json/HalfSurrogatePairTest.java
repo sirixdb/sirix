@@ -208,6 +208,7 @@ final class HalfSurrogatePairTest {
       }
       case "number" -> writer.moveToLastChild();
       default -> {
+        // The cursor stands on the node already.
       }
     }
     return writer.getNodeKey();
@@ -275,8 +276,8 @@ final class HalfSurrogatePairTest {
   @Verifies("TXN-921")
   void aRefusedLoadCannotBeCommitted() {
     try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-      assertThrows(SirixUsageException.class,
-          () -> writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,\"\\uD800\"]"), Commit.NO));
+      final var half = JsonShredder.createStringReader("[1,\"\\uD800\"]");
+      assertThrows(SirixUsageException.class, () -> writer.insertSubtreeAsFirstChild(half, Commit.NO));
       assertThrows(SirixUsageException.class, writer::commit);
       writer.rollback();
     }
@@ -315,8 +316,9 @@ final class HalfSurrogatePairTest {
   void halfAPairInTheCharsOfALoadIsRefused() {
     for (final String json : List.of("[\"abc\uD800\"]", "[\"abc\uDC00\"]")) {
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-        final String message = messages(assertThrows(RuntimeException.class,
-            () -> ParallelBulkJsonImporter.assemble(writer, new StringReader(json))));
+        final StringReader half = new StringReader(json);
+        final String message =
+            messages(assertThrows(RuntimeException.class, () -> ParallelBulkJsonImporter.assemble(writer, half)));
         assertTrue(message.contains("at index 5"), message);
         writer.rollback();
       }
@@ -342,15 +344,12 @@ final class HalfSurrogatePairTest {
         writer.rollback();
       }
     }
-    assertTrue(rootCause(assertThrows(UncheckedIOException.class, () -> {
-      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
-        try {
-          loads.getFirst().accept(writer);
-        } finally {
-          writer.rollback();
-        }
-      }
-    })) instanceof CharacterCodingException);
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      final Consumer<JsonNodeTrx> load = loads.getFirst();
+      final Throwable refusal = assertThrows(UncheckedIOException.class, () -> load.accept(writer));
+      assertTrue(rootCause(refusal) instanceof CharacterCodingException);
+      writer.rollback();
+    }
   }
 
   private static Throwable rootCause(final Throwable failure) {

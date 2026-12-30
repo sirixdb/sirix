@@ -413,8 +413,8 @@ final class GlobalValueDictionaryRadix {
       }
       return ForwardPlan.secondary(primaryBucket, 0L, true, groupBySecondary(indexes, entries));
     }
-    final DataRecord record = dictionaryRecord(oldLeaf.key, reader);
-    if (record instanceof ValueDictionaryHashBucketNode direct) {
+    final DataRecord stored = dictionaryRecord(oldLeaf.key, reader);
+    if (stored instanceof ValueDictionaryHashBucketNode direct) {
       if (direct.getSecondaryDepth() != 0 || direct.getBucket() != primaryBucket
           || direct.size() > MAX_BUCKET_ENTRIES) {
         throw new IllegalStateException("invalid direct value dictionary bucket");
@@ -428,7 +428,7 @@ final class GlobalValueDictionaryRadix {
       mergeSecondary(groups, groupBySecondary(indexes, entries));
       return ForwardPlan.secondary(primaryBucket, 0L, true, groups);
     }
-    if (record instanceof ValueDictionaryRadixNode radix && radix.getIndexKind() == ValueDictionaryRadixNode.FORWARD
+    if (stored instanceof ValueDictionaryRadixNode radix && radix.getIndexKind() == ValueDictionaryRadixNode.FORWARD
         && radix.getDepth() == PRIMARY_PATH_BYTES) {
       return ForwardPlan.secondary(primaryBucket, oldLeaf.key, false, groupBySecondary(indexes, entries));
     }
@@ -826,8 +826,8 @@ final class GlobalValueDictionaryRadix {
 
   private static ValueDictionaryRadixNode radixNode(final long key, final byte indexKind, final int depth,
       final StorageEngineReader reader) {
-    final DataRecord record = dictionaryRecord(key, reader);
-    if (!(record instanceof ValueDictionaryRadixNode node) || node.getIndexKind() != indexKind
+    final DataRecord stored = dictionaryRecord(key, reader);
+    if (!(stored instanceof ValueDictionaryRadixNode node) || node.getIndexKind() != indexKind
         || node.getDepth() != depth) {
       throw new IllegalStateException("invalid value dictionary radix path");
     }
@@ -836,8 +836,8 @@ final class GlobalValueDictionaryRadix {
 
   private static ValueDictionaryHashBucketNode hashBucket(final long key, final int primaryBucket,
       final int secondaryDepth, final long secondaryPrefix, final StorageEngineReader reader) {
-    final DataRecord record = dictionaryRecord(key, reader);
-    if (!(record instanceof ValueDictionaryHashBucketNode node) || node.getBucket() != primaryBucket
+    final DataRecord stored = dictionaryRecord(key, reader);
+    if (!(stored instanceof ValueDictionaryHashBucketNode node) || node.getBucket() != primaryBucket
         || node.getSecondaryDepth() != secondaryDepth || node.getSecondaryPrefix() != secondaryPrefix
         || node.size() > MAX_BUCKET_ENTRIES) {
       throw new IllegalStateException("invalid value dictionary forward bucket");
@@ -869,8 +869,8 @@ final class GlobalValueDictionaryRadix {
     if (spillKey == 0L) {
       throw new IllegalStateException("value dictionary bucket covers neither a block nor a spill for id " + id);
     }
-    final DataRecord record = dictionaryRecord(spillKey, reader);
-    if (!(record instanceof ValueDictionaryEntryNode entry)) {
+    final DataRecord stored = dictionaryRecord(spillKey, reader);
+    if (!(stored instanceof ValueDictionaryEntryNode entry)) {
       throw new IllegalStateException("invalid value dictionary entry");
     }
     return entry;
@@ -882,8 +882,8 @@ final class GlobalValueDictionaryRadix {
    * term in a high-cardinality miss.
    */
   static ValueDictionaryValueBlockNode blockNode(final long blockKey, final int id, final StorageEngineReader reader) {
-    final DataRecord record = dictionaryRecord(blockKey, reader);
-    if (!(record instanceof ValueDictionaryValueBlockNode block) || !block.covers(id)) {
+    final DataRecord stored = dictionaryRecord(blockKey, reader);
+    if (!(stored instanceof ValueDictionaryValueBlockNode block) || !block.covers(id)) {
       throw new IllegalStateException("invalid value dictionary sub-block for id " + id);
     }
     return block;
@@ -891,8 +891,8 @@ final class GlobalValueDictionaryRadix {
 
   /** The entry record of a SPILLED id. */
   static ValueDictionaryEntryNode spillEntry(final long spillKey, final StorageEngineReader reader) {
-    final DataRecord record = dictionaryRecord(spillKey, reader);
-    if (!(record instanceof ValueDictionaryEntryNode entry)) {
+    final DataRecord stored = dictionaryRecord(spillKey, reader);
+    if (!(stored instanceof ValueDictionaryEntryNode entry)) {
       throw new IllegalStateException("invalid value dictionary entry");
     }
     return entry;
@@ -900,24 +900,24 @@ final class GlobalValueDictionaryRadix {
 
   private static ValueDictionaryValueBucketNode valueBucket(final long key, final int bucket,
       final StorageEngineReader reader) {
-    final DataRecord record = dictionaryRecord(key, reader);
-    if (!(record instanceof ValueDictionaryValueBucketNode node) || ((node.getFirstId() - 1) >>> 8) != bucket) {
+    final DataRecord stored = dictionaryRecord(key, reader);
+    if (!(stored instanceof ValueDictionaryValueBucketNode node) || ((node.getFirstId() - 1) >>> 8) != bucket) {
       throw new IllegalStateException("invalid value dictionary reverse bucket");
     }
     return node;
   }
 
   private static DataRecord dictionaryRecord(final long key, final StorageEngineReader reader) {
-    final DataRecord record = ValuePage.projectionValue(key, reader);
-    if (record == null)
+    final DataRecord stored = ValuePage.projectionValue(key, reader);
+    if (stored == null)
       throw new IllegalStateException("missing value dictionary record " + key);
-    return record;
+    return stored;
   }
 
   private static ValueDictionaryCollisionNode collisionNode(final long key, final int maximumId,
       final StorageEngineReader reader) {
-    final DataRecord record = dictionaryRecord(key, reader);
-    if (!(record instanceof ValueDictionaryCollisionNode node)) {
+    final DataRecord stored = dictionaryRecord(key, reader);
+    if (!(stored instanceof ValueDictionaryCollisionNode node)) {
       throw new IllegalStateException("invalid value dictionary collision tree");
     }
     if (node.getId() > maximumId || node.getHeight() > MAX_COLLISION_TREE_DEPTH || node.getLeftKey() == key
@@ -927,8 +927,8 @@ final class GlobalValueDictionaryRadix {
     return node;
   }
 
-  private static void put(final DataRecord record, final StorageEngineWriter writer) {
-    ValuePage.putProjectionValue(record, writer);
+  private static void put(final DataRecord value, final StorageEngineWriter writer) {
+    ValuePage.putProjectionValue(value, writer);
   }
 
   private static int recordBytes(final DataRecord record) {

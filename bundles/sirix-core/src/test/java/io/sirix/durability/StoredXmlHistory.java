@@ -183,7 +183,7 @@ public final class StoredXmlHistory implements ModelledHistory {
                    IndexDefs.createCASIdxDef(false, Type.STR, Set.of(path("/root/record/name")), 1,
                        IndexDef.DbType.XML)),
                    writer);
-        for (int record = 0; record < plan.records(); record++) {
+        for (int row = 0; row < plan.records(); row++) {
           insertRecord(writer, root);
         }
         // A projection needs the path of its records.
@@ -248,23 +248,23 @@ public final class StoredXmlHistory implements ModelledHistory {
         insertRecord(writer, root);
         continue;
       }
-      final Node record = root.children.get(random.nextInt(root.children.size()));
+      final Node recordNode = root.children.get(random.nextInt(root.children.size()));
       switch (kind) {
         case 1 -> {
-          writer.moveTo(record.key);
+          writer.moveTo(recordNode.key);
           writer.remove();
-          root.children.remove(record);
+          root.children.remove(recordNode);
         }
-        case 2, 3 -> move(writer, root, record);
-        case 4, 5 -> set(writer, record.attributes.getFirst(), Integer.toString(random.nextInt(-20, 20)));
+        case 2, 3 -> move(writer, root, recordNode);
+        case 4, 5 -> set(writer, recordNode.attributes.getFirst(), Integer.toString(random.nextInt(-20, 20)));
         case 6 -> {
-          writer.moveTo(record.attributes.getLast().key);
+          writer.moveTo(recordNode.attributes.getLast().key);
           writer.remove();
-          record.attributes.removeLast();
-          attribute(writer, record, "text", legal(OddValues.text(random)));
+          recordNode.attributes.removeLast();
+          attribute(writer, recordNode, "text", legal(OddValues.text(random)));
         }
         case 7 -> {
-          final Node renamed = record.children.get(1);
+          final Node renamed = recordNode.children.get(1);
           final String name = "note".equals(renamed.name)
               ? "remark"
               : "note";
@@ -273,7 +273,7 @@ public final class StoredXmlHistory implements ModelledHistory {
           renamed.name = name;
         }
         default -> {
-          final Node holder = record.children.get(random.nextInt(record.children.size()));
+          final Node holder = recordNode.children.get(random.nextInt(recordNode.children.size()));
           set(writer, holder.kind == NodeKind.ELEMENT
               ? holder.children.getFirst()
               : holder, text());
@@ -285,9 +285,9 @@ public final class StoredXmlHistory implements ModelledHistory {
   /** Puts phrases of the era into some records, or into all of them. */
   private void phrases(final XmlNodeTrx writer, final Node root) {
     final int share = 1 + random.nextInt(3);
-    for (final Node record : root.children) {
+    for (final Node recordNode : root.children) {
       if (random.nextInt(share) == 0) {
-        for (final Node child : record.children) {
+        for (final Node child : recordNode.children) {
           if ("phrase".equals(child.name)) {
             set(writer, child.children.getFirst(), Phrases.of(random, era()));
           }
@@ -305,24 +305,24 @@ public final class StoredXmlHistory implements ModelledHistory {
     node.value = value;
   }
 
-  private static void move(final XmlNodeTrx writer, final Node root, final Node record) {
-    if (root.children.getFirst() == record) {
+  private static void move(final XmlNodeTrx writer, final Node root, final Node recordNode) {
+    if (root.children.getFirst() == recordNode) {
       return;
     }
-    final Node neighbour = root.children.get(root.children.indexOf(record) / 2);
+    final Node neighbour = root.children.get(root.children.indexOf(recordNode) / 2);
     if (neighbour == root.children.getFirst()) {
       writer.moveTo(root.key);
-      writer.moveSubtreeToFirstChild(record.key);
+      writer.moveSubtreeToFirstChild(recordNode.key);
     } else {
       writer.moveTo(neighbour.key);
-      writer.moveSubtreeToLeftSibling(record.key);
+      writer.moveSubtreeToLeftSibling(recordNode.key);
     }
-    root.children.remove(record);
-    root.children.add(root.children.indexOf(neighbour), record);
+    root.children.remove(recordNode);
+    root.children.add(root.children.indexOf(neighbour), recordNode);
   }
 
   private void insertRecord(final XmlNodeTrx writer, final Node root) {
-    final Node record = new Node(NodeKind.ELEMENT, "record", null);
+    final Node recordNode = new Node(NodeKind.ELEMENT, "record", null);
     final int at = root.children.isEmpty() || random.nextInt(4) != 0
         ? root.children.size()
         : random.nextInt(root.children.size());
@@ -333,34 +333,34 @@ public final class StoredXmlHistory implements ModelledHistory {
       writer.moveTo(root.children.get(at - 1).key);
       writer.insertElementAsRightSibling(new QNm("record"));
     }
-    root.children.add(at, record);
-    wrote(writer, record);
-    attribute(writer, record, "price", Integer.toString(random.nextInt(-20, 20)));
-    attribute(writer, record, "text", legal(OddValues.text(random)));
-    writer.moveTo(record.key);
+    root.children.add(at, recordNode);
+    wrote(writer, recordNode);
+    attribute(writer, recordNode, "price", Integer.toString(random.nextInt(-20, 20)));
+    attribute(writer, recordNode, "text", legal(OddValues.text(random)));
+    writer.moveTo(recordNode.key);
     writer.insertElementAsFirstChild(new QNm("name"));
-    textElement(writer, record, "name");
+    textElement(writer, recordNode, "name");
     writer.insertElementAsRightSibling(new QNm("note"));
-    textElement(writer, record, "note");
+    textElement(writer, recordNode, "note");
     final String comment = text();
     writer.insertCommentAsRightSibling(comment);
-    child(writer, record, new Node(NodeKind.COMMENT, null, comment));
+    child(writer, recordNode, new Node(NodeKind.COMMENT, null, comment));
     final String instruction = text();
     writer.insertPIAsRightSibling("target", instruction);
-    child(writer, record, new Node(NodeKind.PROCESSING_INSTRUCTION, "target", instruction));
+    child(writer, recordNode, new Node(NodeKind.PROCESSING_INSTRUCTION, "target", instruction));
     for (int phrase = 0; plan.symbolTables() && phrase < Phrases.PER_RECORD; phrase++) {
       writer.insertElementAsRightSibling(new QNm("phrase"));
-      textElement(writer, record, "phrase", Phrases.of(random, era()));
+      textElement(writer, recordNode, "phrase", Phrases.of(random, era()));
     }
   }
 
-  private void textElement(final XmlNodeTrx writer, final Node record, final String name) {
-    textElement(writer, record, name, text());
+  private void textElement(final XmlNodeTrx writer, final Node recordNode, final String name) {
+    textElement(writer, recordNode, name, text());
   }
 
-  private void textElement(final XmlNodeTrx writer, final Node record, final String name, final String value) {
+  private void textElement(final XmlNodeTrx writer, final Node recordNode, final String name, final String value) {
     final Node element = new Node(NodeKind.ELEMENT, name, null);
-    child(writer, record, element);
+    child(writer, recordNode, element);
     final Node text = new Node(NodeKind.TEXT, null, value);
     writer.insertTextAsFirstChild(text.value);
     child(writer, element, text);
@@ -372,11 +372,11 @@ public final class StoredXmlHistory implements ModelledHistory {
     wrote(writer, child);
   }
 
-  private void attribute(final XmlNodeTrx writer, final Node record, final String name, final String value) {
-    writer.moveTo(record.key);
+  private void attribute(final XmlNodeTrx writer, final Node recordNode, final String name, final String value) {
+    writer.moveTo(recordNode.key);
     writer.insertAttribute(new QNm(name), value);
     final Node attribute = new Node(NodeKind.ATTRIBUTE, name, value);
-    record.attributes.add(attribute);
+    recordNode.attributes.add(attribute);
     wrote(writer, attribute);
   }
 
@@ -545,8 +545,8 @@ public final class StoredXmlHistory implements ModelledHistory {
     }
     final IndexDef texts = controller.getIndexes().getIndexDef(1, IndexType.CAS);
     final Set<String> asked = new TreeSet<>();
-    for (final Node record : root.children) {
-      final String text = record.children.getFirst().children.getFirst().text();
+    for (final Node recordNode : root.children) {
+      final String text = recordNode.children.getFirst().children.getFirst().text();
       if (asked.add(text)) {
         same(keys(root, node -> node.children.getFirst().children.getFirst(), node -> text.equals(node.value)),
             collect(controller.openCASIndex(storage, texts, controller.createCASFilter(Set.of("/root/record/name"),
@@ -562,22 +562,22 @@ public final class StoredXmlHistory implements ModelledHistory {
         ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(storage, 0));
     same(true, metadata != null && !metadata.isStale(), "the projection is usable");
     final Map<Long, Node> records = new TreeMap<>();
-    root.children.forEach(record -> records.put(record.key, record));
+    root.children.forEach(recordNode -> records.put(recordNode.key, recordNode));
     for (final byte[] payload : ProjectionIndexHOTStorage.readAllRowGroupsFromColumnSegmentSlots(storage, 0,
         metadata.rowGroupCount())) {
       final ProjectionIndexRowGroupPage rows = ProjectionIndexRowGroupPage.deserialize(payload);
       for (int row = 0; row < rows.getRowCount(); row++) {
-        final Node record = records.remove(rows.recordKeys()[row]);
-        same(true, record != null, "projection row " + rows.recordKeys()[row] + " belongs to a record");
-        Objects.requireNonNull(record);
+        final Node recordNode = records.remove(rows.recordKeys()[row]);
+        same(true, recordNode != null, "projection row " + rows.recordKeys()[row] + " belongs to a record");
+        Objects.requireNonNull(recordNode);
         for (int column = 0; column < PROJECTED.size(); column++) {
           final String name = PROJECTED.get(column);
           final String at = "projection, record " + rows.recordKeys()[row] + ", " + name;
-          final String text = record.children.stream()
-                                             .filter(child -> name.equals(child.name))
-                                             .map(child -> child.children.getFirst().text())
-                                             .findFirst()
-                                             .orElse(null);
+          final String text = recordNode.children.stream()
+                                                 .filter(child -> name.equals(child.name))
+                                                 .map(child -> child.children.getFirst().text())
+                                                 .findFirst()
+                                                 .orElse(null);
           if ((rows.presenceColumnBits(column)[row >> 6] >>> row & 1) == 0) {
             same(true, text == null || rows.columnUnrepresentable(column), at + " is absent and the column says so");
           } else if (!rows.columnUnrepresentable(column)) {
@@ -594,13 +594,13 @@ public final class StoredXmlHistory implements ModelledHistory {
   /** Which node of a record a value index lists. */
   @FunctionalInterface
   private interface Indexed {
-    Node of(Node record);
+    Node of(Node recordNode);
   }
 
   private static Set<Long> keys(final Node root, final Indexed indexed, final Predicate<Node> filter) {
     final Set<Long> keys = new TreeSet<>();
-    for (final Node record : root.children) {
-      final Node node = indexed.of(record);
+    for (final Node recordNode : root.children) {
+      final Node node = indexed.of(recordNode);
       if (filter.test(node)) {
         keys.add(node.key);
       }

@@ -651,17 +651,17 @@ public final class GlobalValueDictionaryStoreTest {
     if (key == 0L || !visited.add(key)) {
       return;
     }
-    final DataRecord record = ValuePage.projectionValue(key, reader);
-    if (record instanceof ValueDictionaryRadixNode radix) {
+    final DataRecord value = ValuePage.projectionValue(key, reader);
+    if (value instanceof ValueDictionaryRadixNode radix) {
       for (final long childKey : radix.getSparseChildKeys()) {
         collectReachableRecords(childKey, reader, visited);
       }
-    } else if (record instanceof ValueDictionaryHashBucketNode bucket) {
+    } else if (value instanceof ValueDictionaryHashBucketNode bucket) {
       collectReachableRecords(bucket.getNextBucketKey(), reader, visited);
-    } else if (record instanceof ValueDictionaryCollisionNode collision) {
+    } else if (value instanceof ValueDictionaryCollisionNode collision) {
       collectReachableRecords(collision.getLeftKey(), reader, visited);
       collectReachableRecords(collision.getRightKey(), reader, visited);
-    } else if (record instanceof ValueDictionaryValueBucketNode values) {
+    } else if (value instanceof ValueDictionaryValueBucketNode values) {
       // Both lanes of the sparse directory: packed sub-blocks and individually spilled entries.
       for (int i = 0; i < values.blockCount(); i++) {
         collectReachableRecords(values.blockKey(i), reader, visited);
@@ -669,8 +669,8 @@ public final class GlobalValueDictionaryStoreTest {
       for (int i = 0; i < values.spillCount(); i++) {
         collectReachableRecords(values.spillKeyAt(i), reader, visited);
       }
-    } else if (!(record instanceof ValueDictionaryEntryNode) && !(record instanceof ValueDictionaryValueBlockNode)) {
-      throw new AssertionError("unexpected dictionary record " + record);
+    } else if (!(value instanceof ValueDictionaryEntryNode) && !(value instanceof ValueDictionaryValueBlockNode)) {
+      throw new AssertionError("unexpected dictionary record " + value);
     }
   }
 

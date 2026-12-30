@@ -258,7 +258,8 @@ final class OlderFragmentChecksumsColumnReadTest {
       final BufferManager buffers) {
     final InternalResourceSession<?, ?> session = mock(InternalResourceSession.class);
     final RevisionEpochTracker tracker = mock(RevisionEpochTracker.class);
-    when(tracker.register(anyInt())).thenReturn(mock(Ticket.class));
+    final Ticket ticket = mock(Ticket.class);
+    when(tracker.register(anyInt())).thenReturn(ticket);
     when(session.getRevisionEpochTracker()).thenReturn(tracker);
     when(session.getResourceConfig()).thenReturn(
         ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
