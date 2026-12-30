@@ -134,6 +134,26 @@ Choices that could be made differently:
 | A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
 | A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
 
+### What an ordinary operation costs
+
+Whole process, per operation, on a JSON resource with `FILE_CHANNEL`: one value inserted per explicit commit, ten
+per pipelined one. Each cell is the range of three runs, each the smallest of five rounds. "Before" is the storage
+base at `fc127dff`; "after" includes TXN-105, TXN-404, TXN-620 and TXN-707. Allocation is that of all threads, calls
+and bytes are those of `/proc/self/io`.
+
+| Operation | Allocated bytes, before | after | Read calls, before | after | Bytes written, before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| explicit commit | 230,855 to 231,201 | 230,174 to 230,425 | 20.2 | 20.2 | 13,728 | 13,728 |
+| pipelined commit | 266,116 to 267,522 | 264,294 to 265,940 | 22.5 | 22.5 | 14,714 to 14,730 | 14,648 to 14,745 |
+| open and close a writer | 153,302 to 153,388 | 153,189 to 153,435 | 7.0 | 7.0 | 0 | 0 |
+| open a reader, 50 moves, close | 3,336 to 3,416 | 3,416 | 0 | 0 | 0 | 0 |
+| open a reader at an old revision, 2 moves, close | 3,240 to 3,320 | 3,294 to 3,320 | 0 | 0 | 0 | 0 |
+
+A commit makes 7.0 write calls on both sides, and the data files have the same length to the byte.
+Budgets: `BoundedParallelPassAllocationBudgetTest` (at most 128 bytes for a pass, none for a page),
+`CommitsInProgressAllocationBudgetTest` (none for an announcement), `GuardedChannelAllocationBudgetTest` (none for a
+guarded transfer).
+
 Public transaction close follows the terminal-writer rules of the commit contract linked above.
 Resource-session close can explicitly abort a dirty successor after fencing the failed predecessor;
 see [`ResourceSession.close()`](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceSession.java).
