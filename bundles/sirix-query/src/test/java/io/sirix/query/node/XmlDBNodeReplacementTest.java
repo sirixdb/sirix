@@ -116,6 +116,18 @@ final class XmlDBNodeReplacementTest {
     assertEquals("<x><b/><a><new/></a><d/></x>", document());
   }
 
+  /** A document that is given as a node brings all its nodes, of whatever kind the first one is. */
+  @Test
+  void aDocumentNodeBringsItsChildren() {
+    update("xn:store('db','r',<x>left<old/>right</x>)");
+    final Node<?> document = constructed("document { (<!--1-->, <new/>) }");
+    final XmlDBNode old = store.lookup("db").getDocument("r").getFirstChild().getFirstChild().getNextSibling();
+    final XmlDBNode replaced = old.replaceWith(document);
+    assertEquals(Kind.COMMENT, replaced.getKind());
+    commit(replaced);
+    assertEquals("<x>left<!--1--><new/>right</x>", document());
+  }
+
   /** An attribute gives way to an attribute, given as a kind or as a node. */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
@@ -171,7 +183,7 @@ final class XmlDBNodeReplacementTest {
 
   private Node<?> constructed(final String content) {
     try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
-      return (Node<?>) new Query(chain, content.startsWith("<")
+      return (Node<?>) new Query(chain, content.matches("(?s)(<|document ).*")
           ? content
           : "text { '" + content + "' }").evaluate(context);
     }

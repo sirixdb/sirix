@@ -35,6 +35,7 @@ import java.util.List;
 import java.util.Queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -83,7 +84,7 @@ final class XmlReplacementTest {
             moveToChild(source, COPIES.indexOf(content));
             final long sourceKey = source.getNodeKey();
             moveToChild(writer, target);
-            writer.replaceNode(source);
+            assertSame(writer, writer.replaceNode(source));
             assertEquals(sourceKey, source.getNodeKey());
             assertReplaced(writer, children, target, List.of(content));
           }
@@ -100,7 +101,7 @@ final class XmlReplacementTest {
       forEveryNeighbourhood(session, (writer, children, target) -> {
         for (final List<String> content : STREAMS) {
           moveToChild(writer, target);
-          writer.replaceNode(events(content));
+          assertSame(writer, writer.replaceNode(events(content)));
           assertReplaced(writer, children, target, content);
         }
       });

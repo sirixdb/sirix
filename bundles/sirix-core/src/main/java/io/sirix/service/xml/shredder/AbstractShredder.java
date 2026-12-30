@@ -46,13 +46,6 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   }
 
   /**
-   * Whether this shredder has inserted a node yet.
-   */
-  protected final boolean hasInserted() {
-    return parents.size() > 1 || parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty();
-  }
-
-  /**
    * Where the next node goes, relative to the cursor. The first node of the content takes the asked
    * position, of whatever kind it is (JAPI-315). Every later one stands beside the node inserted
    * before it, or is the first child of the element just opened.

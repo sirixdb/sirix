@@ -52,11 +52,23 @@ final class XmlDBNodeContentPlaceTest {
           "append|b|<r><b>%s</b><a><i/><k/></a><d/></r>", "prepend|b|<r><b>%s</b><a><i/><k/></a><d/></r>",
           "insertBefore|b|<r>%s<b/><a><i/><k/></a><d/></r>", "insertAfter|d|<r><b/><a><i/><k/></a><d/>%s</r>"})
   void theContentStandsWhereTheCallPutsIt(final String call, final String anchor, final String expected) {
+    for (final boolean writing : new boolean[] {false, true}) {
+      putContent(call, anchor, expected, writing);
+    }
+  }
+
+  /** Calls a node of a read transaction, or one of a writer. */
+  private void putContent(final String call, final String anchor, final String expected, final boolean writing) {
     for (final String first : new String[] {"<!--x-->", "<?x y?>", "x", "<x/>"}) {
       update("xn:store('db','r',<r><b/><a><i/><k/></a><d/></r>)");
       XmlDBNode node = store.lookup("db").getDocument("r").getFirstChild().getFirstChild();
       while (!anchor.equals(node.getName().stringValue())) {
         node = node.getNextSibling();
+      }
+      if (writing) {
+        final XmlNodeTrx writer = node.getTrx().getResourceSession().beginNodeTrx();
+        writer.moveTo(node.getNodeKey());
+        node = new XmlDBNode(writer, store.lookup("db"));
       }
       final NodeSubtreeParser content = handler -> {
         switch (first) {

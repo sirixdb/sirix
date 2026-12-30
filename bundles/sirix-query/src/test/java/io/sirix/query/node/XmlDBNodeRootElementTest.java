@@ -33,9 +33,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -267,6 +270,25 @@ final class XmlDBNodeRootElementTest {
     final InOrder order = inOrder(writer);
     order.verify(writer).rollback();
     order.verify(writer).close();
+  }
+
+  /** Only a node of an older revision takes the document back to it. */
+  @Test
+  void aCallOnTheNewestRevisionRevertsNothing() {
+    final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class);
+    final XmlResourceSession resource = mock(XmlResourceSession.class);
+    final XmlNodeTrx writer = mock(XmlNodeTrx.class);
+    when(reader.getResourceSession()).thenReturn(resource);
+    when(resource.getResourceConfig()).thenReturn(ResourceConfiguration.newBuilder("r").build());
+    when(reader.getRevisionNumber()).thenReturn(2);
+    when(reader.moveTo(anyLong())).thenReturn(true);
+    when(resource.getMostRecentRevisionNumber()).thenReturn(2);
+    when(resource.beginNodeTrx()).thenReturn(writer);
+    when(writer.getResourceSession()).thenReturn(resource);
+    when(writer.moveTo(anyLong())).thenReturn(true);
+    new XmlDBNode(reader, mock(XmlDBCollection.class)).append(Kind.ELEMENT, NAME, null);
+    verify(writer).insertElementAsFirstChild(NAME);
+    verify(writer, never()).revertTo(anyInt());
   }
 
   /** Clause 5 for a node that cannot be stored where the call puts it. */

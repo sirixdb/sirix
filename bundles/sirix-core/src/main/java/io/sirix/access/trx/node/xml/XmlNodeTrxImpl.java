@@ -1817,6 +1817,10 @@ final class XmlNodeTrxImpl extends
    * {@link #removeName()} before dictionary release.
    */
   private void removeValue() throws SirixIOException {
+    if (!indexController.hasAnyPrimitiveIndex()
+        && (pathSummaryWriter == null || !pathSummaryWriter.isPathStatisticsEnabled())) {
+      return;
+    }
     final NodeKind kind = getKind();
     final ValueNode valueNode;
     if (kind == NodeKind.TEXT || kind == NodeKind.COMMENT || kind == NodeKind.PROCESSING_INSTRUCTION) {

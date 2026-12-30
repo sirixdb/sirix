@@ -2018,3 +2018,61 @@ records use the structural sibling/child generators instead. Thus no admissible 
 reaches the guard with a zero final division. The two comparisons execute the same branch and the
 same encoding and refusal operations, with identical persisted bytes, work and allocation. The
 protected helper is internal to the two node transaction implementations."""
+
+# JAPI-304: boundaries of the loops that mark a copied element as inserted, in FMSE.emitInsert.
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.FMSE"
+method = "emitInsert"
+descriptor = "(JJILio/sirix/api/xml/XmlNodeTrx;Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [439]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4522cd8041b9ad1387287adf0e5350fe9aa661f2"
+justification = """JAPI-304, difference import: "getAttributeCount() > 0" becomes "getAttributeCount() >= 0" in
+front of a loop over exactly that count. For a count of zero the mutant enters the block, the loop runs
+zero times, and reading a count moves no cursor. A count is never negative. The marked nodes, both
+cursors, the reads and the imported document are the same."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.FMSE"
+method = "emitInsert"
+descriptor = "(JJILio/sirix/api/xml/XmlNodeTrx;Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [471]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4522cd8041b9ad1387287adf0e5350fe9aa661f2"
+justification = """JAPI-304, difference import: the bound of the search for an attribute of the new element in its
+copy becomes "<=". The searched element is the copy this call has just made, and a copy holds every
+attribute of its source (JAPI-303). So the search ends at its match, before the index reaches the
+count, and the position behind the last attribute is never read: no result, error or work differs."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.FMSE"
+method = "emitInsert"
+descriptor = "(JJILio/sirix/api/xml/XmlNodeTrx;Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [534]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4522cd8041b9ad1387287adf0e5350fe9aa661f2"
+justification = """JAPI-304, difference import: "getNamespaceCount() > 0" becomes "getNamespaceCount() >= 0" in
+front of a loop over exactly that count. For a count of zero the mutant enters the block, the loop runs
+zero times, and reading a count moves no cursor. A count is never negative. The marked nodes, both
+cursors, the reads and the imported document are the same."""
+
+[[mutant]]
+class = "io.sirix.diff.algorithm.fmse.FMSE"
+method = "emitInsert"
+descriptor = "(JJILio/sirix/api/xml/XmlNodeTrx;Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [566]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "4522cd8041b9ad1387287adf0e5350fe9aa661f2"
+justification = """JAPI-304, difference import: the bound of the search for a namespace of the new element in its
+copy becomes "<=". The searched element is the copy this call has just made, and a copy holds every
+namespace of its source (JAPI-303). So the search ends at its match, before the index reaches the
+count, and the position behind the last namespace is never read: no result, error or work differs."""

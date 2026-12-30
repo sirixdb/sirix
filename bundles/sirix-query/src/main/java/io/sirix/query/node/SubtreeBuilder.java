@@ -79,7 +79,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
 
   /** Keeps the key of the first node the content brings, whatever its kind is. */
   private void recordStartNode() {
-    if (first && hasInserted()) {
+    if (first) {
       first = false;
       startNodeKey = wtx.getNodeKey();
     }
@@ -209,8 +209,12 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   @Override
   public void text(final Atomic content) throws DocumentException {
     try {
-      processText(content.stringValue());
-      recordStartNode();
+      final String text = content.stringValue();
+      processText(text);
+      if (!text.isEmpty()) {
+        // An empty text is no node.
+        recordStartNode();
+      }
       subtreeProcessor.notifyText(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);

@@ -57,6 +57,34 @@ element beside whatever node its random choice met, the root element included; i
 level alone. An element below another node costs one comparison of a parent key the insert read
 before, too.
 
+## Cost, compared with 266721b057
+
+Allocated bytes per operation on the calling thread, the lowest of 14 passes of 256 operations, on a
+resource with a path summary and without indexes. "Before" is 266721b057; "after" is the state with
+the replacement of [JAPI-314](xml-replacement.md) and the joined texts of
+[JAPI-316](xml-joined-text-index.md).
+
+| Operation, below the root element | Rolling hashes: before | after | No hashes: before | after |
+|---|---:|---:|---:|---:|
+| `insertElementAsFirstChild` | 504 | 504 | 696 | 696 |
+| `insertElementAsLeftSibling` | 528 | 528 | 720 | 720 |
+| `insertElementAsRightSibling` | 528 | 528 | 720 | 720 |
+| `insertTextAsFirstChild`, then `remove` | 648 | 464 | 920 | 736 |
+| `insertCommentAsRightSibling`, then `remove` | 832 | 472 | 1072 | 712 |
+| `insertElementAsRightSibling`, then `remove` | 816 | 816 | 1200 | 1200 |
+| two texts and an element, `remove` of all | 3208 | 3024 | 3952 | 3768 |
+| `moveSubtreeToRightSibling` | 1072 | 1072 | 1568 | 1568 |
+| `setName` | 1207 | 1207 | 1316 | 1316 |
+| `replaceNode` of an element by `<n/>` from a reader | 54096 | 53297 | 54272 | 53523 |
+
+An import of 20,001 nodes allocates 1133 bytes per node, opening a reader 2824 bytes and a scan of
+these nodes 4784 bytes in all, before and after. The stored bytes after an import and after 20 small
+commits are equal in all four versioning types, with and without hashes, for example 118,243 and
+174,872 more with `SLIDING_SNAPSHOT` and rolling hashes. A removal without a value index and without
+path statistics no longer decodes the value it removes, which is where the smaller numbers come from.
+`XmlRootElementGuardBudgetTest` keeps the edits below the root element free of the rule: the same
+bytes and the same page lookups beside 0 and beside 300 top-level comments. Time was not measured.
+
 ## Why tests missed it
 
 The refusals of the import and the copy were tested at the two sibling positions only, beside a root
