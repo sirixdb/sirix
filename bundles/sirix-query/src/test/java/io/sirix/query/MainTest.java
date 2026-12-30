@@ -9,6 +9,7 @@ import io.brackit.query.jdm.Iter;
 import io.brackit.query.QueryException;
 import io.sirix.query.shell.ShellHighlighter;
 import io.sirix.query.shell.ShellPalette;
+import io.sirix.query.shell.ShellPrompt;
 import org.jline.reader.LineReader;
 import org.jline.reader.EndOfFileException;
 import org.jline.reader.UserInterruptException;
@@ -164,10 +165,11 @@ final class MainTest {
 
   @Test
   void interactiveQueriesRenderRecoverFromErrorsAndCloseTheirTerminal() throws Exception {
+    final String database = databasePath("shell-ci");
     final LineReader reader = mock(LineReader.class);
     when(reader.readLine(anyString()))
-                                      .thenReturn("jn:store('shell-ci','products','[1]')", "", "1+1", "", "1+", "", "3",
-                                          "")
+                                      .thenReturn("jn:store('" + xquery(database) + "','products','[1]')", "", "1+1",
+                                          "", "1+", "", "3", "")
                                       .thenThrow(new EndOfFileException());
     final Terminal terminal = mock(Terminal.class);
     final TerminalBuilder terminals = mock(TerminalBuilder.class, RETURNS_SELF);
@@ -189,7 +191,7 @@ final class MainTest {
           + banner + banner + nl + "Query result" + nl + "3" + nl + nl + banner, output[0]);
       assertTrue(output[1].startsWith("Error: err:XPST0003:"), output[1]);
       assertTrue(diagnostics.list.isEmpty());
-      verify(reader).readLine("sirix shell-ci/products@1> ");
+      verify(reader).readLine("sirix " + promptName(database) + "/products@1> ");
       verify(readers).terminal(terminal);
       verify(terminal).close();
       final LineReader debug = mock(LineReader.class);
@@ -209,11 +211,13 @@ final class MainTest {
 
   @Test
   void interactiveShellReturnsToThePromptAfterAnyQueryFailureWithoutApplyingItsUpdates() throws Exception {
-    final String document = "jn:doc('shell-failure','data')";
+    final String database = databasePath("shell-failure");
+    final String quoted = xquery(database);
+    final String document = "jn:doc('" + quoted + "','data')";
     final LineReader reader = mock(LineReader.class);
-    when(reader.readLine(anyString())).thenReturn("jn:store('shell-failure','data','{\"a\":1}')", "",
+    when(reader.readLine(anyString())).thenReturn("jn:store('" + quoted + "','data','{\"a\":1}')", "",
         // A store failure (not a QueryException) after an update was already queued.
-        "for $n in ('data','missing') return insert json {'x':1} into jn:doc('shell-failure',$n)", "",
+        "for $n in ('data','missing') return insert json {'x':1} into jn:doc('" + quoted + "',$n)", "",
         // A dynamic query error after an update was already queued.
         "for $i in (1,0) return insert json {'y': 1 idiv $i} into " + document, "",
         "insert json {'c':3} into " + document, "", document, "").thenThrow(new EndOfFileException());
@@ -340,12 +344,13 @@ final class MainTest {
   void queryScriptsRunEveryBlankLineSeparatedQueryInOneSessionAndReportFailuresInTheStatus() throws Exception {
     // Initialize logging before stdout is captured, so its one-time status output stays out of it.
     LoggerFactory.getLogger(Main.class);
-    final String document = "jn:doc('script-session','data')";
+    final String quoted = xquery(databasePath("script-session"));
+    final String document = "jn:doc('" + quoted + "','data')";
     final Path script = directory.resolve("session script.xq");
     // CRLF line ends, a multi-line query, repeated and whitespace-only separators, no final blank line.
+    final String store = "jn:store('" + quoted + "','data','{\"a\":1}')";
     Files.writeString(script,
-        String.join("\r\n", "jn:store('script-session','data','{\"a\":1}')", "", "",
-            "for $i in (1,0) return insert json {'y': 1 idiv $i} into " + document, "  ",
+        String.join("\r\n", store, "", "", "for $i in (1,0) return insert json {'y': 1 idiv $i} into " + document, "  ",
             "insert json {'c':3} into " + document, "", "let $d := " + document, "return $d.c"));
     final String[] failed = invoke(-1, "", "-iqf", script.toString(), "--no-color");
     final String nl = System.lineSeparator();
@@ -461,6 +466,33 @@ final class MainTest {
       assertEquals(nl + "Query result" + nl + "f\r\ns" + nl + nl, output[0]);
       assertEquals("", output[1]);
     }
+  }
+
+  /**
+   * A database path unique to this test class instance, so a second Gradle run without {@code clean}
+   * does not hit SIRIXDBF0006 under {@code build/sirix-data}. Neighbouring tests already isolate via
+   * {@link TempDir}. Forward slashes; {@link ShellPrompt} unquotes before truncating, so pass this
+   * raw path to {@link #promptName(String)}. Use {@link #xquery(String)} only when embedding the path
+   * in a query.
+   */
+  private String databasePath(final String name) {
+    return directory.resolve(name).toString().replace('\\', '/');
+  }
+
+  private static String xquery(final String value) {
+    return value.replace("'", "''");
+  }
+
+  /** The 80-character database fragment {@link ShellPrompt} puts in a prompt. */
+  private static String promptName(final String database) {
+    final StringBuilder safe = new StringBuilder(Math.min(database.length(), 80));
+    for (int i = 0; i < database.length() && i < 80; i++) {
+      final char c = database.charAt(i);
+      safe.append(Character.isISOControl(c)
+          ? '?'
+          : c);
+    }
+    return safe.toString();
   }
 
   private static int occurrences(final String text, final String part) {

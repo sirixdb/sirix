@@ -399,6 +399,7 @@ class AccountLookup(unittest.TestCase):
 
     def test_an_http_error_fails_closed_naming_the_commit_and_status(self):
         error = urllib.error.HTTPError('u', 404, 'Not Found', {}, None)
+        self.addCleanup(error.close)
         resolve, _ = self.resolver(error=error)
         with self.assertRaisesRegex(dco.GateError, 'commit bbbbbbb failed: HTTP 404'):
             resolve(self.COMMIT)

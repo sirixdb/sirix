@@ -1,6 +1,7 @@
 """Behavioural contracts for the references of the documents: CONV-106 and CONV-107 in
 spec/CONV-conventions.md. Every case runs the command on a real Git repository."""
 import contextlib
+import gc
 import importlib.util
 import io
 import subprocess
@@ -87,6 +88,9 @@ class Workspace:
                 path.write_text(text, encoding='utf-8')
 
     def run(self, *arguments):
+        # Finalize unreachable HTTPError objects from earlier tests before capturing, so a
+        # Python 3.14 ResourceWarning for an unclosed 404 response cannot land in stderr.
+        gc.collect()
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             try:
