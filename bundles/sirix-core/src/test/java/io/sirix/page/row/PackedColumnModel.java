@@ -28,26 +28,27 @@ public final class PackedColumnModel {
 
   private PackedColumnModel() {}
 
-  /** The form of a column with these values, which are texts, or the tag and bytes of numbers. */
-  public static Choice choose(final boolean decimals, final List<byte[]> values) {
+  /**
+   * The form of a column with these values, which are texts, or the tag and bytes of numbers.
+   *
+   * @param meanOfRow the bytes of all texts and stored numbers of the page, divided by its rows
+   */
+  public static Choice choose(final boolean decimals, final List<byte[]> values, final long meanOfRow) {
     final Map<String, byte[]> different = new LinkedHashMap<>();
     long all = 0;
-    int longest = 0;
     for (final byte[] value : values) {
       different.putIfAbsent(new String(value, StandardCharsets.ISO_8859_1), value);
       all += value.length;
-      longest = Math.max(longest, value.length);
     }
     final long n = values.size();
     final int d = different.size();
     final long kept = different.values().stream().mapToLong(value -> value.length).sum();
     final long placeBits = n * bits(d - 1);
     final List<Choice> choices = new ArrayList<>();
-    if (d < n && kept * 10 <= all * 8) {
+    if (d < n) {
       choices.add(new Choice("dictionary", 8 * (5 + kept + bytes(d + 1, Math.max(1, bits(kept)))) + placeBits, ""));
-    } else {
-      choices.add(new Choice("own", 8 * (2 + all) + n * Math.max(1, bits(longest)), ""));
     }
+    choices.add(new Choice("own", 8 * (2 + all) + n * Math.max(1, bits(meanOfRow)), ""));
     final List<Number> numbers = new ArrayList<>();
     for (final byte[] value : different.values()) {
       final Number number = number(decimals, value);

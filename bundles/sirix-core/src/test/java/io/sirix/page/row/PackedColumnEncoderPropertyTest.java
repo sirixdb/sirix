@@ -158,11 +158,12 @@ final class PackedColumnEncoderPropertyTest {
     final int found = texts.different.size();
     final long all = values.stream().mapToLong(value -> value.length).sum();
     final long kept = texts.memory.byteSize();
-    final int longest = values.stream().mapToInt(value -> value.length).max().orElseThrow();
-    final long plain = RowColumnEncoder.keepsTextsInRows(values.size(), found, all, kept)
-        ? RowColumnEncoder.ownBits(values.size(), all, longest)
-        : RowColumnEncoder.dictionaryBits(values.size(), found, kept);
-    final PackedColumnModel.Choice expected = PackedColumnModel.choose(decimals, values);
+    final long meanOfRow = all / values.size();
+    final long own = RowColumnEncoder.ownBits(values.size(), all, meanOfRow);
+    final long plain = found == values.size()
+        ? own
+        : Math.min(own, RowColumnEncoder.dictionaryBits(values.size(), found, kept));
+    final PackedColumnModel.Choice expected = PackedColumnModel.choose(decimals, values, meanOfRow);
     final long bits =
         encoder.choose(decimals, texts.memory, texts.at, texts.length, texts.order, 0, found, values.size(), plain);
     assertEquals(expected.bits(), bits);
