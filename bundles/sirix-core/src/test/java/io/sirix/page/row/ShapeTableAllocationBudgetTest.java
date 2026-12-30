@@ -26,6 +26,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -187,6 +188,50 @@ final class ShapeTableAllocationBudgetTest {
     }
   }
 
+  /** A page names several shapes at once, and the room for them is made once: 36 bytes for each record, an eighth to spare. */
+  @Test
+  void aPageThatNamesSeveralShapesTakesTheRoomForThemOnce() {
+    final long one = bytesOfAPage(1);
+    for (final int named : new int[] {5, 12, 25}) {
+      final long several = bytesOfAPage(named);
+      assertTrue(several - one <= (named - 1) * 1_728L * 9 / 8 + 2_000, several + " bytes for " + named + " shapes, " + one + " for one");
+    }
+  }
+
+  private static long bytesOfAPage(final int named) {
+    final int[] numbers = new int[named];
+    for (int i = 0; i < named; i++) {
+      numbers[i] = named - 1 - i;
+    }
+    return bytesToLoad(numbers, table -> assertTrue(table.with(numbers, named).has(0)));
+  }
+
+  /** A reader may keep what it was given while others load more. It is told of no shape that its arrays do not have. */
+  @Test
+  void aStoreThatSomebodyKeepsNamesOnlyTheShapesThatItHas() {
+    final ShapeTable table = tableOfAThousand();
+    final List<ShapeStore> kept = new ArrayList<>();
+    kept.add(table.store());
+    for (int asked = 0; asked < 1_000; asked += 7) {
+      kept.add(table.with(asked));
+    }
+    int refused = 0;
+    for (final ShapeStore store : kept) {
+      for (int shape = 0; shape < 1_000; shape++) {
+        if (store.has(shape)) {
+          final int at = ShapeStore.firstLongOf(store.directory[shape]);
+          assertEquals(48, ShapeStore.recordsOf(store.directory[shape]));
+          for (int record = 0; record < 48; record++) {
+            assertEquals(shape + record, ShapeEntry.nameKey(store.entries[at + record * ShapeEntry.LONGS + ShapeEntry.NAME]));
+          }
+        } else {
+          refused++;
+        }
+      }
+    }
+    assertTrue(refused > 1_000, "every store has every shape");
+  }
+
   /** A reader that needs all of them does not end with a store of twice their size. */
   @Test
   void aStoreForAllShapesIsNotTwiceAsLarge() {
@@ -202,6 +247,11 @@ final class ShapeTableAllocationBudgetTest {
   }
 
   private static long bytesToLoad(final int[] numbers) {
+    return bytesToLoad(numbers, _ -> {
+    });
+  }
+
+  private static long bytesToLoad(final int[] numbers, final Consumer<ShapeTable> first) {
     final ShapeAppender appender = aThousand();
     final ShapeTablePage page = appender.page();
     assertTrue(page.storedShapes().byteSize() > 100_000);
@@ -213,6 +263,7 @@ final class ShapeTableAllocationBudgetTest {
     for (int i = 0; i < 20; i++) {
       final long before = counter.getThreadAllocatedBytes(thread);
       final ShapeTable table = ShapeTable.of(ShapeTable.EMPTY, page, head, reference -> page);
+      first.accept(table);
       int records = 0;
       for (final int number : numbers) {
         records += table.records(number);

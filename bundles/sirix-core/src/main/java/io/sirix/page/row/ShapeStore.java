@@ -24,7 +24,7 @@ final class ShapeStore {
   private static final int FIRST_SHAPES = 64;
   private static final int FIRST_RECORDS = 512;
   private static final int FIRST_FIELDS = 64;
-  private static final int FIRST_LOADED_RECORDS = 128;
+  private static final int FIRST_LOADED_RECORDS = 64;
   private static final VarHandle DIRECTORY = MethodHandles.arrayElementVarHandle(long[].class);
 
   // An entry of the directory: up to 1,024 values, records, and records in which something can be listed.
@@ -65,11 +65,13 @@ final class ShapeStore {
 
   /** How many fields there are. The fields of shapes that a copy did not take are still counted. */
   int fields;
-  private long[] keyOfField = new long[FIRST_FIELDS];
+  private long[] keyOfField;
   /** Open addressing: a field plus 1, 0 for a free slot. */
-  private int[] slotsOfFields = new int[2 * FIRST_FIELDS];
+  private int[] slotsOfFields;
 
   private ShapeStore(final int shapes, final int records, final boolean isSearched) {
+    keyOfField = new long[FIRST_FIELDS];
+    slotsOfFields = new int[2 * FIRST_FIELDS];
     entries = new long[records * ShapeEntry.LONGS];
     directory = new long[shapes];
     // A shape has at most as many values as records.
@@ -81,6 +83,22 @@ final class ShapeStore {
     slots = new int[2 * hashes.length];
   }
 
+  /** The shapes of another store in larger arrays. The places of the shapes are in the same arrays. */
+  private ShapeStore(final ShapeStore smaller, final int room) {
+    entries = Arrays.copyOf(smaller.entries, room * ShapeEntry.LONGS);
+    directory = smaller.directory;
+    fieldOfValue = Arrays.copyOf(smaller.fieldOfValue, room);
+    firstValue = smaller.firstValue;
+    hashes = smaller.hashes;
+    slots = smaller.slots;
+    shapes = smaller.shapes;
+    records = smaller.records;
+    values = smaller.values;
+    fields = smaller.fields;
+    keyOfField = smaller.keyOfField;
+    slotsOfFields = smaller.slotsOfFields;
+  }
+
   static ShapeStore empty() {
     return new ShapeStore(FIRST_SHAPES, FIRST_RECORDS, true);
   }
@@ -90,24 +108,32 @@ final class ShapeStore {
     return new ShapeStore(roomFor(FIRST_SHAPES, shapes), roomFor(FIRST_RECORDS, records), true);
   }
 
-  /** A store for the shapes of a table with so many, none of which is loaded. */
+  /** A store for the shapes of a table with so many, none of which is loaded. Room for records comes with the first of them. */
   static ShapeStore toLoad(final int shapes) {
-    return new ShapeStore(shapes, FIRST_LOADED_RECORDS, false);
+    return new ShapeStore(shapes, 0, false);
   }
 
-  /** Whether a shape is loaded. Who learns it here sees the shape. */
+  /**
+   * Whether a shape is loaded. Who learns it here sees the shape. A larger copy of this store has the same directory. The shape for which
+   * it was made has no room here, and all that came later stand behind that one, so its end tells whether this store has a shape.
+   */
   boolean has(final int shape) {
-    return (long) DIRECTORY.getAcquire(directory, shape) != 0;
+    final long found = (long) DIRECTORY.getAcquire(directory, shape);
+    return found != 0 && endOf(found) <= fieldOfValue.length;
   }
 
   /**
    * This store with room for more records: a larger copy, in which every shape stands where it stands here. It has twice the room, so
-   * what a reader pays grows with what it asked for, but not more than all shapes of the table need.
+   * what a reader pays grows with what it asked for, but not more than all shapes of the table need. The caller puts the next shape into
+   * the copy, and nothing into this store any more.
    *
+   * @param moreRecords the records of the next shape
+   * @param wantedRecords how many more records what is being loaded seems to have, at least those of the next shape
    * @param expectedRecords how many records all shapes seem to have, 0 if that is not known
    * @param isAllWanted whether every shape will be loaded, so that the room for all of them can be taken at once
    */
-  ShapeStore withRoomForLoaded(final int moreRecords, final int expectedRecords, final boolean isAllWanted) {
+  ShapeStore withRoomForLoaded(final int moreRecords, final int wantedRecords, final int expectedRecords,
+      final boolean isAllWanted) {
     final int room = fieldOfValue.length;
     if (records + moreRecords <= room) {
       return this;
@@ -115,19 +141,7 @@ final class ShapeStore {
     final int larger = expectedRecords > room && (isAllWanted || expectedRecords < 2 * room)
         ? expectedRecords
         : 2 * room;
-    final ShapeStore copy = new ShapeStore(directory.length, Math.max(records + moreRecords, larger), false);
-    System.arraycopy(entries, 0, copy.entries, 0, records * ShapeEntry.LONGS);
-    System.arraycopy(directory, 0, copy.directory, 0, directory.length);
-    System.arraycopy(fieldOfValue, 0, copy.fieldOfValue, 0, values);
-    System.arraycopy(firstValue, 0, copy.firstValue, 0, firstValue.length);
-    copy.records = records;
-    copy.shapes = shapes;
-    copy.values = values;
-    copy.fields = fields;
-    // The larger store alone is written from here on, and readers of a store do not look at these.
-    copy.keyOfField = keyOfField;
-    copy.slotsOfFields = slotsOfFields;
-    return copy;
+    return new ShapeStore(this, Math.max(Math.max(FIRST_LOADED_RECORDS, records + wantedRecords), larger));
   }
 
   /** A larger store with the first shapes of this one. */
