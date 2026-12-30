@@ -38,6 +38,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -100,10 +101,27 @@ final class RowLanesConformanceTest {
     checkFields(random, fragments, shapes);
   }
 
+  /** The same with columns that are packed in every form, alone and beside fragments without them. */
+  @Property(tries = 1_000)
+  void aFieldOfAPageWithPackedColumns(@ForAll final long seed) {
+    final Random random = new Random(seed);
+    final List<List<RowRecordFixture>> fragments = new ArrayList<>();
+    for (int i = random.nextInt(3); i >= 0; i--) {
+      fragments.add(random.nextInt(4) == 0
+          ? objects(random)
+          : PackedColumnFixture.random(random));
+    }
+    checkFields(random, fragments, new ShapeAppender(ShapeTable.EMPTY));
+  }
+
   private void checkFields(final Random random, final List<List<RowRecordFixture>> fragments,
       final ShapeAppender shapes) {
     final Map<Integer, RowRecordFixture> inRows = new TreeMap<>();
-    final KeyValueLeafPage page = merged(random, fragments, shapes, inRows);
+    checkFields(random, merged(random, fragments, shapes, inRows), inRows);
+  }
+
+  private void checkFields(final Random random, final KeyValueLeafPage page,
+      final Map<Integer, RowRecordFixture> inRows) {
     try {
       final RowPage rows = page.rows();
       if (rows == null) {
@@ -212,6 +230,64 @@ final class RowLanesConformanceTest {
       }
     }
     assertEquals(expected, found);
+  }
+
+  /**
+   * Rows of two shapes, of which a newer slotted fragment has removed the first ones. The page still has one body, but the shape
+   * that comes first among the rows that are left can be the second one of the body.
+   */
+  @Test
+  void rowsBelowRemovedRecordsAreNotCounted() {
+    final Random random = new Random(5);
+    for (int wide = 2; wide <= 5; wide++) {
+      for (int narrow = 1; narrow < wide; narrow++) {
+        for (int order = 1; order < 1 << 5; order++) { // a bit for each of five rows that is a wide one
+          final List<RowRecordFixture> older = new ArrayList<>();
+          final int[] starts = new int[6];
+          for (int row = 0; row < 5; row++) {
+            starts[row + 1] = addObject(older, starts[row], (order >>> row & 1) != 0
+                ? wide
+                : narrow);
+          }
+          for (int removed = 1; removed < 5; removed++) {
+            checkFieldsBelow(random, older, starts[removed]);
+          }
+        }
+      }
+    }
+  }
+
+  /** Add an object with some fields that have a number. @return the slot behind it */
+  private static int addObject(final List<RowRecordFixture> records, final int object, final int fields) {
+    records.add(new RowRecordFixture(object, 24, new long[] {-1, -1, -1, object + 1, object + fields}, fields, fields, -1, -1, -1, 1,
+        null));
+    for (int name = 1; name <= fields; name++) {
+      final int slot = object + name;
+      records.add(new RowRecordFixture(slot, 49, new long[] {object, name == fields
+          ? -1
+          : slot + 1, name == 1
+              ? -1
+              : slot - 1, -1, -1}, 0, 0, name, name, -1, 1, RowRecordFixture.number(2, slot)));
+    }
+    return object + fields + 1;
+  }
+
+  private void checkFieldsBelow(final Random random, final List<RowRecordFixture> older, final int removed) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final byte[] image;
+    try (KeyValueLeafPage slotted = RowPageFixture.page(0, 1, older)) {
+      image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
+    }
+    final Map<Integer, RowRecordFixture> left = new TreeMap<>();
+    older.stream().filter(record -> record.slot() >= removed).forEach(record -> left.put(record.slot(), record));
+    final KeyValueLeafPage page;
+    try (KeyValueLeafPage rows = RowPageReaderPropertyTest.read(image);
+        KeyValueLeafPage newer =
+            RowPageFixture.page(0, 2, IntStream.range(0, removed).mapToObj(RowRecordFixture::removed).toList())) {
+      rows.openRows(shapes.table());
+      page = RowLeaf.merge(List.of(newer, rows), 77, shapes.table());
+    }
+    checkFields(random, page, left);
   }
 
   /** On a page without gaps, one pass has all texts of all shapes, with one dictionary or with texts of their own. */

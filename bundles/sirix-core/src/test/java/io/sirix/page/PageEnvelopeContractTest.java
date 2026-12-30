@@ -172,8 +172,12 @@ public final class PageEnvelopeContractTest {
     }
     final byte[] trailing = Arrays.copyOf(oldBytes, oldBytes.length + 1);
     final BytesIn<?> trailingSource = Bytes.wrapForRead(trailing);
-    final IllegalStateException error = assertThrows(page.getClass().getSimpleName(), IllegalStateException.class,
-        () -> persister.deserializePage(CONFIG, trailingSource, SerializationType.DATA));
+    final IllegalStateException error =
+        assertThrows(page.getClass().getSimpleName(), IllegalStateException.class, () -> {
+          if (persister.deserializePage(CONFIG, trailingSource, SerializationType.DATA) instanceof ShapeTablePage shapes) {
+            shapes.requireShapes(); // a reader finds the tail with the last shape of the page
+          }
+        });
     assertTrue(error.getMessage(), error.getMessage().contains("Trailing"));
     parsed.close();
     page.close();

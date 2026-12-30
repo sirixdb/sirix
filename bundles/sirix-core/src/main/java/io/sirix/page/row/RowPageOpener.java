@@ -305,7 +305,9 @@ public final class RowPageOpener {
     }
     // Before memory is taken, because a shape that is loaded here can be damaged.
     final ShapeStore store = table.with(numberOfShape, shapes);
-    final int used = place((int) bytes, kept, values, shapes);
+    final int used = place((int) bytes, kept, values, hasShapesAsInBody(kept)
+        ? 0
+        : shapes);
     frame = RowFrames.allocate(used);
     copyFragments(fragments, store.directory);
     writeBlocks();
@@ -399,6 +401,19 @@ public final class RowPageOpener {
     return (word << 6) + Long.numberOfTrailingZeros(rest);
   }
 
+  /** Whether what is left is of one body, and its shapes got the numbers that they have there. */
+  private boolean hasShapesAsInBody(final int fragments) {
+    if (fragments != 1) {
+      return false;
+    }
+    for (int shape = 0; shape < shapes; shape++) {
+      if (shapeInFragment[shape] != shape) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private static int valueBytes(final RowPage fragment, final int shape) {
     return fragment.valuesOfShape(shape + 1) - fragment.valuesOfShape(shape);
   }
@@ -423,7 +438,9 @@ public final class RowPageOpener {
       }
       final int from = shapeInFragment[shape];
       writeShape(shape, ShapeStore.firstLongOf(shapesOfTable[numberOfShape[shape]]), values, lanes, bodyAt);
-      frame.set(LE.CHAR, sourcesAt + (long) shape * Character.BYTES, (char) from);
+      if (sourcesAt != valuesAt) {
+        frame.set(LE.CHAR, sourcesAt + (long) shape * Character.BYTES, (char) from);
+      }
       values += valueBytes(source, from);
     }
   }

@@ -7,7 +7,6 @@ import io.sirix.node.BytesIn;
 import io.sirix.cache.Allocators;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.exception.SirixIOException;
-import io.sirix.node.BytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.page.row.RowLanes;
 import io.sirix.page.row.RowPage;

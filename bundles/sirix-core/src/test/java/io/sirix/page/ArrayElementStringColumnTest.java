@@ -50,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * number of that path's values on the page, so a tag that gained or lost entries would silently
  * change what those readers count.
  */
+@SlottedPages("the string region is a column of the slotted form")
 final class ArrayElementStringColumnTest {
 
   private Path dbDir;
