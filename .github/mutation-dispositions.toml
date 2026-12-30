@@ -4788,3 +4788,67 @@ Equivalent on x86-64 alone, which is what the lane runs on: the processor keeps 
 is. The Java memory model does not promise that order: two plain loads without a happens-before edge to the store in close (JLS 17.4.5) may be seen
 in either order (JLS 17.4.8), so the look at closed could come before the bytes are read, and miss that the page was given back in between. The fence
 keeps the loads before it in front of the loads behind it (VarHandle.loadLoadFence). It is the other half of the fence in close. Never remove the line."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLanes"
+method = "lane"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [153]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
+justification = """The second long of a value is never 0 for the two classes that isBytes names. RowPageDirectory.writeValue
+puts the first bit of the value in the body into it, a value of these classes always has a column, and the
+first eight bytes of a body are its header, so this bit is 64 at least. A packed column has the sign bit
+besides. Only a value without a column has the long 0, and that is of another class."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLanes"
+method = "textsOfPage"
+descriptor = "([J[J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [162]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
+justification = """The lane is one of class TEXT here, whose values always have a column. RowPageDirectory.writeValue puts the
+first bit of the value in the body into this long, behind the header of eight bytes, so it is not 0."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLanes"
+method = "toDictionary"
+descriptor = "(JJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
+justification = """All callers pass the second long of a lane of class TEXT, whose values always have a column. It has the
+first bit of the value in the body, which lies behind the header of eight bytes, or is packed and below 0.
+It is not 0."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLanes"
+method = "textsOfPage"
+descriptor = "([J[J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [188]
+description = "Replaced Shift Left with Shift Right"
+kind = "equivalent"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
+justification = """The method returns at its start unless allLive is set, which takeAllRows does only for a page of one body
+whose shapes have the numbers of the body. RowPageOpener puts the first body of a page at place 0 of its
+frame, so body is 0, and 0 shifted either way is 0."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowLanes"
+method = "textsOfDictionary"
+descriptor = "(Lio/sirix/page/row/RowPage;[J)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [88]
+description = "Replaced Unsigned Shift Right with Shift Left"
+kind = "equivalent"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
+justification = """The offset is the place of a byte times 8 there, so the low three bits are 0 and nothing is shifted either
+way. The offsets behind it, which do not start at a whole byte, are read by another line."""
