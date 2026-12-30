@@ -19,6 +19,9 @@ public final class RowPageEncoder {
   /** The page has more bytes than the caller asked for. */
   public static final String TOO_LARGE = "the row form is too large";
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<RowPageEncoder> SCRATCH = ThreadLocal.withInitial(RowPageEncoder::new);
 
   final RowRecords records = new RowRecords();
@@ -88,10 +91,10 @@ public final class RowPageEncoder {
     finished = false;
     final RowRecords decoded = decoder.records;
     scratch.size = 0;
-    for (int record = 0; record < decoded.count; record++) {
-      starts[record] = scratch.size;
-      image.reserve(decoded.maxBytes(record));
-      final int length = decoded.write(record, image.bytes);
+    for (int recordIndex = 0; recordIndex < decoded.count; recordIndex++) {
+      starts[recordIndex] = scratch.size;
+      image.reserve(decoded.maxBytes(recordIndex));
+      final int length = decoded.write(recordIndex, image.bytes);
       scratch.reserve(length);
       System.arraycopy(image.bytes, 0, scratch.bytes, scratch.size, length);
       scratch.size += length;
@@ -174,12 +177,12 @@ public final class RowPageEncoder {
   }
 
   /** The slot of a record; the slots ascend. */
-  public int slot(final int record) {
-    return records.slot[record];
+  public int slot(final int recordIndex) {
+    return records.slot[recordIndex];
   }
 
   /** Whether the value of a record is in its overflow page. */
-  public boolean hasOverflowValue(final int record) {
-    return ValueClass.isOverflow(records.valueClass[record]);
+  public boolean hasOverflowValue(final int recordIndex) {
+    return ValueClass.isOverflow(records.valueClass[recordIndex]);
   }
 }

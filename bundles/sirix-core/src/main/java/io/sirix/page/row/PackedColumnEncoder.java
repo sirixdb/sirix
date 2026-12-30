@@ -16,7 +16,6 @@ import static io.sirix.page.row.PackedLetters.BYTES;
 import static io.sirix.page.row.PackedLetters.HIGH;
 import static io.sirix.page.row.RowPageLayout.bits;
 import static io.sirix.page.row.RowPageLayout.laneBytes;
-import static io.sirix.page.row.RowPageLayout.numberBits;
 import static io.sirix.page.row.RowPageLayout.sizeCode;
 
 /**
@@ -88,6 +87,9 @@ final class PackedColumnEncoder {
    * @param plainBits what the column takes without a packed form
    * @return the bits that the column takes now, which is less than {@code plainBits} unless the form is {@link #NONE}
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   long choose(final boolean decimals, final MemorySegment texts, final long[] textAt, final int[] textLength,
       final int[] different, final int first, final int found, final int values, final long plainBits) {
     form = NONE;
@@ -168,6 +170,9 @@ final class PackedColumnEncoder {
     return true;
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private long chooseNumbers(final int found, final int values, final long plainBits) {
     long least = Long.MAX_VALUE;
     long most = Long.MIN_VALUE;
@@ -256,6 +261,9 @@ final class PackedColumnEncoder {
     return true;
   }
 
+  // Sonar S1905: the cast to long is the call-site type of the handle read. Without it the call no
+  // longer matches the handle exactly.
+  @SuppressWarnings("java:S1905")
   private boolean findLetters(final MemorySegment texts, final long[] textAt, final int[] different, final int first,
       final int found) {
     findConstants(texts, textAt, different, first, found);
@@ -287,6 +295,9 @@ final class PackedColumnEncoder {
     return completeLetters((1 << width) - letters) && findSteps();
   }
 
+  // Sonar S1905: the cast to long is the call-site type of the handle read. Without it the call no
+  // longer matches the handle exactly.
+  @SuppressWarnings("java:S1905")
   private long seenLetters(final int from) {
     long letters = 0;
     for (int at = 0; at < LETTERS_OF_WORD; at += Long.BYTES) {

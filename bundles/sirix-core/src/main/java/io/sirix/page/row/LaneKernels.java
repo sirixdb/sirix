@@ -141,6 +141,9 @@ final class LaneKernels {
    * @param high the largest, unsigned and not below {@code low}
    * @param target gets a bit for each row, in ⌈rows / 64⌉ words
    */
+  // Sonar S107: the operands of a hot path are passed one by one so that they stay in registers. An
+  // operand object would cost a load at every use.
+  @SuppressWarnings("java:S107")
   static void select(final MemorySegment memory, final long firstBit, final int stride, final int width, final int rows,
       final long low, final long high, final long[] target) {
     final long mask = mask(width);

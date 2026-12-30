@@ -68,6 +68,9 @@ final class RowLaneEncoder {
   }
 
   /** Compare every width with the best form so far; the first of equal forms stays. */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void choose(final int rows, final int targets, final boolean withNull, final int outlierSize,
       final boolean relative) {
     final int marks = withNull
@@ -120,6 +123,9 @@ final class RowLaneEncoder {
     }
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void write(final int lane, final long[] links, final RowRecords records, final RowSplitter rows,
       final boolean withNull, final RowBytes out) {
     final int outlierCode = withNull
@@ -176,6 +182,9 @@ final class RowLaneEncoder {
   }
 
   /** Encode one revision of every row; a row of removed markers has none. */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   void encodeRevision(final int lane, final RowRecords records, final RowSplitter rows, final RowBytes out) {
     final long[] values = lane == LINK_LANES
         ? records.previousRevision

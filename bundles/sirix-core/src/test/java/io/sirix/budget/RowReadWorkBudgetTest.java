@@ -198,9 +198,9 @@ final class RowReadWorkBudgetTest {
       WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
         long sum = 0;
         for (int i = 0; i < 100; i++) {
-          final DataRecord record = reader.getRecord(KEY + i, IndexType.DOCUMENT, -1);
-          assertNotNull(record);
-          sum += record.getNodeKey();
+          final DataRecord dataRecord = reader.getRecord(KEY + i, IndexType.DOCUMENT, -1);
+          assertNotNull(dataRecord);
+          sum += dataRecord.getNodeKey();
         }
         return sum;
       }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "records of one page")
@@ -214,11 +214,11 @@ final class RowReadWorkBudgetTest {
       WorkCapture.of(EngineWorkCounters.ROW_READS).call(() -> {
         long sum = 0;
         for (int i = 0; i < 100; i++) {
-          final DataRecord record = reader.getRecord(i % 2 == 0
+          final DataRecord dataRecord = reader.getRecord(i % 2 == 0
               ? other
               : KEY, IndexType.DOCUMENT, -1);
-          assertNotNull(record);
-          sum += record.getNodeKey();
+          assertNotNull(dataRecord);
+          sum += dataRecord.getNodeKey();
         }
         return sum;
       }).work().assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 100, "records of two pages in turn")

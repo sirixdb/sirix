@@ -276,25 +276,25 @@ public final class CursorStore implements AutoCloseable {
 
   /** Everything a caller can read about the record a cursor stands on. */
   public List<Object> recordAt(final NodeCursor cursor) {
-    final List<Object> record = new ArrayList<>(8);
-    record.add(cursor.getNodeKey());
-    record.add(cursor.getKind());
-    record.add(cursor.getParentKey());
-    record.add(cursor.getLeftSiblingKey());
-    record.add(cursor.getRightSiblingKey());
-    record.add(cursor.getFirstChildKey());
+    final List<Object> fieldValues = new ArrayList<>(8);
+    fieldValues.add(cursor.getNodeKey());
+    fieldValues.add(cursor.getKind());
+    fieldValues.add(cursor.getParentKey());
+    fieldValues.add(cursor.getLeftSiblingKey());
+    fieldValues.add(cursor.getRightSiblingKey());
+    fieldValues.add(cursor.getFirstChildKey());
     if (cursor instanceof JsonNodeReadOnlyTrx json) {
       if (json.isStringValue()) {
-        record.add(json.getValue());
+        fieldValues.add(json.getValue());
       } else if (json.isNumberValue()) {
-        record.add(json.getNumberValue());
+        fieldValues.add(json.getNumberValue());
       }
     } else if (cursor instanceof XmlNodeReadOnlyTrx xml) {
-      record.add(xml.isText()
+      fieldValues.add(xml.isText()
           ? xml.getValue()
           : String.valueOf(xml.getName()));
     }
-    return record;
+    return fieldValues;
   }
 
   /**

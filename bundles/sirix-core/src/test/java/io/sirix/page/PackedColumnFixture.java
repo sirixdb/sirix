@@ -154,7 +154,7 @@ final class PackedColumnFixture {
     final int style = random.nextInt(8);
     final long least = random.nextLong() >> random.nextInt(64);
     final int bits = random.nextInt(63);
-    final long step = 1 + random.nextInt(random.nextBoolean()
+    final long step = 1L + random.nextInt(random.nextBoolean()
         ? 1 << 27
         : 1_000);
     final List<byte @Nullable []> values = new ArrayList<>();

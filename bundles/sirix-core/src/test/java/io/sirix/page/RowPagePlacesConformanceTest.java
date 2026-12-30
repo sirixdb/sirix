@@ -83,7 +83,7 @@ final class RowPagePlacesConformanceTest {
           fields, 0, 0, -1, 3, null));
       for (int field = 0; field < fields; field++, slot++) {
         final byte[] value = switch (field % 3) {
-          case 0 -> RowRecordFixture.number(2, salt + 7 * row + field);
+          case 0 -> RowRecordFixture.number(2, (long) salt + 7 * row + field);
           case 1 -> RowRecordFixture.text("word " + row % 2);
           default -> RowRecordFixture.text("own text " + salt + " " + row + " " + field);
         };
@@ -253,14 +253,14 @@ final class RowPagePlacesConformanceTest {
     final RowRecord reader = new RowRecord();
     final List<Integer> slots = new ArrayList<>(records.keySet());
     for (int step = 0; step < 60; step++) {
-      final RowRecordFixture record = records.get(slots.get(random.nextInt(slots.size())));
+      final RowRecordFixture fixture = records.get(slots.get(random.nextInt(slots.size())));
       if (random.nextInt(3) == 0) {
         scan(RowLanes.ofField(100, -1), other); // the next scan comes back to the page
       }
-      if (random.nextInt(10) == 0 && (record.kind() < 48 || random.nextInt(4) == 0)) {
-        RowPageReaderPropertyTest.requireRecord(rows, reader, record, 0);
+      if (random.nextInt(10) == 0 && (fixture.kind() < 48 || random.nextInt(4) == 0)) {
+        RowPageReaderPropertyTest.requireRecord(rows, reader, fixture, 0);
       } else {
-        requireLanes(rows, record.name(), records);
+        requireLanes(rows, fixture.name(), records);
       }
     }
   }
@@ -309,7 +309,7 @@ final class RowPagePlacesConformanceTest {
       final List<RowRecordFixture> stored = random.nextInt(3) == 0
           ? wide(from, from + 100 + random.nextInt(324), random.nextInt(9_000))
           : RowPageFixture.random(random, 0);
-      stored.forEach(record -> records.put(record.slot(), record));
+      stored.forEach(fixture -> records.put(fixture.slot(), fixture));
       fragments.addFirst(page(stored));
     }
     final KeyValueLeafPage page = fragments.size() == 1

@@ -45,6 +45,9 @@ final class ShapeLoader {
   private final @Nullable ShapeTable other;
   private final int shared;
 
+  // Sonar S3077: shapes are added under the lock, and each is published by the release of its entry in the
+  // directory (ShapeStore.has).
+  @SuppressWarnings("java:S3077")
   private volatile ShapeStore store;
   /** How many bytes the shapes took that this loader has read. */
   private long bytesRead;

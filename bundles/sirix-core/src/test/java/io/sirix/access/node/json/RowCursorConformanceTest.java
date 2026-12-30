@@ -260,11 +260,11 @@ final class RowCursorConformanceTest {
   }
 
   /** What the record itself says, by all accessors of its type whose answers are values. */
-  static String answers(final DataRecord record) {
-    final StringBuilder answers = new StringBuilder(record.getClass().getSimpleName()).append('\n');
-    for (final Method accessor : accessorsOf(record.getClass())) {
+  static String answers(final DataRecord dataRecord) {
+    final StringBuilder answers = new StringBuilder(dataRecord.getClass().getSimpleName()).append('\n');
+    for (final Method accessor : accessorsOf(dataRecord.getClass())) {
       if (isValue(accessor)) {
-        answers.append(accessor.getName()).append('=').append(call(accessor, record)).append('\n');
+        answers.append(accessor.getName()).append('=').append(call(accessor, dataRecord)).append('\n');
       }
     }
     return answers.toString();
@@ -444,10 +444,10 @@ final class RowCursorConformanceTest {
   private static void requireSameRecord(final JsonNodeReadOnlyTrx expected, final JsonNodeReadOnlyTrx cursor,
       final long key, final String where) {
     final DataRecord expectedRecord = expected.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
-    final DataRecord record = cursor.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
-    assertEquals(expectedRecord == null, record == null, where);
+    final DataRecord dataRecord = cursor.getStorageEngineReader().getRecord(key, IndexType.DOCUMENT, -1);
+    assertEquals(expectedRecord == null, dataRecord == null, where);
     if (expectedRecord != null) {
-      assertEquals(answers(expectedRecord), answers(record), where);
+      assertEquals(answers(expectedRecord), answers(dataRecord), where);
     }
   }
 

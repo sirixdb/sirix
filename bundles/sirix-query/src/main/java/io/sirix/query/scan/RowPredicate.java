@@ -502,6 +502,9 @@ final class RowPredicate {
 
   // ==================== TEXTS AND TIMES ====================
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private void compareTexts(final int group, final int node, final long[] target) {
     final int valueClass = lanes.lane(group, predicate.fieldIdx[node]);
     switch (valueClass) {
@@ -582,6 +585,9 @@ final class RowPredicate {
     };
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static boolean isEqual(final MemorySegment memory, final int offset, final int length, final byte[] literal) {
     if (length != literal.length) {
       return false;
@@ -595,6 +601,9 @@ final class RowPredicate {
   }
 
   /** The bytes of UTF-8 without a sign have the order of the code points. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static int compare(final MemorySegment memory, final int offset, final int length, final byte[] literal) {
     final int both = Math.min(length, literal.length);
     for (int i = 0; i < both; i++) {

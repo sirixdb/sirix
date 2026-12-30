@@ -77,22 +77,23 @@ final class RowReadAllocationBudgetTest {
     return RowPageFixture.page(0, 9, rows);
   }
 
-  private static long read(final RowPage rows, final RowRecord record, final int slot, final byte[] text,
+  private static long read(final RowPage rows, final RowRecord rowRecord, final int slot, final byte[] text,
       final long[] number) {
-    if (record.moveTo(rows, slot) <= 0) {
+    if (rowRecord.moveTo(rows, slot) <= 0) {
       return Long.MIN_VALUE;
     }
-    long sum = record.nodeKey() + record.parentKey() + record.rightSiblingKey() + record.leftSiblingKey()
-        + record.previousRevision() + record.lastModifiedRevision();
-    switch (record.kind()) {
-      case 24 -> sum += record.firstChildKey() + record.lastChildKey() + record.childCount() + record.descendantCount();
+    long sum = rowRecord.nodeKey() + rowRecord.parentKey() + rowRecord.rightSiblingKey() + rowRecord.leftSiblingKey()
+        + rowRecord.previousRevision() + rowRecord.lastModifiedRevision();
+    switch (rowRecord.kind()) {
+      case 24 -> sum += rowRecord.firstChildKey() + rowRecord.lastChildKey() + rowRecord.childCount()
+          + rowRecord.descendantCount();
       case 49 -> {
-        rows.readPrimitive(record.valueReference(), number, 0);
-        sum += number[0] + record.nameKey() + record.pathNodeKey();
+        rows.readPrimitive(rowRecord.valueReference(), number, 0);
+        sum += number[0] + rowRecord.nameKey() + rowRecord.pathNodeKey();
       }
       default -> {
-        sum += rows.copyText(record.valueReference(), text) + record.nameKey() + record.pathNodeKey();
-        if (rows.isText(record.valueReference(), text)) {
+        sum += (long) rows.copyText(rowRecord.valueReference(), text) + rowRecord.nameKey() + rowRecord.pathNodeKey();
+        if (rows.isText(rowRecord.valueReference(), text)) {
           sum++;
         }
       }
@@ -108,12 +109,12 @@ final class RowReadAllocationBudgetTest {
         RowPageReaderPropertyTest.open(RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table());
     final RowPage rows = page.rows();
     assertNotNull(rows);
-    final RowRecord record = new RowRecord();
+    final RowRecord rowRecord = new RowRecord();
     final byte[] text = new byte[64];
     final long[] number = new long[1];
     long once = 0;
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
-      once += read(rows, record, slot, text, number);
+      once += read(rows, rowRecord, slot, text, number);
     }
     final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "reading a row page",
         OPERATIONS, 3, (operations, plantedObjects) -> {
@@ -121,7 +122,7 @@ final class RowReadAllocationBudgetTest {
           for (int i = 0; i < operations; i++) {
             // 389 is odd, so every slot comes once and hardly two of one row behind each other.
             for (int slot = 0, n = 0; n < PageLayout.SLOT_COUNT; n++, slot = slot + 389 & PageLayout.SLOT_COUNT - 1) {
-              sum += read(rows, record, slot, text, number);
+              sum += read(rows, rowRecord, slot, text, number);
             }
             if (i < plantedObjects) {
               ZeroAllocationBudget.plant();
@@ -363,7 +364,7 @@ final class RowReadAllocationBudgetTest {
         int same = 0;
         final long before = threads.getCurrentThreadAllocatedBytes();
         for (int i = 0; i < 700; i++) {
-          final StringNode copy = (StringNode) reader.getRecord(3 + i, IndexType.DOCUMENT, -1);
+          final StringNode copy = (StringNode) reader.getRecord(3L + i, IndexType.DOCUMENT, -1);
           if (round % 2 == 0 || copy.rawValueEquals(text)) {
             same++;
           }
@@ -431,7 +432,7 @@ final class RowReadAllocationBudgetTest {
     final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     long strings = 0;
     for (int i = 0; i < texts; i++) {
-      strings += 24 + 16 + (shortest + i + 7 & -8);
+      strings += 24L + 16 + (shortest + i + 7 & -8);
     }
     try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file);
         final JsonResourceSession session = database.beginResourceSession("r")) {

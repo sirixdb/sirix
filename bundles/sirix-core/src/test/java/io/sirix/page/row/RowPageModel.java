@@ -120,7 +120,7 @@ public final class RowPageModel {
     for (int i = 0; i < shapeCount; i++) {
       shapes.add(table.get(unsigned(3)));
     }
-    final long[] codes = lane(rowCount, width(shapeCount - 1));
+    final long[] codes = lane(rowCount, width((long) shapeCount - 1));
     final int[] first = firstSlots(flags, (int) (header >>> 36 & 1023), rowCount, codes, shapes);
     final long key = pageKey << 10;
     final long[][] lanes = new long[5][];
@@ -203,7 +203,7 @@ public final class RowPageModel {
     final int ownAt = at;
     if ((flags & 8) != 0) {
       sections.add("own texts");
-      assertEquals(Math.max(1, width(body.length - ownAt)), startWidth);
+      assertEquals(Math.max(1, width((long) body.length - ownAt)), startWidth);
     } else {
       assertEquals(body.length, ownAt, "bytes behind the last field");
     }
@@ -357,7 +357,7 @@ public final class RowPageModel {
     final long most = used.stream().mapToLong(revision -> revision).max().orElseThrow();
     final long plain = laneBytes(rows, width(most - least)) + (1L << log(least));
     final long dictionary =
-        laneBytes(rows, width(used.size() - 1)) + 1 + ((long) used.size() << Math.max(log(least), log(most)));
+        laneBytes(rows, width((long) used.size() - 1)) + 1 + ((long) used.size() << Math.max(log(least), log(most)));
     if (used.size() <= 64 && dictionary < plain) {
       assertEquals(used, Arrays.stream(lane.dictionary).boxed().toList(), "the dictionary of a revision lane");
     } else {
@@ -465,19 +465,19 @@ public final class RowPageModel {
       width += form.width;
       fields++;
     }
-    final int rows = rowsOf[shape];
+    final int rowsOfShape = rowsOf[shape];
     final int group = at;
     final long[] start = field(group, width, startShift, own
         ? startWidth
-        : 0, rows);
-    long[] end = new long[rows];
+        : 0, rowsOfShape);
+    long[] end = new long[rowsOfShape];
     for (final int[] part : parts) {
       final Form form = forms[places.get(part[0]).column()];
-      final long[] values = field(group, width, part[1], form.width, rows);
+      final long[] values = field(group, width, part[1], form.width, rowsOfShape);
       if (form.own) {
-        starts[part[0]] = new long[rows];
-        codes[part[0]] = new long[rows];
-        for (int i = 0; i < rows; i++) {
+        starts[part[0]] = new long[rowsOfShape];
+        codes[part[0]] = new long[rowsOfShape];
+        for (int i = 0; i < rowsOfShape; i++) {
           starts[part[0]][i] = start[i] + end[i];
           codes[part[0]][i] = values[i] - end[i];
         }
@@ -486,7 +486,7 @@ public final class RowPageModel {
         codes[part[0]] = values;
       }
     }
-    skipLane(rows, width);
+    skipLane(rowsOfShape, width);
     if (width == 64) {
       sections.add("64 bits");
     }
@@ -505,9 +505,9 @@ public final class RowPageModel {
     private long[] dictionary = new long[0];
 
     long link(final long code, final int row, final long root) {
-      int left = (int) (withNull
+      int left = withNull
           ? 1
-          : 0);
+          : 0;
       if (withNull && code == 0) {
         return -1;
       }
@@ -578,7 +578,7 @@ public final class RowPageModel {
     for (int i = 0; i < lane.dictionary.length; i++) {
       lane.dictionary[i] = signed(size);
     }
-    assertEquals(width(lane.dictionary.length - 1), lane.width);
+    assertEquals(width((long) lane.dictionary.length - 1), lane.width);
     return lane;
   }
 
@@ -827,7 +827,7 @@ public final class RowPageModel {
         form.baseBytes = 1 << (descriptor >>> 4 & 3);
         if (inDictionary) {
           form.different = unsigned(2);
-          form.width = width(form.different - 1);
+          form.width = width((long) form.different - 1);
         } else if (asNumbers) {
           form.readNumberHead();
         }
@@ -838,7 +838,7 @@ public final class RowPageModel {
         form.form = "dictionary";
         form.offsetWidth = unsigned(1);
         form.different = unsigned(2);
-        assertEquals(width(form.different - 1), form.width);
+        assertEquals(width((long) form.different - 1), form.width);
       }
       return form;
     }

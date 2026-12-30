@@ -113,7 +113,7 @@ final class RowPageReaderPropertyTest {
     // A scan of the oldest fragment does not ask which slots it covers.
     if (random.nextBoolean()) {
       final BitSet covered = new BitSet();
-      records.forEach(record -> covered.set(record.slot()));
+      records.forEach(fixture -> covered.set(fixture.slot()));
       final long[] says = new long[PageLayout.SLOT_COUNT >>> 6];
       page.addCoveredTo(says);
       assertEquals(covered, BitSet.valueOf(says));
@@ -125,10 +125,10 @@ final class RowPageReaderPropertyTest {
     }
     final int name = records.get(random.nextInt(records.size())).name();
     final BitSet expected = new BitSet();
-    for (final RowRecordFixture record : records) {
-      if (record.name() == name && NAMED.contains(record.kind())
-          && !hidden.get(record.slot())) {
-        expected.set(record.slot());
+    for (final RowRecordFixture fixture : records) {
+      if (fixture.name() == name && NAMED.contains(fixture.kind())
+          && !hidden.get(fixture.slot())) {
+        expected.set(fixture.slot());
       }
     }
     final RowLanes lanes = RowLanes.ofField(name, -1);
@@ -169,7 +169,7 @@ final class RowPageReaderPropertyTest {
   private static void requireRecords(final KeyValueLeafPage page, final List<RowRecordFixture> records,
       final Random random) {
     final Map<Integer, RowRecordFixture> bySlot = new HashMap<>();
-    records.forEach(record -> bySlot.put(record.slot(), record));
+    records.forEach(fixture -> bySlot.put(fixture.slot(), fixture));
     final List<Integer> slots = new ArrayList<>();
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
       slots.add(slot);

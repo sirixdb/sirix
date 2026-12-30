@@ -209,7 +209,7 @@ final class SpilledPageConformanceTest {
       final long both = ForcedForms.bothForms();
       final long rows = ForcedForms.rowPages();
       for (int i = 0; i < 6; i++) {
-        final KeyValueLeafPage page = regularObjects(1 + i);
+        final KeyValueLeafPage page = regularObjects(1L + i);
         assertEquals(ROW_PAGE, written(page, spill)[0]);
         page.close();
       }

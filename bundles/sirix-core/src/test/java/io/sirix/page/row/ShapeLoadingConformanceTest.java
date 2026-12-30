@@ -179,7 +179,7 @@ final class ShapeLoadingConformanceTest {
       final int which = random.nextInt(opened.size());
       final ShapeTable table = tables.get(which + 1);
       final List<Shape> shapes = opened.get(which).shapes;
-      final int[] numbers = random.ints(1 + random.nextInt(4), 0, shapes.size()).toArray();
+      final int[] numbers = random.ints(1L + random.nextInt(4), 0, shapes.size()).toArray();
       final ShapeStore loaded = table.with(numbers, numbers.length);
       for (final int number : numbers) {
         assertEquals(shapes.get(number), shape(loaded, number));

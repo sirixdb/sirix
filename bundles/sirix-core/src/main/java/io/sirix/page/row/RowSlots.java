@@ -32,6 +32,9 @@ public final class RowSlots {
    * name.
    */
   private static final class Names {
+    // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+    // allocates it again.
+    @SuppressWarnings("java:S5164")
     private static final ThreadLocal<Names> SCRATCH = ThreadLocal.withInitial(Names::new);
 
     private int[] looked = new int[32];
@@ -208,6 +211,9 @@ public final class RowSlots {
    * @param bitmap 16 words
    * @return how many there are
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   public static int addSlotsOfName(final RowPage page, final int nameKey, final long[] bitmap) {
     final Names names = Names.SCRATCH.get();
     names.reset(page.usedShapes());
@@ -226,17 +232,17 @@ public final class RowSlots {
       final int end = RowPage.last(run) - rowSlot + 1;
       // What a run has of its row can be less than the shape, so a shape is looked at as far as one needs
       // it.
-      for (int record = names.looked[shape]; record < end; record++) {
-        if (names.found[shape] == NOWHERE && isNamed(entries, entry + record * ShapeEntry.LONGS, nameKey)) {
-          names.found[shape] = record;
+      for (int recordIndex = names.looked[shape]; recordIndex < end; recordIndex++) {
+        if (names.found[shape] == NOWHERE && isNamed(entries, entry + recordIndex * ShapeEntry.LONGS, nameKey)) {
+          names.found[shape] = recordIndex;
         }
       }
       names.looked[shape] = Math.max(names.looked[shape], end);
       final int found = names.found[shape];
       if (found != NOWHERE) {
-        for (int record = Math.max(from, found); record < end; record++) {
-          if (isNamed(entries, entry + record * ShapeEntry.LONGS, nameKey)) {
-            final int named = rowSlot + record;
+        for (int recordIndex = Math.max(from, found); recordIndex < end; recordIndex++) {
+          if (isNamed(entries, entry + recordIndex * ShapeEntry.LONGS, nameKey)) {
+            final int named = rowSlot + recordIndex;
             bitmap[named >>> 6] |= 1L << named;
             count++;
           }
@@ -271,8 +277,8 @@ public final class RowSlots {
       final int end = RowPage.last(run) - rowSlot + 1;
       final int from = slot - rowSlot;
       // Rows of a shape have the same names, so what one had from its front on is not looked at again.
-      for (int record = Math.max(from, names.looked[shape]); record < end; record++) {
-        final int at = entry + record * ShapeEntry.LONGS;
+      for (int recordIndex = Math.max(from, names.looked[shape]); recordIndex < end; recordIndex++) {
+        final int at = entry + recordIndex * ShapeEntry.LONGS;
         if (!RowRecordKinds.has(ShapeEntry.kind(entries[at]), RowRecordKinds.NAME)) {
           continue;
         }

@@ -176,7 +176,7 @@ final class ShapeTablePageConformanceTest {
         final List<Entry> entries = new ArrayList<>();
         entries.add(new Entry(24, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, 1, 1, 0, 0, 1, 64));
         entries.add(new Entry(52, 0, -1, ShapeFixture.NONE, ShapeFixture.NONE, 1, 1, 0, 0, 1, descendants));
-        for (int record = 2; record < records; record++) {
+        for (int recordIndex = 2; recordIndex < records; recordIndex++) {
           entries.add(Entry.leaf(51, 0, -1, ShapeFixture.NONE, ShapeFixture.NONE, 0, 0));
         }
         final Shape shape = new Shape(entries);
@@ -202,7 +202,7 @@ final class ShapeTablePageConformanceTest {
       bytes.write(51);
       ShapeFixture.varint(bytes, 2L * name);
       bytes.write(0);
-      for (int record = 1; record < 1_024; record++) {
+      for (int recordIndex = 1; recordIndex < 1_024; recordIndex++) {
         bytes.writeBytes(new byte[] {51, 0, 0, 0, 0, 0});
       }
     }
@@ -326,7 +326,7 @@ final class ShapeTablePageConformanceTest {
     final ShapeTablePage page;
     try {
       page = ShapeFixture.page(damaged);
-    } catch (final IllegalStateException | UnsupportedFormatVersionException refused) {
+    } catch (final IllegalStateException | UnsupportedFormatVersionException _) {
       return;
     }
     if (at >= 3) {

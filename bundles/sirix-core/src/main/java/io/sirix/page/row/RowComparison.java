@@ -71,6 +71,9 @@ public final class RowComparison {
         && left.descendantCount() == records.descendants[0] && hasSameValue(rows, records);
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private boolean hasSameValue(final RowPage rows, final RowRecords records) {
     final long reference = left.valueReference();
     final int valueClass = RowPage.classOf(reference);
@@ -96,6 +99,9 @@ public final class RowComparison {
         && MemorySegment.mismatch(memory, from, from + length, records.texts, to, to + length) < 0;
   }
 
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private boolean hasSameValue(final RowPage before, final RowPage after) {
     final long oldReference = left.valueReference();
     final long reference = right.valueReference();

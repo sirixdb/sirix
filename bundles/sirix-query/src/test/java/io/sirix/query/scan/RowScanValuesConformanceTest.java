@@ -77,7 +77,7 @@ final class RowScanValuesConformanceTest {
     Databases.clearGlobalCaches();
   }
 
-  private static String value(final String field, final int record, final Random random) {
+  private static String value(final String field, final int recordIndex, final Random random) {
     return switch (field) {
       case "whole" -> pick(WHOLE, random);
       case "large" -> pick(LARGE, random);
@@ -87,8 +87,8 @@ final class RowScanValuesConformanceTest {
       case "text" -> pick(TEXTS, random);
       // Now and then one that is too large for its page and has an overflow page.
       case "own" -> random.nextInt(150) == 0
-          ? '"' + "own large ".repeat(400) + record + '"'
-          : "\"own " + record * 31 % 1_000 + '"';
+          ? '"' + "own large ".repeat(400) + recordIndex + '"'
+          : "\"own " + recordIndex * 31 % 1_000 + '"';
       case "flag" -> pick(OTHERS, random, 3);
       case "number" -> number(random);
       default -> switch (random.nextInt(4)) {
@@ -124,10 +124,10 @@ final class RowScanValuesConformanceTest {
   private static String document(final Random random) {
     final StringBuilder json = new StringBuilder(RECORDS * 200).append('[');
     int missing = 0;
-    for (int record = 0; record < RECORDS; record++) {
-      json.append(record == 0
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
           ? "{"
-          : ",{").append("\"id\":").append(record);
+          : ",{").append("\"id\":").append(recordIndex);
       if (random.nextInt(12) == 0) {
         final int some = random.nextInt(1 << FIELDS.size());
         missing = some & random.nextInt(1 << FIELDS.size()); // a quarter of the fields
@@ -135,10 +135,10 @@ final class RowScanValuesConformanceTest {
       for (int field = 0; field < FIELDS.size(); field++) {
         if ((missing >>> field & 1) == 0) {
           final String name = FIELDS.get(field);
-          json.append(",\"").append(name).append("\":").append(value(name, record, random));
+          json.append(",\"").append(name).append("\":").append(value(name, recordIndex, random));
         }
       }
-      json.append(",\"in\":{\"whole\":").append(record % 5).append("}}");
+      json.append(",\"in\":{\"whole\":").append(recordIndex % 5).append("}}");
     }
     return json.append(']').toString();
   }
@@ -150,12 +150,13 @@ final class RowScanValuesConformanceTest {
     for (int revision = 0; revision < 4; revision++) {
       final List<String> changes = new ArrayList<>();
       for (int i = 0; i < 6; i++) {
-        final int record = random.nextInt(RECORDS - 50);
+        final int recordIndex = random.nextInt(RECORDS - 50);
         final String field = FIELDS.get(random.nextInt(FIELDS.size()));
         changes.add(switch (random.nextInt(3)) {
-          case 0 -> "let $d := " + DOCUMENT + " return delete json $d[" + record + "]";
-          case 1 -> "let $d := " + DOCUMENT + " return if (exists($d[" + record
-              + "].id)) then replace json value of $d[" + record + "].id with " + random.nextInt(2_000) + " else ()";
+          case 0 -> "let $d := " + DOCUMENT + " return delete json $d[" + recordIndex + "]";
+          case 1 -> "let $d := " + DOCUMENT + " return if (exists($d[" + recordIndex
+              + "].id)) then replace json value of $d[" + recordIndex + "].id with " + random.nextInt(2_000)
+              + " else ()";
           default -> "let $d := " + DOCUMENT + " return append json {\"id\":" + (5_000 + i) + ",\"" + field + "\":"
               + value(field, i, random).replace("null", "jn:null()")
                                        .replace("true", "true()")

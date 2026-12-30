@@ -28,6 +28,13 @@ import static io.sirix.page.row.RowPageLayout.bits;
  */
 final class RowPageDirectory {
 
+  // What a message about a damaged body names.
+  private static final String REVISION_LANES = "revision lanes";
+  private static final String COLUMNS = "columns";
+  private static final String UNKNOWN_TEXT_COLUMN = "a text column has an unknown form";
+  private static final String DICTIONARIES = "dictionaries";
+  private static final String LETTERS = "letters";
+
   /** No code of a lane has a meaning of its own. */
   private static final int NO_CODE = -1;
   private static final int NO_PLACE = -1;
@@ -206,13 +213,14 @@ final class RowPageDirectory {
 
   /** The bits of a value of up to 64 bits that is inside the body. */
   private long bitsAt(final long bit, final int width) {
-    final long at = bodyAt + (bit >>> 3);
+    final long place = bodyAt + (bit >>> 3);
     final int shift = (int) bit & 7;
-    final long low = memory.get(LE.LONG, at) >>> shift;
+    final long low = memory.get(LE.LONG, place) >>> shift;
     if (width <= Long.SIZE - shift) {
       return low & LaneKernels.mask(width);
     }
-    return (low | (memory.get(ValueLayout.JAVA_BYTE, at + Long.BYTES) & 0xFFL) << Long.SIZE - shift) & LaneKernels.mask(width);
+    return (low | (memory.get(ValueLayout.JAVA_BYTE, place + Long.BYTES) & 0xFFL) << Long.SIZE - shift)
+        & LaneKernels.mask(width);
   }
 
   private boolean has(final int flag) {
@@ -396,7 +404,7 @@ final class RowPageDirectory {
   }
 
   private void readRevisionLane(final int lane) {
-    final int descriptor = readUnsigned(Short.BYTES, "revision lanes");
+    final int descriptor = readUnsigned(Short.BYTES, REVISION_LANES);
     final int width = descriptor & RowPageLayout.WIDTH_MASK;
     require((descriptor & RowPageLayout.REVISION_ZERO_BITS) == 0 && width <= REVISION_BITS,
         "a revision lane has an unknown form");
@@ -404,17 +412,17 @@ final class RowPageDirectory {
     laneWidth[lane] = width;
     if ((descriptor & RowPageLayout.REVISION_DICTIONARY) == 0) {
       revisionsAt[lane] = 0;
-      laneBase[lane] = readSigned(sizeCode, "revision lanes");
+      laneBase[lane] = readSigned(sizeCode, REVISION_LANES);
       return;
     }
-    final int count = readUnsigned(1, "revision lanes");
+    final int count = readUnsigned(1, REVISION_LANES);
     // A count of 0 would need 64 bits, which no revision lane has.
     require(count <= RowPageLayout.MAX_REVISIONS_IN_DICTIONARY && width == bits(count - 1L),
         "a dictionary of revisions has an impossible size");
     laneBase[lane] = 0;
     revisions[lane] = count;
     revisionSize[lane] = 1 << sizeCode;
-    revisionsAt[lane] = take((long) count << sizeCode, "revision lanes");
+    revisionsAt[lane] = take((long) count << sizeCode, REVISION_LANES);
   }
 
   /** Read the list, whose entries are those that the shapes of the rows ask for. */
@@ -430,15 +438,15 @@ final class RowPageDirectory {
     int next = 0;
     for (int row = 0; row < rows && anyListed; row++) {
       final int shape = shapeOfRow[row];
-      for (int record = 0; record < listedOfShape[shape]; record++) {
-        int missing = ShapeEntry.listed(entries, firstLongOfShape[shape] + record * ShapeEntry.LONGS);
+      for (int recordIndex = 0; recordIndex < listedOfShape[shape]; recordIndex++) {
+        int missing = ShapeEntry.listed(entries, firstLongOfShape[shape] + recordIndex * ShapeEntry.LONGS);
         for (; missing != 0; missing &= missing - 1) {
           final int what = Integer.numberOfTrailingZeros(missing);
-          final int key = slotOfRow[row] + record << RowPageLayout.LISTED_SLOT_SHIFT | what;
+          final int key = slotOfRow[row] + recordIndex << RowPageLayout.LISTED_SLOT_SHIFT | what;
           require(next < listed && unsigned(listedAt + next * Short.BYTES, Short.BYTES) == key,
               "its list of values does not fit its shapes");
           if (what < RowPageLayout.LISTED_CHILDREN) {
-            requireKey(firstKey + slotOfRow[row] + record + listedValue(next));
+            requireKey(firstKey + slotOfRow[row] + recordIndex + listedValue(next));
           } else {
             require(listedValue(next) >= 0, "a listed count is negative");
           }
@@ -479,13 +487,13 @@ final class RowPageDirectory {
 
   /** Check the descriptor of a number column, and return its width. */
   private int readNumberColumn(final int column) {
-    final int descriptor = readUnsigned(Short.BYTES, "columns");
+    final int descriptor = readUnsigned(Short.BYTES, COLUMNS);
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     require((descriptor & RowPageLayout.NUMBER_ZERO_BITS) == 0
         && (width <= RowPageLayout.MAX_SHARED_BITS || width == Long.SIZE), "a number column has an unknown form");
-    take(1L << (descriptor & RowPageLayout.NUMBER_SIZE_MASK), "columns");
+    take(1L << (descriptor & RowPageLayout.NUMBER_SIZE_MASK), COLUMNS);
     if ((descriptor & RowPageLayout.NUMBER_DIVISOR) != 0) {
-      final long divisor = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
+      final long divisor = unsigned(take(Integer.BYTES, COLUMNS), Integer.BYTES);
       require(divisor > 1 && divisor <= RowPageLayout.MAX_DIVISOR
           && columns.classOfColumn[column] != ValueClass.TIME_MILLIS, "a number column has an impossible divisor");
     }
@@ -534,25 +542,25 @@ final class RowPageDirectory {
 
   /** Check the descriptor of a text column, and return its width, with a mark for own texts. */
   private int readTextColumn(final int column) {
-    final int descriptor = readUnsigned(Short.BYTES, "columns");
+    final int descriptor = readUnsigned(Short.BYTES, COLUMNS);
     if ((descriptor & RowPageLayout.TEXT_RESERVED_BITS) != 0) {
       throw damage(FormatReservations.refusedTextColumnMessage());
     }
     final int width = descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT & RowPageLayout.WIDTH_MASK;
     final int form = descriptor & (1 << RowPageLayout.COLUMN_WIDTH_SHIFT) - 1;
-    require(descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT == width, "a text column has an unknown form");
+    require(descriptor >>> RowPageLayout.COLUMN_WIDTH_SHIFT == width, UNKNOWN_TEXT_COLUMN);
     packedAs[column] = 0;
     if ((form & (RowPageLayout.TEXT_NUMBERS | RowPageLayout.TEXT_LETTERS)) != 0) {
       return readPackedColumn(column, form, width);
     }
-    require((form & ~RowPageLayout.TEXT_OWN) == 0, "a text column has an unknown form");
+    require((form & ~RowPageLayout.TEXT_OWN) == 0, UNKNOWN_TEXT_COLUMN);
     if ((descriptor & RowPageLayout.TEXT_OWN) != 0) {
       requirePosition(width);
       return width | WORD_OWN_TEXTS;
     }
-    offsetWidth[column] = readUnsigned(1, "columns");
+    offsetWidth[column] = readUnsigned(1, COLUMNS);
     requirePosition(offsetWidth[column]);
-    different[column] = readUnsigned(Short.BYTES, "columns");
+    different[column] = readUnsigned(Short.BYTES, COLUMNS);
     require(different[column] > 0 && different[column] < columns.valuesOfColumn[column]
         && width == bits(different[column] - 1L), "a dictionary of texts has an impossible size");
     return width;
@@ -567,7 +575,7 @@ final class RowPageDirectory {
     final boolean decimals = columns.classOfColumn[column] == ValueClass.NUMBER_BYTES;
     require((form & RowPageLayout.TEXT_OWN) == 0 && (numbers
         ? (form & RowPageLayout.TEXT_LETTERS) == 0 && !(divided && (inDictionary || decimals))
-        : !divided && size == 0 && !decimals), "a text column has an unknown form");
+        : !divided && size == 0 && !decimals), UNKNOWN_TEXT_COLUMN);
     require(numbers
         ? width <= RowPageLayout.MAX_SHARED_BITS || width == Long.SIZE
         : width > 0 && width <= PackedLetters.MOST_WIDTH, "a packed column has an impossible width");
@@ -577,7 +585,7 @@ final class RowPageDirectory {
     divisorOfColumn[column] = 1;
     final int values = columns.valuesOfColumn[column];
     if (inDictionary) {
-      different[column] = readUnsigned(Short.BYTES, "columns");
+      different[column] = readUnsigned(Short.BYTES, COLUMNS);
       require(different[column] > 1 && different[column] < values, "a dictionary of a packed column has an impossible size");
       return bits(different[column] - 1L);
     }
@@ -585,9 +593,9 @@ final class RowPageDirectory {
     if (!numbers) {
       return 0;
     }
-    readNumberHead(column, decimals, "columns");
+    readNumberHead(column, decimals, COLUMNS);
     if (divided) {
-      divisorOfColumn[column] = unsigned(take(Integer.BYTES, "columns"), Integer.BYTES);
+      divisorOfColumn[column] = unsigned(take(Integer.BYTES, COLUMNS), Integer.BYTES);
       require(divisorOfColumn[column] > 1 && divisorOfColumn[column] <= RowPageLayout.MAX_TEXT_DIVISOR,
           "a packed column has an impossible divisor");
     }
@@ -615,15 +623,15 @@ final class RowPageDirectory {
       return;
     }
     if ((packedAs[column] & RowPageLayout.TEXT_PACKED_DICTIONARY) != 0) {
-      readNumberHead(column, decimals, "dictionaries");
-      textsAt[column] = takeLane(different[column], packedWidth[column], "dictionaries");
+      readNumberHead(column, decimals, DICTIONARIES);
+      textsAt[column] = takeLane(different[column], packedWidth[column], DICTIONARIES);
     }
     bytesOfPacked += values * WholeNumberText.MOST_LENGTH;
   }
 
   /** Read the head of the letters and check it, take their lane, and return the length of the texts. */
   private int readLetters(final int column) {
-    headAt[column] = take(PackedLetters.HEAD_BYTES, "letters");
+    headAt[column] = take(PackedLetters.HEAD_BYTES, LETTERS);
     final long head = unsigned(headAt[column], Integer.BYTES) | unsigned(headAt[column] + Integer.BYTES,
         PackedLetters.HEAD_BYTES - Integer.BYTES) << Integer.SIZE;
     final int length = PackedLetters.length(head);
@@ -638,7 +646,7 @@ final class RowPageDirectory {
         "packed texts have an impossible part in common");
     final int steps = PackedLetters.steps(head);
     require(steps <= PackedLetters.MOST_STEPS, "packed texts have letters in too many runs");
-    final int stepsAt = take((long) steps * PackedLetters.STEP_BYTES, "letters");
+    final int stepsAt = take((long) steps * PackedLetters.STEP_BYTES, LETTERS);
     int code = 0;
     int largest = PackedLetters.first(head) + (1 << packedWidth[column]) - 1;
     for (int i = 0; i < steps; i++) {
@@ -650,9 +658,9 @@ final class RowPageDirectory {
     }
     require(code >>> packedWidth[column] == 0 && largest <= PackedLetters.LARGEST_LETTER,
         "packed texts have letters that are none");
-    take(PackedLetters.front(head) + (long) middle, "letters");
+    take(PackedLetters.front(head) + (long) middle, LETTERS);
     bitsOfText[column] = letters * packedWidth[column];
-    textsAt[column] = takeLane(different[column], bitsOfText[column], "letters");
+    textsAt[column] = takeLane(different[column], bitsOfText[column], LETTERS);
     writtenDistance[column] = length;
     return length;
   }
@@ -690,6 +698,9 @@ final class RowPageDirectory {
   }
 
   /** Find the {@link #groupEnd} of the group that starts with a place, and its {@link #groupWidth}: the distance of two rows. */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private void measureGroup(final int from, final int last) {
     int width = 0;
     int marks = 0;
@@ -759,6 +770,9 @@ final class RowPageDirectory {
     }
   }
 
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private void readDictionaries() {
     for (int column = 0; column < columns.columns; column++) {
       if (!ValueClass.isBytes(columns.classOfColumn[column]) || hasOwnTexts(column)) {
@@ -769,7 +783,7 @@ final class RowPageDirectory {
         continue;
       }
       final int width = offsetWidth[column];
-      offsetsAt[column] = takeLane(different[column] + 1, width, "dictionaries");
+      offsetsAt[column] = takeLane(different[column] + 1, width, DICTIONARIES);
       long offset = value(offsetsAt[column], width, 0);
       require(offset == 0, "a dictionary does not start at 0");
       for (int text = 1; text <= different[column]; text++) {
@@ -777,7 +791,7 @@ final class RowPageDirectory {
         require(next >= offset, "the offsets of a dictionary descend");
         offset = next;
       }
-      textsAt[column] = take(offset, "dictionaries");
+      textsAt[column] = take(offset, DICTIONARIES);
     }
   }
 
@@ -835,11 +849,11 @@ final class RowPageDirectory {
     for (int row = 0; row < rows && slotOfRow[row] < ShapeEntry.NEAR; row++) {
       final int shape = shapeOfRow[row];
       final int records = Math.min(recordsOfShape[shape], ShapeEntry.NEAR - slotOfRow[row]);
-      for (int record = 0; record < records; record++) {
-        final int entry = firstLongOfShape[shape] + record * ShapeEntry.LONGS;
+      for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+        final int entry = firstLongOfShape[shape] + recordIndex * ShapeEntry.LONGS;
         final long name = entries[entry + ShapeEntry.NAME];
         final long links = entries[entry + ShapeEntry.LINKS];
-        final int slot = slotOfRow[row] + record;
+        final int slot = slotOfRow[row] + recordIndex;
         requireKeyInFront(slot, ShapeEntry.parent(name));
         requireKeyInFront(slot, ShapeEntry.rightSibling(name));
         requireKeyInFront(slot, ShapeEntry.leftSibling(links));

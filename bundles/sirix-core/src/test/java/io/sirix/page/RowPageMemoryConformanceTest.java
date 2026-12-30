@@ -179,7 +179,8 @@ final class RowPageMemoryConformanceTest {
       final RowLanes lanes = RowLanes.ofField(2, -1);
       assertEquals(1, lanes.open(opened));
       final MemorySegment room =
-          lanes.memory().asSlice(opened.bodyBytes(0), opened.usedBytes() - opened.tableBytes() - opened.bodyBytes(0));
+          lanes.memory().asSlice(opened.bodyBytes(0),
+          (long) opened.usedBytes() - opened.tableBytes() - opened.bodyBytes(0));
       assertTrue(room.byteSize() >= rows * (letters[0].length() + others[0].length()));
       room.fill((byte) 0x5A);
       final long[] found = new long[rows];
@@ -236,8 +237,8 @@ final class RowPageMemoryConformanceTest {
       final RowPage opened = RowPageOpener.current().open(place, bodyBytes, 0, shapes.table());
       assertEquals(used, opened.frameBytes(), "it took another place");
       final RowRecord reader = new RowRecord();
-      for (final RowRecordFixture record : records) {
-        RowPageReaderPropertyTest.requireRecord(opened, reader, record, 0);
+      for (final RowRecordFixture fixture : records) {
+        RowPageReaderPropertyTest.requireRecord(opened, reader, fixture, 0);
       }
     }
   }
@@ -261,8 +262,8 @@ final class RowPageMemoryConformanceTest {
     page.openRows(shapes.table());
     assertTrue(page.rows().usedBytes() > before, "the table was meant not to fit");
     final RowRecord reader = new RowRecord();
-    for (final RowRecordFixture record : strangers()) {
-      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, record, 0);
+    for (final RowRecordFixture fixture : strangers()) {
+      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, fixture, 0);
     }
     page.close();
   }
@@ -414,8 +415,8 @@ final class RowPageMemoryConformanceTest {
     for (final List<KeyValueLeafPage> order : List.of(List.of(newest, cached), List.of(cached, newest))) {
       final KeyValueLeafPage page = RowLeaf.merge(order, 2, shapes.table());
       final RowRecord reader = new RowRecord();
-      for (final RowRecordFixture record : first) {
-        RowPageReaderPropertyTest.requireRecord(page.rows(), reader, record, 0);
+      for (final RowRecordFixture fixture : first) {
+        RowPageReaderPropertyTest.requireRecord(page.rows(), reader, fixture, 0);
       }
       RowPageReaderPropertyTest.requireRecord(page.rows(), reader, later, 0);
       page.close();
@@ -610,8 +611,8 @@ final class RowPageMemoryConformanceTest {
     assertFalse(page.holdsRows());
     assertEquals(101, page.size());
     assertArrayEquals(text(7, text).image(0), page.getSlotAsByteArray(7));
-    for (final RowRecordFixture record : records) {
-      assertArrayEquals(record.image(0), page.getSlotAsByteArray(record.slot()));
+    for (final RowRecordFixture fixture : records) {
+      assertArrayEquals(fixture.image(0), page.getSlotAsByteArray(fixture.slot()));
     }
     page.close();
     many.close();
@@ -633,8 +634,8 @@ final class RowPageMemoryConformanceTest {
     final AtomicReference<Throwable> failure = new AtomicReference<>();
     final Thread thread = new Thread(() -> {
       final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, shapes.table());
-      for (final RowRecordFixture record : records) {
-        assertArrayEquals(record.image(0), page.getSlotAsByteArray(record.slot()));
+      for (final RowRecordFixture fixture : records) {
+        assertArrayEquals(fixture.image(0), page.getSlotAsByteArray(fixture.slot()));
       }
       page.close();
     });
@@ -674,20 +675,20 @@ final class RowPageMemoryConformanceTest {
     fragments.add(RowPageFixture.page(0, 1, small));
     final KeyValueLeafPage page = RowLeaf.merge(fragments, 9, shapes.table());
     assertEquals(854, page.size());
-    for (final RowRecordFixture record : small) {
-      if (record.kind() == 50) {
-        assertArrayEquals(record.image(0), page.getSlotAsByteArray(record.slot()), "slot " + record.slot());
-        assertEquals(8L * record.slot() + 512, page.getPageReference(record.slot()).getKey());
+    for (final RowRecordFixture fixture : small) {
+      if (fixture.kind() == 50) {
+        assertArrayEquals(fixture.image(0), page.getSlotAsByteArray(fixture.slot()), "slot " + fixture.slot());
+        assertEquals(8L * fixture.slot() + 512, page.getPageReference(fixture.slot()).getKey());
       }
     }
     int inOverflowPages = 0;
-    for (final RowRecordFixture record : all) {
-      final byte[] slot = page.getSlotAsByteArray(record.slot());
+    for (final RowRecordFixture fixture : all) {
+      final byte[] slot = page.getSlotAsByteArray(fixture.slot());
       if (slot != null) {
-        assertArrayEquals(record.image(0), slot);
+        assertArrayEquals(fixture.image(0), slot);
       } else {
-        final PageReference reference = page.getPageReference(record.slot());
-        assertNotNull(reference, "slot " + record.slot() + " is lost");
+        final PageReference reference = page.getPageReference(fixture.slot());
+        assertNotNull(reference, "slot " + fixture.slot() + " is lost");
         assertInstanceOf(OverflowPage.class, reference.getPage());
         inOverflowPages++;
       }

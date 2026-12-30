@@ -75,10 +75,10 @@ final class RowLanesConformanceTest {
         final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes);
         slotted.close();
         pages.addFirst(RowPageReaderPropertyTest.read(image));
-        records.forEach(record -> inRows.put(record.slot(), record));
+        records.forEach(fixture -> inRows.put(fixture.slot(), fixture));
       } else {
         pages.addFirst(slotted);
-        records.forEach(record -> inRows.remove(record.slot())); // beside the rows
+        records.forEach(fixture -> inRows.remove(fixture.slot())); // beside the rows
       }
     }
     for (final KeyValueLeafPage page : pages) {
@@ -136,11 +136,11 @@ final class RowLanesConformanceTest {
         new RowRecord().moveToRow(rows, inRows.keySet().iterator().next());
       }
       final Map<Long, TreeSet<Integer>> fields = new HashMap<>();
-      for (final RowRecordFixture record : inRows.values()) {
-        if (record.kind() >= 48) {
-          fields.computeIfAbsent((long) record.name() << 32 | record.path() & 0xFFFF_FFFFL, _ -> new TreeSet<>())
-                .add(record.slot());
-          fields.computeIfAbsent((long) record.name() << 32 | 0xFFFF_FFFFL, _ -> new TreeSet<>()).add(record.slot());
+      for (final RowRecordFixture fixture : inRows.values()) {
+        if (fixture.kind() >= 48) {
+          fields.computeIfAbsent((long) fixture.name() << 32 | fixture.path() & 0xFFFF_FFFFL, _ -> new TreeSet<>())
+                .add(fixture.slot());
+          fields.computeIfAbsent((long) fixture.name() << 32 | 0xFFFF_FFFFL, _ -> new TreeSet<>()).add(fixture.slot());
         }
       }
       fields.forEach((key, slots) -> checkField(random, rows, (int) (key >>> 32), key.intValue(), slots, inRows));
@@ -149,10 +149,10 @@ final class RowLanesConformanceTest {
       assertEquals(0, none.open(rows));
       assertEquals(0, none.otherCount());
       assertFalse(none.hasName());
-      for (final RowRecordFixture record : inRows.values()) {
-        if (record.kind() >= 48) {
+      for (final RowRecordFixture fixture : inRows.values()) {
+        if (fixture.kind() >= 48) {
           // No row has the path, but the page is still one with the name.
-          final RowLanes elsewhere = view(record.name(), 123_456_789);
+          final RowLanes elsewhere = view(fixture.name(), 123_456_789);
           assertEquals(0, elsewhere.open(rows));
           assertEquals(0, elsewhere.otherCount());
           assertTrue(elsewhere.hasName());
@@ -204,7 +204,7 @@ final class RowLanesConformanceTest {
       checkValues(random, lanes, group, 0, slots, live, records);
     }
     assertEquals(expected, seen, () -> "name " + name + ", path " + path + ", " + records.get(expected.first()));
-    if (path > 0 && records.values().stream().anyMatch(record -> record.path() == path && record.name() != name)) {
+    if (path > 0 && records.values().stream().anyMatch(fixture -> fixture.path() == path && fixture.name() != name)) {
       return; // no store has a path with two names, and the texts of a path are asked for without looking at the name
     }
     checkTextsOfPage(lanes, groups, records);
@@ -319,7 +319,7 @@ final class RowLanesConformanceTest {
 
   private void checkFieldsBelow(final Random random, final List<RowRecordFixture> older, final int removed) {
     final Map<Integer, RowRecordFixture> left = new TreeMap<>();
-    older.stream().filter(record -> record.slot() >= removed).forEach(record -> left.put(record.slot(), record));
+    older.stream().filter(fixture -> fixture.slot() >= removed).forEach(fixture -> left.put(fixture.slot(), fixture));
     checkFields(random, below(older, 0, removed, new ShapeAppender(ShapeTable.EMPTY)), left);
   }
 
@@ -356,7 +356,7 @@ final class RowLanesConformanceTest {
           }
         }
         if (valueClass != ValueClass.DOUBLE) {
-          checkRanges(random, lanes, group, slots, live, numbers);
+          checkRanges(random, lanes, group, live, numbers);
         }
       }
       case ValueClass.TEXT, ValueClass.NUMBER_BYTES ->
@@ -371,14 +371,14 @@ final class RowLanesConformanceTest {
           }
         }
         lanes.numbers(group, numbers);
-        checkRanges(random, lanes, group, slots, live, numbers);
-        checkTimes(random, lanes, group, slots, live, records, valueClass);
+        checkRanges(random, lanes, group, live, numbers);
+        checkTimes(random, lanes, group, slots, records, valueClass);
       }
     }
   }
 
-  private static void requireNumber(final int valueClass, final long number, final RowRecordFixture record) {
-    final byte[] stored = record.value();
+  private static void requireNumber(final int valueClass, final long number, final RowRecordFixture fixture) {
+    final byte[] stored = fixture.value();
     if (valueClass == ValueClass.BOOLEAN) {
       assertEquals(stored[0] != 0
           ? 1
@@ -396,8 +396,8 @@ final class RowLanesConformanceTest {
     }
   }
 
-  private void checkRanges(final Random random, final RowLanes lanes, final int group, final int[] slots,
-      final long[] live, final long[] numbers) {
+  private void checkRanges(final Random random, final RowLanes lanes, final int group, final long[] live,
+      final long[] numbers) {
     final int rows = lanes.rows(group);
     for (int i = 0; i < 6; i++) {
       final long low = bound(random, numbers, rows);
@@ -433,7 +433,7 @@ final class RowLanesConformanceTest {
    * compared with them.
    */
   private static void checkTimes(final Random random, final RowLanes lanes, final int group, final int[] slots,
-      final long[] live, final Map<Integer, RowRecordFixture> records, final int timeClass) {
+      final Map<Integer, RowRecordFixture> records, final int timeClass) {
     final int rows = lanes.rows(group);
     final byte[][] literals =
         {new byte[0], "~".getBytes(StandardCharsets.UTF_8), "2024".getBytes(StandardCharsets.UTF_8), null, null};
@@ -689,8 +689,9 @@ final class RowLanesConformanceTest {
         final TreeSet<Integer> expected = new TreeSet<>();
         inRows.values()
               .stream()
-              .filter(record -> record.kind() >= 48 && record.name() == name && (path == -1 || record.path() == path))
-              .forEach(record -> expected.add(record.slot()));
+              .filter(fixture -> fixture.kind() >= 48 && fixture.name() == name && (path == -1
+              || fixture.path() == path))
+              .forEach(fixture -> expected.add(fixture.slot()));
         assertEquals(expected, seen);
       }
     } finally {
@@ -721,12 +722,12 @@ final class RowLanesConformanceTest {
         int found = -1;
         long child = records.get((int) records.get(firsts[row]).links()[0]).links()[3];
         while (child != -1) {
-          final RowRecordFixture record = records.get((int) child);
-          if (record.kind() >= 48 && record.name() == names[field]) {
+          final RowRecordFixture fixture = records.get((int) child);
+          if (fixture.kind() >= 48 && fixture.name() == names[field]) {
             assertEquals(-1, found, "a field that an object has twice is not one lane");
-            found = record.slot();
+            found = fixture.slot();
           }
-          child = record.links()[1];
+          child = fixture.links()[1];
         }
         assertEquals(found, slots[row]);
         assertEquals(found < 0
@@ -1044,15 +1045,15 @@ final class RowLanesConformanceTest {
   private static @Nullable KeyValueLeafPage openIfItCanBe(final byte[] image, final ShapeTable table) {
     try {
       return RowPageReaderPropertyTest.open(image, table);
-    } catch (final RuntimeException | AssertionError damaged) {
+    } catch (final RuntimeException | AssertionError _) {
       return null;
     }
   }
 
   private static void setValue(final List<RowRecordFixture> records, final int index, final byte[] value) {
-    final RowRecordFixture record = records.get(index);
-    records.set(index, new RowRecordFixture(record.slot(), record.kind(), record.links(), 0, 0, record.name(),
-        record.path(), -1, 1, value));
+    final RowRecordFixture fixture = records.get(index);
+    records.set(index, new RowRecordFixture(fixture.slot(), fixture.kind(), fixture.links(), 0, 0, fixture.name(),
+        fixture.path(), -1, 1, value));
   }
 
   /** The values of all rows, or none if one of them is refused. */
@@ -1070,7 +1071,7 @@ final class RowLanesConformanceTest {
           values.add(lanes.textOfRow(row));
         }
       }
-    } catch (final SirixIOException | IndexOutOfBoundsException damaged) {
+    } catch (final SirixIOException | IndexOutOfBoundsException _) {
       values.clear();
     }
     return values;
@@ -1090,7 +1091,7 @@ final class RowLanesConformanceTest {
       for (int i = 0; i < count; i++) {
         assertTrue(texts.add(target[i]) || lanes.different() == 0, "a text of a dictionary twice");
       }
-    } catch (final SirixIOException | IndexOutOfBoundsException damaged) {
+    } catch (final SirixIOException | IndexOutOfBoundsException _) {
       texts.clear();
     }
     return texts;
@@ -1124,7 +1125,7 @@ final class RowLanesConformanceTest {
               : target[row]);
         }
       }
-    } catch (final SirixIOException | IndexOutOfBoundsException damaged) {
+    } catch (final SirixIOException | IndexOutOfBoundsException _) {
       values.clear();
     }
     return values;

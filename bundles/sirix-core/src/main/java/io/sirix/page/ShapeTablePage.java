@@ -31,6 +31,7 @@ public final class ShapeTablePage implements Page {
   private static final int MIN_SHAPE_BYTES = 2;
   /** Fewer bytes than these stay in the heap, where the objects that own other memory would take as much. */
   private static final int SMALL_BYTES = 1 << 10;
+  private static final String SHAPES_OF_A_SEGMENT = "shapes of a segment";
 
   private final List<PageReference> older;
   private final int[] olderShapes;
@@ -74,7 +75,7 @@ public final class ShapeTablePage implements Page {
   }
 
   private static void requireSegment(final long shapes, final long bytes) {
-    requireAtMost("shapes of a segment", shapes, 1, ShapeTable.MAX_SHAPES);
+    requireAtMost(SHAPES_OF_A_SEGMENT, shapes, 1, ShapeTable.MAX_SHAPES);
     requireAtMost("shape bytes of a segment", bytes, shapes * MIN_SHAPE_BYTES, MAX_SHAPE_BYTES);
   }
 
@@ -151,10 +152,10 @@ public final class ShapeTablePage implements Page {
         throw new IllegalStateException("Damaged shape-table page: the reference of segment " + segment
             + " has no key, no checksum, or fragments");
       }
-      shapes[segment] = readCount(source, "shapes of a segment", ShapeTable.MAX_SHAPES);
+      shapes[segment] = readCount(source, SHAPES_OF_A_SEGMENT, ShapeTable.MAX_SHAPES);
       bytes[segment] = readCount(source, "shape bytes of a segment", MAX_SHAPE_BYTES);
     }
-    final int own = readCount(source, "shapes of a segment", ShapeTable.MAX_SHAPES);
+    final int own = readCount(source, SHAPES_OF_A_SEGMENT, ShapeTable.MAX_SHAPES);
     requireSegment(own, source.remaining());
     final int length = (int) source.remaining();
     final MemorySegment shapeBytes = length <= SMALL_BYTES

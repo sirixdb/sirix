@@ -14,6 +14,9 @@ import java.lang.foreign.ValueLayout;
  */
 public final class ShapeReader {
 
+  /** Begins the messages about a damaged record. */
+  private static final String RECORD_OF_KIND = "a record of kind ";
+
   private static final int MAX_DISTANCE_CODE = 2 * ShapeEntry.MAX_COUNT + ShapeCodec.STORED_DISTANCE;
   private static final long MAX_INT_CODE = 0xFFFF_FFFFL;
   private static final int MAX_REMOVED = 64;
@@ -82,34 +85,34 @@ public final class ShapeReader {
       entries = new long[Math.min(ShapeEntry.MAX_COUNT, room) * ShapeEntry.LONGS];
     }
     int values = 0;
-    for (int record = 0; record < records; record++) {
+    for (int recordIndex = 0; recordIndex < records; recordIndex++) {
       final int kind = octet();
       final int fields = RowRecordKinds.fields(kind);
-      requireKindFits(kind, fields, record, records);
+      requireKindFits(kind, fields, recordIndex, records);
       int valueClass = ValueClass.NONE;
       if ((fields & RowRecordKinds.VALUE) != 0) {
         valueClass = octet();
         requireKnownClass(valueClass);
         if (!RowRecordKinds.allows(kind, valueClass)) {
-          throw damage("a record of kind " + kind + " with value class " + valueClass);
+          throw damage(RECORD_OF_KIND + kind + " with value class " + valueClass);
         }
       }
-      readFields(record, records, kind, fields, valueClass, valueClass == ValueClass.NONE
+      readFields(recordIndex, records, kind, fields, valueClass, valueClass == ValueClass.NONE
           ? ShapeEntry.NO_VALUE
           : values++);
     }
     return records;
   }
 
-  private void requireKindFits(final int kind, final int fields, final int record, final int records) {
+  private void requireKindFits(final int kind, final int fields, final int recordIndex, final int records) {
     if (fields == 0) {
-      throw damage("a record of kind " + kind);
+      throw damage(RECORD_OF_KIND + kind);
     }
-    if (record > 0 && (kind == RowRecordKinds.OBJECT || kind == RowRecordKinds.DOCUMENT_ROOT)) {
-      throw damage("a record of kind " + kind + " that does not start its row");
+    if (recordIndex > 0 && (kind == RowRecordKinds.OBJECT || kind == RowRecordKinds.DOCUMENT_ROOT)) {
+      throw damage(RECORD_OF_KIND + kind + " that does not start its row");
     }
     final boolean removed = kind == RowRecordKinds.REMOVED;
-    if (record > 0 && removed != (ShapeEntry.kind(entries[0]) == RowRecordKinds.REMOVED)) {
+    if (recordIndex > 0 && removed != (ShapeEntry.kind(entries[0]) == RowRecordKinds.REMOVED)) {
       throw damage("removed markers and records in one row");
     }
     if (removed && (records > MAX_REMOVED || Integer.bitCount(records) != 1)) {
@@ -125,28 +128,28 @@ public final class ShapeReader {
     }
   }
 
-  private void readFields(final int record, final int records, final int kind, final int fields,
+  private void readFields(final int recordIndex, final int records, final int kind, final int fields,
       final int valueClass, final int valueIndex) {
     int parent = ShapeEntry.NONE;
     int right = ShapeEntry.NONE;
     int left = ShapeEntry.NONE;
     if ((fields & RowRecordKinds.SIBLINGS) != 0) {
-      if (record == 0) {
+      if (recordIndex == 0) {
         parent = ShapeEntry.IN_LANE;
         right = ShapeEntry.IN_LANE;
         left = ShapeEntry.IN_LANE;
       } else {
-        parent = link(record, records, true);
-        right = link(record, records, false);
-        left = link(record, records, false);
+        parent = link(recordIndex, records, true);
+        right = link(recordIndex, records, false);
+        left = link(recordIndex, records, false);
       }
     }
     int first = ShapeEntry.NONE;
     int last = ShapeEntry.NONE;
     final boolean container = (fields & RowRecordKinds.CONTAINER) != 0;
     if (container) {
-      first = link(record, records, false);
-      last = link(record, records, false);
+      first = link(recordIndex, records, false);
+      last = link(recordIndex, records, false);
     }
     final int name = (fields & RowRecordKinds.NAME) != 0
         ? integer("name key")
@@ -162,12 +165,12 @@ public final class ShapeReader {
       if (children != ShapeEntry.COUNT_LISTED && last == ShapeEntry.LISTED) {
         throw damage("a child count in the shape of a record whose last child is listed");
       }
-      descendants = descendants(Math.max(ShapeEntry.NEAR, records - 1 - record));
+      descendants = descendants(Math.max(ShapeEntry.NEAR, records - 1 - recordIndex));
       if (descendants >= 0 && last == ShapeEntry.LISTED) {
         throw damage("a descendant count in the shape of a record whose last child is listed");
       }
     }
-    final int at = record * ShapeEntry.LONGS;
+    final int at = recordIndex * ShapeEntry.LONGS;
     entries[at + ShapeEntry.HEAD] = ShapeEntry.head(kind, valueClass, valueIndex, path);
     entries[at + ShapeEntry.NAME] = ShapeEntry.name(name, parent, right);
     entries[at + ShapeEntry.LINKS] = ShapeEntry.links(left, first, last);
@@ -183,7 +186,7 @@ public final class ShapeReader {
     };
   }
 
-  private int link(final int record, final int records, final boolean parent) {
+  private int link(final int recordIndex, final int records, final boolean parent) {
     final int code = (int) unsigned("link", MAX_DISTANCE_CODE);
     if (code == ShapeCodec.STORED_NONE) {
       return ShapeEntry.NONE;
@@ -197,10 +200,10 @@ public final class ShapeReader {
       }
       throw damage("a sibling or child marked as the parent of the root");
     }
-    final int distance = (int) VarInt.zigZagDecode(code - ShapeCodec.STORED_DISTANCE);
-    final int target = record + distance;
+    final int distance = (int) VarInt.zigZagDecode((long) code - ShapeCodec.STORED_DISTANCE);
+    final int target = recordIndex + distance;
     if ((target < 0 || target > records) && Math.abs(distance) > ShapeEntry.NEAR) {
-      throw damage("a link from record " + record + " of " + records + " over " + distance + " node keys");
+      throw damage("a link from record " + recordIndex + " of " + records + " over " + distance + " node keys");
     }
     return distance;
   }

@@ -294,12 +294,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private volatile @Nullable LongFunction<GlobalStringDictionaries> documentStringDictionaryFactory;
 
   /** The shapes this transaction adds, once it needs the table. */
+  // Sonar S3077: volatile publishes the appender, which synchronizes itself.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable ShapeAppender shapeAppender;
 
   /** Gives document pages their form when their images are made; {@code null} for a resource without a row form. */
   private final @Nullable DocumentPageForms documentPageForms;
 
   /** The same for the pages that storage epochs spill, once there is one; made by the thread of the transaction. */
+  // Sonar S3077: volatile publishes the object, which one thread makes. Its own fields are safe for all.
+  @SuppressWarnings("java:S3077")
   private volatile @Nullable DocumentPageForms spilledPageForms;
 
   /** Told each encoded document leaf's key, so a segment-scoped dictionary knows when it may seal. */

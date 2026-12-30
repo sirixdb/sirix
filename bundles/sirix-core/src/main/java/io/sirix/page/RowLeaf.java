@@ -37,6 +37,9 @@ final class RowLeaf {
 
   private static final int WORDS = PageLayout.BITMAP_WORDS;
   private static final LongAdder EXPANDED = new LongAdder();
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<long[]> SLOTS_OF_NAME = ThreadLocal.withInitial(() -> new long[WORDS]);
 
   private final int bodyBytes;
@@ -197,6 +200,11 @@ final class RowLeaf {
    * @param revision the revision the merged page is read for
    * @param shapes the shape table of that revision
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S1181", "java:S3776"})
   static KeyValueLeafPage merge(final List<? extends KeyValuePage<?>> fragments, final int revision,
       final ShapeTable shapes) {
     final KeyValueLeafPage newest = (KeyValueLeafPage) fragments.getFirst();
@@ -606,10 +614,13 @@ final class RowLeaf {
 
   /** The working memory of an expansion, one per thread. */
   private static final class Expander {
+    // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+    // allocates it again.
+    @SuppressWarnings("java:S5164")
     private static final ThreadLocal<Expander> SCRATCH = ThreadLocal.withInitial(Expander::new);
 
     private byte[] body = new byte[0];
-    private byte[] record = new byte[0];
+    private byte[] recordBytes = new byte[0];
     private byte[] heap = new byte[1 << 16];
     private int heapEnd;
     /** For each slot the place in the heap, or -1. */
@@ -643,10 +654,10 @@ final class RowLeaf {
           if (wanted != null && (wanted[slot >>> 6] >>> slot & 1) == 0 || rows.fragmentOf(slot) != fragment) {
             continue;
           }
-          record = ScratchBytes.withRoom(record, decoder.maxBytes(i));
-          final int length = decoder.writeRecord(i, record);
+          recordBytes = ScratchBytes.withRoom(recordBytes, decoder.maxBytes(i));
+          final int length = decoder.writeRecord(i, recordBytes);
           final int at = reserve(slot, length, decoder.directoryKind(i)); // may replace the heap
-          System.arraycopy(record, 0, heap, at, length);
+          System.arraycopy(recordBytes, 0, heap, at, length);
         }
       }
     }

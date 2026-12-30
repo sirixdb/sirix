@@ -224,30 +224,30 @@ public final class NumberNode extends AbstractFlyweightNode
   }
 
   @Override
-  public void bindRow(final RowRecord record) {
-    readRowLinks(record);
+  public void bindRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
     metadataParsed = false;
     valueParsed = false;
-    lazySource = record;
+    lazySource = rowRecord;
   }
 
   @Override
-  public void copyRow(final RowRecord record) {
-    readRowLinks(record);
-    readRowFields(record);
-    readRowValue(record);
+  public void copyRow(final RowRecord rowRecord) {
+    readRowLinks(rowRecord);
+    readRowFields(rowRecord);
+    readRowValue(rowRecord);
     lazySource = null;
   }
 
   @Override
-  public void referToRow(final RowRecord record) {
+  public void referToRow(final RowRecord rowRecord) {
     page = null;
     ownerPage = null;
-    nodeKey = record.nodeKey();
+    nodeKey = rowRecord.nodeKey();
     metadataParsed = true;
     valueParsed = false;
-    lazySource = record.page();
-    lazyOffset = record.run();
+    lazySource = rowRecord.page();
+    lazyOffset = rowRecord.run();
   }
 
   /** Read all that a copy of a record of a row page has left there. It does not refer to the page after that. */
@@ -285,13 +285,13 @@ public final class NumberNode extends AbstractFlyweightNode
   }
 
   /** What a view of a row page and a copy both have at once. */
-  private void readRowLinks(final RowRecord record) {
+  private void readRowLinks(final RowRecord rowRecord) {
     page = null;
     ownerPage = null;
-    nodeKey = record.nodeKey();
-    parentKey = record.parentKey();
-    rightSiblingKey = record.rightSiblingKey();
-    leftSiblingKey = record.leftSiblingKey();
+    nodeKey = rowRecord.nodeKey();
+    parentKey = rowRecord.parentKey();
+    rightSiblingKey = rowRecord.rightSiblingKey();
+    leftSiblingKey = rowRecord.leftSiblingKey();
   }
 
   /** Everything but the value of a record of a row page that is read later. */
@@ -935,8 +935,8 @@ public final class NumberNode extends AbstractFlyweightNode
       return PrimitiveNumberValue.NONE;
     }
     if (!valueParsed) {
-      if (lazySource instanceof RowRecord record) {
-        final RowRecord row = record.at(nodeKey);
+      if (lazySource instanceof RowRecord rowRecord) {
+        final RowRecord row = rowRecord.at(nodeKey);
         return row.page().readPrimitive(row.valueReference(), valueOut, index);
       }
     if (lazySource instanceof RowPage rows) {

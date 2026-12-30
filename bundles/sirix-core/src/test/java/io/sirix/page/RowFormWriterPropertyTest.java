@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -128,7 +127,7 @@ final class RowFormWriterPropertyTest {
           ? Outcome.COMPRESSED_ROWS
           : Outcome.COMPRESSED_SLOTTED, 1, Integer::sum);
     }
-    final long rowBytes = 10 + RowPageEncoder.current().bodyBytes();
+    final long rowBytes = 10L + RowPageEncoder.current().bodyBytes();
     if (Math.abs(rowBytes * 100 - slotted.length * 90L) < slotted.length * 3L) {
       OUTCOMES.merge(Outcome.NEAR_THE_LIMIT, 1, Integer::sum);
     }

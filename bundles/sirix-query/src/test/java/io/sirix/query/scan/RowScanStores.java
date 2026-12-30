@@ -136,11 +136,11 @@ final class RowScanStores {
     writer.moveToDocumentRoot();
     writer.moveToFirstChild();
     boolean found = writer.moveToFirstChild();
-    for (int record = 0; found; record++) {
+    for (int recordIndex = 0; found; recordIndex++) {
       final long key = writer.getNodeKey();
-      if (record % 100 == commit * 9) {
+      if (recordIndex % 100 == commit * 9) {
         writer.moveToFirstChild();
-        writer.setNumberValue(record * 7 % 1_400);
+        writer.setNumberValue(recordIndex * 7 % 1_400);
         writer.moveTo(key);
         writer.moveToRightSibling();
         writer.remove();

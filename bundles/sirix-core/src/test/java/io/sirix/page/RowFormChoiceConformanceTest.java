@@ -33,8 +33,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -86,8 +84,8 @@ final class RowFormChoiceConformanceTest {
     }
   }
 
-  private static String choose(final RowRecordFixture record) {
-    return choose(RowPageFixture.page(0, 1, List.of(record)));
+  private static String choose(final RowRecordFixture fixture) {
+    return choose(RowPageFixture.page(0, 1, List.of(fixture)));
   }
 
   /** The page with the bytes of its one record as they are given. */
@@ -180,9 +178,9 @@ final class RowFormChoiceConformanceTest {
       assertNull(reason, "length " + length);
       final RowPageDecoder decoder =
           RowPageCheck.check(sink.toByteArray(), shapes.table()).decode(shapes.table());
-      final byte[] record = new byte[2_048];
+      final byte[] recordBytes = new byte[2_048];
       assertEquals(1, decoder.records());
-      assertArrayEquals(plain, Arrays.copyOf(record, decoder.writeRecord(0, record)), "length " + length);
+      assertArrayEquals(plain, Arrays.copyOf(recordBytes, decoder.writeRecord(0, recordBytes)), "length " + length);
       rows++;
     }
     assertTrue(rows > 20 && slotted > 20, rows + " and " + slotted);
@@ -290,16 +288,16 @@ final class RowFormChoiceConformanceTest {
       final RowPageDecoder decoder = RowPageCheck.check(image, shapes.table()).decode(shapes.table());
       final List<byte[]> records = new ArrayList<>();
       for (int slot = 0; slot < decoder.records(); slot++) {
-        final byte[] record = new byte[decoder.maxBytes(slot)];
-        records.add(Arrays.copyOf(record, decoder.writeRecord(slot, record)));
+        final byte[] recordBytes = new byte[decoder.maxBytes(slot)];
+        records.add(Arrays.copyOf(recordBytes, decoder.writeRecord(slot, recordBytes)));
       }
       return records;
     }
   }
 
   /** The image of a record with a text, its payload flag changed. */
-  private static byte[] changed(final RowRecordFixture record, final int flag, final int expected) {
-    final byte[] image = record.image(0);
+  private static byte[] changed(final RowRecordFixture fixture, final int flag, final int expected) {
+    final byte[] image = fixture.image(0);
     final int at = image.length - 3;
     assertEquals(expected, image[at]);
     image[at] = (byte) flag;
@@ -322,20 +320,20 @@ final class RowFormChoiceConformanceTest {
 
   @Test
   void everyChangeOfARecordImageIsExactOrKeepsTheSlottedForm() {
-    for (final RowRecordFixture record : List.of(text(RowRecordFixture.text("2024-01-01")),
+    for (final RowRecordFixture fixture : List.of(text(RowRecordFixture.text("2024-01-01")),
         field(5, 4, 49, RowRecordFixture.number(2, 300)), field(5, 4, 48, new byte[] {1}),
         new RowRecordFixture(5, 25, new long[] {4, 9, -1, 6, 8}, 2, 3, 0, 1, -1, 1, null),
         new RowRecordFixture(5, 31, new long[] {-1, -1, -1, 6, 8}, 2, 3, 0, 0, -1, 1, null),
         new RowRecordFixture(5, 24, new long[] {Long.MAX_VALUE, Long.MAX_VALUE - 9, -1, 6, 8}, Long.MAX_VALUE, 1L << 62, 0,
             0, Integer.MIN_VALUE, Integer.MAX_VALUE, null),
         field(5, 4, 49, RowRecordFixture.number(3, Long.MIN_VALUE)), RowRecordFixture.removed(5))) {
-      final byte[] image = record.image(0);
+      final byte[] image = fixture.image(0);
       int exact = 0;
       for (int at = 1; at < image.length; at++) {
         for (int change = 1; change < 256; change++) {
           final byte[] other = image.clone();
           other[at] ^= (byte) change;
-          final KeyValueLeafPage page = raw(other, 5, record.kind());
+          final KeyValueLeafPage page = raw(other, 5, fixture.kind());
           // choose() compares the record byte for byte with what comes back.
           final String outcome;
           try {
@@ -353,20 +351,21 @@ final class RowFormChoiceConformanceTest {
           }
         }
       }
-      assertTrue(image.length == 1 || (exact > 0 && exact < 255 * (image.length - 1)), record + ": " + exact);
-      final int withoutLastField = image.length - Math.max(1, (70 - Long.numberOfLeadingZeros(record.descendants())) / 7);
+      assertTrue(image.length == 1 || (exact > 0 && exact < 255 * (image.length - 1)), fixture + ": " + exact);
+      final int withoutLastField = image.length - Math.max(1,
+          (70 - Long.numberOfLeadingZeros(fixture.descendants())) / 7);
       for (int length = 0; length < image.length; length++) {
-        assertNoByteBehindTheRecordIsRead(Arrays.copyOf(image, length), record.kind());
+        assertNoByteBehindTheRecordIsRead(Arrays.copyOf(image, length), fixture.kind());
       }
       for (int length = 1; length < image.length; length++) {
         // Without its last field a container is one of a resource without descendant counts, and comes back so.
-        assertEquals(length == withoutLastField && (record.kind() == 24 || record.kind() == 25)
+        assertEquals(length == withoutLastField && (fixture.kind() == 24 || fixture.kind() == 25)
             ? "row form"
-            : NOT_EXACT, choose(raw(Arrays.copyOf(image, length), 5, record.kind())), record + " cut to " + length);
+            : NOT_EXACT, choose(raw(Arrays.copyOf(image, length), 5, fixture.kind())), fixture + " cut to " + length);
       }
-      assertEquals(NOT_EXACT, choose(raw(Arrays.copyOf(image, image.length + 1), 5, record.kind() == 5
+      assertEquals(NOT_EXACT, choose(raw(Arrays.copyOf(image, image.length + 1), 5, fixture.kind() == 5
           ? 0
-          : record.kind())), record + " with a byte more");
+          : fixture.kind())), fixture + " with a byte more");
     }
   }
 
@@ -557,7 +556,7 @@ final class RowFormChoiceConformanceTest {
       final int path = field + number * newPathsPerPage;
       page.add(field == 0
           ? new RowRecordFixture(slot, 25, new long[] {1_000_000_000, key + records, Math.max(-1, key - records), key + 1,
-              key + records - 1}, records - 1, records - 1, 0, 1_000_000, 0, 1, null)
+              key + (long) records - 1}, (long) records - 1, records - 1, 0, 1_000_000, 0, 1, null)
           : new RowRecordFixture(slot, 49, new long[] {object, field == records - 1
               ? -1
               : key + 1, field == 1
@@ -591,9 +590,9 @@ final class RowFormChoiceConformanceTest {
 
   @Test
   void aValueInAnOverflowPageThatNobodyNamesRefusesTheCommit() {
-    for (final RowRecordFixture record : List.of(text(new byte[] {2, 0}), field(5, 4, 49, new byte[] {0x7F}))) {
-      assertEquals("row form", choose(record));
-      final KeyValueLeafPage page = raw(record.image(0), 5, record.kind());
+    for (final RowRecordFixture fixture : List.of(text(new byte[] {2, 0}), field(5, 4, 49, new byte[] {0x7F}))) {
+      assertEquals("row form", choose(fixture));
+      final KeyValueLeafPage page = raw(fixture.image(0), 5, fixture.kind());
       final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
       final String message = String.valueOf(assertThrows(IllegalStateException.class,

@@ -83,7 +83,7 @@ final class RowCopyConformanceTest {
   void aCopyHasTheWantedRecordsAsTheyWereAndNoOthers() {
     for (int seed = 1; seed <= 60; seed++) {
       final Random random = new Random(seed);
-      final long pageKey = seed - 1;
+      final long pageKey = (long) seed - 1;
       final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, seed, RowPageFixture.random(random, pageKey));
       final KeyValueLeafPage rows = rows(slotted);
       final long[] wanted = new long[WORDS];
@@ -214,7 +214,7 @@ final class RowCopyConformanceTest {
   void aPageThatWasStoredIsStoredAgainWithWhatItTook() {
     for (int seed = 1; seed <= 20; seed++) {
       final KeyValueLeafPage first = RowPageFixture.page(3, 1, RowPageFixture.random(new Random(seed), 3));
-      final KeyValueLeafPage second = RowPageFixture.page(3, 2, RowPageFixture.random(new Random(100 + seed), 3));
+      final KeyValueLeafPage second = RowPageFixture.page(3, 2, RowPageFixture.random(new Random(100L + seed), 3));
       final KeyValueLeafPage firstRows = rows(first);
       final KeyValueLeafPage secondRows = rows(second);
       final KeyValueLeafPage target = empty(3, 3);
@@ -246,7 +246,7 @@ final class RowCopyConformanceTest {
   void aPageThatWasReadIsStoredAgainWithWhatItTook() {
     for (int seed = 1; seed <= 20; seed++) {
       final KeyValueLeafPage first = RowPageFixture.page(3, 1, RowPageFixture.random(new Random(seed), 3));
-      final KeyValueLeafPage second = RowPageFixture.page(3, 2, RowPageFixture.random(new Random(100 + seed), 3));
+      final KeyValueLeafPage second = RowPageFixture.page(3, 2, RowPageFixture.random(new Random(100L + seed), 3));
       final KeyValueLeafPage secondRows = rows(second);
       final KeyValueLeafPage target = stored(first);
       target.ensureRegionsFor(-1);
@@ -277,7 +277,7 @@ final class RowCopyConformanceTest {
   void aPageOfRowsTakesRows() {
     for (int seed = 1; seed <= 20; seed++) {
       final KeyValueLeafPage older = RowPageFixture.page(7, 1, RowPageFixture.random(new Random(seed), 7));
-      final KeyValueLeafPage newer = RowPageFixture.page(7, 2, RowPageFixture.random(new Random(200 + seed), 7));
+      final KeyValueLeafPage newer = RowPageFixture.page(7, 2, RowPageFixture.random(new Random(200L + seed), 7));
       final KeyValueLeafPage newerRows = rows(newer);
       final KeyValueLeafPage target = rows(older);
       final KeyValueLeafPage oneByOne = empty(7, 3);
@@ -441,11 +441,11 @@ final class RowCopyConformanceTest {
   private static RowRecordFixture ofBytes(final int slot, final int bytes) {
     int letters = bytes - 40;
     while (true) {
-      final RowRecordFixture record = new RowRecordFixture(slot, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, -1, -1,
+      final RowRecordFixture fixture = new RowRecordFixture(slot, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, -1, -1,
           -1, 1, RowRecordFixture.text("z".repeat(letters)));
-      final int size = record.image(0).length;
+      final int size = fixture.image(0).length;
       if (size == bytes) {
-        return record;
+        return fixture;
       }
       letters += bytes - size;
     }

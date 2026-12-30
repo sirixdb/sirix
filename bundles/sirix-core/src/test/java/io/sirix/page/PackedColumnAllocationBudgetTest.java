@@ -139,14 +139,14 @@ final class PackedColumnAllocationBudgetTest {
     final ShapeTable full = shapes.table();
     assertTrue(full.size() > table.size());
     final RowPageImage image = RowPageCheck.check(stored, full);
-    final byte[] record = new byte[2_048];
+    final byte[] recordBytes = new byte[2_048];
     final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER,
         "the records of packed columns", OPERATIONS, 3, (operations, plantedObjects) -> {
           long bytes = 0;
           for (int i = 0; i < operations; i++) {
             final RowPageDecoder decoder = image.decode(full);
             for (int next = 0; next < decoder.records(); next++) {
-              bytes += decoder.writeRecord(next, record);
+              bytes += decoder.writeRecord(next, recordBytes);
             }
             if (i < plantedObjects) {
               ZeroAllocationBudget.plant();
@@ -164,15 +164,15 @@ final class PackedColumnAllocationBudgetTest {
     page.close();
   }
 
-  private static long read(final RowPage rows, final RowRecord record, final byte[][] texts) {
+  private static long read(final RowPage rows, final RowRecord rowRecord, final byte[][] texts) {
     long sum = 0;
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
-      if (record.moveTo(rows, slot) == TEXT) {
-        final int length = record.copyText(texts[0]);
+      if (rowRecord.moveTo(rows, slot) == TEXT) {
+        final int length = rowRecord.copyText(texts[0]);
         sum += length;
         // The array of the length of the text, so that all of it is compared.
         System.arraycopy(texts[0], 0, texts[length], 0, length);
-        sum += record.isText(texts[length])
+        sum += rowRecord.isText(texts[length])
             ? 1
             : 1_000_000;
       }
@@ -187,19 +187,19 @@ final class PackedColumnAllocationBudgetTest {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image(slotted, shapes), shapes.table());
     final RowPage rows = page.rows();
     assertNotNull(rows);
-    final RowRecord record = new RowRecord();
+    final RowRecord rowRecord = new RowRecord();
     final byte[][] texts = new byte[LETTERS + 1][];
     texts[0] = new byte[64];
     for (int length = 1; length < texts.length; length++) {
       texts[length] = new byte[length];
     }
-    final long once = read(rows, record, texts);
+    final long once = read(rows, rowRecord, texts);
     assertTrue(once < 1_000_000, "a text is not itself");
     final Windows windows = ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "reading packed texts",
         OPERATIONS, 3, (operations, plantedObjects) -> {
           long sum = 0;
           for (int i = 0; i < operations; i++) {
-            sum += read(rows, record, texts);
+            sum += read(rows, rowRecord, texts);
             if (i < plantedObjects) {
               ZeroAllocationBudget.plant();
             }
@@ -230,11 +230,11 @@ final class PackedColumnAllocationBudgetTest {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image(slotted, shapes), shapes.table());
     final RowPage rows = page.rows();
     assertNotNull(rows);
-    final RowRecord record = new RowRecord();
+    final RowRecord rowRecord = new RowRecord();
     final long[] length = new long[1];
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
-      if (record.moveTo(rows, slot) == TEXT) {
-        final long bytes = leastBytes(() -> length[0] = record.text().length);
+      if (rowRecord.moveTo(rows, slot) == TEXT) {
+        final long bytes = leastBytes(() -> length[0] = rowRecord.text().length);
         assertEquals(ARRAY_BYTES + (length[0] + 7 & -8), bytes, "slot " + slot);
       }
     }

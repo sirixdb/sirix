@@ -205,7 +205,7 @@ final class RowSizeBoundPropertyTest {
       assertTrue(body > 2 * inFrontOfTheColumns && body > 500, "the rows are not most of the page");
       // One text of four letters, its two offsets of three bits, its descriptor and five ends of lanes.
       final int column = 4 + 1 + 5 + 5;
-      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - column, 0));
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, (long) body - 1 - column, 0));
       assertEquals(inFrontOfTheColumns, encoder.bodyBytes());
     }
   }
@@ -225,7 +225,7 @@ final class RowSizeBoundPropertyTest {
       assertNull(encoder.encode(slotted, 0));
       final int body = encoder.bodyBytes();
       // The words of the rows and those of the numbers end at a byte of their own.
-      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, body - 1 - 2, 0));
+      assertEquals(RowPageEncoder.TOO_LARGE, encoder.encode(slotted, 0, null, (long) body - 1 - 2, 0));
       assertTrue(encoder.bodyBytes() < body / 2, "the words were written");
     }
   }
@@ -245,7 +245,7 @@ final class RowSizeBoundPropertyTest {
       final int body = encoder.bodyBytes();
       // The offsets of each dictionary end at a byte of their own, and so do the few words of the rows.
       assertEquals(RowPageEncoder.TOO_LARGE,
-          encoder.encode(page.getSlottedPage(), 0, null, body - 1 - columns - 8, 0));
+          encoder.encode(page.getSlottedPage(), 0, null, (long) body - 1 - columns - 8, 0));
     }
   }
 
@@ -425,7 +425,7 @@ final class RowSizeBoundPropertyTest {
   void theBoundCountsEachClassOfAPathOnce(
       @ForAll @Size(max = 256) final Set<@IntRange(min = 1) Integer> manyPaths,
       @ForAll @IntRange(min = 1, max = 32) final int classes) {
-    final List<Integer> paths = manyPaths.stream().limit(256 / classes).toList();
+    final List<Integer> paths = manyPaths.stream().limit(256L / classes).toList();
     final int columns = paths.size() * classes;
     final int[] pathOfNumber = new int[2 * columns];
     final byte[] classOfNumber = new byte[2 * columns];

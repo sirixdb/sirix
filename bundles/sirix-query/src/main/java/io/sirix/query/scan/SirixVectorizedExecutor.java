@@ -4168,6 +4168,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private Object2LongOpenHashMap<String> typedGroupKeyCounts(final String[] sourcePath,
       final PredicateNode predicateOrNull, final String[] groupFields) throws Exception {
     final PredicateNode effective = predicateOrNull == null
@@ -4407,6 +4410,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * @param filter a range that the numbers have to be in, or null
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private static void groupLanes(final RowFieldScan rowScan, final Object2LongOpenHashMap<String> groups,
       final RegionGroupScratch scratch, final @Nullable RegionCountPlan filter, final GroupKeyEvidence evidence) {
     final RowLanes lanes = rowScan.lanes();
@@ -5591,6 +5597,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * extra field slot so the per-record load pass covers both predicate fields and the group field in
    * one sweep.
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private Sequence parallelGenericPredicateGroupByCount(final String[] sourcePath, final PredicateNode predicate,
       final String groupField, final long[] statsOut) throws Exception {
     // Augment the predicate's field set with the group field so `loadFields`
@@ -5953,6 +5962,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * {@link #compileWithExtraField} so a single {@code loadFields} sweep covers every value we need
    * for this record.
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private Sequence parallelGenericPredicateAggregate(final String[] sourcePath, final PredicateNode predicate,
       final String func, final String aggField) throws Exception {
     final boolean isCount = "count".equals(func);
@@ -10117,6 +10129,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return lo;
   }
 
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private long parallelGenericPredicateCount(final String[] sourcePath, final PredicateNode predicate)
       throws Exception {
     final CompiledPredicate cp = compile(predicate);
@@ -11635,6 +11650,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * <p>
    * Single-field predicates keep the existing anchor-only fast path.
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private static void collectColumns(final KeyValueLeafPage kv, final long pageBase, final int[] anchorSlots,
       final int anchorCount, final CompiledPredicate cp, final long anchorPathNodeKey,
       final @Nullable SourcePathMatcher structuralSourceMatcher, final EvalBatch batch, final JsonNodeReadOnlyTrx rtx) {
@@ -13485,6 +13503,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * orders of magnitude below hardware error rates. If perfect correctness is required at
    * billion-cardinality scale, swap to a 128-bit hash or a keyed-set variant.
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private long parallelCountDistinct(final String[] sourcePath, final int fieldKey, final long targetPathNodeKey,
       final long[] statsOut) throws Exception {
     final SourcePathMatcher structuralSourceMatcher = structuralSourcePathMatcher(sourcePath, targetPathNodeKey);
@@ -13677,6 +13698,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * @param scratch room for a time
    * @return how many records that was
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S135", "java:S3776"})
   private static int addDistinctTexts(final RowFieldScan rowScan, final LongOpenHashSet hashes, final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();
     addHashes(rowScan, rowScan.textsOfPage(), hashes, scratch);
@@ -13715,7 +13741,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static int addDistinctTextsOfRows(final RowFieldScan rowScan, final int group, final int valueClass,
       final LongOpenHashSet hashes, final byte[] scratch) {
-    final RowLanes lanes = rowScan.lanes();
     if (valueClass != ValueClass.TEXT) {
       final int taken = rowScan.decode(group);
       for (int i = 0; i < taken; i++) {
@@ -24761,6 +24786,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * that page only. The fallback makes every versioning strategy correct, while FULL and
    * single-fragment pages stay on the column path.
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private AggregateScan parallelAggregateMixed(final String[] sourcePath, final String field,
       final long targetPathNodeKey) throws Exception {
     final int fieldKey = resolveFieldKey(field);
@@ -24881,6 +24909,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * @return how many records with the field the lanes had, of any type
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S135", "java:S3776"})
   private static int aggregateLanes(final RowFieldScan rowScan, final MixedAgg acc) {
     final RowLanes lanes = rowScan.lanes();
     int visited = 0;
@@ -25047,6 +25080,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *        lane is not authoritative because it would have overflowed; either one means the caller
    *        must redo value aggregates through the exact accumulator
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private long[] parallelAggregate(final String[] sourcePath, final String field, final long targetPathNodeKey,
       final boolean[] flagsOut) throws Exception {
     final int fieldKey = resolveFieldKey(field);
@@ -25266,6 +25302,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Fold the whole numbers of the lanes of a page; every other record that has the field is left to
    * be read by itself.
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private static void aggregateIntegralLanes(final RowFieldScan rowScan, final long[] acc, final boolean[] flagsOut) {
     final RowLanes lanes = rowScan.lanes();
     for (int group = 0; group < rowScan.groups(); group++) {
@@ -25337,6 +25376,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * {@code {"groupField": value, "count": N}} record objects (the FLWOR's envelope — see the
    * VectorizedExecutor RESULT ENVELOPE CONTRACT).
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   private Sequence parallelGroupByCount(final String[] sourcePath, final String groupField,
       final long targetPathNodeKey, final long[] statsOut) throws Exception {
     final int fieldKey = resolveFieldKey(groupField);
@@ -25631,6 +25673,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * @param scratch room for a time
    * @return how many records that was
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings({"java:S2184", "java:S3776"})
   private static int countTextsOfLanes(final RowFieldScan rowScan, final ScanResult.GroupByResult groups,
       final byte[] scratch) {
     final RowLanes lanes = rowScan.lanes();

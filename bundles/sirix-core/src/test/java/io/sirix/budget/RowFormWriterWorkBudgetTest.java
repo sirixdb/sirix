@@ -143,7 +143,7 @@ final class RowFormWriterWorkBudgetTest {
           + " slotted, " + (loaded[2] - before[2]) + " in both forms; " + ROUNDS + " changes of " + pages + " pages: "
           + (changed[0] - loaded[0]) + " row pages, " + (changed[1] - loaded[1]) + " slotted, "
           + (changed[2] - loaded[2]) + " in both forms, " + (changed[3] - loaded[3]) + " expanded");
-      assertEquals(ROUNDS * pages, changed[0] - loaded[0], "row pages of the changes");
+      assertEquals((long) ROUNDS * pages, changed[0] - loaded[0], "row pages of the changes");
       assertEquals(0, changed[2] - before[2], "pages in both forms");
       assertEquals(0, changed[3] - loaded[3], "row pages whose slotted form was made beside the page that is changed");
     }

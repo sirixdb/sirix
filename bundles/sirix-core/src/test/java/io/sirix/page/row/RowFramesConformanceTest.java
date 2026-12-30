@@ -99,7 +99,7 @@ final class RowFramesConformanceTest {
   void aLargerPageMakesTheCachesGivePagesBack() {
     final FullAllocator allocator = new FullAllocator(true);
     final MemorySegment slab = RowFrames.allocate(allocator, LARGEST_FRAME + 1L);
-    assertEquals(LARGEST_FRAME + 1, slab.byteSize());
+    assertEquals((long) LARGEST_FRAME + 1, slab.byteSize());
     assertEquals(1, allocator.slabs);
     assertTrue(allocator.frames.isEmpty(), "memory of one thread is left");
     RowFrames.release(allocator, slab);

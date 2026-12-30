@@ -95,7 +95,8 @@ final class RowPageReaderConformanceTest {
             ? -1
             : root + field + 1, field == 1
                 ? -1
-                : root + field - 1, -1, -1}, 0, 0, field, field, -1, 1, RowRecordFixture.number(2, row * field)));
+                : root + field - 1, -1, -1}, 0, 0, field, field, -1, 1, RowRecordFixture.number(2,
+                (long) row * field)));
       }
     }
     return records;
@@ -185,8 +186,8 @@ final class RowPageReaderConformanceTest {
       for (int row = 0; row < 4; row++) {
         // Three values, and 0 or 200 records without one.
         final List<RowRecordFixture> object = objects(1, 3);
-        for (final RowRecordFixture record : object) {
-          records.add(moved(record, row * 250));
+        for (final RowRecordFixture fixture : object) {
+          records.add(moved(fixture, row * 250));
         }
         for (int i = 4; i < 4 + constant * 200; i++) {
           records.add(new RowRecordFixture(row * 250 + i, 51, new long[] {row * 250L, -1, -1, -1, -1}, 0, 0, i, i, -1, 1,
@@ -208,15 +209,16 @@ final class RowPageReaderConformanceTest {
     assertEquals(tables[0], tables[1]);
   }
 
-  static RowRecordFixture moved(final RowRecordFixture record, final int slots) {
-    final long[] links = record.links().clone();
+  static RowRecordFixture moved(final RowRecordFixture fixture, final int slots) {
+    final long[] links = fixture.links().clone();
     for (int i = 0; i < links.length; i++) {
       links[i] = links[i] < 0 || links[i] == 5_000_000
           ? links[i]
           : links[i] + slots;
     }
-    return new RowRecordFixture(record.slot() + slots, record.kind(), links, record.children(), record.descendants(),
-        record.name(), record.path(), record.previous(), record.last(), record.value());
+    return new RowRecordFixture(fixture.slot() + slots, fixture.kind(), links, fixture.children(),
+        fixture.descendants(),
+        fixture.name(), fixture.path(), fixture.previous(), fixture.last(), fixture.value());
   }
 
   /** Both sizes of a block, blocks with five rows and with six, and a row for each slot. */
@@ -250,19 +252,19 @@ final class RowPageReaderConformanceTest {
   void aRecordIsTheSameWhereverTheReaderCameFrom() {
     final int length = 4;
     final RowRecordFixture[] bySlot = new RowRecordFixture[PageLayout.SLOT_COUNT];
-    for (final RowRecordFixture record : objects(20, length - 1)) {
-      final int row = record.slot() / length;
-      final boolean second = record.slot() % length == 2;
-      bySlot[record.slot()] = row == 14
+    for (final RowRecordFixture fixture : objects(20, length - 1)) {
+      final int row = fixture.slot() / length;
+      final boolean second = fixture.slot() % length == 2;
+      bySlot[fixture.slot()] = row == 14
           ? null
           : row == 15
-              ? RowRecordFixture.removed(record.slot())
-              : new RowRecordFixture(record.slot(), record.kind(), record.links(), record.children(),
-                  record.descendants(), record.name(), record.path(), record.previous(), row == 17
+              ? RowRecordFixture.removed(fixture.slot())
+              : new RowRecordFixture(fixture.slot(), fixture.kind(), fixture.links(), fixture.children(),
+                  fixture.descendants(), fixture.name(), fixture.path(), fixture.previous(), row == 17
                       ? 2
                       : 1, second && (row == 11 || row == 12)
                           ? new byte[] {0x7F}
-                          : record.value());
+                          : fixture.value());
     }
     final List<RowRecordFixture> records = Arrays.stream(bySlot).filter(Objects::nonNull).toList();
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
@@ -421,8 +423,8 @@ final class RowPageReaderConformanceTest {
       final List<RowRecordFixture> records) {
     final KeyValueLeafPage page = RowPageReaderPropertyTest.open(image, table);
     final RowRecord reader = new RowRecord();
-    for (final RowRecordFixture record : records) {
-      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, record, 0);
+    for (final RowRecordFixture fixture : records) {
+      RowPageReaderPropertyTest.requireRecord(page.rows(), reader, fixture, 0);
     }
     page.close();
   }
@@ -467,7 +469,7 @@ final class RowPageReaderConformanceTest {
               rows.text(reference);
             }
           }
-          default -> {
+          default -> { // nothing to do for the others
           }
         }
       } catch (final SirixIOException e) {
@@ -481,9 +483,9 @@ final class RowPageReaderConformanceTest {
 
   /** Rule 8: a copy of a damaged record says that it is damaged, and not that its page is gone, which it is not. */
   private static void requireCopyRefused(final RowPage rows, final int slot) {
-    final RowRecord record = new RowRecord();
-    assertTrue(record.moveTo(rows, slot) > 0);
-    final FlyweightNode copy = FlyweightNodeFactory.createForRow(record, null);
+    final RowRecord rowRecord = new RowRecord();
+    assertTrue(rowRecord.moveTo(rows, slot) > 0);
+    final FlyweightNode copy = FlyweightNodeFactory.createForRow(rowRecord, null);
     for (int i = 0; i < 2; i++) { // the first failure leaves nothing behind that a second question could take for the record
       final String message = String.valueOf(assertThrows(SirixIOException.class, copy::unbind).getMessage());
       assertTrue(message.startsWith("Damaged row page "), message);
@@ -512,11 +514,11 @@ final class RowPageReaderConformanceTest {
     }
     final RowPageDecoder decoder = decode(image, table);
     assertEquals(slots.length, decoder.records());
-    for (int record = 0; record < slots.length; record++) {
-      final byte[] back = new byte[decoder.maxBytes(record)];
-      final int length = decoder.writeRecord(record, back);
-      assertEquals(slots[record], decoder.slot(record));
-      assertArrayEquals(Arrays.copyOf(back, length), stored.get(record));
+    for (int recordIndex = 0; recordIndex < slots.length; recordIndex++) {
+      final byte[] back = new byte[decoder.maxBytes(recordIndex)];
+      final int length = decoder.writeRecord(recordIndex, back);
+      assertEquals(slots[recordIndex], decoder.slot(recordIndex));
+      assertArrayEquals(Arrays.copyOf(back, length), stored.get(recordIndex));
     }
   }
 
@@ -549,12 +551,13 @@ final class RowPageReaderConformanceTest {
     for (int slot = 0; slot < 1_024; slot++) {
       final byte[] text = new byte[(bytesOfTexts + slot) / 1_024];
       random.nextBytes(text);
-      final byte[] record = new RowRecordFixture(slot, 30, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
+      final byte[] recordBytes = new RowRecordFixture(slot, 30, new long[] {9_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
           RowRecordFixture.text(text)).image(0);
-      MemorySegment.copy(record, 0, frame, ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapEnd, record.length);
-      PageLayout.setDirEntry(frame, slot, heapEnd, record.length, 30);
+      MemorySegment.copy(recordBytes, 0, frame, ValueLayout.JAVA_BYTE, (long) PageLayout.HEAP_START + heapEnd,
+          recordBytes.length);
+      PageLayout.setDirEntry(frame, slot, heapEnd, recordBytes.length, 30);
       PageLayout.markSlotPopulated(frame, slot);
-      heapEnd += record.length;
+      heapEnd += recordBytes.length;
     }
     PageLayout.setPopulatedCount(frame, 1_024);
     PageLayout.setHeapEnd(frame, heapEnd);

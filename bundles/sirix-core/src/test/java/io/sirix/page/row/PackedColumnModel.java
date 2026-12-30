@@ -43,10 +43,11 @@ public final class PackedColumnModel {
     final long n = values.size();
     final int d = different.size();
     final long kept = different.values().stream().mapToLong(value -> value.length).sum();
-    final long placeBits = n * bits(d - 1);
+    final long placeBits = n * bits((long) d - 1);
     final List<Choice> choices = new ArrayList<>();
     if (d < n) {
-      choices.add(new Choice("dictionary", 8 * (5 + kept + bytes(d + 1, Math.max(1, bits(kept)))) + placeBits, ""));
+      choices.add(new Choice("dictionary", 8 * (5 + kept + bytes((long) d + 1, Math.max(1, bits(kept)))) + placeBits,
+          ""));
     }
     choices.add(new Choice("own", 8 * (2 + all) + n * Math.max(1, bits(meanOfRow)), ""));
     final List<Number> numbers = new ArrayList<>();
@@ -98,7 +99,7 @@ public final class PackedColumnModel {
     final BigInteger base = numbers.stream().map(Number::unscaled).reduce(BigInteger::min).orElseThrow();
     final BigInteger range = numbers.stream().map(Number::unscaled).reduce(BigInteger::max).orElseThrow().subtract(base);
     final int largest = numbers.stream().mapToInt(Number::scale).max().orElseThrow();
-    final int scaleBits = bits(largest - numbers.stream().mapToInt(Number::scale).min().orElseThrow());
+    final int scaleBits = bits((long) largest - numbers.stream().mapToInt(Number::scale).min().orElseThrow());
     if (range.bitLength() + scaleBits > 64) {
       return;
     }
@@ -175,7 +176,7 @@ public final class PackedColumnModel {
     if (letters.last() > 127 || letters.size() > 64) {
       return;
     }
-    final int width = Math.max(1, bits(letters.size() - 1));
+    final int width = Math.max(1, bits((long) letters.size() - 1));
     int left = (1 << width) - letters.size();
     while (left > 0) {
       final List<Integer> sorted = List.copyOf(letters);

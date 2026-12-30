@@ -201,14 +201,14 @@ public final class JsonDocumentRootNode extends AbstractDocumentRootNode
   }
 
   @Override
-  public void bindRow(final RowRecord record) {
+  public void bindRow(final RowRecord rowRecord) {
     page = null;
     ownerPage = null;
-    nodeKey = record.nodeKey();
-    firstChildKey = record.firstChildKey();
-    lastChildKey = record.lastChildKey();
-    childCount = record.childCount();
-    descendantCount = record.descendantCount();
+    nodeKey = rowRecord.nodeKey();
+    firstChildKey = rowRecord.firstChildKey();
+    lastChildKey = rowRecord.lastChildKey();
+    childCount = rowRecord.childCount();
+    descendantCount = rowRecord.descendantCount();
     hash = 0;
   }
 

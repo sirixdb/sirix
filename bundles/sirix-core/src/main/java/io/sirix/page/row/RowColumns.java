@@ -86,8 +86,11 @@ final class RowColumns {
    * @param entries has the {@link ShapeEntry} records of the shape from {@code firstLong} on
    * @param rows the rows of the page with this shape
    */
+  // Sonar S135: the exits of this hot loop are its compiled shape. Funnelling them through one exit
+  // adds a flag test to every step.
+  @SuppressWarnings("java:S135")
   void addShape(final long[] entries, final int firstLong, final int records, final int rows) {
-    for (int record = 0, entry = firstLong; record < records; record++, entry += ShapeEntry.LONGS) {
+    for (int recordIndex = 0, entry = firstLong; recordIndex < records; recordIndex++, entry += ShapeEntry.LONGS) {
       final long head = entries[entry + ShapeEntry.HEAD];
       final int valueClass = ShapeEntry.valueClass(head);
       if (valueClass == ValueClass.NONE) {

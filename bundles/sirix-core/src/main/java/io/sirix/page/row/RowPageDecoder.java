@@ -8,9 +8,7 @@ import org.jspecify.annotations.Nullable;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 
-import static io.sirix.page.row.RowRecordKinds.CONTAINER;
 import static io.sirix.page.row.RowRecordKinds.REMOVED;
-import static io.sirix.page.row.RowRecordKinds.SIBLINGS;
 import static io.sirix.page.row.RowRecords.FIRST;
 import static io.sirix.page.row.RowRecords.LAST;
 import static io.sirix.page.row.RowRecords.LEFT;
@@ -24,6 +22,9 @@ import static io.sirix.page.row.RowRecords.RIGHT;
  */
 public final class RowPageDecoder {
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<RowPageDecoder> SCRATCH = ThreadLocal.withInitial(RowPageDecoder::new);
 
   final RowPageDirectory directory = new RowPageDirectory();
@@ -117,52 +118,52 @@ public final class RowPageDecoder {
         ? 0
         : directory.revision(1, row);
     for (int i = 0; i < directory.recordsOfShape[shape]; i++, entry += ShapeEntry.LONGS) {
-      final int record = records.count++;
+      final int recordIndex = records.count++;
       final long head = directory.entries[entry + ShapeEntry.HEAD];
-      records.slot[record] = directory.slotOfRow[row] + i;
-      records.kind[record] = ShapeEntry.kind(head);
-      records.path[record] = ShapeEntry.pathNodeKey(head);
-      records.name[record] = ShapeEntry.nameKey(directory.entries[entry + ShapeEntry.NAME]);
-      records.previousRevision[record] = previousRevision;
-      records.lastRevision[record] = lastRevision;
-      decodeLinks(row, first, record, entry);
+      records.slot[recordIndex] = directory.slotOfRow[row] + i;
+      records.kind[recordIndex] = ShapeEntry.kind(head);
+      records.path[recordIndex] = ShapeEntry.pathNodeKey(head);
+      records.name[recordIndex] = ShapeEntry.nameKey(directory.entries[entry + ShapeEntry.NAME]);
+      records.previousRevision[recordIndex] = previousRevision;
+      records.lastRevision[recordIndex] = lastRevision;
+      decodeLinks(row, first, recordIndex, entry);
       final int valueClass = ShapeEntry.valueClass(head);
-      records.valueClass[record] = valueClass;
+      records.valueClass[recordIndex] = valueClass;
       if (valueClass != ValueClass.NONE) {
-        decodeValue(record, valueClass, place++, rank);
+        decodeValue(recordIndex, valueClass, place++, rank);
       }
     }
   }
 
-  private void decodeLinks(final int row, final int first, final int record, final int entry) {
+  private void decodeLinks(final int row, final int first, final int recordIndex, final int entry) {
     final long name = directory.entries[entry + ShapeEntry.NAME];
     final long links = directory.entries[entry + ShapeEntry.LINKS];
     final long counts = directory.entries[entry + ShapeEntry.COUNTS];
     // In the order of the list.
-    if (record == first) {
+    if (recordIndex == first) {
       for (int lane = PARENT; lane <= LEFT; lane++) {
-        records.link[lane][record] = directory.link(lane, row);
+        records.link[lane][recordIndex] = directory.link(lane, row);
       }
     } else {
-      records.link[PARENT][record] = ShapeEntry.parent(name) == ShapeEntry.AS_ROOT
+      records.link[PARENT][recordIndex] = ShapeEntry.parent(name) == ShapeEntry.AS_ROOT
           ? records.link[PARENT][first]
-          : link(record, ShapeEntry.parent(name));
-      records.link[RIGHT][record] = link(record, ShapeEntry.rightSibling(name));
-      records.link[LEFT][record] = link(record, ShapeEntry.leftSibling(links));
+          : link(recordIndex, ShapeEntry.parent(name));
+      records.link[RIGHT][recordIndex] = link(recordIndex, ShapeEntry.rightSibling(name));
+      records.link[LEFT][recordIndex] = link(recordIndex, ShapeEntry.leftSibling(links));
     }
-    records.link[FIRST][record] = link(record, ShapeEntry.firstChild(links));
-    records.link[LAST][record] = link(record, ShapeEntry.lastChild(links));
-    records.children[record] = count(ShapeEntry.childCount(counts));
-    records.descendants[record] = ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_ABSENT
+    records.link[FIRST][recordIndex] = link(recordIndex, ShapeEntry.firstChild(links));
+    records.link[LAST][recordIndex] = link(recordIndex, ShapeEntry.lastChild(links));
+    records.children[recordIndex] = count(ShapeEntry.childCount(counts));
+    records.descendants[recordIndex] = ShapeEntry.descendantCount(counts) == ShapeEntry.COUNT_ABSENT
         ? RowRecords.COUNT_ABSENT
         : count(ShapeEntry.descendantCount(counts));
   }
 
-  private long link(final int record, final int stored) {
+  private long link(final int recordIndex, final int stored) {
     if (stored == ShapeEntry.NONE) {
       return RowRecords.NO_LINK;
     }
-    return records.key(record) + (stored == ShapeEntry.LISTED
+    return records.key(recordIndex) + (stored == ShapeEntry.LISTED
         ? directory.listedValue(nextListed++)
         : stored);
   }
@@ -173,24 +174,24 @@ public final class RowPageDecoder {
         : stored;
   }
 
-  private void decodeValue(final int record, final int valueClass, final int place, final int rank) {
+  private void decodeValue(final int recordIndex, final int valueClass, final int place, final int rank) {
     if (ValueClass.isOverflow(valueClass)) {
       return;
     }
     if (!ValueClass.isBytes(valueClass)) {
-      records.number[record] = directory.number(place, rank);
+      records.number[recordIndex] = directory.number(place, rank);
       return;
     }
     if (directory.isPacked(place)) {
       final int length = directory.writePacked(place, rank, oneText);
-      records.textAt[record] = unpacked.size;
-      records.textLength[record] = length;
+      records.textAt[recordIndex] = unpacked.size;
+      records.textLength[recordIndex] = length;
       unpacked.appendBytes(oneText, 0, length);
       return;
     }
     directory.findText(place, rank);
-    records.textAt[record] = directory.textAt;
-    records.textLength[record] = directory.textLength;
+    records.textAt[recordIndex] = directory.textAt;
+    records.textLength[recordIndex] = directory.textLength;
     if (valueClass == ValueClass.NUMBER_BYTES
         && !RowRecords.isNumberOfBytes(source, directory.textAt, directory.textLength)) {
       throw directory.damage(RowRecords.NOT_ONE_NUMBER);
@@ -203,23 +204,23 @@ public final class RowPageDecoder {
   }
 
   /** The slot of a record; the slots ascend. */
-  public int slot(final int record) {
-    return records.slot[record];
+  public int slot(final int recordIndex) {
+    return records.slot[recordIndex];
   }
 
   /** The kind of a record as the slot directory has it: 0 for a removed marker. */
-  public int directoryKind(final int record) {
-    return records.directoryKind(record);
+  public int directoryKind(final int recordIndex) {
+    return records.directoryKind(recordIndex);
   }
 
   /** Whether the value of a record is in its overflow page. */
-  public boolean hasOverflowValue(final int record) {
-    return ValueClass.isOverflow(records.valueClass[record]);
+  public boolean hasOverflowValue(final int recordIndex) {
+    return ValueClass.isOverflow(records.valueClass[recordIndex]);
   }
 
   /** So many bytes suffice for {@link #writeRecord}. */
-  public int maxBytes(final int record) {
-    return records.maxBytes(record);
+  public int maxBytes(final int recordIndex) {
+    return records.maxBytes(recordIndex);
   }
 
   /**
@@ -228,7 +229,7 @@ public final class RowPageDecoder {
    * @param target gets the image from index 0 on
    * @return the length of the image
    */
-  public int writeRecord(final int record, final byte[] target) {
-    return records.write(record, target);
+  public int writeRecord(final int recordIndex, final byte[] target) {
+    return records.write(recordIndex, target);
   }
 }

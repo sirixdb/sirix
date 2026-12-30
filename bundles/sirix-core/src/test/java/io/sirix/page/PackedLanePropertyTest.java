@@ -75,10 +75,11 @@ final class PackedLanePropertyTest {
     assertNotNull(rows);
     final RowRecord reader = new RowRecord();
     final Map<Long, List<byte[]>> columns = new TreeMap<>();
-    for (final RowRecordFixture record : records) {
-      final byte[] value = record.value();
-      if (value != null && (record.kind() == PackedColumnFixture.TEXT || record.kind() == PackedColumnFixture.NUMBER)) {
-        reader.moveTo(rows, record.slot());
+    for (final RowRecordFixture fixture : records) {
+      final byte[] value = fixture.value();
+      if (value != null && (fixture.kind() == PackedColumnFixture.TEXT
+          || fixture.kind() == PackedColumnFixture.NUMBER)) {
+        reader.moveTo(rows, fixture.slot());
         final long reference = reader.valueReference();
         final List<byte[]> column = columns.computeIfAbsent(reference & ~ROW, key -> new ArrayList<>());
         assertEquals(column.size(), reference & ROW);
@@ -106,7 +107,7 @@ final class PackedLanePropertyTest {
     try {
       lane.textOfRow(0);
       return false;
-    } catch (final IllegalStateException e) {
+    } catch (final IllegalStateException _) {
       return true;
     }
   }

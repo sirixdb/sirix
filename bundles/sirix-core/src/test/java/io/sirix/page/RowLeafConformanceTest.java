@@ -186,7 +186,7 @@ final class RowLeafConformanceTest {
     for (int seed = 1; seed <= 6; seed++) {
       final Random random = new Random(seed);
       useMemory(0);
-      forPage(List.of(RowPageFixture.random(random, seed - 1)), NONE, seed - 1, comparison, random);
+      forPage(List.of(RowPageFixture.random(random, (long) seed - 1)), NONE, (long) seed - 1, comparison, random);
     }
     forPage(List.of(objects(400, 1, 90), longRow(), withOverflowValues()), NONE, 6, comparison, new Random(7));
     forPage(List.of(objects(400, 1, 90), longRow(), withOverflowValues()), 1, 6, comparison, new Random(7));
@@ -194,13 +194,13 @@ final class RowLeafConformanceTest {
       final Random ofFragments = new Random(seed);
       final List<List<RowRecordFixture>> fragments = new ArrayList<>();
       for (int i = 0; i < 3; i++) {
-        fragments.add(RowPageFixture.random(ofFragments, seed - 1));
+        fragments.add(RowPageFixture.random(ofFragments, (long) seed - 1));
       }
-      forPage(fragments, seed - 9, seed - 1, comparison, ofFragments);
+      forPage(fragments, seed - 9, (long) seed - 1, comparison, ofFragments);
     }
     for (int seed = 13; seed <= 18; seed++) {
       final Random ofColumns = new Random(seed);
-      forPage(List.of(PackedColumnFixture.random(ofColumns)), NONE, seed - 1, comparison, ofColumns);
+      forPage(List.of(PackedColumnFixture.random(ofColumns)), NONE, (long) seed - 1, comparison, ofColumns);
     }
   }
 
@@ -223,7 +223,7 @@ final class RowLeafConformanceTest {
         fragment.close();
         pages.add(() -> RowPageReaderPropertyTest.open(image, shapes.table()));
       }
-      records.forEach(record -> newest.putIfAbsent(record.slot(), record));
+      records.forEach(fixture -> newest.putIfAbsent(fixture.slot(), fixture));
     }
     final KeyValueLeafPage slotted = RowPageFixture.page(pageKey, REVISION, List.copyOf(newest.values()));
     try {
@@ -253,7 +253,7 @@ final class RowLeafConformanceTest {
       records.add(new RowRecordFixture(slot + 1, 49, new long[] {object, object + 2, -1, -1, -1}, 0, 0, name, 2, -1, 1,
           RowRecordFixture.number(2, slot)));
       records.add(new RowRecordFixture(slot + 2, 49, new long[] {object, -1, object + 1, -1, -1}, 0, 0, name + 1, 3, -1,
-          1, RowRecordFixture.number(2, 7 * slot)));
+          1, RowRecordFixture.number(2, 7L * slot)));
     }
     return records;
   }
@@ -747,8 +747,8 @@ final class RowLeafConformanceTest {
         final int[] populated = slotted.populatedSlots();
         final int changed = populated[random.nextInt(populated.length)];
         final int other = populated[random.nextInt(populated.length)];
-        final byte[] record = slotted.getSlotAsByteArray(other);
-        page.setSlotWithNodeKind(MemorySegment.ofArray(record), changed, slotted.getSlotNodeKindId(other));
+        final byte[] recordBytes = slotted.getSlotAsByteArray(other);
+        page.setSlotWithNodeKind(MemorySegment.ofArray(recordBytes), changed, slotted.getSlotNodeKindId(other));
         assertFalse(page.rows() != null, "a changed page still says that its rows are the records");
         for (final int slot : populated) {
           assertArrayEquals(slotted.getSlotAsByteArray(slot == changed

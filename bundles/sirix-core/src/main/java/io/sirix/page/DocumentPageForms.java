@@ -55,13 +55,19 @@ public final class DocumentPageForms {
      * @param both whether the page was encoded in both forms to know it
      */
     default void stored(final KeyValueLeafPage page, final boolean rows, final @Nullable String declined,
-        final boolean both) {}
+        final boolean both) {
+      // Most rules only choose.
+    }
 
     /** Change the image of a row page that starts at {@code start}. */
     default void change(final KeyValueLeafPage page, final BytesOut<?> image, final long start,
-        final ShapeAppender shapes) {}
+        final ShapeAppender shapes) {
+      // Most rules leave the image as it is.
+    }
   }
 
+  // Sonar S3077: volatile publishes the rule of a test, which has no state that changes unsynchronized.
+  @SuppressWarnings("java:S3077")
   static volatile @Nullable Rule ruleOfTests;
 
   private final Supplier<ShapeAppender> shapes;

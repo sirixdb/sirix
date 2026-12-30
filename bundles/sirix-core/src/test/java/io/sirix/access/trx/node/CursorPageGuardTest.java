@@ -309,15 +309,15 @@ final class CursorPageGuardTest {
         store.setText(writer, key, text);
         CursorStore.commit(writer);
       }
-      final List<Object> record = expected(store, key);
-      assertEquals(text, record.getLast());
+      final List<Object> fieldValues = expected(store, key);
+      assertEquals(text, fieldValues.getLast());
       try (NodeCursor cursor = store.reader()) {
         // From another page and from the record's own.
         for (final long from : new long[] {ON_B, key + 8}) {
           assertTrue(cursor.moveTo(from));
           final KeyValueLeafPage left = store.pageOf(cursor, from);
           assertTrue(cursor.moveTo(key));
-          assertEquals(record, store.recordAt(cursor));
+          assertEquals(fieldValues, store.recordAt(cursor));
           final KeyValueLeafPage own = store.pageOf(cursor, key);
           if (left != own) {
             assertEquals(0, left.getGuardCount(), "the page the cursor left is given up");
@@ -325,7 +325,7 @@ final class CursorPageGuardTest {
           assertFalse(cursor.moveTo(Long.MAX_VALUE), "no node has that key");
           store.evictEverything();
           own.retire();
-          assertEquals(record, store.recordAt(cursor), "the copy needs no page");
+          assertEquals(fieldValues, store.recordAt(cursor), "the copy needs no page");
           assertTrue(cursor.moveTo(ON_B));
           assertTrue(own.isClosed(), "nobody holds the page the copy came from");
           assertEquals(1, store.pageOf(cursor, ON_B).getGuardCount());
@@ -561,10 +561,10 @@ final class CursorPageGuardTest {
       // Each from another page than the one before it.
       for (final long key : new long[] {ON_B, 1, ON_A, 2, ON_B, 0}) {
         assertTrue(cursor.moveTo(key));
-        final List<Object> record = store.recordAt(cursor);
+        final List<Object> fieldValues = store.recordAt(cursor);
         for (int bit = 14; bit < Long.SIZE - 1; bit++) {
           assertFalse(cursor.moveTo(key + (1L << bit)), "no node has the key " + key + " + 2^" + bit);
-          assertEquals(record, store.recordAt(cursor));
+          assertEquals(fieldValues, store.recordAt(cursor));
         }
       }
     }

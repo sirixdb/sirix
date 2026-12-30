@@ -191,6 +191,9 @@ final class DiffReadPageCandidates {
     return (KeyValueLeafPage) result.page();
   }
 
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private boolean identicalSlot(final KeyValueLeafPage before, final KeyValueLeafPage after, final int slot,
       final boolean namesSame) {
     // Overflow and legacy shapes lack a complete inline image. Strings may

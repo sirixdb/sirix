@@ -369,7 +369,7 @@ public final class GoldenFormatTest {
     assertEquals(RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT - 2, named);
     root.getOrCreateReference(FormatReservations.RESERVED_REVISION_ROOT_SLOT_ERASURE_LOG);
     root.getOrCreateReference(FormatReservations.RETIRED_REVISION_ROOT_SLOT_1);
-    assertEquals("neither was there", named + 2, root.getReferencesCount());
+    assertEquals("neither was there", (long) named + 2, root.getReferencesCount());
     final int coreBits = 0x01 | 0x02 | 0x04 | 0x08 | 0x10;
     assertEquals(0, coreBits & StoreFeatures.EXTENSION_FEATURE_BITS);
   }

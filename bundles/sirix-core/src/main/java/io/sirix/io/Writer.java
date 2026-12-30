@@ -36,6 +36,9 @@ import java.util.function.Predicate;
  */
 public interface Writer extends Reader {
 
+  /** What a backend without a spill file answers. */
+  String NO_SPILLED_WRITES = "This backend does not support spilled writes.";
+
   short PAGE_FRAGMENT_BYTE_ALIGN = 8; // Must be a power of two.
 
   int FLUSH_SIZE = 64_000;
@@ -135,7 +138,7 @@ public interface Writer extends Reader {
    */
   default Writer writeSpilled(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final Page page, final BytesOut<?> bufferedBytes) {
-    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+    throw new UnsupportedOperationException(NO_SPILLED_WRITES);
   }
 
   /** Write the buffered spilled frames out to the spill file. */
@@ -148,7 +151,7 @@ public interface Writer extends Reader {
    */
   default void copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes) {
-    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+    throw new UnsupportedOperationException(NO_SPILLED_WRITES);
   }
 
   /**
@@ -160,7 +163,7 @@ public interface Writer extends Reader {
    */
   default boolean copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes, final Predicate<MemorySegment> change) {
-    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+    throw new UnsupportedOperationException(NO_SPILLED_WRITES);
   }
 
   /** Forget every spilled frame (after a commit copied the live ones, or on abort). */

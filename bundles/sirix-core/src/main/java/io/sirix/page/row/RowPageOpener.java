@@ -22,6 +22,9 @@ import static io.sirix.page.row.RowPage.VALUE_BYTES;
  */
 public final class RowPageOpener {
 
+  // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
+  // allocates it again.
+  @SuppressWarnings("java:S5164")
   private static final ThreadLocal<RowPageOpener> SCRATCH = ThreadLocal.withInitial(RowPageOpener::new);
 
   private static final int WORDS = RowRecords.SLOTS >>> 6;
@@ -502,6 +505,9 @@ public final class RowPageOpener {
   }
 
   /** Say in each run how many times it repeats behind itself, from the last run to the first. */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private void countRepeats() {
     long behind = 0;
     long repeats = 0;

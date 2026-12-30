@@ -92,24 +92,24 @@ final class RowPageRoundTrip {
     assertEquals(page.getRevision(), decoded.revision());
     requireSameReferences(page.getReferencesMap(), decoded.references());
     final RowPageDecoder decoder = decoded.decode(table);
-    int record = 0;
+    int recordIndex = 0;
     for (int slot = 0; slot < PageLayout.SLOT_COUNT; slot++) {
       if (!PageLayout.isSlotPopulated(page.getSlottedPage(), slot)) {
         continue;
       }
-      assertTrue(record < decoder.records(), "slot " + slot + " is missing");
-      assertEquals(slot, decoder.slot(record));
-      assertEquals(PageLayout.getDirNodeKindId(page.getSlottedPage(), slot), decoder.directoryKind(record));
-      final byte[] back = new byte[decoder.maxBytes(record)];
-      final int length = decoder.writeRecord(record, back);
+      assertTrue(recordIndex < decoder.records(), "slot " + slot + " is missing");
+      assertEquals(slot, decoder.slot(recordIndex));
+      assertEquals(PageLayout.getDirNodeKindId(page.getSlottedPage(), slot), decoder.directoryKind(recordIndex));
+      final byte[] back = new byte[decoder.maxBytes(recordIndex)];
+      final int length = decoder.writeRecord(recordIndex, back);
       final byte[] stored = page.getSlotAsByteArray(slot);
       assertNotNull(stored);
       assertArrayEquals(stored, Arrays.copyOf(back, length),
           () -> "slot " + decoder.slot(0) + " of page " + page.getPageKey());
-      record++;
+      recordIndex++;
     }
-    assertEquals(record, decoder.records(), "more records than were stored");
-    records += record;
+    assertEquals(recordIndex, decoder.records(), "more records than were stored");
+    records += recordIndex;
   }
 
   private static void requireSameReferences(final Map<Long, PageReference> stored,

@@ -67,10 +67,10 @@ final class RowBytesTest {
         twice[1 + at] = twice[2 + length + at] = (byte) (at - 5);
       }
       final MemorySegment texts = MemorySegment.ofArray(twice);
-      assertTrue(RowBytes.isEqual(texts, 1, 2 + length, length), "length " + length);
+      assertTrue(RowBytes.isEqual(texts, 1, 2L + length, length), "length " + length);
       for (int at = 0; at < length; at++) {
         twice[2 + length + at] ^= 1;
-        assertFalse(RowBytes.isEqual(texts, 1, 2 + length, length), "byte " + at + " of " + length);
+        assertFalse(RowBytes.isEqual(texts, 1, 2L + length, length), "byte " + at + " of " + length);
         twice[2 + length + at] ^= 1;
       }
     }

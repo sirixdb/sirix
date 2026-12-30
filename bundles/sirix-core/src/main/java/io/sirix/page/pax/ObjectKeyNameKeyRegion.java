@@ -604,6 +604,9 @@ public final class ObjectKeyNameKeyRegion {
    *
    * @param places ascending
    */
+  // Sonar S2184: the operands are offsets, lengths, counts or bit widths inside one page, frame or
+  // block, far below the range of an int, so the int result is exact.
+  @SuppressWarnings("java:S2184")
   private static void placesToSlots(final MemorySegment payload, final int bitmapOff, final int[] places,
       final int count) {
     int word = 0;

@@ -853,6 +853,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * held, and gives the new guard back (JAPI-119).
    * </p>
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   private boolean moveToOtherPage(final long nodeKey, final NodeStorageEngineReader reader) {
     RowFormDiagnostics.pageLookup();
     final KeyValueLeafPage page = reader.acquireDocumentPage(nodeKey);
@@ -929,6 +932,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @param page the page of that key
    * @return {@link #RECORD_BOUND}, {@link #RECORD_ABSENT} or {@link #RECORD_NOT_INLINE}
    */
+  // Sonar S3776: on the path of every read or commit of this structure and kept as one compiled unit.
+  // Splitting it changes what the compiler inlines there.
+  @SuppressWarnings("java:S3776")
   private int bindRecord(final long nodeKey, final KeyValueLeafPage page) {
     final int slotOffset = (int) (nodeKey & ((1 << Constants.NDP_NODE_COUNT_EXPONENT) - 1));
 
@@ -975,7 +981,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final int nodeKindId = PageLayout.dirEntryNodeKindId(dirEntry);
     final int kindId = nodeKindId > 0
         ? nodeKindId
-        : slottedPage.get(ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + heapOffset) & 0xFF;
+        : slottedPage.get(ValueLayout.JAVA_BYTE, (long) PageLayout.HEAP_START + heapOffset) & 0xFF;
     final NodeKind kind = NodeKind.getKind((byte) kindId);
 
     final ImmutableNode singleton = getSingletonForKind(kindId, kind);
@@ -1051,8 +1057,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
             ? RECORD_NOT_INLINE
             : RECORD_ABSENT;
       }
-      populateFromGenericForm(singleton, slottedPage.asSlice(PageLayout.HEAP_START + heapOffset, recordLength), nodeKey,
-          deweyId, kind, page);
+      populateFromGenericForm(singleton,
+          slottedPage.asSlice((long) PageLayout.HEAP_START + heapOffset, recordLength), nodeKey, deweyId, kind, page);
     }
 
     this.currentSingleton = singleton;
@@ -1068,10 +1074,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * bytes stop it half way. If the cursor stands on that very singleton, it is bound to its own
    * record again before the failure is passed on.
    */
-  private void populateFromGenericForm(final ImmutableNode singleton, final MemorySegment record, final long nodeKey,
-      final byte @Nullable [] deweyId, final NodeKind kind, final KeyValueLeafPage page) {
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
+  private void populateFromGenericForm(final ImmutableNode singleton, final MemorySegment recordSegment,
+      final long nodeKey, final byte @Nullable [] deweyId, final NodeKind kind, final KeyValueLeafPage page) {
     // Reuse BytesIn instance - just reset to new segment and offset (skip kind byte)
-    reusableBytesIn.reset(record, 1);
+    reusableBytesIn.reset(recordSegment, 1);
     try {
       populateSingleton(singleton, reusableBytesIn, nodeKey, deweyId, kind, page);
     } catch (final RuntimeException | Error failure) {
@@ -1096,12 +1105,12 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * else makes slots of them. So a move inside the row asks nothing about the page (FMT-272, rule 5).
    */
   private boolean moveFromRows(final long nodeKey) {
-    final RowRecord record = rowRecord;
-    final int kindId = record.isInRow(nodeKey)
-        ? record.moveInRow(nodeKey)
-        : record.isInNextRow(nodeKey)
-            ? record.moveInNextRow(nodeKey)
-            : record.moveToRow(currentRows, nodeKey);
+    final RowRecord currentRow = rowRecord;
+    final int kindId = currentRow.isInRow(nodeKey)
+        ? currentRow.moveInRow(nodeKey)
+        : currentRow.isInNextRow(nodeKey)
+            ? currentRow.moveInNextRow(nodeKey)
+            : currentRow.moveToRow(currentRows, nodeKey);
     if (kindId > 0) {
       standOnRow(nodeKey, kindId);
       return true;
@@ -1125,14 +1134,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
   /** Move to another page, or to a record in an overflow page of this one. */
   private boolean leaveRows(final long nodeKey) {
-    final RowRecord record = rowRecord;
+    final RowRecord currentRow = rowRecord;
     final RowPage left = currentRows;
     // This is the complete page of the revision: what it does not have itself is settled without a second lookup.
     final boolean moved = left.isPageOf(nodeKey)
         ? moveToLegacy(nodeKey)
         : moveToOtherPage(nodeKey, cachedNodeReader);
-    if (moved && (currentPageKey != ROWS || currentRows != left) && record.isOn(left)) {
-      record.leave(); // a view of it must not read what is not held any more
+    if (moved && (currentPageKey != ROWS || currentRows != left) && currentRow.isOn(left)) {
+      currentRow.leave(); // a view of it must not read what is not held any more
     }
     return moved;
   }

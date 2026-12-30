@@ -28,6 +28,8 @@ public final class RowFormDiagnostics {
   private static final LongAdder PLACES_OF_VALUES = new LongAdder();
 
   /** What a test does in the middle of a read. */
+  // Sonar S3077: volatile publishes the test callback reference. It does not protect mutable callback state.
+  @SuppressWarnings("java:S3077")
   private static volatile @Nullable Runnable atPageRead;
 
   private RowFormDiagnostics() {

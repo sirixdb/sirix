@@ -174,7 +174,7 @@ final class ModelDocument {
       case STRING -> requireEqual(node.value, reader.getValue(), node, "text");
       case NUMBER -> requireEqual(node.value, reader.getNumberValue(), node, "number");
       case BOOLEAN -> requireEqual(node.value, reader.getBooleanValue(), node, "boolean");
-      default -> {
+      default -> { // nothing to do for the others
       }
     }
     notes.add(node.key + " " + reader.getPathNodeKey() + " " + reader.getPreviousRevisionNumber() + " "

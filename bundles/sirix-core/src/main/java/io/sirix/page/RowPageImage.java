@@ -183,6 +183,9 @@ final class RowPageImage {
    *
    * @throws SirixIOException if a field in front of the body is damaged
    */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
   static KeyValueLeafPage readPage(final ResourceConfiguration config, final BytesIn<?> source) {
     final RowPageImage front = readFront(source);
     final int bodyBytes = bodyBytes(source, front.pageKey);
@@ -303,9 +306,9 @@ final class RowPageImage {
     final RowPageDecoder decoder = RowPageDecoder.current();
     decoder.decode(body, bodyBytes(), pageKey, table);
     final long[] slots = OverflowReferences.slots(pageKey, references);
-    for (int record = 0; record < decoder.records(); record++) {
-      final int slot = decoder.slot(record);
-      if (OverflowReferences.has(slots, slot) != decoder.hasOverflowValue(record)) {
+    for (int recordIndex = 0; recordIndex < decoder.records(); recordIndex++) {
+      final int slot = decoder.slot(recordIndex);
+      if (OverflowReferences.has(slots, slot) != decoder.hasOverflowValue(recordIndex)) {
         throw disagree(pageKey, slot);
       }
     }

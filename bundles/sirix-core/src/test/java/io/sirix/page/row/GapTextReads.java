@@ -17,7 +17,6 @@ import io.sirix.service.json.shredder.JsonShredder;
 
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -88,8 +87,8 @@ public final class GapTextReads {
     }
     final Random random = new Random(1);
     final StringBuilder json = new StringBuilder("[");
-    for (int record = 0; record < RECORDS; record++) {
-      json.append(record == 0
+    for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
+      json.append(recordIndex == 0
           ? "{"
           : ",{");
       for (int alphabet = 0; alphabet < ALPHABETS.length; alphabet++) {
