@@ -73,6 +73,11 @@ configure(mutationProject) {
                     inherited.add("-D${key}=${value}".toString())
                 }
             }
+            // The store-identity oracle needs the same deterministic codec policy as its clean fork.
+            if (mutationModule == 'sirix-core' && providers.gradleProperty('prMutationTests').get()
+                    .split(',').any { it.startsWith('io.sirix.access.trx.page.StorageEpochStoreIdentityTest') }) {
+                inherited.add('-Dsirix.codecBakeoff.probeInterval=1')
+            }
             // test.doFirst does not run in PIT: give clean query subprocesses the same classpath.
             if (mutationModule == 'sirix-query') {
                 inherited.add("-Dsirix.qry.testClasspath=${sourceSets.test.runtimeClasspath.asPath}".toString())
@@ -113,8 +118,10 @@ configure(mutationProject) {
             // Fresh random exploration belongs in the ordinary test lanes, not PIT's baseline.
             // Isolated startup/allocation suites need their dedicated JVMs, just as for test.
             excludedTestClasses = ['io.sirix.property.*', '*JsonModelBasedOracleRandomTest',
-                                   '*HOTStructuralPropertyTest*', '*SoakTest*'] +
-                    standardTest.excludes.collect { it.replace('/', '.').replace('.class', '') }
+                                   '*HOTStructuralPropertyTest*', '*FullPageWritePropertyTest*', '*SoakTest*'] +
+                    standardTest.excludes.findAll {
+                        it != 'io/sirix/access/trx/page/StorageEpochStoreIdentityTest*.class'
+                    }.collect { it.replace('/', '.').replace('.class', '') }
             // Timed loops measure instrumentation overhead, not mutant correctness. Keep the
             // same classes' untagged round-trip and dispatch assertions in the baseline.
             excludedGroups = excludedTags

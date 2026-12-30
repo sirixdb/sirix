@@ -2106,9 +2106,10 @@ transaction stays usable for pages it can read.
 
 **Acceptance criteria.** In a stored resource make the length word of the overflow pages, and of the leaves
 of an index, one that no reader accepts. Require the error from a move to the node, from the read of its
-record, from both slot lookups, from a walk of the index and from the opening of a path summary whose record
-is in such a page, and that the reader still reads another node. A node that does not exist, in a page that has
-other nodes, stays absent without an error.
+record, from the slot lookup that hands out the record, from a walk of the index and from the opening of a path
+summary whose record is in such a page, and that the reader still reads another node. The slot lookup that hands
+out the place alone reads no overflow page: require that it answers the place without a value, and not that the
+record is absent. A node that does not exist, in a page that has other nodes, stays absent without an error.
 
 ### FMT-249 — Which references carry a checksum
 
@@ -2702,7 +2703,7 @@ a leaf page with many keys does.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`; [ProjectionOrderLabelPatch.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionOrderLabelPatch.java):`apply`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeOrderLabels`; [ProjectionIndexRowGroupPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupPage.java):`forRewrite`; [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putOrderLabels`; [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java):`withKeysSegment`
-- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java); [ProjectionOrderLabelEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelEncodingTest.java); [ProjectionOrderLabelPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPatchTest.java)
+- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelAllocationTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java); [ProjectionOrderLabelEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelEncodingTest.java); [ProjectionOrderLabelPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPatchTest.java)
 - **Evidence class:** code+test (counted relabelled rows)
 - **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused.
 

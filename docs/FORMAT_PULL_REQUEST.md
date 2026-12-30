@@ -70,6 +70,10 @@ leaf, the change log, the aggregates and the stored bytes that grew are
 [listed](FORMAT_INTEGRATION.md#what-costs-more-than-on-main); nothing on that list allocates more than on main but two
 rare operations of the change log.
 
+Known and not repaired here: the consolidation of index leaves, which runs every 4,096 puts of one writer, does not
+ask the leaf limit of the change log and of the aggregate trees. It can join two leaves above the limit, and the next
+insert splits them again. No answer changes; the repair comes with the storage base.
+
 ## Proof that nothing is lost
 
 `io.sirix.durability` writes random JSON and XML histories (insert, update, delete, move, roll back, revert, truncate)

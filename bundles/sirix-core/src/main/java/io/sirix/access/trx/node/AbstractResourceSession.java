@@ -1,6 +1,7 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.axis.temporal.RecordRevisionsLookup;
+import io.sirix.page.StoredOverflowPages;
 import io.sirix.page.StoreFeatures;
 import io.sirix.access.ReadTransactionScope;
 import io.sirix.access.ResourceAccessScope;
@@ -2081,6 +2082,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       if (sharedSession == null) {
         try {
           storage.close();
+        } catch (final RuntimeException | Error e) {
+          failure = ShardedPageCache.retainCleanupFailure(failure, e);
+        }
+        try {
+          StoredOverflowPages.GLOBAL.clear(resourceConfig.getDatabaseId(), resourceConfig.getID());
         } catch (final RuntimeException | Error e) {
           failure = ShardedPageCache.retainCleanupFailure(failure, e);
         }
