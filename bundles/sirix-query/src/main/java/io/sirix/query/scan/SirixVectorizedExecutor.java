@@ -10327,6 +10327,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final RowPredicate rowPredicate = structuralSourceMatcher == null
           ? RowPredicate.of(cp, anchorPathNodeKey)
           : null;
+      if (rowPredicate != null && rowPredicate.isOfOneField()) {
+        headerScratch.rowsOfFragments = rowPredicate;
+      }
       if (useBatch) {
         final EvalBatch batch = new EvalBatch(cp.fieldNames.length, cp.ops.length, Constants.INP_REFERENCE_COUNT);
         final long[] rootOut = new long[batch.bitmapStride];
@@ -26142,6 +26145,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final DoubleRegion.Header dbl = new DoubleRegion.Header();
     final StringRegion.Header string = new StringRegion.Header();
 
+    /** Counts in fragments of rows; {@code null} if the predicate cannot be decided in one. */
+    @Nullable RowPredicate rowsOfFragments;
+
     /**
      * The NEXT page's string header, for settling an array that runs off the end of this one.
      *
@@ -29838,6 +29844,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     int anchorSlotsSeen = 0;
 
     for (final RegionsOnlyPage fragment : fragments) {
+      final KeyValueLeafPage rows = fragment.rows();
+      if (rows != null) {
+        final RowPredicate ofRows = scratch.rowsOfFragments;
+        final int found = ofRows == null
+            ? -1
+            : ofRows.countFragment(rows, ownedSlots);
+        if (found < 0) {
+          // Other pages are likely to have the same shape, and to read their fragments first would be for nothing.
+          scratch.rowsOfFragments = null;
+          return -1L;
+        }
+        matches += found;
+        anchorSlotsSeen += ofRows.records();
+        continue;
+      }
       final MemorySegment nameKeys = fragment.nameKeyPayload();
       if (nameKeys == null) {
         // Absence is not evidence that the fragment contains no object keys. The compact name-key
@@ -30572,7 +30593,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final RegionsOnlyPage[] fragments = reader.getRecordPageFragmentRegions(reusableKey.setRecordPageKey(pk),
         regionPlan.isString()
             ? REGION_STRING_COUNT_MASK
-            : regionMask);
+            : regionMask,
+        headerScratch.rowsOfFragments != null);
     if (fragments == null) {
       REGION_ONLY_UNAVAILABLE.increment();
       return -1L;

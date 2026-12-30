@@ -89,6 +89,11 @@ final class RowFieldScan {
    * @return false for a page that has no rows, which this says nothing about
    */
   boolean open(final KeyValueLeafPage page) {
+    return open(page, null);
+  }
+
+  /** As {@link #open(KeyValueLeafPage)} for one fragment of a page, of whose slots newer ones have some. */
+  boolean open(final KeyValueLeafPage page, final long @Nullable [] hiddenSlots) {
     final RowPage rows = page.rows();
     if (rows == null) {
       return false;
@@ -96,7 +101,7 @@ final class RowFieldScan {
     final RowLanes view = lanes == null
         ? makeRoom()
         : lanes;
-    groups = view.open(rows);
+    groups = view.open(rows, hiddenSlots);
     Arrays.fill(counted, 0, groups + 63 >>> 6, 0);
     hasName = view.hasName();
     slotCount = view.otherCount();

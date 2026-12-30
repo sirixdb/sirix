@@ -105,6 +105,9 @@ public final class PageReference {
   /** Explicit checksum presence; every {@code long} value, including zero, is a valid XXH3 result. */
   private boolean pageHashPresent;
 
+  /** Whether a scan has read the fragments of the page without putting them together, see {@link #takeFragmentsScanned()}. */
+  private boolean fragmentsScanned;
+
   private List<PageFragmentKey> pageFragments;
 
   private int hash;
@@ -157,6 +160,23 @@ public final class PageReference {
         ? Collections.emptyList()
         : new ArrayList<>(reference.pageFragments);
     hash = reference.hash;
+  }
+
+  /**
+   * Whether a scan has read the fragments of this page one by one since this was asked last, and the oldest was one of rows. A page
+   * that is scanned once is not worth being put together of its fragments; one that is scanned again and again is. If it does not
+   * stay in the cache then, the next scan reads the fragments again. Two scans at the same time may both be the first. No copy of
+   * the reference and no stored one knows it.
+   */
+  public boolean takeFragmentsScanned() {
+    final boolean scanned = fragmentsScanned;
+    fragmentsScanned = false;
+    return scanned;
+  }
+
+  /** See {@link #takeFragmentsScanned()}. */
+  public void setFragmentsScanned() {
+    fragmentsScanned = true;
   }
 
   /**

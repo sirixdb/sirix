@@ -9,6 +9,7 @@ import io.sirix.page.pax.NumberZoneMapRegion;
 import io.sirix.page.pax.RecordOrdinalRegion;
 import io.sirix.page.pax.RegionTable;
 import io.sirix.page.pax.StringRegion;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.settings.Constants;
 
 import java.lang.foreign.MemorySegment;
@@ -110,6 +111,9 @@ public final class RegionsOnlyPage implements AutoCloseable {
   /** The checksums of the older fragments of the page, newest first; {@code null} without any. */
   private long @Nullable [] olderFragmentChecksums;
 
+  private @Nullable KeyValueLeafPage rows;
+  private @Nullable ShapeTable shapes;
+
   public RegionsOnlyPage(final long pageKey, final int revision, final int populatedSlotCount,
       final long fsstSymbolTableId, final RegionTable regions) {
     this(pageKey, revision, populatedSlotCount, fsstSymbolTableId, regions, null, false);
@@ -172,6 +176,35 @@ public final class RegionsOnlyPage implements AutoCloseable {
   /** @return the length of the stored checksum list */
   public int olderFragmentChecksumCount() {
     return olderFragmentChecksumCount & 0xFF;
+  }
+
+  private RegionsOnlyPage(final KeyValueLeafPage rows, final ShapeTable shapes) {
+    this(rows.getPageKey(), rows.getRevision(), 0, 0, new RegionTable(), null, false);
+    this.rows = rows;
+    this.shapes = shapes;
+  }
+
+  /**
+   * A fragment that has rows and no columns. It owns the page.
+   *
+   * @param rows a page that was read and is not opened
+   * @param shapes the shapes of the revision that is read
+   */
+  public static RegionsOnlyPage ofRows(final KeyValueLeafPage rows, final ShapeTable shapes) {
+    return new RegionsOnlyPage(rows, shapes);
+  }
+
+  /**
+   * The page of a fragment of rows, {@code null} for one that has columns. It is opened here and not before, because what the
+   * opener has found out about a page helps the scan that comes next, and only until another page is opened.
+   *
+   * @throws io.sirix.exception.SirixIOException if the page is damaged
+   */
+  public @Nullable KeyValueLeafPage rows() {
+    if (rows != null && rows.needsShapes()) {
+      rows.openRows(shapes);
+    }
+    return rows;
   }
 
   /** Whether this fragment defines {@code slot} at all — including as a deletion. */
@@ -428,6 +461,12 @@ public final class RegionsOnlyPage implements AutoCloseable {
       return;
     }
     closed = true;
-    regions.close();
+    try {
+      regions.close();
+    } finally {
+      if (rows != null) {
+        rows.close();
+      }
+    }
   }
 }

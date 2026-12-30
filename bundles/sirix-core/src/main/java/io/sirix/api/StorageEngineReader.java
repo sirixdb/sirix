@@ -332,6 +332,18 @@ public interface StorageEngineReader extends AutoCloseable {
    * @return the fragments' columns, newest first, or {@code null}
    */
   default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask) {
+    return getRecordPageFragmentRegions(indexLogKey, regionKindMask, false);
+  }
+
+  /**
+   * As {@link #getRecordPageFragmentRegions(IndexLogKey, int)}, for a caller that can also read fragments of rows. Those of its elements that are rows have {@link RegionsOnlyPage#rows()} and no
+   * columns. The answer is {@code null} when a scan has got the page this way before and its oldest fragment was one of
+   * rows: it is worth to be put together then.
+   *
+   * @param rowsToo whether the caller can read fragments of rows
+   */
+  default RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(IndexLogKey indexLogKey, int regionKindMask,
+      boolean rowsToo) {
     return null;
   }
 

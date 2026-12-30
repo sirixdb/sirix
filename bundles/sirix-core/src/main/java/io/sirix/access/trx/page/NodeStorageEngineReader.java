@@ -2746,7 +2746,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Override
   public RegionsOnlyPage @Nullable [] getRecordPageFragmentRegions(final IndexLogKey indexLogKey,
-      final int regionKindMask) {
+      final int regionKindMask, final boolean rowsToo) {
     assertNotClosed();
     if (trxIntentLog != null || indexLogKey.getIndexType() != IndexType.DOCUMENT
         || indexLogKey.getRecordPageKey() < 0) {
@@ -2772,7 +2772,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     if (rootPage.getShapeTableReference() != null) {
       final KeyValueLeafPage cached = resourceBufferManager.getRecordPageCache().get(reference);
-      if (cached != null && cached.holdsRows()) {
+      if (cached != null && cached.holdsRows() || reference.takeFragmentsScanned()) {
         return null; // it is put together already
       }
     }
@@ -2785,85 +2785,52 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           new PageReference().setKey(fragmentKeys.get(i - 1).key()).setDatabaseId(databaseId).setResourceId(resourceId);
     }
     hintDurableReferences(fragmentRefs, count - 1);
-    KeyValueLeafPage[] rows = null;
     try {
-      // The head comes first, for it has the checksums of the others (FMT-249). Rows go into the fragment cache if the page is read
-      // as rows after all, but columns that were read by then were read for nothing. So the other end of the chain, where rows are
-      // likely, comes next, and then the rest from old to new.
-      int recordsInColumns = 0;
-      int recordsInRows = 0;
       for (int step = 0; step < count; step++) {
-        final int i = step == 0
-            ? 0
+        // The head comes first, for it has the checksums of the others (FMT-249). For a caller that cannot read rows the oldest comes
+        // next: if that has rows, the columns of the others are not read.
+        final int i = rowsToo || step == 0
+            ? step
             : count - step;
         final PageReference fragmentReference = i == 0
             ? reference
             : fragmentRefs[i - 1];
         final RegionsOnlyPage fragment = readRegionsOrKeepRows(fragmentReference, regionKindMask, 0);
-        final KeyValueLeafPage rowsRead = rowsInHand;
-        if (rowsRead != null) {
+        final KeyValueLeafPage rows = rowsInHand;
+        if (rows != null) {
           rowsInHand = null;
-          if (rows == null) {
-            rows = new KeyValueLeafPage[count];
-          }
-          rows[i] = opened(i == 0
-              ? requireChecksumsOfHead(reference, rowsRead)
-              : rowsRead, reference);
-          if (i == 0 && rowsRead.getPageKey() != indexLogKey.getRecordPageKey()) {
-            throw foreignPage(indexLogKey.getRecordPageKey(), IndexType.DOCUMENT, rowsRead.getIndexType(), rowsRead.getPageKey());
-          }
           if (i == 0) {
-            takeChecksums(fragmentRefs, rowsRead.getOlderFragmentChecksums());
+            takeChecksums(fragmentRefs, requireChecksumsOfHead(reference, rows).getOlderFragmentChecksums());
           }
-          recordsInRows += rowsRead.getCachedPopulatedCount();
-          if (i == count - 1 || recordsInRows > Constants.NDP_NODE_COUNT / 2) {
-            keepFragmentsOfRows(rows, reference, fragmentRefs);
+          if (!rowsToo || !rows.getReferencesMap().isEmpty()) {
+            keepFragmentOfRows(opened(rows, reference), fragmentReference);
             closeRegionFragments(fragments);
             return null;
           }
-          continue;
-        }
-        if (i == 0) {
-          requireChecksumsOfHead(reference, fragment);
-          requireRequestedColumns(indexLogKey, fragment);
-        }
-        fragments[i] = fragment;
-        if (fragment == null || !fragment.hasSlotBitmap() || !fragment.hasCompleteColumnCoverage()) {
-          keepFragmentsOfRows(rows, reference, fragmentRefs);
-          closeRegionFragments(fragments);
-          return null;
-        }
-        if (i == 0) {
-          // Null after a bounded read, which happens only while nothing is verified.
-          takeChecksums(fragmentRefs, fragment.olderFragmentChecksums());
-        }
-        recordsInColumns += fragment.getPopulatedSlotCount();
-      }
-      if (rows != null) {
-        if (recordsInRows > recordsInColumns) {
-          keepFragmentsOfRows(rows, reference, fragmentRefs);
-          closeRegionFragments(fragments);
-          return null;
-        }
-        for (int i = 0; i < count; i++) {
-          if (rows[i] != null) {
-            fragments[i] = columnsOfRows(rows[i], regionKindMask);
-            if (fragments[i] == null) {
-              keepFragmentsOfRows(rows, reference, fragmentRefs);
-              closeRegionFragments(fragments);
-              return null;
-            }
+          fragments[i] = ofRows(rows, reference);
+          if (i == count - 1) {
+            reference.setFragmentsScanned();
+          }
+        } else {
+          if (i == 0) {
+            requireChecksumsOfHead(reference, fragment);
+          }
+          fragments[i] = fragment;
+          if (fragment == null || !fragment.hasSlotBitmap() || !fragment.hasCompleteColumnCoverage()) {
+            closeRegionFragments(fragments);
+            return null;
+          }
+          if (i == 0) {
+            // Null after a bounded read, which happens only while nothing is verified.
+            takeChecksums(fragmentRefs, fragment.olderFragmentChecksums());
           }
         }
-        closeFragmentsOfRows(rows);
+        if (i == 0) {
+          requireRequestedColumns(indexLogKey, fragments[0]);
+        }
       }
       return fragments;
     } catch (final RuntimeException | Error failure) {
-      try {
-        closeFragmentsOfRows(rows);
-      } catch (final RuntimeException | Error cleanupFailure) {
-        addSuppressedSafely(failure, cleanupFailure);
-      }
       try {
         closeRegionFragments(fragments);
       } catch (final RuntimeException | Error cleanupFailure) {
@@ -2873,64 +2840,32 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
   }
 
-  /**
-   * The columns of a fragment of rows, made of its records. It costs a walk over them, so it is for a few records on top of many
-   * whose columns are stored.
-   *
-   * @return {@code null} if the columns do not have all values
-   */
-  private @Nullable RegionsOnlyPage columnsOfRows(final KeyValueLeafPage rows, final int regionKindMask) {
-    if (!rows.getReferencesMap().isEmpty() || rows.getSlottedPage() == null) {
-      return null;
-    }
-    if ((regionKindMask & (RegionTable.maskOf(RegionTable.KIND_STRING)
-        | RegionTable.maskOf(RegionTable.KIND_STRING_DICT_SKETCH))) != 0) {
-      ensureFsstSymbolTable(rows);
-    }
-    rows.ensureRegionsFor(regionKindMask);
-    final RegionTable regions = rows.getRegionTable();
-    return regions == null || regions.isEmpty()
-        ? null
-        : serveFromCached(rows, rows.getPageKey(), regions);
-  }
-
-  /** Put fragments of rows where the page is put together from, which is what comes next. */
-  private void keepFragmentsOfRows(final KeyValueLeafPage @Nullable [] rows, final PageReference reference,
-      final PageReference[] fragmentRefs) {
-    if (rows == null) {
-      return;
-    }
-    for (int i = 0; i < rows.length; i++) {
-      final KeyValueLeafPage page = rows[i];
-      if (page == null) {
-        continue;
-      }
-      rows[i] = null;
-      final PageReference key;
-      if (i == 0) {
-        key = new PageReference().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
-        key.copyHashFrom(reference);
-      } else {
-        key = fragmentRefs[i - 1];
-      }
-      final KeyValueLeafPage kept =
-          resourceBufferManager.getRecordPageFragmentCache().getOrLoadAndGuard(key, _ -> page);
-      if (kept != null) {
-        kept.releaseGuard();
-      }
-      if (kept != page) {
-        page.close();
-      }
+  private RegionsOnlyPage ofRows(final KeyValueLeafPage rows, final PageReference reference) {
+    try {
+      return RegionsOnlyPage.ofRows(rows, shapesOfPage(reference));
+    } catch (final RuntimeException | Error failure) {
+      rows.close();
+      throw failure;
     }
   }
 
-  private static void closeFragmentsOfRows(final KeyValueLeafPage @Nullable [] rows) {
-    if (rows != null) {
-      for (final KeyValueLeafPage page : rows) {
-        if (page != null) {
-          page.close();
-        }
-      }
+  /** Put a fragment of rows where the page is put together from, which is what comes next. */
+  private void keepFragmentOfRows(final KeyValueLeafPage page, final PageReference reference) {
+    final PageReference key =
+        new PageReference().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
+    key.copyHashFrom(reference);
+    final KeyValueLeafPage kept;
+    try {
+      kept = resourceBufferManager.getRecordPageFragmentCache().getOrLoadAndGuard(key, _ -> page);
+    } catch (final RuntimeException | Error failure) {
+      page.close();
+      throw failure;
+    }
+    if (kept != null) {
+      kept.releaseGuard();
+    }
+    if (kept != page) {
+      page.close();
     }
   }
 
