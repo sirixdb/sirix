@@ -22,7 +22,7 @@ are those that change the same files under `src/main`.
 | 4 | Temporal aggregates in narrow columns | FMT-601 to FMT-605 | `61163601b` | `081d9df35` | part 6 (`HeapBits`) |
 | 5 | Node history | FMT-241 to FMT-243, with TXN-406, VER-104, VER-207, VER-208 | `0f4b2ce47`, then `532d6cce3` | `1441901fc`, then `7d24c9ce7` | part 6 (`BitUnpackSimd`, `NodeStorageEngineReader`, `PageKind`), part 7 (`PageKind`), main's 1682 (`VersioningType`) |
 | 6 | Index leaves in sections | FMT-233 to FMT-236 | `7b19d5e93` | `f90ae8c14` | part 7 (`PageKind`), `fb6c6a9e3` |
-| 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-617 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
+| 7 | Compact parent pages | FMT-228 to FMT-232, VER-305, VER-306, TXN-619 | `8d5714350` | `32794fac3` | `b481b64d1` (`SerializationType`) |
 
 Part 7 waits for its timing, so it came last. It is the easiest to take out.
 

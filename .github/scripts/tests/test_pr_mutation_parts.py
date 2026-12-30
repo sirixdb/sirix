@@ -168,7 +168,8 @@ class Checkout:
         for status, line, name, index in self.mutants:
             fields = {'klass': f'a.{name}', 'source': f'{name}.java', 'indexes': (index,)}
             if (f'{name}.java', line) in kept:
-                reported.append(mutant(status, line, **fields))
+                if status is not None:  # PIT can filter an equivalent mutant after the restriction.
+                    reported.append(mutant(status, line, **fields))
             else:
                 removed.append(census_record(line, **fields))
         report = path.parent / 'report/mutations.xml'
@@ -551,7 +552,54 @@ class JudgePartsTest(unittest.TestCase):
             self.assertEqual({module['state'] for module in results['modules']}, {'complete'})
             self.assertEqual(code, 1)
             self.assertIn('a.Foo:11', summary)
-            self.assertIn('no part measured it', summary)
+            self.assertIn('part 2 of 3 reported nothing for its lines', summary)
+
+    def test_a_part_with_only_filtered_equivalents_looks_like_a_lost_report(self):
+        with checkout() as work:
+            work.mutants = [('KILLED', 10, 'Foo', 1), (None, 11, 'Foo', 2), ('KILLED', 12, 'Foo', 3)]
+            whole, divided = self.both(work)
+            self.assertEqual((whole[0], divided[0]), (0, 1))
+            self.assertIn('part 2 of 3 reported nothing for its lines', divided[2])
+
+    def test_a_mutant_filtered_by_pit_after_line_selection_is_clean(self):
+        with checkout() as work:
+            work.mutants = [('KILLED', 10, 'Foo', 1), (None, 11, 'Foo', 2), ('KILLED', 12, 'Foo', 3),
+                            ('KILLED', 21, 'Other', 4)]
+            whole, divided = self.both(work)
+            self.assertEqual(whole[0], 0)
+            self.assertEqual(verdict(divided), verdict(whole))
+
+    def test_a_changed_line_missing_from_every_parts_map_fails(self):
+        divide = mutation.divide
+
+        def omit_line(selected, changed, size):
+            parts, bound = divide(selected, changed, size)
+            parts[1][CORE][SOURCE].remove(11)
+            return parts, bound
+
+        with patch.object(mutation, 'divide', omit_line):
+            code, results, summary = self.spoiled(lambda work: None)
+        self.assertEqual({module['state'] for module in results['modules']}, {'complete'})
+        self.assertEqual(code, 1)
+        self.assertIn('a.Foo:11', summary)
+        self.assertIn('no part measured it', summary)
+
+    def test_the_owning_part_alone_cannot_remove_a_mutant_on_its_line(self):
+        def remove(work):
+            directory = work.evidence / 'pr-mutation-part-2/sirix-core'
+            with (directory / mutation.CENSUS_FILE).open('a') as census:
+                census.write(census_record(11, indexes=(99,)) + '\n')
+
+        code, _, summary = self.spoiled(remove)
+        self.assertEqual(code, 1)
+        self.assertIn('a.Foo:11', summary)
+        self.assertNotIn('no part measured it', summary)
+
+    def test_a_generated_mutant_accounts_for_an_empty_report(self):
+        owner = {'_mutants': [], '_generated': {'generated': {}}, 'part': '1 of 2',
+                 '_part_lines': {('a', 'Foo.java'): {10}}}
+        other = {'_census': {('a.Foo',): {'source': 'Foo.java', 'line': 10}}}
+        self.assertIsNone(mutation.empty_part_violation(owner, [owner, other]))
 
     def test_only_a_changed_line_mutant_that_nobody_judged_is_named_and_once(self):
         source = 'src/main/kotlin/a/b/Foo.kt'
@@ -572,11 +620,20 @@ class JudgePartsTest(unittest.TestCase):
                       '_mutants': [{'identity': reported[0]}], '_generated': dict([generated]),
                       '_census': {**off_the_diff, **dict([lost])}},
                      {'module': CORE, 'sources': [source], 'state': 'complete', '_mutants': [],
+                      '_part_lines': {('a.b', 'Foo.kt'): {13}},
                       '_generated': {}, '_census': {**off_the_diff, **dict([reported, generated, lost])}}]
             changed = {CORE: {source: [10, 11, 12]}}
             found = list(mutation.unmeasured_mutants(Path(temp), parts, changed))
             self.assertEqual([result is parts[0] for result, _ in found], [True])
             self.assertTrue(found[0][1].startswith(f'a.b.Foo:12 ({lost[0][3]}) '), found[0][1])
+            # A different module can measure the same identity without covering this one.
+            query = Path(temp) / 'bundles/sirix-query' / source
+            query.parent.mkdir(parents=True)
+            query.write_text(path.read_text())
+            parts.append({'module': QUERY, 'sources': [source], 'state': 'complete',
+                          '_mutants': [{'identity': lost[0]}], '_generated': {}, '_census': {}})
+            changed[QUERY] = {source: [12]}
+            self.assertEqual(list(mutation.unmeasured_mutants(Path(temp), parts, changed)), found)
             parts[1]['state'] = 'timed out'
             self.assertEqual(list(mutation.unmeasured_mutants(Path(temp), parts, changed)), [])
 

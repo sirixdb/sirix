@@ -12,12 +12,15 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
+import io.sirix.service.ShredderTarget;
 import io.sirix.service.json.JsonNumber;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
@@ -714,21 +717,24 @@ public final class JsonShredder implements Callable<Long> {
     final long time = System.nanoTime();
     final var targetDatabasePath = Paths.get(args[1]);
     final var databaseConfig = new DatabaseConfiguration(targetDatabasePath);
-    Databases.removeDatabase(targetDatabasePath);
-    Databases.createJsonDatabase(databaseConfig);
-
-    try (final var db = Databases.openJsonDatabase(targetDatabasePath)) {
-      db.createResource(ResourceConfiguration.newBuilder("shredded").build());
-      try (final var resMgr = db.beginResourceSession("shredded"); final var wtx = resMgr.beginNodeTrx()) {
-        final var path = Paths.get(args[0]);
-        final var jsonReader = createFileReader(path);
-        final var shredder =
-            new JsonShredder.Builder(wtx, jsonReader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
-        shredder.call();
-      }
-    }
+    // spec: JAPI-311 -- a taken target is refused before the input is opened
+    ShredderTarget.fill(targetDatabasePath, Databases.createAndOpenJsonDatabase(databaseConfig),
+        database -> shredFile(Paths.get(args[0]), database));
 
     LOGWRAPPER.info(" done [" + (System.nanoTime() - time) / 1000000 + " ms].");
+  }
+
+  private static void shredFile(final Path file, final Database<JsonResourceSession> db) {
+    db.createResource(ResourceConfiguration.newBuilder("shredded").build());
+    try (final var resMgr = db.beginResourceSession("shredded");
+        final var wtx = resMgr.beginNodeTrx();
+        final var jsonReader = createFileReader(file)) {
+      final var shredder =
+          new JsonShredder.Builder(wtx, jsonReader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
+      shredder.call();
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
   }
 
   /**

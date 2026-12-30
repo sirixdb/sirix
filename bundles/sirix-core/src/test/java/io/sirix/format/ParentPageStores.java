@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Small stores with a known series of commits, and a walk over the pages their data file holds.
- * Shared by the tests of the stored form of child references (FMT-230, VER-305, TXN-617).
+ * Shared by the tests of the stored form of child references (FMT-230, VER-305, TXN-619).
  */
 public final class ParentPageStores {
 

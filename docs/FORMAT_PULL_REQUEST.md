@@ -65,7 +65,7 @@ key array for each entry.
 
 ### 7. Compact parent pages
 
-FMT-228 to FMT-232, VER-305, VER-306, TXN-617. A parent page stores its references in one block with a common base.
+FMT-228 to FMT-232, VER-305, VER-306, TXN-619. A parent page stores its references in one block with a common base.
 [Design and costs](COMPACT_REFERENCE_BLOCK.md). **Open until the timing**, and removable.
 
 ### 8. Repairs of the format audit

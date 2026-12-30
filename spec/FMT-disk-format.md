@@ -1073,7 +1073,7 @@ bytes. Pin one image per body.
 - **Code:** [ReferenceBlock.java](../bundles/sirix-core/src/main/java/io/sirix/page/ReferenceBlock.java):`summarize`, `writeHeader`, `writeReference`, `readBase`, `readHashForm`, `readReference`, `finish`; [SerializationType.java](../bundles/sirix-core/src/main/java/io/sirix/page/SerializationType.java):`DATA`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`HOT_INDIRECT_PAGE`
 - **Verified by:** [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java) (one hand-written image per refusal next to an accepted one; every one-byte change of a set of blocks is refused or is the image of what it decodes to: I2; heap and segment input); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java). **Planned:** the one-byte changes for the block of a HOT indirect page.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Extends FMT-207 to the block of FMT-228. The design for issue 1395 also asked a reader to refuse a key at or above the offset the page itself was read from. A page decoder is not told that offset, so the rule is the writer's (TXN-617) and is tested on the file, not enforced on read; enforcing it would cost one comparison per stored key when a page is loaded ([open choice](../docs/COMPACT_REFERENCE_BLOCK.md#open-choices)).
+- **Gap/note:** Extends FMT-207 to the block of FMT-228. The design for issue 1395 also asked a reader to refuse a key at or above the offset the page itself was read from. A page decoder is not told that offset, so the rule is the writer's (TXN-619) and is tested on the file, not enforced on read; enforcing it would cost one comparison per stored key when a page is loaded ([open choice](../docs/COMPACT_REFERENCE_BLOCK.md#open-choices)).
 
 Every image of a reference block that a reader accepts MUST be the image a 1.0 writer emits for
 the references it decodes to (FMT-404). A reader MUST therefore refuse, before it hands out the
@@ -2686,6 +2686,85 @@ a leaf page with many keys does.
 - **A half of several pages.** A half of a split leaf can be too large for one page and is then a
   subtree. The heights of all nodes above MUST count it (FMT-306).
 
+### FMT-310 — Order labels of projection rows
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ProjectionStructuralOrderDirectory.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionStructuralOrderDirectory.java):`Spread`, `relabelCluster`; [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java):`applyPendingMaintenance`; [ProjectionOrderLabelPatch.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionOrderLabelPatch.java):`apply`; [ProjectionIndexRowGroupCodec.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupCodec.java):`encodeOrderLabels`; [ProjectionIndexRowGroupPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowGroupPage.java):`forRewrite`; [ProjectionIndexHOTStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexHOTStorage.java):`putOrderLabels`; [RowGroupDescriptor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/RowGroupDescriptor.java):`withKeysSegment`
+- **Verified by:** [ProjectionOrderLabelTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelTest.java); [ProjectionOrderLabelPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPropertyTest.java); [ProjectionOrderHistoryPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionOrderHistoryPropertyTest.java); [ProjectionOrderLabelWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelWorkBudgetTest.java); [ProjectionStructuralOrderAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStructuralOrderAllocationTest.java); [ProjectionOrderLabelEncodingTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelEncodingTest.java); [ProjectionOrderLabelPatchTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionOrderLabelPatchTest.java)
+- **Evidence class:** code+test (counted relabelled rows)
+- **Gap/note:** One run of more than 2^30 - 2 new siblings between two labelled ones is refused.
+
+A projection keeps its rows in document order without the document's DeweyIDs. It gives each record,
+and each node on the way from the document root to a record (a **container**), a **local label**
+among its siblings. A local label is a sequence of divisions: a leading 1, which counts as one, then
+even ones, and an odd one at the end. The label of a row is the local labels from the root down to its
+record. FMT-404 applies: this requirement changes which labels are chosen and not how one is stored.
+
+1. **Order.** In every revision the rows of a projection MUST be in document order, no two rows MUST
+   share a label, and the label stored with a row MUST be the one its record and containers have.
+   A moved node whose local label equals either new neighbour's MUST get a new label. The two
+   bounds used to mint a label MUST be in strictly increasing order when both are present.
+   Maintenance MUST refuse equal or reversed bounds before writing into that interval.
+2. **No limit on edits.** Maintenance MUST NOT fail, and MUST NOT publish another order, because of
+   how many commits came before, how many records one commit or one transaction inserts, moves or
+   deletes, or where among their siblings they are placed. This holds for records and for containers,
+   as in `/orders/[]/lines/[]`, for inserts, moves and target-state imports, in JSON and XML.
+   During a batched structural change or identity import, labels MUST remain stable until every
+   removal and insertion batch has consumed its saved labels. Shortening MUST run only after all
+   final rows are installed, so relabelled descendants always have persisted membership.
+   For identity import the publication boundary is the importing commit. Its maintenance pass
+   MUST finish pending shortening before the new revision becomes visible.
+3. **Length.** At the end of a commit a local label that the transaction assigned MUST have at most 8
+   divisions, including the tail of an append run that crosses a division boundary.
+   `n` new siblings between two whose labels first differ in a division by at least
+   `2 * (n + 1)` MUST get labels that end in that division.
+4. **Cost.** Maintenance MUST NOT change the label of a row it neither inserted nor moved, unless a
+   new local label exceeds 8 divisions. It then relabels one **cluster**: the siblings whose local
+   labels start with the same `k` divisions, `2 <= k <= 7`, and which therefore have all been placed
+   there since that prefix came into use. `k` is the largest value for which the cluster holds at
+   most `32 * 8^(7-k)` rows (a container without rows counts as one), with no bound for `k = 2`. A
+   row that a load labelled is never in a cluster of another row. While fewer than 1,048,576 rows were placed under
+   one two-division prefix, a history relabels at most 48 rows for each row it places.
+5. **Usual patterns.** Placing single records or batches one after the other before the first sibling,
+   before one fixed sibling or after one fixed sibling MUST NOT relabel any row while fewer than
+   100,000 siblings are placed there.
+6. **Allocation.** Once storage has capacity, minting a run MUST need only the encoded slot per
+   sibling. Assembling a stored row label MUST reuse scratch space for the path and local labels.
+   An append sequence MUST need only its returned local IDs and their divisions. Insertion sorting
+   MUST use the label bytes directly without allocating a wrapper per record. Returned labels own
+   their bytes and divisions even after the next lookup. With the needed fences and key lanes
+   cached, finding the last leaf whose first label is strictly below a bound MUST allocate no
+   per-lookup storage and MUST NOT construct a splice position.
+   Front-coded KEYS readers MUST reuse bounded scratch for prefix and suffix lengths. Hydration
+   MUST transfer the reconstructed bytes and any correctly sized offsets to the result without
+   copying. Results MUST remain independent of the input segment and every other decode. All length
+   and order checks MUST apply even after reuse or a failed decode.
+   The KEYS writer MUST measure each adjacent pair's shared prefix once and reuse the result
+   in bounded scratch for mode selection, costing and emission. It MUST preserve the encoded
+   bytes, including the choice on equal sizes, even across nested or concurrent encodes.
+   A label copy MUST fill an exact fit. If space is short, it MUST return the negated byte
+   count and leave the destination unchanged, for stored and synthesized labels alike.
+   When rewriting a leaf with known labels, maintenance MUST reserve the label lane once for
+   the rows that fit, including the temporary four-byte ordinal of the last row. It MUST NOT
+   grow the buffer while copying those rows or reserve bytes for a following leaf. The same
+   row and byte limits apply to splitting, regardless of the reserved capacity.
+7. **Shortening in place.** When only labels change on ordinary sealed leaves, the writer MUST
+   keep every key and exception bit at its existing ordinal. It MUST check exact membership, fence
+   mirrors, label capacity and strict order within and between affected leaves and their neighbours
+   before publishing any replacement. This pass MUST NOT search for insertion positions, sort,
+   extract rows, allocate a label per row, modify membership, rewrite value columns or log value
+   changes. If a replacement cannot fit, conflicts with the persisted order or needs an open tail
+   folded, maintenance MUST use the general membership path. Corrupt input MUST still fail closed.
+   On this fallback a pure shortening batch MUST reuse its set of identities and one shared
+   all-columns mask. Membership tables with a known batch size MUST reserve that capacity up front.
+   With a cached lookup, staging MUST reuse label scratch whenever it fits. Growing a
+   leaf MUST copy at most a linear number of bytes, even when only the first label grows.
+   A successful label-only pass MUST advance the maintenance epoch once and respect the
+   telemetry setting. A publication failure MUST mark the writer for rollback and prevent
+   further maintenance in the failed transaction.
+
 ### FMT-401 — 1.0 format baseline
 
 - **Level:** MUST
@@ -3421,6 +3500,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-307 | [GlobalValueDictionaryHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryTest.java); [GlobalValueDictionaryHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHistoryPropertyTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryTailCowTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryTailCowTest.java) | partial |
 | FMT-308 | [GlobalValueDictionaryWriteWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/GlobalValueDictionaryWriteWorkBudgetTest.java); [GlobalValueDictionaryHeldIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryHeldIndexTest.java); [GlobalValueDictionaryProbeFrontTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryProbeFrontTest.java); [ProjectionStreamingGlobalDictionaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/ProjectionStreamingGlobalDictionaryTest.java); [GlobalValueDictionaryWriterBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/projection/GlobalValueDictionaryWriterBudgetTest.java) | partial |
 | FMT-309 | [HOTLargeValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValueInsertTest.java); [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java); [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java); [HOTUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUpperHalfTest.java); [HOTNodeCutPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTNodeCutPropertyTest.java); [HOTSmallValueInsertTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSmallValueInsertTest.java); [HOTSubInsertAllocationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTSubInsertAllocationTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTKeyInFrontOfUpperHalfTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeyInFrontOfUpperHalfTest.java) | partial |
+| FMT-310 | See [Order labels of projection rows](#fmt-310--order-labels-of-projection-rows) for verification and remaining gaps. | partial |
 | FMT-401 | [FormatVersionBaselineTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FormatVersionBaselineTest.java); [FormatRepairBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/FormatRepairBoundaryTest.java); [StorageTypeTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/StorageTypeTest.java); [InterruptedFirstCommitProofTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/InterruptedFirstCommitProofTest.java); [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java); [GoldenCompositePageTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenCompositePageTest.java) **Planned:** FormatBaselineConformance: mandatory later-reader compatibility with the frozen 1.0 corpus. | partial |
 | FMT-402 | Evidence and planned conformance: [FMT-402](#fmt-402--history-preserving-export-and-import). | partial |
 | FMT-403 | See [FMT-403 evidence and remaining gaps](#fmt-403--compatibility-after-10). | partial |

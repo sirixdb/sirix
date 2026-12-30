@@ -14,7 +14,6 @@ import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.index.IndexDef;
 import io.sirix.settings.Constants;
-import it.unimi.dsi.fastutil.ints.Int2IntMap;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathNode;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -1825,21 +1824,9 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * The next label of a build's own strictly increasing sequence.
-   *
-   * <p>
-   * {@link SirixDeweyID#newBetween(SirixDeweyID, SirixDeweyID)}'s open-ended branch advances the
-   * final division by an unchecked {@code int} addition, so a long enough append run wraps it
-   * negative and the sequence stops increasing — at which point the monotonicity check in
-   * {@link #appendExtractedRecord} aborts an otherwise valid build. A run that long is reachable: the
-   * sequence starts at division 17 and steps by the sibling distance, so a single-pass build of a
-   * corpus in the hundreds of millions of records crosses it.
-   *
-   * <p>
-   * Detect the wrap from the returned label rather than from the step size — the step is a mutable
-   * global — and carry into an additional division instead. The carried label is strictly greater
-   * because the previous label's divisions are its prefix, which is also how the persisted lane
-   * compares them, and the fresh final division restores the sequence's full range.
+   * The next label of a build's own strictly increasing sequence. Overflow handling and the
+   * label-shape invariant are owned by
+   * {@link ProjectionStructuralOrderDirectory.Accessor#nextAppendLabel(SirixDeweyID)}.
    */
   static SirixDeweyID nextSequentialOrderLabel(final @Nullable SirixDeweyID previous) {
     if (previous == null) {

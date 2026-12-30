@@ -53,6 +53,8 @@ final class LetMaterializationWorkBudgetTest {
   @TempDir
   Path directory;
 
+  private int runs;
+
   @Test
   void sh1Q3ScansOncePerEvaluationInsteadOfOncePerReference() {
     final String query = BitemporalQueries.all().get(2).text();
@@ -305,11 +307,13 @@ final class LetMaterializationWorkBudgetTest {
     }
   }
 
+  /** Each run stores its input anew, so each has a location of its own. */
   private Capture run(final String text, final int rows, final boolean enabled, final int evaluations) {
     final String previous = System.getProperty(ENABLED);
     System.setProperty(ENABLED, Boolean.toString(enabled));
     final Capture capture = new Capture();
-    try (final BasicJsonDBStore actual = BasicJsonDBStore.newBuilder().location(directory).build()) {
+    try (final BasicJsonDBStore actual =
+        BasicJsonDBStore.newBuilder().location(directory.resolve("run" + runs++)).build()) {
       final StringBuilder json = new StringBuilder(Math.max(2, rows * 100)).append('[');
       for (int i = 1; i <= rows; i++) {
         if (i > 1)

@@ -16,6 +16,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.ReplacementNames;
 import io.sirix.query.ImplicitRevisionResolver;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.NewDatabase;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
 import io.sirix.access.trx.node.AfterCommitState;
@@ -52,7 +53,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -61,6 +61,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
 import static io.sirix.query.StoreDatabasePaths.resolveForCreate;
@@ -593,20 +594,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public JsonDBCollection create(final String name) {
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
-    try {
-      if (!Databases.createJsonDatabase(dbConf)) {
-        if (Databases.existsDatabase(dbConf.getDatabaseFile())) {
-          throw new DocumentException("Document with name %s exists!", name);
-        }
-        throw new DocumentException("Could not create document with name %s", name);
-      }
-
-      final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
-      databases.add(database);
-
-      final JsonDBCollection collection = new JsonDBCollectionImpl(name, database, this);
-      addDatabase(collection, database);
-      return collection;
+    try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
+        final var created = createNew(name, dbConf)) {
+      final JsonDBCollection collection = new JsonDBCollectionImpl(name, created.database(), this);
+      addDatabase(collection, created.database());
+      return created.keep(collection);
     } catch (final SirixRuntimeException e) {
       throw new DocumentException(e, "Could not create document with name %s", name);
     }
@@ -619,11 +611,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public JsonDBCollection create(String collName, Path path, Object options) {
-    try (final JsonReader reader = JsonShredder.createFileReader(path)) {
-      return createCollection(collName, null, reader, options);
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
+    return createCollectionWithLoader(collName, null, fileLoader(path), options, null);
   }
 
   @Override
@@ -659,20 +647,24 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @Override
   public JsonDBCollection create(final String collName, final String optResName, final Path path) {
     final var options = new ArrayObject(new QNm[0], new Sequence[0]);
-    try (final JsonReader reader = JsonShredder.createFileReader(path)) {
-      return createCollection(collName, optResName, reader, options);
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
+    return createCollectionWithLoader(collName, optResName, fileLoader(path), options, null);
   }
 
   @Override
   public JsonDBCollection create(final String collName, final String optResName, final Path path, Object options) {
-    try (final JsonReader reader = JsonShredder.createFileReader(path)) {
-      return createCollection(collName, optResName, reader, options);
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
-    }
+    return createCollectionWithLoader(collName, optResName, fileLoader(path), options, null);
+  }
+
+  /** Loads a file, which it opens only once the database is this call's to fill. */
+  private static InitialJsonLoader fileLoader(final Path path) {
+    requireNonNull(path);
+    return wtx -> {
+      try (final JsonReader reader = JsonShredder.createFileReader(path)) {
+        wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
+      } catch (final IOException e) {
+        throw new UncheckedIOException(e);
+      }
+    };
   }
 
   @Override
@@ -800,31 +792,12 @@ public final class BasicJsonDBStore implements JsonDBStore {
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath)) {
-      createDatabase(collName, dbConf);
-      final var database = Databases.openJsonDatabase(dbPath);
-      databases.add(database);
-
-      final String resourceName;
-      if (optionalResourceName != null) {
-        final var resources = database.listResources();
-
-        final Optional<Path> hasResourceWithName =
-            resources.stream()
-                     .filter(resource -> resource.getFileName().toString().equals(optionalResourceName))
-                     .findFirst();
-
-        if (hasResourceWithName.isPresent()) {
-          int i = database.listResources().size() + 1;
-          resourceName = "resource" + i;
-        } else {
-          resourceName = optionalResourceName;
-        }
-      } else {
-        resourceName = "resource" + (database.listResources().size() + 1);
-      }
-
-      createResource(collName, resourceOptions, database, resourceName);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var database = created.database();
+      final String resourceName = optionalResourceName != null
+          ? optionalResourceName
+          : "resource1";
+      created.createResource(ResourceConfigurations.create(resourceName, resourceOptions));
 
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
@@ -835,7 +808,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
         if (resourceOptions.createsIndexes()) {
           createIndexesInOwnRevision(database, resourceName, collName, resourceOptions);
         }
-        return collection;
+        return created.keep(collection);
       }
 
       // Pass numberOfNodesBeforeAutoCommit so the shred commits incrementally.
@@ -880,9 +853,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
         }
         throw BasicJsonDBStore.<RuntimeException>rethrowUnchecked(loadFailure);
       }
-      return collection;
+      return created.keep(collection);
     } catch (final SirixException e) {
-      throw new DocumentException(e.getCause());
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -908,13 +881,6 @@ public final class BasicJsonDBStore implements JsonDBStore {
   @SuppressWarnings("unchecked")
   private static <T extends Throwable> T rethrowUnchecked(final Throwable failure) throws T {
     throw (T) failure;
-  }
-
-  private void createResource(final String collName, final Options resourceOptions,
-      final Database<JsonResourceSession> database, final String resourceName) {
-    if (!database.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
-      MutationAuthorization.requireStore(collName, resourceName, true);
-    }
   }
 
   /**
@@ -950,7 +916,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     for (final JsonReader reader : jsonReaders) {
       partitions.add(() -> reader);
     }
-    return createCollection(collName, partitions, options);
+    return createCollection(collName, () -> partitions, options);
   }
 
   @Override
@@ -960,13 +926,17 @@ public final class BasicJsonDBStore implements JsonDBStore {
     requireNonNull(options);
     final var partitions = new ArrayList<AcquiredJsonReader>(uris.size());
     try {
-      for (final String uri : uris) {
-        requireNonNull(uri);
-        partitions.add(new AcquiredJsonReader(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri)))));
-      }
-      return createCollection(collName, partitions, options);
-    } catch (final IOException failure) {
-      throw new UncheckedIOException(failure);
+      return createCollection(collName, () -> {
+        try {
+          for (final String uri : uris) {
+            requireNonNull(uri);
+            partitions.add(new AcquiredJsonReader(new JsonReader(Utf8.reader(URIHandler.getInputStream(uri)))));
+          }
+        } catch (final IOException failure) {
+          throw new UncheckedIOException(failure);
+        }
+        return partitions;
+      }, options);
     } finally {
       for (final AcquiredJsonReader partition : partitions) {
         partition.close();
@@ -1001,25 +971,24 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   private JsonDBCollection createCollection(final String collName,
-      final List<? extends Callable<JsonReader>> partitions, final Object options) {
+      final Supplier<? extends List<? extends Callable<JsonReader>>> acquirePartitions, final Object options) {
     // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath)) {
-      createDatabase(collName, dbConf);
-      final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
-      databases.add(database);
-      int numberOfResources = database.listResources().size();
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var partitions = acquirePartitions.get();
+      final var database = created.database();
       final var resourceNames = new ArrayList<String>(partitions.size());
-      for (int i = 0; i < partitions.size(); i++) {
-        resourceNames.add("resource" + (++numberOfResources));
+      for (int i = 1; i <= partitions.size(); i++) {
+        resourceNames.add("resource" + i);
       }
       // Hardened concurrent fan-out: all-or-nothing rollback + fail-fast collision check + bounded
       // pool, shared with the single-resource parallel shredder. Replaces a raw CompletableFuture
       // join that left a half-created database on any partition failure.
       // Requested name indexes are built in each shard's transaction before its final commit, so a
       // resource's content and its name indexes land in one revision.
+      created.expectResources(resourceNames);
       ParallelJsonShredder.shred(database, resourceNames, partitions,
           name -> ResourceConfigurations.create(name, resourceOptions), numberOfNodesBeforeAutoCommit, 0,
           AfterCommitState.KEEP_OPEN, wtx -> CreationIndexes.createBeforeCommit(wtx.getResourceSession(), wtx, collName,
@@ -1033,13 +1002,9 @@ public final class BasicJsonDBStore implements JsonDBStore {
       }
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
-      return collection;
-    } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
-    } catch (final SirixException e) {
-      throw new DocumentException(e.getCause() != null
-          ? e.getCause()
-          : e);
+      return created.keep(collection);
+    } catch (final SirixRuntimeException | SirixException e) {
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -1120,13 +1085,11 @@ public final class BasicJsonDBStore implements JsonDBStore {
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath)) {
-      createDatabase(collName, dbConf);
-      final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
-      databases.add(database);
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var database = created.database();
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
-      int i = database.listResources().size() + 1;
+      int i = 1;
       try (jsonStrings) {
         Str string;
         while ((string = jsonStrings.next()) != null) {
@@ -1135,23 +1098,21 @@ public final class BasicJsonDBStore implements JsonDBStore {
             continue;
           }
           final String resourceName = "resource" + i;
-          createResource(collName, database, JsonShredder.createStringReader(currentString), resourceName,
+          createResource(collName, created, JsonShredder.createStringReader(currentString), resourceName,
               resourceOptions);
           i++;
         }
       }
-      return collection;
+      return created.keep(collection);
     } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
+      throw NewDatabase.translateFailure(e);
     }
   }
 
-  private void createResource(String collName, final Database<JsonResourceSession> database, final JsonReader reader,
+  private void createResource(String collName, final NewDatabase<JsonResourceSession> created, final JsonReader reader,
       final String resourceName, final Options resourceOptions) {
-    if (!database.createResource(ResourceConfigurations.create(resourceName, resourceOptions))) {
-      MutationAuthorization.requireStore(collName, resourceName, true);
-    }
-    try (final JsonResourceSession resourceSession = database.beginResourceSession(resourceName);
+    created.createResource(ResourceConfigurations.create(resourceName, resourceOptions));
+    try (final JsonResourceSession resourceSession = created.database().beginResourceSession(resourceName);
         final JsonNodeTrx wtx = beginImportTrx(resourceSession)) {
       wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO);
       CreationIndexes.createBeforeCommit(resourceOptions, resourceSession, wtx, collName);
@@ -1167,18 +1128,15 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
     final Path dbPath = resolveForCreate(location.resolve(collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
-    try (var gate = MutationGate.acquireDatabase(dbPath)) {
-      createDatabase(collName, dbConf);
-      final var database = Databases.openJsonDatabase(dbConf.getDatabaseFile());
-      databases.add(database);
-      int numberOfResources = database.listResources().size();
+    try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf)) {
+      final var database = created.database();
       final var resourceNames = new ArrayList<String>();
       final var partitions = new ArrayList<Callable<JsonReader>>();
       try (paths) {
         Path path;
         while ((path = paths.next()) != null) {
           final Path currentPath = path;
-          resourceNames.add("resource" + (++numberOfResources));
+          resourceNames.add("resource" + (resourceNames.size() + 1));
           // Reader opened lazily on the worker thread and closed by the shredder.
           partitions.add(() -> JsonShredder.createFileReader(currentPath));
         }
@@ -1187,17 +1145,14 @@ public final class BasicJsonDBStore implements JsonDBStore {
       // single-resource parallel shredder. Replaces a raw CompletableFuture join that left a
       // half-created database on any partition failure (and never closed the file readers).
       final Options resourceOptions = options();
+      created.expectResources(resourceNames);
       ParallelJsonShredder.shred(database, resourceNames, partitions,
           name -> ResourceConfigurations.create(name, resourceOptions), numberOfNodesBeforeAutoCommit, 0);
       final JsonDBCollection collection = new JsonDBCollectionImpl(collName, database, this);
       addDatabase(collection, database);
-      return collection;
-    } catch (final SirixRuntimeException e) {
-      throw new DocumentException(e.getCause());
-    } catch (final SirixException e) {
-      throw new DocumentException(e.getCause() != null
-          ? e.getCause()
-          : e);
+      return created.keep(collection);
+    } catch (final SirixRuntimeException | SirixException e) {
+      throw NewDatabase.translateFailure(e);
     }
   }
 
@@ -1237,43 +1192,49 @@ public final class BasicJsonDBStore implements JsonDBStore {
     }
   }
 
-  private void createDatabase(final String name, final DatabaseConfiguration configuration) {
-    if (!Databases.createJsonDatabase(configuration)) {
-      removeIfExisting(name, configuration);
-      if (!Databases.createJsonDatabase(configuration)) {
-        throw new DocumentException("Could not create document with name %s", name);
-      }
-    }
+  /**
+   * Create the database {@code name}, which removes itself on close unless the caller keeps it
+   * (JAPI-311).
+   */
+  private NewDatabase<JsonResourceSession> createNew(final String name, final DatabaseConfiguration configuration) {
+    final NewDatabase<JsonResourceSession> created = NewDatabase.create(name, configuration,
+        Databases::createAndOpenJsonDatabase, () -> removeDatabase(name, configuration));
+    databases.add(created.database());
+    return created;
   }
 
   private boolean removeIfExisting(final String name, final DatabaseConfiguration dbConfig) {
     try (var gate = MutationGate.acquireDatabase(dbConfig.getDatabaseFile())) {
       if (Databases.existsDatabase(dbConfig.getDatabaseFile())) {
         MutationAuthorization.requireDelete(name);
-        try {
-          final var statisticsCatalog = StatisticsCatalog.getInstance();
-          statisticsCatalog.invalidateDatabase(name);
-          collectionPaths.removeIf(collectionPath -> {
-            if (collectionPath.path().equals(dbConfig.getDatabaseFile())) {
-              statisticsCatalog.invalidateDatabase(collectionPath.name());
-              return true;
-            }
-            return false;
-          });
-
-          final Predicate<Database<JsonResourceSession>> databasePredicate = currDatabase -> !currDatabase.isOpen()
-              || currDatabase.getDatabaseConfig().getDatabaseFile().equals(dbConfig.getDatabaseFile());
-
-          databases.removeIf(databasePredicate);
-          removeCollections(databasePredicate);
-          Databases.removeDatabase(dbConfig.getDatabaseFile());
-        } catch (final SirixRuntimeException e) {
-          throw new DocumentException(e);
-        }
+        removeDatabase(name, dbConfig);
         return true;
       }
 
       return false;
+    }
+  }
+
+  private void removeDatabase(final String name, final DatabaseConfiguration dbConfig) {
+    try {
+      final var statisticsCatalog = StatisticsCatalog.getInstance();
+      statisticsCatalog.invalidateDatabase(name);
+      collectionPaths.removeIf(collectionPath -> {
+        if (collectionPath.path().equals(dbConfig.getDatabaseFile())) {
+          statisticsCatalog.invalidateDatabase(collectionPath.name());
+          return true;
+        }
+        return false;
+      });
+
+      final Predicate<Database<JsonResourceSession>> databasePredicate = currDatabase -> !currDatabase.isOpen()
+          || currDatabase.getDatabaseConfig().getDatabaseFile().equals(dbConfig.getDatabaseFile());
+
+      databases.removeIf(databasePredicate);
+      removeCollections(databasePredicate);
+      Databases.removeDatabase(dbConfig.getDatabaseFile());
+    } catch (final SirixRuntimeException e) {
+      throw new DocumentException(e);
     }
   }
 
