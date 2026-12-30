@@ -315,10 +315,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private @Nullable KeyValueLeafPage rowsInHand;
   private long keyOfRowsInHand;
+  /** Whether the oldest fragment of the chain that was last asked for its columns was one of rows. */
+  private boolean oldestFragmentHadRows;
   private final Consumer<Page> keepRows = page -> rowsInHand = (KeyValueLeafPage) page;
-
-  /** Whether the fragments that were merged last had rows among them. A resource without shapes has none. */
-  private boolean lastChainHadRows = true;
 
   /**
    * Cached name page of this revision.
@@ -2743,14 +2742,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
     if (rootPage.getShapeTableReference() != null) {
-      // One fragment of rows refuses the columns of the page, and those that were read in front of it were read for nothing.
-      // So a chain is taken for one like the chain in front of it.
-      if (lastChainHadRows) {
-        return null;
-      }
       final KeyValueLeafPage cached = resourceBufferManager.getRecordPageCache().get(reference);
       if (cached != null && cached.holdsRows()) {
-        return null;
+        return null; // it is put together already
       }
     }
     final RegionsOnlyPage[] fragments = new RegionsOnlyPage[count];
@@ -2763,36 +2757,146 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
                                                .setResourceId(resourceId);
     }
     hintDurableReferences(fragmentRefs, count - 1);
+    KeyValueLeafPage[] rows = null;
     try {
-      final RegionsOnlyPage newest = readRegionsOrKeepRows(reference, regionKindMask, 0);
-      requireRequestedColumns(indexLogKey, newest);
-      fragments[0] = newest;
-      if (fragments[0] == null || !fragments[0].hasSlotBitmap() || !fragments[0].hasCompleteColumnCoverage()) {
-        closeRegionFragments(fragments);
-        return null;
-      }
-      for (int i = 1; i < count; i++) {
-        final RegionsOnlyPage fragment =
-            pageReader.readRegionsOnly(fragmentRefs[i - 1], resourceConfig, regionKindMask, 0);
-        if (fragment == null || !fragment.hasSlotBitmap() || !fragment.hasCompleteColumnCoverage()) {
-          if (fragment != null) {
-            fragment.close();
+      // Rows go into the fragment cache if the page is read as rows after all, but columns that were read by then were read for
+      // nothing. So it begins at the end of the chain where rows are likely, goes on with the other end, and then from old to new.
+      final boolean oldestFirst = oldestFragmentHadRows;
+      int recordsInColumns = 0;
+      int recordsInRows = 0;
+      for (int step = 0; step < count; step++) {
+        final int i = step == 0 == oldestFirst || step > 1
+            ? count - Math.max(1, step)
+            : 0;
+        final PageReference fragmentReference = i == 0
+            ? reference
+            : fragmentRefs[i - 1];
+        final RegionsOnlyPage fragment = readRegionsOrKeepRows(fragmentReference, regionKindMask, 0);
+        final KeyValueLeafPage rowsRead = rowsInHand;
+        if (rowsRead != null) {
+          rowsInHand = null;
+          if (rows == null) {
+            rows = new KeyValueLeafPage[count];
           }
+          rows[i] = opened(rowsRead, reference);
+          if (i == 0 && rowsRead.getPageKey() != indexLogKey.getRecordPageKey()) {
+            throw foreignPage(indexLogKey.getRecordPageKey(), IndexType.DOCUMENT, rowsRead.getIndexType(), rowsRead.getPageKey());
+          }
+          recordsInRows += rowsRead.getCachedPopulatedCount();
+          if (i == count - 1 || recordsInRows > Constants.NDP_NODE_COUNT / 2) {
+            oldestFragmentHadRows = i == count - 1;
+            keepFragmentsOfRows(rows, reference, fragmentRefs);
+            closeRegionFragments(fragments);
+            return null;
+          }
+          continue;
+        }
+        if (i == 0) {
+          requireRequestedColumns(indexLogKey, fragment);
+        }
+        fragments[i] = fragment;
+        if (fragment == null || !fragment.hasSlotBitmap() || !fragment.hasCompleteColumnCoverage()) {
+          keepFragmentsOfRows(rows, reference, fragmentRefs);
           closeRegionFragments(fragments);
           return null;
         }
-        fragments[i] = fragment;
+        recordsInColumns += fragment.getPopulatedSlotCount();
+        if (i == count - 1) {
+          oldestFragmentHadRows = false;
+        }
+      }
+      if (rows != null) {
+        if (recordsInRows > recordsInColumns) {
+          keepFragmentsOfRows(rows, reference, fragmentRefs);
+          closeRegionFragments(fragments);
+          return null;
+        }
+        for (int i = 0; i < count; i++) {
+          if (rows[i] != null) {
+            fragments[i] = columnsOfRows(rows[i], regionKindMask);
+            if (fragments[i] == null) {
+              keepFragmentsOfRows(rows, reference, fragmentRefs);
+              closeRegionFragments(fragments);
+              return null;
+            }
+          }
+        }
+        closeFragmentsOfRows(rows);
       }
       return fragments;
     } catch (final RuntimeException | Error failure) {
       try {
+        closeFragmentsOfRows(rows);
+      } catch (final RuntimeException | Error cleanupFailure) {
+        addSuppressedSafely(failure, cleanupFailure);
+      }
+      try {
         closeRegionFragments(fragments);
       } catch (final RuntimeException | Error cleanupFailure) {
-        if (cleanupFailure != failure) {
-          failure.addSuppressed(cleanupFailure);
-        }
+        addSuppressedSafely(failure, cleanupFailure);
       }
       throw failure;
+    }
+  }
+
+  /**
+   * The columns of a fragment of rows, made of its records. It costs a walk over them, so it is for a few records on top of many
+   * whose columns are stored.
+   *
+   * @return {@code null} if the columns do not have all values
+   */
+  private @Nullable RegionsOnlyPage columnsOfRows(final KeyValueLeafPage rows, final int regionKindMask) {
+    if (!rows.getReferencesMap().isEmpty() || rows.getSlottedPage() == null) {
+      return null;
+    }
+    if ((regionKindMask & (RegionTable.maskOf(RegionTable.KIND_STRING)
+        | RegionTable.maskOf(RegionTable.KIND_STRING_DICT_SKETCH))) != 0) {
+      ensureFsstSymbolTable(rows);
+    }
+    rows.ensureRegionsFor(regionKindMask);
+    final RegionTable regions = rows.getRegionTable();
+    return regions == null || regions.isEmpty()
+        ? null
+        : serveFromCached(rows, rows.getPageKey(), regions);
+  }
+
+  /** Put fragments of rows where the page is put together from, which is what comes next. */
+  private void keepFragmentsOfRows(final KeyValueLeafPage @Nullable [] rows, final PageReference reference,
+      final PageReference[] fragmentRefs) {
+    if (rows == null) {
+      return;
+    }
+    for (int i = 0; i < rows.length; i++) {
+      final KeyValueLeafPage page = rows[i];
+      if (page == null) {
+        continue;
+      }
+      rows[i] = null;
+      final PageReference key;
+      if (i == 0) {
+        key = new PageReference().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
+        key.copyHashFrom(reference);
+      } else {
+        key = fragmentRefs[i - 1];
+      }
+      final KeyValueLeafPage kept =
+          resourceBufferManager.getRecordPageFragmentCache().getOrLoadAndGuard(key, _ -> page);
+      if (kept != null) {
+        kept.releaseGuard();
+      }
+      if (kept != page) {
+        page.close();
+      }
+    }
+  }
+
+  private static void closeFragmentsOfRows(final KeyValueLeafPage @Nullable [] rows) {
+    if (rows != null) {
+      for (final KeyValueLeafPage page : rows) {
+        if (page != null) {
+          page.close();
+        }
+      }
     }
   }
 
@@ -3265,7 +3369,6 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       for (int i = 0; i < pages.size(); i++) {
         rows |= ((KeyValueLeafPage) pages.get(i)).holdsRows();
       }
-      lastChainHadRows = rows;
       if (rows) {
         versioningApproach.requireCompleteChain(pages, maxRevisionsToRestore);
         return KeyValueLeafPage.mergeRows(pages, revisionNumber, shapesOfPage(reference));
