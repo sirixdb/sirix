@@ -2,6 +2,7 @@ package io.sirix.rest.crud
 
 import io.brackit.query.atomic.QNm
 import io.sirix.access.Databases
+import io.sirix.spec.Verifies
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -18,6 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /** REST-501 and the path-summary operation in REST-101. */
+@Verifies("REST-501")
 internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
     @Test
     fun bundledAndServedOpenApiDescribeOneTypedOperation() = http {
@@ -61,6 +63,9 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         assertEquals("array", entries["type"])
         val row = entries.objectAt("items")
         assertEquals(setOf("nodeKey", "level", "path", "references", "segments"), row.required())
+        val references = row.objectAt("properties").objectAt("references")
+        assertEquals("int64", references["format"], "a stored count has 64 bits (FMT-502)")
+        assertEquals(Long.MAX_VALUE, (references["maximum"] as Number).toLong())
         val segments = row.objectAt("properties").objectAt("segments")
         assertEquals("array", segments["type"])
         assertEquals(1, segments["minItems"])
@@ -87,7 +92,6 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         }
     }
 
-    @PlannedRestPathSummary
     @Test
     fun headAndHistoricalSelectionsAreReadOnlyInBothFormats() {
         json("history", """{"old":1}""") {
@@ -121,7 +125,22 @@ internal class RestPathSummaryRequestConformance : RestPathSummaryFixture() {
         }
     }
 
-    @PlannedRestPathSummary
+    @Test
+    fun everyAcceptIsAnsweredWithTheOneJsonForm() {
+        json("format", """{"a":1}""")
+        xml("format", "<a/>")
+        http {
+            for (db in listOf("json", "xml")) {
+                val expected = summary(db, "format", 1)
+                assertEquals(1, expected.size)
+                for (accept in listOf(null, "*/*", "application/xml", "text/html,application/xml;q=0.9", "text/plain")) {
+                    assertEquals(expected, read(get("/$db/format/pathSummary", accept), 1), "$db, Accept: $accept")
+                }
+                assertError(get("/$db/absent/pathSummary", "application/xml"), 404)
+            }
+        }
+    }
+
     @Test
     fun aCommitAfterSelectionLeavesRowsAndEnvelopeAtTheSelectedHead() {
         json("pinned", """{"before":1,"retained":{"child":true}}""")

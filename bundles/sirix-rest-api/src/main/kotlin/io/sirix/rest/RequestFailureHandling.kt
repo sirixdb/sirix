@@ -188,6 +188,19 @@ internal const val COMMIT_OUTCOME_REFUSED_MESSAGE =
         "of this resource is unknown. The revision and the commit timestamp are those of that earlier " +
         "commit. The write may be sent again once the history of the resource has no commitOutcome member."
 
+/**
+ * Answers a request whose path or query string is not valid percent-encoding (REST-209). Vert.x decodes
+ * both while it selects a route, before any route's failure handler applies, and would end the response
+ * with a plain-text "Bad Request".
+ */
+internal fun undecodableRequestHandler(): Handler<RoutingContext> = Handler { ctx ->
+    endWithErrorResponse(
+        ctx.response(),
+        HttpResponseStatus.BAD_REQUEST.code(),
+        "The request path or query string is not valid percent-encoding"
+    )
+}
+
 internal fun endWithErrorResponse(
     response: HttpServerResponse,
     statusCode: Int,

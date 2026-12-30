@@ -2369,7 +2369,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     try {
       return PathSummaryReader.getInstance(storageEngineReader, this);
     } catch (final RuntimeException | Error failure) {
-      // TXN-205: the summary, which would close its reader, was never built.
+      // TXN-205, TXN-911 clause 5: the summary, which would close its reader, was never built.
       try {
         storageEngineReader.close();
       } catch (final RuntimeException | Error cleanupFailure) {
