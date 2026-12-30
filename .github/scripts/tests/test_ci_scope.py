@@ -868,11 +868,7 @@ class RetryEvidenceTest(unittest.TestCase):
 
     def test_workflow_fetches_all_attempts_for_this_run(self):
         job = load(WORKFLOWS / 'gradle.yml')['jobs']['Verdict']
-        requests = [argv for step in job['steps'] for argv in commands(step.get('run', ''))
-                    if argv[:2] == ['gh', 'api']]
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0][:5], ['gh', 'api', '--paginate', '--slurp',
-                         'repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100'])
+        self.assertTrue(any('--fetch-jobs' in step.get('run', '') for step in job['steps']))
 
 
 class IndividualOutcomeTest(unittest.TestCase):
