@@ -123,8 +123,9 @@ final class RowScanKernelsConformanceTest {
     int missing = 0;
     for (int recordIndex = 0; recordIndex < RECORDS; recordIndex++) {
       if (random.nextInt(8) == 0) {
-        // Never the first of them: each record can be found by its number.
-        missing = random.nextInt(1 << fields.size()) & random.nextInt(1 << fields.size()) & ~1;
+        final int some = random.nextInt(1 << fields.size());
+        // About a quarter of the fields, and never the first: each record can be found by its number.
+        missing = some & random.nextInt(1 << fields.size()) & ~1;
       }
       final Map<String, Object> values = new HashMap<>();
       json.append(recordIndex == 0
