@@ -1555,6 +1555,10 @@ here, for the page cache of the platform is left as it is; the campaigns of Clic
 - Scans read rows ([Scans](#scans)). `DirectPageScanner`, `ColumnarScanAxis`, `PageScanIterator`, `ColumnarPageExtractor`
   and `DocumentLongColumn` still make or ask for the slotted form; no query reaches them. Whoever wires one of them has to
   give it lanes first, or `expandedPages` in `RowScanWorkBudgetTest` will tell.
+- Values on pages of their own have an account of their memory (MEM-204). Whoever puts a reference into a page that exists, or takes one out, uses
+  `setPageReference` and `removeOverflowReference` of `KeyValueLeafPage`, which release what was there. A page that is put together from fragments shares
+  their reference objects in a new map: a value is charged once, and it goes with the first of these pages that is closed. The next read loads it again.
+  `LargeValuesOfRowPagesTest` holds this for pages of rows with all four versioning types.
 - A copy of a record that outlives its page has to be unbound first, in the row form as in the slotted one. With rows a forgotten `unbind()`
   is an error that names the page; with slots it can be a wrong value.
 - **A query that never ends, on `main` as here, on slots as on rows:** `for $u in jn:doc('db','r')[] let $k := $u.text group by $k return {"k":$k,"c":count($u)}`,

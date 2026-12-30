@@ -405,7 +405,7 @@ tests = ["io.sirix.page.NodeHistoryPageRefusalConformanceTest", "io.sirix.page.N
 
 [[association]]
 class = "io.sirix.page.StoredOverflowPages"
-tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest"]
+tests = ["io.sirix.access.trx.page.LargeValuesOfRowPagesTest", "io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest"]
 
 [[association]]
 class = "io.sirix.page.UberPageFormat"
