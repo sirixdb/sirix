@@ -2,6 +2,15 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [JAPI-313](JAPI-java-api.md#japi-313--a-load-keeps-the-content-of-an-xml-document) and
+  [JAPI-314](JAPI-java-api.md#japi-314--writing-out-an-xml-document-keeps-its-content), and amend
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). A load stores every text with
+  every character and the comments and processing instructions outside the root element; until now it
+  cut the ends of texts, dropped texts of white space only and stopped at the end of the root. The
+  option `dropWhitespaceOnlyText` leaves out texts of white space only. A copy of a document node
+  holds all of its children. That indentation is kept by default waits for the maintainer's decision.
+  An indented document stores more records than before; the form of a record does not change.
+
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic

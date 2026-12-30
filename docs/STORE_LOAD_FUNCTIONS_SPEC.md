@@ -251,6 +251,7 @@ is an object, it is the options object:
 | `commitTimestamp` | an `xs:dateTime` or its lexical form | commit timestamp, as the fifth argument |
 | `validFromPath`, `validToPath` | strings, given together | where a record's valid-time bounds are, in the path forms of [CONF-112](../spec/CONF-configuration.md#conf-112--valid-time-paths-of-an-xml-resource): `@name` is an attribute, `name` a direct child element |
 | `useConventionalValidTime` | a boolean, or `'true'`/`'false'` | with true, the paths are `@_validFrom` and `@_validTo`, and explicit paths are not used |
+| `dropWhitespaceOnlyText` | the boolean `true()` or `false()` | `xn:load` only: with true, text of white space only is left out of every loaded document; see [Text of white space only](#text-of-white-space-only) |
 
 An absent member keeps the store's setting, or leaves the commit metadata out. The settings apply
 to this call only and to every resource it creates, in a new and in an existing database; they
@@ -270,6 +271,32 @@ false.
 Nothing is created and no default is substituted. With an options object
 the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
 belongs in the object.
+
+### Text of white space only
+
+`xn:load`, `xn:replace-resource-from` and `xn:import` load a document and keep its content as
+[JAPI-313](../spec/JAPI-java-api.md#japi-313--a-load-keeps-the-content-of-an-xml-document) says,
+text of white space only included, whether the database exists or is created by the call. Each of
+them MUST accept `dropWhitespaceOnlyText` with the meaning of that requirement's option:
+
+```text
+xn:load($coll, $res, $sources, {"dropWhitespaceOnlyText": true()})
+xn:replace-resource-from($coll, $res, $source, {"dropWhitespaceOnlyText": true()})
+xn:import($coll, $res, $source, {"dropWhitespaceOnlyText": true()})
+```
+
+For `xn:replace-resource-from` the fourth argument is the commit message or an options object with
+the members `dropWhitespaceOnlyText`, `commitMessage` and `commitTimestamp`; with an object a fifth
+argument MUST be refused. For `xn:import` the object has this one member. An absent member, an
+absent argument and an empty sequence keep the text. A value that is not a boolean and an unknown
+member MUST be refused naming the member, before a database, resource or source is touched.
+
+The choice belongs to the call and is not stored. A resource loaded with it and updated by
+`xn:import` without it receives the indentation of the new document as new text.
+
+`xn:store` and `xn:replace-resource` store nodes, not a document's text. They MUST refuse the
+member. Whether white space between the constructors of a query becomes text is decided by the
+query's `boundary-space` declaration.
 
 ### JSON name-index option
 
