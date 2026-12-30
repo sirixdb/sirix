@@ -173,6 +173,10 @@
   down what a column's string dictionary promises in every revision. The second bounds what a
   transaction writes for it: the values added count, the number of flushes does not. No stored byte
   changes its form.
+- Add [FMT-310](FMT-disk-format.md#fmt-310--order-labels-of-projection-rows): the rows of a projection
+  are in document order in every revision, and its maintenance does not fail however many commits
+  insert or move records, however many each of them holds and wherever they are placed. States the
+  label length, amortized relabelling budget and scratch space reuse. The stored form is unchanged.
 
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   In the pull-request lane, a Java source whose changes are only comments and white space selects
