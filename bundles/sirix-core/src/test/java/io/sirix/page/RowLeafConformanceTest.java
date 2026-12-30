@@ -824,4 +824,32 @@ final class RowLeafConformanceTest {
       assertFalse(page.isReadable());
     });
   }
+
+  /** A page that is used again is an empty one: nothing of the rows it had is left, whether they had been expanded or not. */
+  @Test
+  void aPageThatIsUsedAgainHasNoneOfItsRows() {
+    forPages((slotted, open, random) -> {
+      final int slot = slotted.populatedSlots()[0];
+      final byte[] recordBytes = slotted.getSlotAsByteArray(slot);
+      for (final boolean expanded : new boolean[] {false, true}) {
+        final KeyValueLeafPage page = open.get();
+        try {
+          if (expanded) {
+            page.getSlottedPage();
+          }
+          page.reset();
+          assertEquals(0, page.populatedSlotCount());
+          assertEquals(0, page.populatedSlots().length);
+          assertFalse(page.holdsRows(), "the rows are still there");
+          assertNull(page.rows());
+          assertFalse(page.hasSlot(slot));
+          page.setSlotWithNodeKind(MemorySegment.ofArray(recordBytes), slot, slotted.getSlotNodeKindId(slot));
+          assertArrayEquals(new int[] {slot}, page.populatedSlots());
+          assertArrayEquals(recordBytes, page.getSlotAsByteArray(slot));
+        } finally {
+          page.close();
+        }
+      }
+    });
+  }
 }
