@@ -4966,7 +4966,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
     if (remaining < 0) {
       throw new IllegalStateException("Guard count underflow for page " + recordPageKey);
     }
-    if (remaining == 0 && isOrphaned) {
+    // MEM-104: a second reader may have taken its guard between the count and the mark. Behind the mark
+    // no guard succeeds any more, so only a zero seen after it is final.
+    if (remaining == 0 && isOrphaned && guardCount.get() == 0) {
       if (closed.compareAndSet(false, true)) {
         releaseMemory();
       }
@@ -5153,7 +5155,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /** Claim and perform exactly-once reclamation when no published side-map reader remains. */
   private @Nullable Throwable tryReleaseRetiredSideReferences() {
-    if (sideReferenceReaders.get() != 0
+    // The mark first: a zero seen before it may already be outdated by a reader that entered since.
+    if (sideReferenceLifecycle.get() != SIDE_REFERENCES_RETIRED || sideReferenceReaders.get() != 0
         || !sideReferenceLifecycle.compareAndSet(SIDE_REFERENCES_RETIRED, SIDE_REFERENCES_RELEASING)) {
       return null;
     }

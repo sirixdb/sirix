@@ -96,7 +96,9 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
 
   @Override
   public void close() {
-    owner.localDatabase.assertCanClose();
+    // Only what was opened through this handle closes with it. The last one closes the database, which
+    // looks at the rest.
+    resourceStore.assertCanClose();
     final long started = System.nanoTime();
     final long timeout = owner.localDatabase.getNotifications().getCloseTimeout().toNanos();
     synchronized (this) {

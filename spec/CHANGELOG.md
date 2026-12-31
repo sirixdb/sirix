@@ -85,6 +85,24 @@
   the empty one (`0xFE`) and names with U+0000 (`0xFD`) among them. No other key changes its form.
 - Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
   stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
+- Add [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress), and
+  amend [JAPI-103](JAPI-java-api.md#japi-103--handle-ownership) and
+  [JAPI-104](JAPI-java-api.md#japi-104--transaction-threading-boundary) for it. A close waits for the
+  change that another thread is making, at most for the close timeout, and never for an idle writer. It
+  goes between two records of a shredder or of the streaming import, and ahead of a load of JSON from a URI
+  whose connection stalls.
+  Afterwards the writer's next change fails and writes nothing. A thread cannot close a transaction from
+  inside its own `runLocked` or atomic operation; until now only self-committing writers refused that. A
+  self-committing writer refuses it for every session of its resource, as before; inside a change of
+  another writer the thread can close every other session and database handle. No stored byte changes.
+
+- Amend [JAPI-103](JAPI-java-api.md#japi-103--handle-ownership) and
+  [JAPI-104](JAPI-java-api.md#japi-104--transaction-threading-boundary). A read that runs while another
+  thread closes its session may succeed or fail and its answer is not to be used; the close gives back
+  all it held and changes nothing for other sessions. No stored byte changes.
+
+- Amend [MEM-104](MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety). It now says when a
+  retired page may be freed: its guard count is zero after the retirement mark. No stored byte changes.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.

@@ -146,6 +146,22 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     assertCanRetire(null);
   }
 
+  @Override
+  public final void assertCanClose() {
+    if (sharedSession == null) {
+      // The session of the database itself: every writer of the resource works on it.
+      assertCanRetire();
+      return;
+    }
+    assertNotInCommitCallback();
+    for (final Map.Entry<Integer, InternalNodeTrx<?>> entry : resourceWriters.entrySet()) {
+      final InternalNodeTrx<?> writer = entry.getValue();
+      if (writer.commitsByItself() || nodeTrxMap.get(entry.getKey()) == writer) {
+        writer.assertCanClose();
+      }
+    }
+  }
+
   private void assertCanRetire(final @Nullable InternalNodeTrx<?> executionOwner) {
     assertNotInCommitCallback();
     for (final InternalNodeTrx<?> writer : resourceWriters.values()) {
@@ -1879,7 +1895,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   // Keep staged ownership and first-failure handling explicit; cleanup must also run after Error.
   @SuppressWarnings("java:S1181")
   public void close() {
-    assertCanRetire();
+    assertCanClose();
     synchronized (this) {
       if (isClosed) {
         return;

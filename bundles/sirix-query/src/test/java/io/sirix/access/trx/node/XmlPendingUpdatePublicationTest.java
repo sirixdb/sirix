@@ -64,7 +64,6 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -186,8 +185,8 @@ final class XmlPendingUpdatePublicationTest {
         final Future<?> application = executor.submit(context::applyUpdates);
         try {
           assertTrue(changed.await(10, TimeUnit.SECONDS));
-          final ReentrantLock lock = (ReentrantLock) ((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock;
-          while (!lock.hasQueuedThreads() && !invalidCommit.get()) {
+          final TransactionExecutionLock lock = ((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock;
+          while (!lock.isAwaited() && !invalidCommit.get()) {
             Thread.onSpinWait();
           }
         } finally {

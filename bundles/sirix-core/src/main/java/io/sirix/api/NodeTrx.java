@@ -174,15 +174,16 @@ public interface NodeTrx extends NodeReadOnlyTrx {
 
   /**
    * Run {@code work} while holding this transaction's internal lock — the lock that serializes
-   * mutators and commits against a delay-scheduled auto-commit. Read-side coordination that touches
-   * transaction-owned state (e.g. wtx-visible index serving, which flushes pending index maintenance
-   * and navigates the transaction) must run under it, or it races the auto-commit thread.
-   * Post-publication notifications run asynchronously with independent committed read views and do
-   * not borrow this execution scope. Close must be called after this scope returns, so it cannot join
-   * the scheduler under an enclosing lock. Transactions configured without a lock are single-threaded
-   * by contract; the default simply runs {@code work}.
+   * mutators and commits against a delay-scheduled auto-commit and against a close by another thread.
+   * Read-side coordination that touches transaction-owned state (e.g. wtx-visible index serving,
+   * which flushes pending index maintenance and navigates the transaction) must run under it, or it
+   * races the auto-commit thread. Post-publication notifications run asynchronously with independent
+   * committed read views and do not borrow this execution scope. Close must be called after this
+   * scope returns, so it cannot join the scheduler under an enclosing lock; a close by another thread
+   * waits for the scope, for no longer than the close timeout. {@code spec: TXN-506}
    *
    * @param work the work to run under the transaction's lock
+   * @throws IllegalStateException if the transaction is closed; {@code work} does not run then
    */
   default void runLocked(Runnable work) {
     work.run();
@@ -257,7 +258,9 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   void close();
 
   /**
-   * Get the page read-write transaction.
+   * Get the page read-write transaction. If another thread can close this transaction or its session,
+   * write through it only inside {@link #runLocked(Runnable)}: a close does not see such a write
+   * otherwise. {@code spec: TXN-506}
    *
    * @return the page read-write transaction used for reading pages from the index structure(s)
    */

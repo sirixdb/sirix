@@ -126,11 +126,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   private volatile int closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
+  private static final VarHandle CURRENT_PAGE_GUARD_VH;
 
   static {
     try {
       CLOSE_INITIATED_VH =
           MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", int.class);
+      CURRENT_PAGE_GUARD_VH =
+          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "currentPageGuard", PageGuard.class);
     } catch (final ReflectiveOperationException e) {
       throw new ExceptionInInitializerError(e);
     }
@@ -917,7 +920,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         }
         return false;
       }
-      releaseCurrentPageGuard();
+      replaceCurrentPageGuard(newGuard);
       @SuppressWarnings("unchecked")
       final N node = (N) fromRecords;
       this.currentNode = node;
@@ -925,7 +928,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       this.currentNodeKey = nodeKey;
       this.currentSingleton = null;
       this.singletonMode = false;
-      this.currentPageGuard = newGuard;
       this.currentPage = page;
       this.currentPageKey = pageKey;
       return true;
@@ -1005,7 +1007,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     // Release previous page guard ONLY NOW (after we know the new page is valid)
-    releaseCurrentPageGuard();
+    replaceCurrentPageGuard(newGuard);
+    this.currentPage = page; // with the guard, so that a failure below leaves no page without one
+    this.currentPageKey = pageKey;
 
     if (isFlyweight) {
       final FlyweightNode fn = (FlyweightNode) singleton;
@@ -1030,9 +1034,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     // Update state - we're in singleton mode now with new page
-    this.currentPageGuard = newGuard;
-    this.currentPage = page;
-    this.currentPageKey = pageKey;
     this.currentSingleton = singleton;
     this.currentNodeKind = kind;
     this.currentNodeKey = nodeKey;
@@ -1266,10 +1267,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
-      if (currentPageGuard != null) {
-        currentPageGuard.close();
-        currentPageGuard = null;
-      }
+      assert currentPageGuard == null : "a write cursor gives pages back to its writer and holds no guard";
       currentPage = page;
       writer.releasePageForRead(previousPage);
     }
@@ -1477,14 +1475,38 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
-   * Release the current page guard if one is held. This allows the page to be evicted if needed.
+   * Release the current page guard if one is held. This allows the page to be evicted if needed. A
+   * session may be closed by another thread: one exchange decides which of the two threads takes the
+   * guard out of its field, and only that one gives it back (MEM-104).
    */
   protected void releaseCurrentPageGuard() {
-    if (currentPageGuard != null) {
-      currentPageGuard.close();
-      currentPageGuard = null;
+    final PageGuard guard = currentPageGuard == null
+        ? null
+        : (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
+    if (guard != null) {
       currentPage = null;
       currentPageKey = -1;
+      guard.close();
+    }
+  }
+
+  /**
+   * Hold the guard of the page the cursor moves to and give the one of the page it leaves back.
+   *
+   * <p>
+   * {@link #close()} sets its latch before it takes the guard, and this method stores the guard
+   * before it looks at the latch, so at least one of them gives it back. The exchange is the fence
+   * between the two. It is paid once per page, never by a move within a page.
+   * </p>
+   */
+  private void replaceCurrentPageGuard(final @Nullable PageGuard guard) {
+    final PageGuard previous = (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, guard);
+    if (previous != null) {
+      previous.close();
+    }
+    if (closeInitiated != 0) {
+      releaseCurrentPageGuard();
+      throw new IllegalStateException("Transaction is already closed.");
     }
   }
 
@@ -1978,11 +2000,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
     Throwable failure = null;
     try {
-      releaseCurrentPageGuard();
+      // Unconditional, because a plain look at the field could come before the latch is set.
+      final PageGuard guard = (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
+      if (guard != null) {
+        guard.close();
+      }
     } catch (final RuntimeException | Error e) {
       failure = e;
     } finally {
-      currentPageGuard = null;
       currentPage = null;
       currentPageKey = -1;
     }

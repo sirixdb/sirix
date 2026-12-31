@@ -63,7 +63,7 @@ public class ResourceStoreImpl<R extends ResourceSession<? extends NodeReadOnlyT
     notifications.assertNotInCallback();
     for (final R session : resourceSessions.values()) {
       if (session instanceof InternalResourceSession<?, ?> internal) {
-        internal.assertCanRetire();
+        internal.assertCanClose();
       }
     }
   }

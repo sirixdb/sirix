@@ -99,6 +99,7 @@ import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonItemShredder;
 import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -312,7 +313,7 @@ final class JsonNodeTrxImpl extends
       final InternalResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> resourceSession,
       final InternalJsonNodeReadOnlyTrx nodeReadTrx,
       @Nullable final PathSummaryWriter<JsonNodeReadOnlyTrx> pathSummaryWriter, final int maxNodeCount,
-      @Nullable final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
+      final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
       final JsonNodeHashing nodeHashing, final JsonNodeFactory nodeFactory, final AfterCommitState afterCommitState,
       final RecordToRevisionsIndex nodeToRevisionsIndex) {
     super(new JsonNodeTrxThreadFactory(), resourceSession.getResourceConfig().hashType, nodeReadTrx, nodeReadTrx,
@@ -383,6 +384,9 @@ final class JsonNodeTrxImpl extends
   private JsonNodeTrx insertSubtree(final JsonReader reader, final InsertPosition insertionPosition,
       final Commit commit, final CheckParentNode checkParentNode, final SkipRootToken doSkipRootJsonToken) {
     requireNonNull(reader);
+    if (reader instanceof final WaitingJsonReader waiting) {
+      waiting.loadInto(this);
+    }
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
       final var peekedJsonToken = reader.peek();
@@ -606,7 +610,11 @@ final class JsonNodeTrxImpl extends
         try {
           shredderExecutor.execute(skipRootJsonToken, insertionPosition);
         } finally {
-          endCountedOperation();
+          // A close that went first while the input was awaited has freed what the counts are written to
+          // (TXN-506).
+          if (!isClosed()) {
+            endCountedOperation();
+          }
         }
 
         moveToInsertedSubtree(nodeKey, insertionPosition);

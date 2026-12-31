@@ -46,6 +46,12 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
 
   @Override
   public XmlIndexController createIndexes(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx) {
+    // One change: a close waits for the whole build (TXN-506).
+    nodeWriteTrx.runLocked(() -> buildIndexes(indexDefs, nodeWriteTrx));
+    return this;
+  }
+
+  private void buildIndexes(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx) {
     // Validate before createIndexBuilders catalogues any definition or the shared traversal writes a
     // single index page. Unsupported lifecycle mixes therefore fail atomically at the API boundary.
     validateNewIndexDefinitions(indexDefs, nodeWriteTrx);
@@ -62,8 +68,6 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
 
     // Create index listeners for upcoming changes.
     createIndexListeners(indexDefs, nodeWriteTrx);
-
-    return this;
   }
 
   public XmlIndexController createProjectionIndexesAtLoadStart(final Set<IndexDef> indexDefs,
@@ -79,6 +83,13 @@ public final class XmlIndexController extends AbstractIndexController<XmlNodeRea
 
   private ProjectionBulkLoad[] armProjectionIndexesAtLoadStart(final Set<IndexDef> indexDefs,
       final XmlNodeTrx nodeWriteTrx, final long expectedRows) {
+    final ProjectionBulkLoad[][] armed = new ProjectionBulkLoad[1][];
+    nodeWriteTrx.runLocked(() -> armed[0] = armProjectionIndexes(indexDefs, nodeWriteTrx, expectedRows));
+    return armed[0];
+  }
+
+  private ProjectionBulkLoad[] armProjectionIndexes(final Set<IndexDef> indexDefs, final XmlNodeTrx nodeWriteTrx,
+      final long expectedRows) {
     final String resourceKey = nodeWriteTrx.getResourceSession().getResourceConfig().getResource().toString();
     for (final IndexDef indexDef : indexDefs) {
       if (!indexDef.isProjectionIndex()) {

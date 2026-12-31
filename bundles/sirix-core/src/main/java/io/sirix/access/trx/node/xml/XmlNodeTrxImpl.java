@@ -73,7 +73,6 @@ import io.sirix.utils.XMLToken;
 import io.sirix.utils.XmlNameResolver;
 import io.sirix.node.BytesOut;
 import io.sirix.node.Bytes;
-import org.jspecify.annotations.Nullable;
 
 import javax.xml.stream.XMLEventReader;
 import java.time.Duration;
@@ -146,7 +145,7 @@ final class XmlNodeTrxImpl extends
    */
   XmlNodeTrxImpl(final InternalResourceSession<XmlNodeReadOnlyTrx, XmlNodeTrx> resourceSession,
       final InternalXmlNodeReadOnlyTrx nodeReadOnlyTrx, final PathSummaryWriter<XmlNodeReadOnlyTrx> pathSummaryWriter,
-      final int maxNodeCount, @Nullable final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
+      final int maxNodeCount, final TransactionExecutionLock transactionLock, final Duration afterCommitDelay,
       final XmlNodeHashing nodeHashing, final XmlNodeFactory nodeFactory, final AfterCommitState afterCommitState,
       final RecordToRevisionsIndex nodeToRevisionsIndex) {
     super(Executors.defaultThreadFactory(), resourceSession.getResourceConfig().hashType, nodeReadOnlyTrx,

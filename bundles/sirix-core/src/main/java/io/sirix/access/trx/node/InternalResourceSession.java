@@ -149,6 +149,14 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
 
   void assertCanRetire();
 
+  /**
+   * Refuses to close this session from inside a change of a writer that would close with it, or of a
+   * writer of its resource that commits by itself. {@code spec: TXN-506} clause 6
+   *
+   * @throws IllegalStateException if this thread is inside such a change or a commit callback
+   */
+  void assertCanClose();
+
   DatabaseNotifications getNotifications();
 
   void runPreCommitCallback(Runnable callback);

@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.vertx.core.Future
 import io.vertx.core.Vertx
 import io.vertx.core.buffer.Buffer
 import io.vertx.junit5.VertxExtension
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.extension.ExtendWith
 import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
+import io.sirix.api.json.JsonNodeTrx
+import io.sirix.api.json.JsonResourceSession
 import io.sirix.service.json.serialize.JsonSerializer
 import io.sirix.service.json.serialize.JsonRecordSerializer
 import org.skyscreamer.jsonassert.JSONAssert
@@ -28,6 +31,9 @@ import java.nio.file.Path
 import java.nio.file.Paths
 import org.junit.jupiter.api.Assertions.assertDoesNotThrow
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import io.vertx.junit5.Timeout
 
@@ -1065,6 +1071,83 @@ class JsonStreamingShredderTest {
                     }
                 }
             }
+        }
+    }
+
+    /** An import on a worker thread, as the server runs it, beside other threads (TXN-506). */
+    @Nested
+    @DisplayName("Import beside a close")
+    inner class ImportBesideAClose {
+
+        @Test
+        @DisplayName("A stream that waits for the network holds up no close, and the import then fails")
+        @org.junit.jupiter.api.Timeout(60)
+        fun aCloseDoesNotWaitForTheNetwork() {
+            withResource { session, vertx ->
+                val wtx = session.beginNodeTrx()
+                val parser = JsonBodyParser()
+                val import = KotlinJsonStreamingShredder(wtx, parser, vertx).call()
+                parser.handle(Buffer.buffer("[1,2,3,"))
+                awaitNodes(wtx, 3)
+
+                session.close()
+                assertTrue(wtx.isClosed)
+
+                parser.handle(Buffer.buffer("4]"))
+                parser.end()
+                val failure = assertThrows(ExecutionException::class.java) { await(import) }
+                assertEquals(IllegalStateException::class.java, failure.cause!!.javaClass)
+            }
+            Databases.openJsonDatabase(databaseDirectory).use { database ->
+                database.beginResourceSession("shredded").use { assertEquals(0, it.mostRecentRevisionNumber) }
+            }
+        }
+
+        @Test
+        @DisplayName("After the import another thread commits what it has stored")
+        @org.junit.jupiter.api.Timeout(60)
+        fun anImportLeavesTheWriterFree() {
+            withResource { session, vertx ->
+                session.beginNodeTrx().use { wtx ->
+                    val parser = JsonBodyParser()
+                    val import = KotlinJsonStreamingShredder(wtx, parser, vertx).call()
+                    parser.handle(Buffer.buffer("[1,2,"))
+                    awaitNodes(wtx, 3)
+                    parser.handle(Buffer.buffer("3,4]"))
+                    parser.end()
+                    await(import)
+                    wtx.commit()
+                }
+                val stored = StringWriter()
+                JsonSerializer.Builder(session, stored).build().call()
+                assertEquals("[1,2,3,4]", stored.toString())
+            }
+        }
+
+        private fun withResource(work: (JsonResourceSession, Vertx) -> Unit) {
+            Databases.createJsonDatabase(DatabaseConfiguration(databaseDirectory))
+            val vertx = Vertx.vertx()
+            try {
+                Databases.openJsonDatabase(databaseDirectory).use { database ->
+                    database.createResource(ResourceConfiguration.Builder("shredded").build())
+                    database.beginResourceSession("shredded").use { work(it, vertx) }
+                }
+            } finally {
+                await(vertx.close())
+            }
+        }
+
+        /** The import holds the writer only while it has events, so this thread gets its turn in between. */
+        private fun awaitNodes(wtx: JsonNodeTrx, nodes: Long) {
+            var found = 0L
+            while (found < nodes) {
+                wtx.runLocked { found = wtx.maxNodeKey }
+                Thread.onSpinWait()
+            }
+        }
+
+        private fun await(future: Future<*>) {
+            future.toCompletionStage().toCompletableFuture().get(30, TimeUnit.SECONDS)
         }
     }
 

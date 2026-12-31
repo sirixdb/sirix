@@ -61,7 +61,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.Lock;
 import java.util.function.Consumer;
 
 import static io.sirix.utils.Preconditions.checkArgument;
@@ -108,8 +107,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private final ScheduledExecutorService commitScheduler;
 
-  private final TransactionExecutionLock executionLock;
-
   private final int transactionId;
 
   /**
@@ -149,10 +146,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   protected final Long2ObjectMap<DiffTuple> updateOperationsUnordered;
 
   /**
-   * An optional lock for all methods, if an automatic commit is issued.
+   * Held by every change, commit and close, so that a close frees nothing a change still writes to.
+   * The outermost change takes it; what it calls only counts. {@code spec: TXN-506}
    */
-  @Nullable
-  protected final Lock lock;
+  protected final TransactionExecutionLock lock;
 
   /**
    * Transaction state.
@@ -293,21 +290,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final R typeSpecificTrx, final InternalResourceSession<R, W> resourceSession,
       final AfterCommitState afterCommitState, final AbstractNodeHashing<N, R> nodeHashing,
       final PathSummaryWriter<R> pathSummaryWriter, final NF nodeFactory,
-      final RecordToRevisionsIndex nodeToRevisionsIndex, @Nullable final TransactionExecutionLock transactionLock,
+      final RecordToRevisionsIndex nodeToRevisionsIndex, final TransactionExecutionLock transactionLock,
       final Duration afterCommitDelay, final int maxNodeCount) {
     // Do not accept negative values.
     checkArgument(maxNodeCount >= 0, "Negative argument for maxNodeCount is not accepted.");
     checkArgument(!afterCommitDelay.isNegative(), "After commit delay cannot be negative");
-    this.executionLock = transactionLock == null
-        ? new TransactionExecutionLock()
-        : transactionLock;
-    this.commitScheduler = executionLock.newScheduler(threadFactory);
+    this.lock = requireNonNull(transactionLock);
+    this.commitScheduler = lock.newScheduler(threadFactory);
     this.hashType = hashType;
     this.nodeReadOnlyTrx = requireNonNull(nodeReadOnlyTrx);
     this.transactionId = nodeReadOnlyTrx.getId();
     this.typeSpecificTrx = typeSpecificTrx;
     this.resourceSession = requireNonNull(resourceSession);
-    this.lock = transactionLock;
     this.afterCommitState = requireNonNull(afterCommitState);
     this.storageEpochRotationSupported =
         supportsStorageEpochRotation(afterCommitState, resourceSession.getResourceConfig().getStorageType());
@@ -543,16 +537,37 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
+  public final void beginChange() {
+    lock.lock();
+  }
+
+  @Override
+  public final void letWaitingGoFirst() {
+    lock.letWaitingGoFirst();
+  }
+
+  @Override
+  public final boolean pauseChange() {
+    return lock.pause();
+  }
+
+  @Override
+  public final void resumeChange() {
+    lock.resume();
+  }
+
+  @Override
+  public final void endChange() {
+    lock.unlock();
+  }
+
+  @Override
   public void runLocked(final Runnable runnable) {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       runnable.run();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -561,9 +576,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * is defined by {@code XmlNodeTrx.beginAtomicOperation()}; the lock excludes timed publication.
    */
   public final void beginAtomicOperation() {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       nodeReadOnlyTrx.assertNotClosed();
       awaitPendingAsyncCommit();
@@ -573,9 +586,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       publicationScopeDepth++;
     } catch (final RuntimeException | Error failure) {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
       throw failure;
     }
   }
@@ -590,9 +601,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         publicationScopeOwner = null;
       }
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -609,9 +618,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public final void checkPrecondition(final WritePrecondition precondition) {
     requireNonNull(precondition, "precondition");
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       // Also refuses a closed writer: closing ends the running state.
       assertRunning();
@@ -625,9 +632,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         throw new SirixPreconditionFailedException(precondition, failure, currentIncarnationId, headRevision);
       }
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -857,9 +862,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @SuppressWarnings("java:S1181")
   public final void awaitPendingAsyncCommit() {
     resourceSession.assertNotInCommitCallback();
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
     try {
       asyncCommitPermit.acquireUninterruptibly();
       asyncCommitPermit.release();
@@ -885,9 +888,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         }
       }
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -1723,7 +1724,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     try {
       return rollbackInMemory();
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
   }
 
@@ -1832,7 +1833,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public W revertTo(final int revision) {
     resourceSession.assertNotInCommitCallback();
-    executionLock.lock();
+    lock.lock();
 
     try {
       nodeReadOnlyTrx.assertNotClosed();
@@ -1889,7 +1890,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       markStructuralMutation();
       afterRevert();
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
 
     return self();
@@ -1899,33 +1900,25 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   @Override
   public W addPreCommitHook(final PreCommitHook hook) {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
 
     try {
       preCommitHooks.add(requireNonNull(hook));
       return self();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
   @Override
   public W addPostCommitHook(final PostCommitHook hook) {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
 
     try {
       postCommitHooks.add(requireNonNull(hook));
       return self();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -1971,22 +1964,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         resourceSession.exitHistoryRetirement(previous);
       }
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
   }
 
   @Override
   public PathSummaryReader getPathSummary() {
-    if (lock != null) {
-      lock.lock();
-    }
+    lock.lock();
 
     try {
       return pathSummaryWriter.getPathSummary();
     } finally {
-      if (lock != null) {
-        lock.unlock();
-      }
+      lock.unlock();
     }
   }
 
@@ -2007,27 +1996,49 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
-  public final void assertCanClose() {
-    resourceSession.assertNotInCommitCallback();
-    executionLock.assertCanClose();
+  public final boolean commitsByItself() {
+    return isAutoCommitting;
   }
 
-  private void lockForLifecycle() {
+  @Override
+  public final void assertCanClose() {
+    resourceSession.assertNotInCommitCallback();
+    lock.assertCanClose();
+  }
+
+  /**
+   * Waits for the change that runs, at most for the close timeout. {@code spec: TXN-506} clause 2
+   *
+   * @param toClose whether a change that waits for its input may be taken over, as only a close may
+   * @return {@code false} if the transaction was closed meanwhile; then the lock is not held
+   */
+  private boolean lockWithinTimeout(final boolean toClose) {
+    final long nanos = resourceSession.getNotifications().getCloseTimeout().toNanos();
     try {
-      if (!executionLock.tryLock(resourceSession.getNotifications().getCloseTimeout().toNanos(),
-          TimeUnit.NANOSECONDS)) {
-        throw resourceSession.getNotifications().timeoutFailure();
-      }
+      final TransactionExecutionLock.Admission admission = toClose
+          ? lock.tryLockToClose(nanos)
+          : lock.tryLock(nanos);
+      return switch (admission) {
+        case TAKEN -> true;
+        case CLOSED -> false;
+        case TIMED_OUT -> throw resourceSession.getNotifications().timeoutFailure();
+      };
     } catch (final InterruptedException failure) {
       Thread.currentThread().interrupt();
       throw new SirixThreadedException(failure);
     }
   }
 
+  private void lockForLifecycle() {
+    if (!lockWithinTimeout(false)) {
+      throw new IllegalStateException("Transaction is already closed.");
+    }
+  }
+
   // An Error of a commit tells the caller as much as an exception does; it is rethrown.
   @SuppressWarnings("java:S1181")
   private void runCommit(final Runnable work) {
-    executionLock.lock();
+    lock.lock();
     try {
       work.run();
     } catch (final RuntimeException | Error failure) {
@@ -2037,7 +2048,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       throw failure;
     } finally {
-      executionLock.unlock();
+      lock.unlock();
     }
   }
 
@@ -2078,16 +2089,17 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     assertCanClose();
     Throwable failure = null;
     try {
-      lockForLifecycle();
-      try {
-        closeInMemory(abort);
-      } catch (final RuntimeException | Error e) {
-        failure = e;
-      } finally {
+      if (lockWithinTimeout(true)) {
         try {
-          executionLock.unlock();
+          closeInMemory(abort);
         } catch (final RuntimeException | Error e) {
-          failure = ShardedPageCache.retainCleanupFailure(failure, e);
+          failure = e;
+        } finally {
+          if (isClosed()) {
+            lock.close();
+          } else {
+            lock.endClose();
+          }
         }
       }
     } catch (final RuntimeException | Error e) {

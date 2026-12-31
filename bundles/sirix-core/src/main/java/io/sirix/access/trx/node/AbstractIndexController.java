@@ -533,10 +533,13 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public IndexController<R, W> dropIndexes(final Set<IndexDef> indexDefs, final W nodeWriteTrx) {
     requireNonNull(nodeWriteTrx);
-    if (indexDefs.isEmpty()) {
-      return this;
+    if (!indexDefs.isEmpty()) {
+      nodeWriteTrx.runLocked(() -> dropAll(indexDefs, nodeWriteTrx));
     }
+    return this;
+  }
 
+  private void dropAll(final Set<IndexDef> indexDefs, final W nodeWriteTrx) {
     final Set<IndexDef> dropping = new HashSet<>(indexDefs);
     for (final IndexDef existing : indexes.getIndexDefs()) {
       if (existing.isTemporalAggregateIndex()) {
@@ -606,8 +609,6 @@ public abstract class AbstractIndexController<R extends NodeReadOnlyTrx & NodeCu
     }
     refreshListenerSnapshots();
     bindAggregateDependents();
-
-    return this;
   }
 
   /**
