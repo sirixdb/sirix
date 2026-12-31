@@ -263,4 +263,49 @@ final class StoredOverflowPagesTest {
     }
   }
 
+  /**
+   * A changed link makes a record in the page longer. The page writes it again: with room to spare,
+   * with its exact length near the longest record of a page, or outside when it is too long. Whatever
+   * the slot had outside the page before is replaced each time.
+   */
+  @Test
+  void aRecordWrittenAgainReleasesTheCarrierOfItsSlot() {
+    final int slot = 7;
+    final long key = (1L << Constants.NDP_NODE_COUNT_EXPONENT) + slot;
+    final long absent = Fixed.NULL_NODE_KEY.getStandardProperty();
+    int inside = 0;
+    int outside = 0;
+    for (int length = 1; length <= PageConstants.MAX_RECORD_SIZE; length++) {
+      try (var arena = Arena.ofConfined();
+          var owner = new KeyValueLeafPage(1, IndexType.DOCUMENT,
+              ResourceConfiguration.newBuilder("overflowBudget").build(), 1, arena.allocate(65536), null)) {
+        final var record =
+            new StringNode(key, 0, 0, 1, absent, absent, 0, new byte[length], LongHashFunction.xx3(), (byte[]) null);
+        record.setWriteSingleton(true);
+        owner.setRecord(record);
+        if (owner.getRecord(slot) != null) {
+          continue; // too long for the page from the start
+        }
+        final var reference = new PageReference().setKey(0);
+        owner.setPageReference(key, reference);
+        final var payload = new OverflowPage(new byte[32]);
+        StoredOverflowPages.GLOBAL.retain(reference, payload, owner, key, 1, 1);
+        assertSame(payload, reference.getPage());
+        record.setRightSiblingKey(key + 1_000_000);
+        assertNull(reference.getPage(), "value of " + length + " bytes");
+        assertNull(owner.getPageReference(key), "value of " + length + " bytes");
+        if (owner.getRecord(slot) instanceof StringNode kept) {
+          assertEquals(key + 1_000_000, kept.getRightSiblingKey());
+          assertEquals(length, kept.getRawValue().length);
+          outside++;
+        } else {
+          assertEquals(key + 1_000_000, record.getRightSiblingKey());
+          assertEquals(length, record.getRawValue().length);
+          inside++;
+        }
+      }
+    }
+    assertTrue(inside > 0 && outside > 0, inside + " inside, " + outside + " outside");
+  }
+
 }

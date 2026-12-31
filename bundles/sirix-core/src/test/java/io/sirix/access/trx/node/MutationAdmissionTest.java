@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.brackit.query.atomic.QNm;
+import com.google.gson.stream.JsonReader;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -32,6 +33,8 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Fixed;
 import io.sirix.spec.Verifies;
+import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -383,6 +386,11 @@ final class MutationAdmissionTest {
       final State before = State.of(writer);
       refuse(writer, () -> assertSame(writer, call.action.apply(writer, source)));
       assertEquals(before, State.of(writer));
+      // The streaming import of the REST server inserts record by record with this switch on.
+      ((InternalNodeTrx<?>) writer).setBulkInsertion(true);
+      refuse(writer, () -> assertSame(writer, call.action.apply(writer, source)));
+      assertEquals(before, State.of(writer));
+      ((InternalNodeTrx<?>) writer).setBulkInsertion(false);
 
       writer.rollback();
       call.position.accept(writer);
@@ -417,6 +425,11 @@ final class MutationAdmissionTest {
       final State before = State.of(writer);
       refuse(writer, () -> assertSame(writer, call.action.apply(writer, source)));
       assertEquals(before, State.of(writer));
+      // The streaming import of the REST server inserts record by record with this switch on.
+      ((InternalNodeTrx<?>) writer).setBulkInsertion(true);
+      refuse(writer, () -> assertSame(writer, call.action.apply(writer, source)));
+      assertEquals(before, State.of(writer));
+      ((InternalNodeTrx<?>) writer).setBulkInsertion(false);
 
       writer.rollback();
       call.position.accept(writer);
@@ -514,6 +527,27 @@ final class MutationAdmissionTest {
         refuse(writer, call);
         assertEquals(before, State.of(writer));
       }
+      writer.rollback();
+    });
+  }
+
+  /** The input of an import may come out of the writer itself, whose change then fails half-way. */
+  @Test
+  @Verifies("TXN-308")
+  void anImportWhoseInputMakesTheWriterRollbackOnlyIsRefusedBeforeItCounts() {
+    withJson(-1, (session, writer, source) -> {
+      go(writer, 0);
+      final State before = State.of(writer);
+      final JsonReader input = new JsonReader(new StringReader("{\"x\":1}") {
+        @Override
+        public int read(final char[] buffer, final int offset, final int length) throws IOException {
+          writer.markRollbackOnly(new IllegalStateException("half-way"));
+          return super.read(buffer, offset, length);
+        }
+      });
+      assertThrowsExactly(SirixUsageException.class,
+          () -> writer.insertSubtreeAsFirstChild(input, JsonNodeTrx.Commit.NO));
+      assertEquals(before, State.of(writer));
       writer.rollback();
     });
   }
