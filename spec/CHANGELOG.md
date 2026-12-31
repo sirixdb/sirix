@@ -7,8 +7,8 @@
   commit walked the whole HOT leaf cache for every leaf that a split had made.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A line of a source
   whose mutants cost many times the usual counts as several lines when the parts of a mutation analysis are sized,
-  and a lane has at most 128 parts and no longer 64. Five of 43 parts of a large pull request held 400 lines of
-  such sources and ran out of 80 minutes.
+  and a lane has at most 128 parts and no longer 64. Six of 43 parts of a large pull request held up to 400 lines
+  of such sources and ran out of 80 minutes.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
   has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
   again, which took a third of the 40 minutes and more.

@@ -155,6 +155,10 @@ SOURCE_LINE_WEIGHT = {'sirix-core': {
     'src/main/java/io/sirix/page/PageFragmentKeyImpl.java': 8,
     'src/main/java/io/sirix/page/PageKind.java': 8,
     'src/main/java/io/sirix/page/ReferenceBlock.java': 2,
+    'src/main/java/io/sirix/page/pax/BitUnpackSimd.java': 2,
+    'src/main/java/io/sirix/page/pax/HeapBits.java': 2,
+    'src/main/java/io/sirix/service/json/replay/JsonReplayEarlierStates.java': 2,
+    'src/main/java/io/sirix/settings/VersioningType.java': 8,
 }}
 PART_LIMIT = 128
 PART_FILE = 'part.json'
