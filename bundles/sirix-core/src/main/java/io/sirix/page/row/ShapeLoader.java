@@ -73,7 +73,7 @@ final class ShapeLoader {
   // directory (ShapeStore.has).
   @SuppressWarnings("java:S3077")
   private volatile ShapeStore store;
-  /** How many bytes the shapes took that this loader has read, and how many records they have. */
+  /** How many bytes the shapes took that this loader has taken from its segments, and how many records they have. */
   private long bytesRead;
   private long recordsRead;
   private long shapesRead;
@@ -189,7 +189,7 @@ final class ShapeLoader {
     final int index = number - part.first;
     if (index < part.next) {
       part.reader.moveTo(part.starts[index]);
-      takeNext(part, number, part.reader.next());
+      takeNext(part, number, part.reader.next(), part.starts[index]);
     } else {
       readUpTo(part, index);
       final int records = part.reader.next();
@@ -197,8 +197,7 @@ final class ShapeLoader {
         // Before the shape is taken: a page that names it is refused each time.
         part.reader.requireEnd(segments.shapes()[segment]);
       }
-      count(part, records);
-      takeNext(part, number, records);
+      takeNext(part, number, records, part.startOfNext);
       part.advance();
     }
     if (part.missing > 0) {
@@ -210,7 +209,7 @@ final class ShapeLoader {
   private void readUpTo(final Part part, final int index) {
     part.reader.moveTo(part.startOfNext);
     while (part.next < index) {
-      count(part, part.reader.readOver());
+      part.reader.readOver();
       if (store.has(part.first + part.next)) {
         // It was loaded before the segment had to be read again.
         part.missing--;
@@ -220,13 +219,10 @@ final class ShapeLoader {
     }
   }
 
-  private void count(final Part part, final int records) {
-    bytesRead += part.reader.position() - part.startOfNext;
+  private void takeNext(final Part part, final int number, final int records, final int start) {
+    bytesRead += part.reader.position() - start;
     recordsRead += records;
     shapesRead++;
-  }
-
-  private void takeNext(final Part part, final int number, final int records) {
     take(number, part.reader.entries(), 0, records, withSpare(recordsRead * Math.max(0, asked) / shapesRead),
         expectedRecords());
     part.missing--;

@@ -117,10 +117,9 @@ public final class ShapeReader {
   /**
    * Go behind the next shape. Its fields are not checked: only their number is, by which its end is found. Whoever needs the shape reads it.
    *
-   * @return its records
    * @throws IllegalStateException if it is not found where the shape ends
    */
-  int readOver() {
+  void readOver() {
     final int records = records();
     for (int recordIndex = 0; recordIndex < records; recordIndex++) {
       if ((windowEnd - position) / RECORD_BYTES == 0 && windowEnd != length) {
@@ -148,7 +147,6 @@ public final class ShapeReader {
       }
       position = windowAt + at;
     }
-    return records;
   }
 
   private void requireKindFits(final int kind, final int fields, final int recordIndex, final int records) {
@@ -277,11 +275,11 @@ public final class ShapeReader {
 
   /** Read on at the start of a shape that was read before, or behind the last of those. */
   void moveTo(final int start) {
-    if (start < windowAt || start > windowEnd) {
+    if (start != position) {
+      position = start;
       // The next byte is read into the window.
       windowEnd = start;
     }
-    position = start;
   }
 
   /** How many bytes are read. */
