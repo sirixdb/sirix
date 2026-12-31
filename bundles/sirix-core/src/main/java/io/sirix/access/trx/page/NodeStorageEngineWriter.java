@@ -3039,8 +3039,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       return true;
     }
     final DocumentPageForms forms = requireNonNull(spilledPageForms);
-    // Who read the page before the commit left it here, with the numbers of the spill file.
-    reference.setPage(null);
     // Behind a pipeline the numbers cannot be reached.
     return config.byteHandlePipeline.isEmpty() && storagePageReaderWriter.copySpilledPage(config, reference, bufferBytes,
         image -> forms.store(image, shapeAppender()));

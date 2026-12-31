@@ -12,14 +12,20 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
+import io.sirix.cache.PageGuard;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.DeflateCompressor;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.row.RowPage;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -40,11 +46,15 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -112,19 +122,111 @@ final class SpilledRowPagesConformanceTest {
     assertArrayEquals(plain.file(), spilled.file());
   }
 
-  /** Threads make the images then, so the numbers may differ, but not what has one. */
+  /** The frames of all sizes that someone has. */
+  private static long liveFrames() {
+    final FrameSlotAllocator allocator = assertInstanceOf(FrameSlotAllocator.class, Allocators.getInstance());
+    long live = 0;
+    for (int i = 0; i < FrameSlotAllocator.SIZE_CLASSES.length; i++) {
+      live += allocator.liveSlotCount(i);
+    }
+    return live;
+  }
+
+  /**
+   * Threads make the images then, so the numbers may differ, but not what has one. A spilled page is read back to be made again, and
+   * nobody has it afterwards.
+   */
   @Test
   void aStoreWithABytePipelineHasTheSameShapes() throws IOException {
     final Path seed = seed(ResourceConfiguration.newBuilder("resource")
                                                 .byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor())),
         0);
     final Written plain = write(seed, "plain", false);
+    Databases.clearGlobalCaches();
+    final long frames = liveFrames();
     final Written spilled = write(seed, "spilled", true);
+    Databases.clearGlobalCaches();
+    assertEquals(frames, liveFrames());
     assertEquals(plain.values(), spilled.values());
     for (int revision = 0; revision < plain.shapes().size(); revision++) {
       final Set<Shape> shapes = new HashSet<>(plain.shapes().get(revision));
       assertEquals(shapes, new HashSet<>(spilled.shapes().get(revision)));
       assertEquals(shapes.size(), spilled.shapes().get(revision).size(), "a shape has two numbers");
+    }
+  }
+
+  /**
+   * FMT-265: the commit copies the image of a spilled page if the table has all of its shapes, and asks the page again if not. All
+   * pages here are for rows and do not change after they were spilled, so each one that is asked again brings a shape.
+   */
+  @Test
+  void aCommitCopiesTheImagesOfSpilledPages() throws IOException {
+    final Set<Long> spilled = ConcurrentHashMap.newKeySet();
+    final Set<Long> askedAgain = ConcurrentHashMap.newKeySet();
+    final AtomicBoolean commits = new AtomicBoolean();
+    final Path store = seed(ResourceConfiguration.newBuilder("resource"), 0);
+    StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
+    try (final ForcedForms _ = ForcedForms.on((pageKey, _) -> {
+      if (!commits.get()) {
+        spilled.add(pageKey);
+      } else if (spilled.contains(pageKey)) {
+        askedAgain.add(pageKey);
+      }
+      return true;
+    });
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(store, USER);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(
+          JsonShredder.createStringReader("[0" + ",{\"a\":\"text\",\"b\":1}".repeat(40_000) + ']'), JsonNodeTrx.Commit.NO);
+      spill(writer, true);
+      assertTrue(spilled.size() > 100, "pages: " + spilled.size());
+      commits.set(true);
+      writer.commit();
+      final int added = shapes(session, session.getMostRecentRevisionNumber()).size();
+      assertTrue(added > 0 && askedAgain.size() <= added, askedAgain.size() + " pages asked again for " + added + " shapes");
+    }
+  }
+
+  /**
+   * A writer that reads its spilled pages before the commit opens them with the numbers of the spill file. Whoever reads the
+   * revision after the commit, in the same session, gets pages with the numbers of its table.
+   */
+  @Test
+  void aPageThatWasReadBeforeTheCommitHasTheNumbersOfTheTableAfterIt() throws IOException {
+    final Path store = seed(ResourceConfiguration.newBuilder("resource"), 0);
+    StorageEpochTestSupport.setPlainTransactionBound(StorageEpochTestSupport.IMPORT_BOUND);
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store, USER);
+        final JsonResourceSession session = database.beginResourceSession("resource")) {
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final Random random = new Random(8);
+        final List<Long> objects = load(writer, 0, random);
+        spill(writer, true);
+        for (int i = 0; i < objects.size(); i++) {
+          if (i / OBJECTS_OF_A_GROUP % KEPT != KEPT - 1) {
+            setText(writer, objects.get(i), text(random, 500));
+          }
+        }
+        spill(writer, true);
+        values(writer);
+        writer.commit();
+      }
+      try (final NodeStorageEngineReader reader = (NodeStorageEngineReader) session.beginStorageEngineReader()) {
+        final List<Shape> shapes = ShapeFixture.shapes(reader.shapes());
+        final long last = reader.getActualRevisionRootPage().getMaxNodeKeyInDocumentIndex();
+        int pages = 0;
+        for (long nodeKey = 0; nodeKey <= last; nodeKey += Constants.NDP_NODE_COUNT) {
+          final KeyValueLeafPage page = reader.acquireDocumentPage(nodeKey);
+          assertNotNull(page);
+          final RowPage rows = page.rows();
+          if (rows != null) {
+            pages++;
+            assertEquals(shapes, ShapeFixture.shapes(rows.shapes()), "page " + page.getPageKey());
+          }
+          assertTrue(PageGuard.release(page));
+        }
+        assertTrue(pages > 0, "no page of rows");
+      }
     }
   }
 

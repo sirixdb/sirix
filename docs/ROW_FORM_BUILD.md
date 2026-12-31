@@ -1708,6 +1708,44 @@ opening for one scan, and the list of checksums of a row page. Three gaps have a
 page was opened (the test asked for something else first); a value without its overflow page that a scan meets first; and a merge that leaves the shapes
 their numbers, which must not make a list of them. A condition in `RowPageImage.readFront` could be left out: with or without a list one more byte is needed.
 
+### The joined state with the storage base
+
+With the storage base, the joined format and the scans merged, the lines that this branch changes against its parts gave 944 mutants, asked again in the state of `cb653997f`. 640 were found
+and 40 had an entry. The other 264 had no test that decided them, or none that PIT had been given: a run takes the tests that are named to it, and one with every
+test of a class as wide as `KeyValueLeafPage` does not end. They were asked again in parts, each with the tests that fit it, and what a part left was put into the source by hand, one
+mutant after the other, on compiled classes. Lines beside the open ones are counted with them, so the parts add up to more:
+
+| Part | Mutants | Found in its run | Found by hand, by a test named for it | Code that is gone | Entry |
+|---|---:|---:|---:|---:|---:|
+| `AbstractNodeReadOnlyTrx`, `AbstractResourceSession` | 41 | 31 | 10 | | |
+| `NodeStorageEngineReader` and its forwarding classes | 50 | 44 | 5 | 1 | |
+| `JsonNodeReadOnlyTrxImpl` | 35 | 33 | 1 | 1 | |
+| `KeyValueLeafPage` | 47 | 26 | 16 | 5 | |
+| `PageKind` | 35 | 17 | 14 | | 4 |
+| node views, `VersioningType`, the classes of `page.row` | 73 | 57 | 16 | | |
+| `FileChannelWriter` | 8 | 6 | | | 2 |
+| `NodeStorageEngineWriter` | WRITERROW |
+
+"Found by hand" means that a test failed with the mutant in place, and passes without it. Of those tests about half were there and only not named to the run; the others are new. Five of the six
+new entries' mutants return the constant that the method returns anyway.
+
+What the work showed about the code:
+
+- **One defect.** A new cursor did not take over the page of rows it stands on, and its first move looked the page up once more
+  ([write-up](postmortems/new-cursor-beside-its-row.md)). Two conditions that nothing decided led to it: the branch was dead.
+- Needless code, now gone: a page of rows had a way of its own to count and to list its slots, which gave what the way of every page gives; a record beside the heap was asked for in the heap too;
+  the reader asked a page twice whether it still has its records; the page that a chain of fragments begins with was compared inside the loop, behind a condition; and the read of several pages opened
+  rows at two places.
+- Everything else was right, but no test held it: that the regions of a slotted page stay with it, that the numbers of a path are a column for each type in the bound, that an entry of a history leaves no
+  overflow page behind, that columns of another page are refused, that a process forgets the shapes of what it cuts off.
+
+What it showed about the tools:
+
+- Shrinking of jqwik is off in a run of PIT. A property that fails under a mutant shrank for minutes, and the mutant counted as found by the time limit.
+- PIT ends a process whose heap is nearly full and counts the mutant as found. `SpilledRowPagesConformanceTest` fills the table of shapes, so nothing that it says there is taken: the writer's
+  mutants were tried by hand.
+- A name of a class that does not exist is no fault for PIT. `KeyValueLeafTest.java` holds `KeyValueLeafPageTest`, and a list with the name of the file left the whole class without a test.
+
 ## Timing it
 
 ```

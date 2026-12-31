@@ -5060,3 +5060,25 @@ description = "replaced boolean return with true for io/sirix/page/PageKind$1::w
 kind = "equivalent"
 checked_at = "cb653997fb407a1db42f6961c984de2725ccd8ac"
 justification = """The mutant returns true where the method returns the constant true: the same program."""
+
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelWriter"
+method = "copySpilled"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/node/BytesOut;Ljava/util/function/Predicate;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [173]
+description = "replaced boolean return with false for io/sirix/io/filechannel/FileChannelWriter::copySpilled"
+kind = "equivalent"
+checked_at = "6ed85aa38e7b8528ca5e030767ff1450a277dbe0"
+justification = """The mutant returns false where the method returns the constant false: the same program."""
+
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelWriter"
+method = "copySpilled"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/node/BytesOut;Ljava/util/function/Predicate;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [270]
+description = "replaced boolean return with true for io/sirix/io/filechannel/FileChannelWriter::copySpilled"
+kind = "equivalent"
+checked_at = "6ed85aa38e7b8528ca5e030767ff1450a277dbe0"
+justification = """The mutant returns true where the method returns the constant true: the same program."""
