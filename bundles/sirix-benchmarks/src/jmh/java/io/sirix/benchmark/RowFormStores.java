@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -65,6 +66,44 @@ public final class RowFormStores {
       document.append(10 + i % 13).append(':').append(10 + i % 49).append(':').append(10 + i % 47).append("Z\"");
       document.append(",\"open\":").append((i & 1) == 0).append(",\"none\":null,\"part\":{\"count\":").append(i % 31);
       document.append("},\"list\":[").append(i % 997).append(",\"tag ").append(i % 7).append("\",true,null]}");
+    }
+    return document.append(']').toString();
+  }
+
+  /**
+   * Contracts, one shape for all, each with a note that no other one has. Rows take a tenth less than slots here, so this is the load in
+   * which the choice of the form costs most.
+   */
+  static String contracts(final int records) {
+    final Random random = new Random(1);
+    final String[] states = {"open", "signed", "closed"};
+    final StringBuilder document = new StringBuilder(records * 144).append('[');
+    for (int i = 0; i < records; i++) {
+      document.append(i == 0
+          ? "{\"id\":"
+          : ",{\"id\":").append(i).append(",\"supplier\":\"S-").append(1_000 + random.nextInt(500));
+      document.append("\",\"amount\":").append(random.nextInt(1_000_000)).append(",\"from\":\"2024-").append(10 + random.nextInt(3));
+      document.append('-').append(10 + random.nextInt(18)).append("T00:00:00Z\",\"state\":\"");
+      document.append(states[random.nextInt(states.length)]).append("\",\"active\":").append(random.nextBoolean());
+      document.append(",\"note\":\"contract ").append(random.nextInt()).append("\"}");
+    }
+    return document.append(']').toString();
+  }
+
+  /** Records with some of 40 fields, others in each, so that rows share no shape and the pages stay slotted. */
+  static String fieldsOfTheirOwn(final int records) {
+    final Random random = new Random(2);
+    final StringBuilder document = new StringBuilder(records * 176).append('[');
+    for (int i = 0; i < records; i++) {
+      document.append(i == 0
+          ? "{\"id\":"
+          : ",{\"id\":").append(i);
+      for (int field = 0; field < 40; field++) {
+        if (random.nextInt(8) == 0) {
+          document.append(",\"f").append(field).append("\":\"").append(Long.toHexString(random.nextLong())).append('"');
+        }
+      }
+      document.append('}');
     }
     return document.append(']').toString();
   }

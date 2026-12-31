@@ -323,9 +323,40 @@ The rule is now (FMT-265): rows if the page and its new shapes take no more than
 body is made, and a quarter of a byte for each record. The body is about half of the work, so a page that is smaller than that needs one form only. And if fewer than one in eight of the first rows has a known shape, the row form
 stops after 256 of the 1,024 records. Both follow from the records and the shapes that were met before, never from time.
 
-Instructions of a load for each page, thousands, first compiler, all threads; pages are in brackets that were made in both forms:
+Instructions of a load for each page of 1,024 nodes, millions. With the first compiler all threads are counted, with the top compiler only what Java does, for its own work would hide the
+rest. Bytes for each page are those of the file:
 
-(table follows with the counts of this version)
+| Data | First compiler: main | now | | Top compiler: main | now | | Bytes a page: main | with the tenth | now |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Supply History 1 | 58.99 | 51.40 | -12.9 % | 14.06 | 12.48 | -11.2 % | 2,208.6 | 903.9 | 903.9 |
+| generated contracts | 61.00 | 59.05 | **-3.2 %** (+6.8 %) | 14.90 | 14.01 | **-6.0 %** (+12 %) | 5,164.1 | 4,697.5 | 4,631.0 |
+| ClickBench | 67.24 | 67.10 | -0.2 % | 15.70 | 15.01 | -4.4 % | 4,399.1 | 3,010.5 | 2,992.0 |
+| JSONBench | 63.19 | 60.08 | -4.9 % | 16.71 | 15.94 | -4.6 % | 15,544.1 | 8,932.5 | 8,932.5 |
+| GitHub events | 72.25 | 72.92 | +0.9 % | 18.69 | 18.91 | +1.2 % | 19,964.5 | 19,950.9 | 19,950.9 |
+| hexadecimal texts | 67.60 | 63.56 | -6.0 % | - | - | | 24,714.2 | 15,182.8 | 15,182.8 |
+| UUIDs | 69.19 | 69.39 | +0.3 % | - | - | | 20,611.8 | 12,790.2 | 12,790.2 |
+| long texts of words | 76.16 | 73.85 | -3.0 % | 18.32 | 18.23 | -0.5 % | 69,619.5 | 69,613.6 | 67,809.9 |
+| lines of a log | 71.27 | 71.11 | -0.2 % | - | - | | 9,146.5 | 9,140.3 | 9,140.3 |
+| short values | 63.95 | 55.93 | -12.5 % | 15.50 | 14.29 | -7.8 % | 7,016.1 | 5,045.2 | 5,045.2 |
+| fields of their own | 66.08 | 64.03 | **-3.1 %** (+15 %) | 16.83 | 17.01 | **+1.1 %** (+10 %) | 21,978.7 | 21,974.3 | 21,974.3 |
+
+In brackets: with the tenth. Loads of 100 to 1,500 objects a commit, so that the counts end; ClickBench with the top compiler has 1,500 rows and GitHub 600 events. No store has grown. Of the
+generated pages 1 of 157 is made in both forms now, of ClickBench 39 of 415 (83 before). The page that is left twice comes first after a start, when no page has shown what fits.
+
+What is above main: GitHub events 1.2 % and fields of their own 1.1 %. There the writer looks at the first 256 records of a page, or makes the first page of the load twice, and then stores the slotted form. In a load of 120 GitHub
+events, seven pages, two of them are made twice, and that is 5 % with the top compiler (21.98 and 20.91) and 0.9 % with the first; it does not come back in the pages after them.
+
+Where the instructions of the generated contracts went with the tenth, thousands for each page:
+
+| Step | First compiler | Top compiler |
+|---|---:|---:|
+| Taking the records apart | 4,541 | 1,832 |
+| Rows and shapes | 255 | 102 |
+| Columns, dictionaries, times | 579 | 111 |
+| Choosing the form | 776 | 433 |
+| The rest of the row form | 339 | 19 |
+
+The slotted form of the same page came on top of all of them. Dictionaries and shapes were the small part.
 
 The price of the choice, for the maintainer to confirm:
 
@@ -1062,9 +1093,7 @@ came in between concerns the first opening of a page only.
 
 **What is above `main` in these stores.** In sum no workload is, neither cold nor warm, neither in instructions nor in allocated bytes; first-level misses are 2 % above for cold ClickBench and JSONBench. Of single queries:
 
-- *Cold, instructions:* ClickBench Q0 (1.03), Q4 (1.10), Q8 (1.08), Q12 (1.07), Q16 (1.08), Q32 (1.07) and Q40 (1.11). Each is the first query of its process, after 12 runs for warming up, so much of it still runs in code of the first
-  compiler. After 150 runs, in processes of their own, all of them are below `main`: Q0 15.1 and 16.0 million instructions, Q4 28.6 and 28.9, Q8 39.3 and 40.2, Q12 43.8 and 45.2, Q16 45.1 and 46.0, Q32 56.3 and 57.0, Q40 27.5 and 28.2. Their first-level
-  misses are 2 to 9 % above.
+- *Cold, instructions, until the checksum was repaired:* ClickBench Q0 (1.03), Q4 (1.10), Q8 (1.08), Q12 (1.07), Q16 (1.08), Q32 (1.07) and Q40 (1.11), each after 12 runs. See [The first query of a process](#the-first-query-of-a-process).
 - *Cold, allocation:* ClickBench Q24, Q25, Q26 and Q36, 1.02 each, and Supply History 1 Q8, 1.14 (see below).
 - *Warm, instructions:* Supply History 1 Q6 (1.09, see below) and Q4 (1.03); ClickBench Q20 (1.04), Q31, Q36, Q38, Q39 and Q4 (1.02 each); Supply History 1 Q8 (1.02); five more by less than 1 %. Two runs of one query differ by up to 3 %.
 - *Warm, allocation:* Supply History 1 Q6, 1.01.
@@ -1078,6 +1107,13 @@ Q4 with 1.02 each. In this run Q24, Q25 and Q26 allocate 1.01 cold, Q36 1.03, Su
 nearly all queries of the two workloads were above `main`, by 2 to 64 % in allocation and by up to 19 % in instructions, and the sum of JSONBench by 1 %. The loader takes only the shapes now that a page names, and only looks for the end of
 those in front of them (FMT-267). The counts above did not show it: they are of stores in which a cold query reads thousands of pages
 ([post-mortem](postmortems/cold-query-loaded-the-shapes-in-front.md)).
+
+#### The first query of a process
+
+Millions of instructions of the thread that runs the query, by what executed them; compilers and garbage collection run in threads of their own. Each count is a process with empty caches of the engine
+before each run. *Before* had the checksum of a page in one method, *now* has it in two:
+
+(first query table)
 
 **Supply History 1 Q6 warm was 9 to 10 % above main, and it was not the rows.** Q6 asks 25 publications, each in a revision of its own. The page cache takes the root of an index only
 under a key that names its revision, and `getTemporalAggregateIndexPage` and `getChangeLogIndexPage` of `NodeStorageEngineReader` were the only two that asked without one. So each run read both roots of all 25

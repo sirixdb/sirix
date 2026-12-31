@@ -1,0 +1,133 @@
+# Text of the pull request for the row form (landing 3)
+
+To be copied into the pull request when it is opened, against main after landing 1 (joined format) and landing 2 (storage base). Everything below the line is the text. No pull request has been opened.
+Title: `feat: store document pages as rows of shared shapes (page kinds 22 and 23)`
+
+---
+
+## What does this PR do?
+
+A document page of a JSON resource keeps a heap of records today, one for each node, with the links, the name and the value written out each time. Most pages hold records that look alike. This
+change stores such a page as rows: the layout of a record, its *shape*, is stored once in a table of the resource, and the page holds columns of values. The cursor, the axes and the scans read
+rows where they stand; nothing is unpacked first.
+
+What a caller sees:
+
+- The same answers, the same node keys, the same revisions, the same API. There is no setting.
+- Stores are smaller: ClickBench 24 %, JSONBench 31 %, Supply History 1 42 %, without any index left out.
+- No read, axis or commit takes more instructions than on main. A small commit takes 41 to 58 % less, the opening of a page 94 % less.
+- A page for which rows do not pay stays in the slotted form of today. The writer decides that page by page from the records alone, so the same input gives the same bytes.
+
+## Related issue
+
+None is named here. Context: the on-disk format of 1.0 is fixed on 10 January, and it lands in three parts. This is the third. `spec/FMT-disk-format.md` has the rules.
+
+## Type of change
+
+- [ ] Bug fix (non-breaking change that fixes an issue)
+- [x] New feature (non-breaking change that adds functionality)
+- [x] Breaking change (fix or feature that changes existing behavior): stores of earlier development versions are refused, as before each format change until 1.0
+- [x] Performance improvement
+- [ ] Documentation only
+
+## Spec
+
+| Requirement / invariant / error case | Test or acceptance check | Result |
+| --- | --- | --- |
+| FMT-260 to FMT-264: bytes of a row page, shapes, body, value classes, words | `RowPageConformanceTest`, `RowPagePropertyTest`, `RowPageReaderPropertyTest`, frozen corpus | pass |
+| FMT-265: when a page gets rows | `RowFormChoiceConformanceTest`, `RowsWithoutASharedShapeConformanceTest`, `RowFormWriterPropertyTest` | pass |
+| FMT-266, FMT-267: the shape table and its life | `ShapeTablePageConformanceTest`, `ShapeTableHistoryPropertyTest`, `ShapeLoadingConformanceTest`, `ShapeAppenderTest` | pass |
+| FMT-268, FMT-249: a damaged or swapped page is refused | `RowPageDamageConformanceTest`, `OwnedRecordPageChecksumConformanceTest`, for the four versioning types | pass |
+| FMT-272: pages are read in place | `RowCursorConformanceTest`, `RowLeafConformanceTest`, `RowReadAllocationBudgetTest` | pass |
+| FMT-273: no record is lost | `ModelHistoryConformanceTest`, `WholeFormatHistoryDifferentialTest`, with a power loss at every write and sync | pass |
+| FMT-278: packed text columns | `RowPagePropertyTest`, corpus file `json-packed-texts` | pass |
+| FMT-279: scans read rows | `RowScanValuesConformanceTest`, `RowLanesConformanceTest` | pass |
+
+FMT-269 keeps room for a second layer (Zstandard) and for parents with only what changed. A page that uses it is refused. Neither is in this change.
+
+## Behavior and evidence
+
+- Specification, invariants and error cases: `spec/FMT-disk-format.md`, FMT-260 to FMT-273, FMT-278, FMT-279; [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) says the same in plain words.
+- Requirement → executable test / independent oracle: a plain map outside the store is the oracle of all histories; answers of all 60 benchmark queries are compared with main; the frozen corpus has bytes of each form.
+- Bug root cause, regression and lesson: 21 write-ups in `docs/postmortems/` and 23 lessons in `docs/lessons.d/`, for faults that were found on the way.
+- Adversarial cases and outcomes: damaged bytes at each place of a page, limits of each width, four versioning types with 1, 2, 3 and 8 revisions, spilled pages, rollback, revert, truncation, two writers of shapes at once.
+- Changed-code PIT report; individual surviving/uncovered mutation rationale: [Mutation testing](ROW_FORM_BUILD.md#mutation-testing) and `.github/mutation-dispositions.toml`.
+- Incomplete evidence (timeouts, missing reports, unavailable checks): **no time has been measured yet.** All numbers are counts of instructions, cache misses, page reads and bytes. The run sheet for the times is [ROW_FORM_RUN_SHEET.md](ROW_FORM_RUN_SHEET.md). SonarCloud has not seen the branch.
+- For hot paths: allocation/work budgets and compiled-path evidence: [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md); no budget was widened.
+
+## Mutation testing
+
+- Changed classes and PIT report/artifact: see the tables in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#mutation-testing), by part.
+- Resolution of surviving or uncovered mutants under [CONV-103](../spec/CONV-conventions.md#conv-103--specification-before-implementation): each has a behaviour test or an entry. None is open.
+- Incomplete evidence (timeouts, missing reports, unsupported scope) and follow-up: the runs were local and in parts, not one report of CI.
+
+## Exploration
+
+- Adversarial, property-based or differential cases beyond the happy path: random histories with a power loss at every write and sync, every revision read completely with empty caches after each commit, stores with every index kind.
+- Seeds / reproduction and outcomes: listed with each run in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost). `-Dsirix.rowform.histories=N` and `-Dsirix.history.seed=N` give others. No difference was found in the final runs.
+
+## Bug learning (when fixing a bug)
+
+Two of the faults are on main today and are repaired here:
+
+- The roots of two indexes of an old revision were read from the file again by every query ([write-up](postmortems/two-index-roots-were-read-again.md)). `TemporalAggregateCatchUpWorkBudgetTest.repeatedHistoricalPointsReadNoPage` failed before with 64 page reads.
+- `ne` over a sequence of mixed numbers ([write-up](postmortems/ne-over-mixed-numbers.md)).
+
+The other write-ups are of faults inside this change. The fail-before runs are not yet recorded in `.github/evidence` ([CONV-308](../spec/CONV-conventions.md#conv-308--mechanical-fail-before-proof)).
+
+## Checklist
+
+- [x] Every commit is signed off (`git commit -s`)
+- [ ] `./gradlew build` passes locally (JDK 25): the suites ran module by module, not as one `build`
+- [x] Added or updated tests covering the change
+- [ ] For behavioral changes to the storage engine: the relevant invariant in [`docs/formal-verification.md`](formal-verification.md) is still upheld (and updated/added if needed): to be checked by the reviewer
+- [x] Updated documentation (README / docs) where relevant
+- [ ] No unrelated formatting churn (run Spotless / the `pre-commit` hook)
+
+## Vision check
+
+| Rule of the vision | Verdict | Evidence from the diff |
+| --- | --- | --- |
+| The advantages to protect | aligns | Fragments, windows and node keys are as they were: a changed record of a row page becomes a fragment with that record (`RowFormChoice`, `RowRecords`), under each of the four versioning types |
+| History is the data model | aligns | Row pages and slotted pages stand in one chain and one tree; `ModelHistoryConformanceTest` reads every revision after every commit. Old revisions keep their form |
+| Speed is part of correctness | aligns in counts, **cannot tell** in time | 238 rows of reads and axes, none above main (`docs/ROW_FORM_COUNTS.md`). What is above main is listed under *Notes for reviewers*. Times are outstanding |
+| A fast answer is the same answer | aligns | A scan declines what it cannot prove (`RowPredicate`, `RowFieldScan`) and the cursor answers; `RowScanValuesConformanceTest` compares both |
+| The specification decides behaviour | aligns | FMT-260 to FMT-273, FMT-278 and FMT-279 with their tests |
+| One format, one route | aligns | No setting, no reader of an older store. Two forms of a document page exist, and the writer picks the smaller: FMT-265 decides it, not a user. Unknown flags are refused (FMT-268, FMT-269) |
+| A library first | aligns | No new dependency, no thread, no process, no setting |
+| Scope | aligns | Storage engine and scans only |
+
+Contract class (exactly one):
+
+- [ ] **restore**
+- [x] **new-default** - persisted bytes change for every JSON resource.
+- [ ] **opt-in**
+- [ ] **cannot-tell**
+
+This needs the maintainer's explicit decision before merge.
+
+## Validation
+
+Strict build with Error Prone, both modules' suites, the lanes with a process of their own, the histories and the counts: commands, commits and results are in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and [The suites on the final code](ROW_FORM_BUILD.md#the-suites-on-the-final-code).
+
+## Notes for reviewers
+
+**What costs more than on main**, in instructions unless something else is said:
+
+(list of what is above main)
+
+**Decisions that a maintainer could take otherwise**, each with its price in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#choices-with-the-price-of-the-other-one):
+
+1. Rows whenever they are not larger, not only when they save a tenth. With the tenth three of eleven data sets are 0.6 to 2.6 % larger, and pages near the limit are made twice.
+2. The slotted form counts for at least a quarter of a byte for each record before it is made. A page may become up to 256 bytes larger than its best form; none of the data sets has such a page.
+3. The row form is given up after 256 records if fewer than one row in eight has a known shape. The first page after a start has no known shape, so it is made in both forms.
+4. A shape is stored once the pages that declined it would have saved its size. It costs 64 kB of memory for each resource that has such pages.
+5. No shapes with varying types, and Supply History 1 Q8 keeps its additional cold page reads (262, main 47). They come from the leaf limit of the joined format; 16,512 bytes instead of 4,128 give 80 at the same size.
+
+**Where to start reading:** [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), then FMT-260 to FMT-265, `RowPage`, `RowPageEncoder`, `RowFormChoice`.
+
+**Follow-ups, not in this change:** the second layer, parents with only what changed, native decimals.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_01EZibTw71FDjGBWsyGQCmQC

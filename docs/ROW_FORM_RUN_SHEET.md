@@ -1,0 +1,107 @@
+# Run sheet: timing the row form on the laptop
+
+For whoever takes the times. Nothing else has to be read first. The times confirm counts that are already there; a time that disagrees with its count is the interesting result.
+
+## What is compared
+
+| Arm | Commit | What it is |
+|---|---|---|
+| main | `6257a6bfa6556079fd8698258abd947a61b61448` | the state before the new format |
+| joined format | `71826f2d88a8e3baffcdf6be7f8e22585d57e466` | landing 1, without row pages |
+| row form | the head of `claude/row-form-writer-3rk4ar` | landing 3, with the storage base of landing 2 in it |
+
+Two campaigns, each with the row form as the new arm: **A** against main, **B** against the joined format. A is the one that decides. If B is dropped for lack of time, nothing is lost for the decision.
+
+## Before the first run
+
+1. Mains power, no other work, no browser. The kit rejects a pair by itself when the machine is more than 5 % busy before a process, and takes another one.
+2. JDK 25: `export JAVA_HOME=<Temurin 25.0.5>` (the runtime of the JMH gates in [CONDITIONS.md](bench/CONDITIONS.md)). Python 3 and Git are needed too.
+3. About 10 GB of free disk for each campaign, for two builds and the stores of both arms, and 3 GB for the two data files at a million records each.
+4. The machine needs its entry in CONDITIONS.md. `python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint` prints what it is now. If the kernel or the firmware is newer than the entry of
+   2026-11-23, the ledger refuses to start and says which field differs; then an entry has to be added first (CONV-303).
+5. The data sets, if they are not there: `hits.json` by [the ClickBench kit](../bundles/sirix-query/bench/clickbench/README.md), a prefix of 1,000,000 rows is enough; `bluesky-1m-clean.ndjson` by
+   [the JSONBench kit](../bundles/sirix-query/bench/jsonbench/README.md).
+
+```bash
+cd <checkout of sirix>
+git fetch origin main claude/row-form-writer-3rk4ar
+export NEW=$(git rev-parse origin/claude/row-form-writer-3rk4ar)
+export MAIN=6257a6bfa6556079fd8698258abd947a61b61448 JOINED=71826f2d88a8e3baffcdf6be7f8e22585d57e466
+export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"
+export CLICKBENCH=<path>/hits-1m.json JSONBENCH=<path>/bluesky-1m-clean.ndjson
+export GRADLE_USER_HOME="$HOME/.gradle"
+git checkout --detach "$NEW"
+KIT=bundles/sirix-benchmarks/scripts/row-form-timing.sh
+```
+
+## Trying it out
+
+A pair of every stage in its shortest form, about half an hour, most of it for the two builds. Its numbers mean nothing.
+
+```bash
+env -u CLICKBENCH -u JSONBENCH PAIRS=1 MAX_BUSY_PERCENT=100 RECORDS=5000 SH1_TIER=development HEAP=1g JMH_ARGS='-wi 1 -i 1 -w 100ms -r 100ms' \
+  SIRIX_BENCH_LEDGER=/tmp/row-form-try.jsonl taskset -c 0-11 $KIT "$MAIN" "$NEW" "$HOME/row-form-try"
+```
+
+## The campaign against main
+
+```bash
+for stage in build stores answers load commit query open read walk; do
+  taskset -c 0-11 $KIT "$MAIN" "$NEW" "$HOME/row-form-main" $stage || echo "$stage: FAILED OR SLOWER" | tee -a "$HOME/row-form-main/failed.txt"
+done
+```
+
+`load` comes first because its result is the one that was in question. A stage that was stopped starts again after `rm -r "$HOME/row-form-main/<stage>"`; builds and stores are kept. `answers` has to pass before any time counts.
+
+The campaign against the joined format is the same with `"$JOINED"` and `$HOME/row-form-joined`.
+
+A gate takes 10 to 20 accepted pairs (CONV-302). What one pair needs at least, both arms, from the seconds that the benchmarks ask for: `read` 24 benchmarks of 10 s, 8 minutes; `walk` 9, 3 minutes; `open`
+20 seconds; `query` 60 queries, each with and without caches, 40 minutes; `commit` and `load` as long as their work takes. So `query` is a night of its own: 7 to 14 hours. It can be split: run it once without `JSONBENCH` and `CLICKBENCH` in a directory of its
+own, and the other two in the next nights.
+
+## What it has to say
+
+The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *unstable*. The limit is 4 %. **Accepted** is a campaign without a regression. *Unstable* is no pass: it is named as not judged.
+
+| Stage | Expected against main, from counted instructions | Look closer if |
+|---|---|---|
+| `stores` | ClickBench a quarter to a third smaller, JSONBench about a third, Supply History 1 about 42 %, `records` smaller | any store is larger |
+| `answers` | the same answer to all 60 queries | the kit stops |
+| `read`, held page (`NEAR`) | move 0.50, links 0.46, name 0.36, text 0.73, time 0.95, number 0.54, fields 0.38, copy 0.70 | a time or a text is slower: they are the closest |
+| `read`, `RANDOM` | about 0.5 for a move, with a seventh of the cache misses | above 0.9 |
+| `read`, `PAGE` | about 0.3 for a move | above 0.9 |
+| `walk` | 0.4 to 0.6 for each axis | above 0.9 |
+| `open` | 0.06 | above 0.3 |
+| `query`, `cached=true` | the sum equal, 1.00; single queries 0.9 to 1.04 | one is above 1.04 and stays there in a second run |
+| `query`, `cached=false` | the sum of ClickBench and JSONBench 0.92, of Supply History 1 0.64 | above 1.04 |
+| `commit`, `ONE` | 0.4 to 0.6 | above 1 |
+| `commit`, `PAGES` | 0.24 to 0.85 | above 1 |
+| `load`, `RECORDS` | 0.87 to 0.95 | above 1.02 |
+| `load`, `CONTRACTS` | 0.94 to 0.97 (before the repair of 31 December 1.07 to 1.12) | above 1.02 |
+| `load`, `OWN_FIELDS` | 0.97 to 1.01 | above 1.04 |
+
+Against the joined format the ratios are the same to within 0.02, but for commits and queries of the aggregates of Supply History 1 (Q6, Q8), which are where the two formats differ.
+
+**What a time can show that no count can.** The counts are instructions and simulated cache misses with the C2 compiler of OpenJDK. They say nothing about branch prediction, prefetching and vector units, nor
+about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number, with 0.95 the closest of all reads; and the
+first seconds of a process, see below.
+
+## The first queries of a process
+
+JMH warms up first, so the kit does not see them. By hand, 20 processes for each arm in turn, one run of the query each:
+
+```bash
+for i in $(seq 20); do for arm in baseline candidate; do
+  taskset -c 0-11 "$JAVA_HOME/bin/java" --enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED -jar "$HOME/row-form-main/$arm.jar" \
+    'RowFormBenchmark.query$' -p query=CLICKBENCH-8 -p cached=false -bm ss -wi 0 -i 100 -f 1 \
+    -jvmArgsAppend "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED -Xms4g -Xmx4g -Dsirix.rowForm.dir=$HOME/row-form-main/stores-$arm" \
+    -rf json -rff "$HOME/row-form-main/first-$i-$arm.json"
+done; done
+```
+
+Each file has 100 single runs in `rawData`. Expected: run 1 equal (0.99 in instructions), runs 10 to 20 about 0.9, run 100 equal or less.
+
+## What to send back
+
+`sizes.txt`, `failed.txt` if there is one, the report of each stage (`python3 bundles/sirix-query/bench/common/bench_ledger.py report --run <directory>/<stage>` prints it again), and the lines that the run added to the ledger. With them the table of
+[ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md) gets its last column.

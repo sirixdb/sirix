@@ -16,7 +16,7 @@
 #   open     one node of every page with empty caches of the process
 #   query    every query, with the pages of the run before and with empty caches of the process
 #   commit   one changed record, and one on every page
-#   load     10,000 records into an empty resource
+#   load     10,000 records into an empty resource: of one shape, of one shape with texts that all differ, of no shared shape
 #
 # This is a latency measurement, not a test: it never runs in CI or in a test suite. Run it alone on a quiet machine. A pair whose
 # machine was busy before either of its processes is recorded as rejected and replaced. Results go into the ledger named by

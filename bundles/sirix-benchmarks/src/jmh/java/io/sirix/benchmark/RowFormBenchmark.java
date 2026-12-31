@@ -384,13 +384,22 @@ public class RowFormBenchmark {
     @Param({"10000"})
     public int records;
 
+    /** One shape and texts that repeat, one shape and texts that all differ, or no shared shape. */
+    @Param({"RECORDS", "CONTRACTS", "OWN_FIELDS"})
+    public String data;
+
     private String document;
     private Database<JsonResourceSession> database;
     private int next;
 
     @Setup(Level.Trial)
     public void create() {
-      document = RowFormStores.document(records);
+      document = switch (data) {
+        case "RECORDS" -> RowFormStores.document(records);
+        case "CONTRACTS" -> RowFormStores.contracts(records);
+        case "OWN_FIELDS" -> RowFormStores.fieldsOfTheirOwn(records);
+        default -> throw new IllegalArgumentException("no data named " + data);
+      };
       database = Databases.openJsonDatabase(directory().resolve("changed"));
     }
 
