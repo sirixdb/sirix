@@ -45,7 +45,7 @@
   option `dropWhitespaceOnlyText` leaves out texts of white space only. A copy of a document node
   holds all of its children. The maintainer decided on 2026-12-31 that indentation is kept by default.
   An indented document stores more records than before; the form of a record does not change.
-- Add [REST-226](REST-api.md#rest-226--the-content-of-an-xml-document-over-rest). The REST routes store
+- Add [REST-227](REST-api.md#rest-227--the-content-of-an-xml-document-over-rest). The REST routes store
   and answer the content of an XML document as JAPI-318 and JAPI-319 say, and take
   `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every

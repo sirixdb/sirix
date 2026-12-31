@@ -9,7 +9,7 @@ import java.io.ByteArrayOutputStream
 
 /**
  * Whether the answer is indented: only with the `prettyPrint` parameter, whatever its value, as for
- * JSON. Without it the answer holds the stored content exactly (REST-226).
+ * JSON. Without it the answer holds the stored content exactly (REST-227).
  */
 internal fun prettyPrints(ctx: RoutingContext): Boolean = ctx.queryParam("prettyPrint").isNotEmpty()
 

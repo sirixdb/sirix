@@ -1056,7 +1056,7 @@ class SirixVerticleXmlTest {
         }
     }
 
-    /** The documents are laid out for the reader; neither they nor the answers are indented (REST-226). */
+    /** The documents are laid out for the reader; neither they nor the answers are indented (REST-227). */
     private fun String.withoutIndentation(): String = lines().joinToString("") { it.trim() }
 
     private suspend fun VertxTestContext.verifyCoroutine(block: suspend () -> Unit) = coroutineScope {

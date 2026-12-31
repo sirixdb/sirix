@@ -44,7 +44,7 @@ The schema covers:
   `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`, `withMetaData`
   (see the schema's parameter definition for its accepted values), `prettyPrint`).
 * `dropWhitespaceOnlyText` of the routes that take an XML document, and `prettyPrint` for XML answers
-  ([REST-226](../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest)).
+  ([REST-227](../spec/REST-api.md#rest-227--the-content-of-an-xml-document-over-rest)).
 * The wire formats: the metadata-wrapped node
   (see the schema's `NodeMetadata` definition),
   the multi-revision envelope

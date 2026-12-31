@@ -112,7 +112,7 @@ class XmlCreate(
         }
     }
 
-    /** The events of the document in [input], without its texts of white space only if asked for (REST-226). */
+    /** The events of the document in [input], without its texts of white space only if asked for (REST-227). */
     private fun eventStream(input: FileInputStream, dropWhitespaceOnlyText: Boolean): XMLEventReader {
         val eventStream = XmlShredder.createFileReader(input)
         return if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(eventStream) else eventStream

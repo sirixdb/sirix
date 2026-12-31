@@ -99,7 +99,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         }
 
         /**
-         * The `dropWhitespaceOnlyText` parameter (REST-226): false when omitted, otherwise exactly
+         * The `dropWhitespaceOnlyText` parameter (REST-227): false when omitted, otherwise exactly
          * `true` or `false`. Every other value is a client error naming the parameter.
          */
         internal fun dropsWhitespaceOnlyText(ctx: RoutingContext): Boolean =
@@ -287,7 +287,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
             requireSupportedNameIndexes(ctx)
             // REST-223: an instant that no commit can record is refused here for the same reason.
             requestedCommitTimestamp(ctx)
-            // REST-226: an unsupported value is refused here too.
+            // REST-227: an unsupported value is refused here too.
             dropsWhitespaceOnlyText(ctx)
         }
 
@@ -320,7 +320,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
      * An upload name becomes a filesystem path component, so it is validated like a path parameter
      * before accessing the database filesystem (REST-202). The operation declares `hashType`
      * (REST-216), `descendantCounts` (REST-214), `useDeweyIDs` and `dropWhitespaceOnlyText`
-     * (REST-226); all four are read before the database is created. This route builds no name index, so the route refuses a `nameIndex`
+     * (REST-227); all four are read before the database is created. This route builds no name index, so the route refuses a `nameIndex`
      * parameter with [requireNoNameIndexes] before the body handler stages anything, rather than
      * ignoring it (REST-221). A request refused for an unsupported value creates nothing, and all
      * four apply to every resource of the request. Files are imported in order under the
