@@ -248,8 +248,25 @@ leaves of 4,128 bytes, and the merge of its limit for large values on the heap. 
 | Core classes that the merge of the limit touches, 4,294 tests in 169 classes | the merged head | passed |
 | Query suite, 6,785 tests in 473 classes (34 skipped) | the merged head | passed |
 | Clean processes of core and query, 476 tests; MCP, 165; REST without a network, 1,259 | the merged head | passed |
-| Crashes and histories, full size, new seeds | the merged head | running |
-| Mutation lane over all lines since `f1eddc979` | the merged head | waits for the suites |
+| The proof, full size, new seeds | the merged head | 0 wrong, see below |
+| Mutation lane over all lines since `f1eddc979` | the merged head | running |
+
+The proof on the merged head has the sizes of the table above:
+
+| What ran | Seeds | Size | Wrong |
+|---|---|---:|---:|
+| Histories: JSON over all indexes, JSON values, XML | 51000, 12 for each setting | 672 histories, 207.5 million answers | 0 |
+| The same, 300 records and 15 steps | 56000, 6 for each setting | 336 histories, 2,195.7 million answers | 0 |
+| A crash at every write and every sync, with a value page | 52000, 3 for each setting | 13,956 crashed stores | 0 |
+| The same without one | 53000, 3 for each setting | 14,032 crashed stores | 0 |
+| Both again | 55000, 4 for each setting | 37,176 crashed stores | 0 |
+| Histories with 12,000 bytes for large values | 57000, 4 for each setting | 224 histories, 71.8 million answers | 0 |
+| Both kinds of crash with 12,000 bytes for large values | 58000, 1 for each setting | 9,214 crashed stores | 0 |
+
+The aggregates are part of the JSON histories, and their leaves of up to 4,128 bytes with them. The limit for large values
+([MEM-204](../spec/MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget)) is an eighth of the heap, and the histories never
+reach it. The last two rows therefore ran with a build whose limit is 12,000 bytes: it took a value out of the heap more than 188,000 and
+102,000 times, and every revision was whole.
 
 ## Mutants of the added lines
 
@@ -279,15 +296,18 @@ cover both sides now.
 
 ## SonarQube
 
-The lines that this branch adds to the joined format `936e1592e` were analysed with the rules of the profile *Sonar way*, by the analysers
+The lines that this branch adds to the joined format `43d70d7c9` were analysed with the rules of the profile *Sonar way*, by the analysers
 of SonarQube run by hand (Java 9.0, its data flow rules 8.24, Kotlin 3.14); the server of the project has not seen them yet. There is
-no remark of the type bug, no `int` arithmetic that is passed on as `long`, no unused part and no empty block.
+no remark of the type bug or vulnerability, no `int` arithmetic that is passed on as `long` and no unused part.
 
 The product code of the core and the query module compiles to the same instructions as before. Remarks that stay:
 
 | Rule | Where | Why it stays |
 |---|---|---|
 | Nested ternary (S3358) | `OlderFragmentChecksums.mismatch`, `NumberText.text`, `asType` of the two floating point items | The instructions would change for a matter of style |
+| Empty blocks (S108), a nested `try` (S1141), nested `if` (S1066), a caught `Error` (S1181), long methods (S3776) | the checks before a change in `JsonNodeTrxImpl` and `XmlNodeTrxImpl`, `HOTIncrementalInsert` | Style; the code was read and proved in this form |
+| Depth of the hierarchy (S110) | `XmlNameConflictException` | It is a refusal like the others and has their parent |
+| One call in a lambda (S5778), a method reference (S1612), no assertion (S2699) | `XmlNameConflictTest`, `RefusedMutationTest`, `AbstractNodeTrxImplTest` | Style; each case of `RefusedMutationTest` has its assertions in the call that it makes |
 | Useless assignment (S4165) | `NodeStorageEngineReader.close`, `mostRecentValuePages` | True, and the same instruction question; it runs once for each reader |
 
 Narrow suppressions have their reason beside them. Most are for methods whose splitting would change what the compiler inlines on a hot
