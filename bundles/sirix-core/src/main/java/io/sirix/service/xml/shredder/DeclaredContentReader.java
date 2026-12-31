@@ -342,16 +342,6 @@ final class DeclaredContentReader extends StreamReaderDelegate {
         : tokens.toString();
   }
 
-  /** The parser counts a declared namespace declaration as a binding of the prefix xmlns. */
-  @Override
-  public int getNamespaceCount() {
-    int count = super.getNamespaceCount();
-    while (count > 0 && XMLConstants.XMLNS_ATTRIBUTE.equals(super.getNamespacePrefix(count - 1))) {
-      count--;
-    }
-    return count;
-  }
-
   // ---------------------------------------------------------------- the gathered run
 
   @Override

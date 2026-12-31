@@ -2,20 +2,27 @@ package io.sirix.query.function.xml.io;
 
 import com.sun.net.httpserver.HttpServer;
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.Stream;
+import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.sirix.access.Databases;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.query.ContentOnlyStore;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixStringSerializer;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.node.XmlDocumentParser;
+import io.sirix.query.node.XmlNodeFactory;
 import io.sirix.service.xml.content.XmlContent;
 import io.sirix.service.xml.content.XmlContent.Refused;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -40,6 +48,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 
 /** JAPI-320 for the functions and the stores of the query module. */
 @Verifies("JAPI-320")
@@ -110,7 +121,7 @@ final class XmlDocumentTypeQueryTest {
     return "\"" + document.replace("\"", "\"\"") + "\"";
   }
 
-  private static void run(final BasicXmlDBStore store, final String query) {
+  private static void run(final XmlDBStore store, final String query) {
     try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
       final Sequence result = new Query(chain, query).execute(context);
@@ -191,6 +202,72 @@ final class XmlDocumentTypeQueryTest {
     assertEquals(way == Way.BIT_PARSE
         ? List.of("a", "b", "c")
         : List.of("c", "a", "b"), prefixes);
+  }
+
+  /** A program asks the context for nodes that are in no store, alone or as a collection. */
+  @Test
+  void theNodesOfAProgramHaveTheSameContent() throws IOException {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("empty")).build();
+        final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
+      final XmlNodeFactory factory = new XmlNodeFactory();
+      assertEquals(factory.getClass(), context.getNodeFactory().getClass());
+      final String expected = written(factory.build(new XmlDocumentParser(XmlContent.DECLARED)));
+      assertEquals(expected, written(factory.build(new DocumentParser(XmlContent.DECLARED))));
+      assertEquals(expected, written(factory.collection("one", new DocumentParser(XmlContent.DECLARED)).getDocument()));
+      final AtomicInteger closed = new AtomicInteger();
+      final Iterator<String> documents = List.of(XmlContent.DECLARED, "<o/>").iterator();
+      final var collection = factory.collection("two", new Stream<>() {
+        @Override
+        public @Nullable NodeSubtreeParser next() {
+          return documents.hasNext()
+              ? new DocumentParser(documents.next())
+              : null;
+        }
+
+        @Override
+        public void close() {
+          closed.incrementAndGet();
+        }
+      });
+      final List<String> written = new ArrayList<>();
+      try (final var nodes = collection.getDocuments()) {
+        for (Node<?> node = nodes.next(); node != null; node = nodes.next()) {
+          written.add(written(node));
+        }
+      }
+      assertEquals(List.of(expected, written(factory.build(new DocumentParser("<o/>")))), written);
+      assertEquals(1, closed.get(), "closed");
+    }
+  }
+
+  private static String written(final Node<?> node) {
+    final StringWriter written = new StringWriter();
+    new SirixStringSerializer(new PrintWriter(written)).serialize(node);
+    return written.toString();
+  }
+
+  /**
+   * A store of a server takes the text itself only: it says so, and says what is wrong with a text.
+   */
+  @Test
+  void aStoreForContentOnlyRefusesATextByWhatItIs() throws IOException {
+    final Path file = Files.writeString(directory.resolve("secret.xml"), "<treasure/>");
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("server")).build()) {
+      run(store, "xn:store('db','r',<o/>)");
+      final XmlDBStore server = mock(XmlDBStore.class,
+          withSettings().extraInterfaces(ContentOnlyStore.class).defaultAnswer(delegatesTo(store)));
+      assertTrue(refusedImport(server, file.toString()).contains("inline XML content"));
+      assertTrue(refusedImport(server, " <p>&unknown;</p>").contains("unknown"));
+      run(server, "xn:import('db','r'," + literal(XmlContent.DECLARED) + ")");
+      try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r")) {
+        assertEquals(XmlContent.DECLARED_ITEMS, XmlContent.of(session));
+      }
+    }
+  }
+
+  private static String refusedImport(final XmlDBStore store, final String text) {
+    return String.valueOf(
+        assertThrows(QueryException.class, () -> run(store, "xn:import('db','r'," + literal(text) + ")")).getMessage());
   }
 
   /** A source that only names a document has nothing to read. */

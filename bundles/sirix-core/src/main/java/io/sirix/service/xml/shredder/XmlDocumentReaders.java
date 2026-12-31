@@ -152,14 +152,12 @@ public final class XmlDocumentReaders {
     final XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-    factory.setProperty(XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, true);
     return factory;
   }
 
   private static XMLInputFactory factory(final DocumentTypeDeclarations declarations) {
+    // That it supports definitions and replaces references is what StAX sets out from.
     final XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, true);
-    factory.setProperty(XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, true);
     // Without support for external entities the parser leaves a reference to one out in silence. With
     // it the parser asks for the entity, and the answer is a refusal.
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, true);

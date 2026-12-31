@@ -3,11 +3,13 @@ package io.sirix.service.xml.content;
 import io.sirix.service.xml.shredder.XmlDocumentReaders;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.xml.sax.InputSource;
 
 import javax.xml.namespace.QName;
+import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
@@ -43,6 +45,8 @@ final class XmlDocumentReadersTest {
   /** What a parser of the JDK asks a source for at once. */
   private static final int PARSER_BUFFER = 8_192;
 
+  private static final XMLInputFactory PLAIN = XMLInputFactory.newDefaultFactory();
+
   // ---------------------------------------------------------------- every question has one answer
 
   /**
@@ -57,15 +61,15 @@ final class XmlDocumentReadersTest {
         attributes.append(" w").append(i).append("=' ").append(i).append(" '");
       }
       final String declarations = "<!DOCTYPE q:p [<!ELEMENT q:p (b|c)*><!ELEMENT b ANY>"
-          + "<!ENTITY % late '<!ATTLIST b n NMTOKENS #IMPLIED w0 NMTOKEN #IMPLIED>'>%late;"
+          + "<!ENTITY % late '<!ATTLIST b z CDATA \"zz\" n NMTOKENS #IMPLIED w0 NMTOKEN #IMPLIED>'>%late;"
           + "<!ATTLIST b d CDATA ' x ' q:e CDATA 'y' xml:lang CDATA 'de' xmlns:q CDATA 'u'>"
           + "<!ATTLIST q:p xmlns:q CDATA #IMPLIED><!ENTITY t 'one<c/>two'>]>";
       final String declared = declarations + "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes
-          + " n='  x   y '>&t;</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'/>\t</q:p>";
-      final String supplied = " d=' x ' q:e='y' xml:lang='de'";
+          + " n='  x   y '>&t;</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'/>\tlast words </q:p>";
+      final String supplied = " z='zz' d=' x ' q:e='y' xml:lang='de'";
       final String same = "<q:p xmlns:q='u'" + attributes + "><b" + attributes.toString().replace("w0=' 0 '", "w0='0'")
           + " n='x y'" + supplied + ">one<c/>two</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --><b xmlns='v' q:e='own'"
-          + " d=' x ' xml:lang='de'/></q:p>";
+          + " z='zz' d=' x ' xml:lang='de'/>\tlast words </q:p>";
       assertEquals(described(XmlDocumentReaders.open(same)), described(XmlDocumentReaders.open(declared)));
     }
   }
@@ -172,6 +176,12 @@ final class XmlDocumentReadersTest {
   }
 
   @Test
+  void aDefinitionBindsNoPrefixOfItsOwn() throws XMLStreamException {
+    assertEquals(0, read("<!DOCTYPE p [<!ATTLIST p a CDATA 'd'>]><p/>").getNamespaceCount());
+    assertEquals(1, read("<!DOCTYPE p [<!ATTLIST p xmlns CDATA 'u'>]><p xmlns='u'/>").getNamespaceCount());
+  }
+
+  @Test
   void theNextTagIsFoundBehindWhatIsNoContent() throws XMLStreamException {
     for (final String declarations : List.of("", "<!DOCTYPE p [<!ELEMENT p (b)*>]>",
         "<!DOCTYPE p [<!ELEMENT p ANY>]>")) {
@@ -211,6 +221,7 @@ final class XmlDocumentReadersTest {
   void aNamespaceDeclarationThatItsTypeChangesIsRefused() throws XMLStreamException {
     final String declared = "<!DOCTYPE x:p [<!ATTLIST x:p xmlns:x NMTOKENS #IMPLIED xmlns NMTOKENS #IMPLIED>]>";
     assertRefused(declared + "<x:p xmlns:x=' u '/>", "'xmlns:x'", "'x:p'", "NMTOKENS", "\" u \"");
+    assertRefused(declared + "<x:p xmlns:x='u '/>", "\"u \"");
     assertRefused(declared + "<x:p xmlns:x='u' xmlns='a  b'/>", "'xmlns'", "'x:p'", "NMTOKENS", "\"a  b\"");
     assertEquals("a b", read(declared + "<x:p xmlns:x='a b' xmlns=''/>").getNamespaceURI("x"));
     assertEquals(" u ",
@@ -431,25 +442,38 @@ final class XmlDocumentReadersTest {
         shown + ": " + taken + " taken of " + length + ", " + before + " before the root element");
   }
 
-  /** What ends before it has a root element is refused without a second look for declarations. */
+  /**
+   * What ends before it has a root element has no definition: it is refused as the parser of the JDK
+   * refuses it, with the place, and without a second look for declarations.
+   */
   @Test
   void aDocumentThatEndsEarlyIsRefusedAfterOneLook() {
     final String filling = " ".repeat(5_000);
     for (final String document : List.of("", filling, "<!--" + filling, "<?a " + filling, "\uFEFF" + filling)) {
       final Use characters = new Use();
-      assertThrows(XMLStreamException.class, () -> drain(new InputSource(marking(document, characters))), document);
+      final XMLStreamException expected = assertThrows(XMLStreamException.class,
+          () -> drain(PLAIN.createXMLStreamReader(new StringReader(document.replace("\uFEFF", "")))), document);
+      assertSameRefusal(expected, () -> drain(new InputSource(marking(document, characters))));
       assertTrue(characters.taken <= 2L * document.length() + 16, "characters taken: " + characters.taken);
       final byte[] encoded = document.getBytes(StandardCharsets.UTF_8);
       final Use bytes = new Use();
-      assertThrows(XMLStreamException.class, () -> drain(new InputSource(marking(encoded, bytes))), document);
+      assertSameRefusal(expected, () -> drain(new InputSource(marking(encoded, bytes))));
       assertTrue(bytes.taken <= 2L * encoded.length + 16, "bytes taken: " + bytes.taken);
     }
     // half a character at the end
     final byte[] half = ("\uFEFF" + filling + "<").getBytes(StandardCharsets.UTF_16BE);
     final byte[] damaged = Arrays.copyOf(half, half.length - 1);
     final Use bytes = new Use();
-    assertThrows(XMLStreamException.class, () -> drain(new InputSource(marking(damaged, bytes))));
+    final XMLStreamException expected = assertThrows(XMLStreamException.class,
+        () -> drain(PLAIN.createXMLStreamReader(new ByteArrayInputStream(damaged))));
+    assertSameRefusal(expected, () -> drain(new InputSource(marking(damaged, bytes))));
     assertTrue(bytes.taken <= 2L * damaged.length + 16, "bytes taken: " + bytes.taken);
+  }
+
+  private static void assertSameRefusal(final XMLStreamException expected, final Executable load) {
+    final XMLStreamException actual = assertThrows(XMLStreamException.class, load);
+    assertEquals(expected.getMessage(), actual.getMessage());
+    assertEquals(expected.getLocation().getCharacterOffset(), actual.getLocation().getCharacterOffset());
   }
 
   /** Where the bytes leave it open whether there are declarations, the look ends at the root. */
@@ -490,7 +514,10 @@ final class XmlDocumentReadersTest {
   }
 
   private static void drain(final InputSource source) throws XMLStreamException {
-    final XMLStreamReader reader = XmlDocumentReaders.open(source);
+    drain(XmlDocumentReaders.open(source));
+  }
+
+  private static void drain(final XMLStreamReader reader) throws XMLStreamException {
     while (reader.hasNext()) {
       reader.next();
     }
