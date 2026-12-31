@@ -99,7 +99,7 @@ public final class StoredHistoryCheck {
       final String when, final boolean recovered) {
     Databases.clearGlobalCaches();
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(location);
-        JsonResourceSession session = database.beginResourceSession(StoredHistory.RESOURCE)) {
+        JsonResourceSession session = database.beginResourceSession(history.resource)) {
       final StoredHistoryCheck check = new StoredHistoryCheck(history, when, recovered);
       check.same(newest, session.getMostRecentRevisionNumber(), "newest revision");
       for (int revision = 1; revision <= newest; revision++) {

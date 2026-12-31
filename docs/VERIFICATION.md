@@ -28,6 +28,7 @@ well they catch the characteristic failure mode of AI-generated (and, frankly, h
 | Document references | Documents that cite code by line number, cite a symbol that does not exist, or link to nothing | [`doc_references.py`](../.github/scripts/doc_references.py), [blocking CI step](#document-references) |
 | Frozen format corpus | Inventory coverage of the 1.0 format and stores whose content, indexes and history a reader still answers as recorded | [Frozen format corpus](#frozen-format-corpus) |
 | First program | The copied example compiles and prints the expected history with Maven and Gradle, against its named release and this build; the build works with `sirix-query` alone and without logging overrides | [`first-program.sh`](../tests/examples/first-program.sh); `FirstProgram` in [gradle.yml](../.github/workflows/gradle.yml), selected for changes to core, query or the example's build inputs |
+| Public API manifest | The committed list of the public Java API is the one the compiled classes give, and no build breaks a frozen release | [`tools/api-manifest`](../tools/api-manifest), [Public API manifest](#public-api-manifest) |
 | Error Prone + NullAway | Compile-time rejection of bug patterns and nullness-contract violations in `@NullMarked` code | Main CI, release, stress and deep verification; local `-PerrorProne` |
 | SonarCloud / Checkstyle | Static analysis and style rules | [SonarCloud analysis](#sonarcloud-analysis), `checkstyle.xml` |
 
@@ -296,7 +297,9 @@ PIT plugin's JaCoCo XML and uploads it as `coverage-pit-tooling`. The same lane 
 module's profiler tests and includes its JaCoCo XML and test results in `coverage-query`; Sonar
 requires that report alongside the engine reports. Sonar restores the PIT tooling report to
 `tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml`, the module's default
-import location, and requires it alongside the engine reports before analysis.
+import location, and requires it alongside the engine reports before analysis. The API manifest
+tool (`tools/api-manifest`) runs in the same lane and hands its report over the same way, as
+`coverage-api-manifest`.
 
 The independent `Python mutation tooling` job discovers all `test_*.py` suites under
 `.github/scripts/tests/` and `spec/tools/tests/`, covering mutation tooling, changelog/lesson
@@ -1059,6 +1062,38 @@ python3 -B -m unittest discover -s .github/scripts/tests -p 'test_evidence_manif
 python3 -B -m unittest discover -s .github/scripts/tests -p 'test_fail_before.py'
 python3 .github/scripts/evidence_manifest.py check --base-sha "$(git rev-parse origin/main)"
 ```
+
+## Public API manifest
+
+`:sirix-api-manifest:test` runs in the `Test query, Kotlin, and PIT tooling` job. It reads the class
+files of `sirix-core` and `sirix-query` and fails when
+[`JAPI-stable-api-manifest.md`](../spec/JAPI-stable-api-manifest.md) differs from them, naming each
+type and member
+([JAPI-119](../spec/JAPI-java-api.md#japi-119--the-inventory-is-generated-from-the-compiled-classes)).
+After a change to a listed type, or a new public type in a package that users import from:
+
+1. Ask whether the member is meant to be public API. If the maintainer has decided, give it a tier in
+   [`JAPI-api-tiers.txt`](../spec/JAPI-api-tiers.txt), whose header explains the format. If not, leave
+   it out, and the manifest shows it as `undecided`, or propose a tier with the remark "proposed" and add
+   its price to the [list of proposals](../spec/JAPI-stable-api-manifest.md#proposed-tiers-japi-109).
+2. Run `./gradlew :sirix-api-manifest:updateApiManifest` and commit the result.
+
+A merge conflict in the generated part needs no reading: take either side and run the command again.
+
+The same test compares the build with each release frozen in `spec/api-baseline`
+([JAPI-120](../spec/JAPI-java-api.md#japi-120--freezing-a-release-and-comparing-later-ones-with-it)),
+with japicmp and the tiers of that release. There is none before 1.0, so it compares nothing. The
+maintainer freezes a release with
+
+```bash
+./gradlew :sirix-api-manifest:freezeApiBaseline -PapiBaseline=1.0.0
+```
+
+and commits `spec/api-baseline/1.0.0`. The command refuses while a declaration is undecided or a stable
+signature exposes a type without a tier. An approved break is one line of `approved.txt` in that
+directory: the line the check reports, ` -- ` and the reason. The PR mutation lane does not mutate
+`tools/`; mutate the tool with `:sirix-api-manifest:pitest` and the properties of
+[PR mutation testing](#pr-mutation-testing).
 
 ## DCO sign-off check
 

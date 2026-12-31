@@ -379,6 +379,13 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     return executor;
   }
 
+  /** The revision this chain's executor answers for: the pinned one, or the most recent one now. */
+  private int autoExecutorTarget() {
+    return autoExecutorRevision == MOST_RECENT_REVISION
+        ? Objects.requireNonNull(autoExecutorSession).getMostRecentRevisionNumber()
+        : autoExecutorRevision;
+  }
+
   /**
    * Resolve the auto-executor, constructing it lazily against {@link #autoExecutorSession} if not yet
    * built. Callers must hold a happens-before guarantee against concurrent construction by the
@@ -389,30 +396,15 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     if (autoExecutorSession == null || closed && !executorLifecycle.isEnteredByCurrentThread())
       return null;
     SirixVectorizedExecutor exec = autoExecutor;
-    // A chain pinned to an explicit revision keeps one executor for its whole life; that revision
-    // is immutable, so its caches can never go stale.
-    if (autoExecutorRevision != MOST_RECENT_REVISION) {
-      if (exec != null)
-        return exec;
-      synchronized (this) {
-        if (closed && !executorLifecycle.isEnteredByCurrentThread()) {
-          return null;
-        }
-        exec = autoExecutor;
-        if (exec == null) {
-          exec = newAutoExecutor(autoExecutorRevision);
-          autoExecutor = exec;
-        }
-      }
-      return exec;
-    }
     // "Most recent" has to mean most recent AT EACH COMPILE, not at the first one. The executor is
     // pinned to a revision and memoises answers for it — aggregates, path statistics, decoded
     // columns — so holding on to the one built before a commit makes every later query on this
     // chain answer from the pre-commit state. It reads as a stale cache long after the write that
-    // invalidated it, and only for callers that used the auto-wiring.
-    int mostRecent = autoExecutorSession.getMostRecentRevisionNumber();
-    if (exec != null && exec.getRevision() == mostRecent)
+    // invalidated it, and only for callers that used the auto-wiring. A chain pinned to an explicit
+    // revision keeps its executor, because that revision is immutable. Both hold until a truncation
+    // lets a later commit reuse the number (TXN-404).
+    int revision = autoExecutorTarget();
+    if (exec != null && exec.answersFor(autoExecutorSession, revision))
       return exec;
     SirixVectorizedExecutor superseded = null;
     synchronized (this) {
@@ -422,11 +414,11 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       // A compile can wait here while another compile publishes a newer revision. Re-read after
       // acquiring the monitor so the delayed compile cannot replace that executor with the stale
       // "latest" revision it observed before waiting.
-      mostRecent = autoExecutorSession.getMostRecentRevisionNumber();
+      revision = autoExecutorTarget();
       exec = autoExecutor;
-      if (exec == null || exec.getRevision() != mostRecent) {
+      if (exec == null || !exec.answersFor(autoExecutorSession, revision)) {
         superseded = exec;
-        exec = newAutoExecutor(mostRecent);
+        exec = newAutoExecutor(revision);
         autoExecutor = exec;
       }
     }

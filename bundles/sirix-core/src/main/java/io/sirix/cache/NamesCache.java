@@ -75,8 +75,8 @@ public final class NamesCache implements Cache<NamesCacheKey, Names> {
     cache.invalidate(key);
   }
 
-  /** Drop the names of every key that {@code matches}: those of one resource or one database. */
-  void removeIf(final Predicate<NamesCacheKey> matches) {
+  /** Remove every entry whose key {@code matches}. */
+  void removeIf(final Predicate<? super NamesCacheKey> matches) {
     cache.asMap().keySet().removeIf(matches);
   }
 

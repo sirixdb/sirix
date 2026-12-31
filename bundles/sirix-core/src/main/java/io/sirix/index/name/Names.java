@@ -1,7 +1,6 @@
 package io.sirix.index.name;
 
 import java.util.Objects;
-import java.util.function.IntFunction;
 
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
@@ -11,11 +10,14 @@ import io.sirix.node.HashEntryNode;
 import io.sirix.node.NodeKind;
 import io.sirix.settings.Constants;
 import io.sirix.utils.Utf8;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.Int2LongMap;
+import it.unimi.dsi.fastutil.ints.Int2LongMaps;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectRBTreeMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectSortedMap;
 import org.roaringbitmap.longlong.LongIterator;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 import org.jspecify.annotations.Nullable;
@@ -251,7 +253,7 @@ public final class Names {
   private void releaseUnusedEntries(final int lastKey, final StorageEngineWriter storageEngineWriter) {
     int key = lastKey;
     while (nameMap.containsKey(key) && countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
-      dropEntry(key, storageEngineWriter);
+      removeEntry(key, storageEngineWriter);
 
       if (key == 0) {
         // Two keys lead to 0: the largest one, and the one in front of the "no name" key.
@@ -263,14 +265,6 @@ public final class Names {
         key--;
       }
     }
-  }
-
-  private void dropEntry(final int key, final StorageEngineWriter storageEngineWriter) {
-    nameMap.remove(key);
-    countNameMapping.remove(key);
-    final long countNodeKey = countNodeMap.remove(key);
-    storageEngineWriter.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
-    storageEngineWriter.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
   }
 
   /**
@@ -352,66 +346,31 @@ public final class Names {
   /**
    * Rebuild one occurrence in an import-owned name namespace. The explicit binding preserves
    * collision assignments used by persisted document hashes; ordinary inserts still use probing.
-   *
-   * <p>
-   * The free keys in front of {@code key} on the walk of the name get kept entries, so that the walk
-   * reaches the name in the copy too (FMT-503).
+   * {@link #importKeptNames} has to follow for each revision, so that every walk reaches its name.
    *
    * @param key the key the name has in the source
    * @param name the name
-   * @param sourceNames the name the source has at a key, in use or kept, or {@code null}
    * @param writer the writer of the copy
    */
-  public void importName(final int key, final String name, final IntFunction<@Nullable String> sourceNames,
-      final StorageEngineWriter writer) {
+  public void importName(final int key, final String name, final StorageEngineWriter writer) {
     Objects.requireNonNull(name);
-    Objects.requireNonNull(sourceNames);
     Objects.requireNonNull(writer);
     if (key == NO_NAME_KEY) {
       throw new IllegalArgumentException("The no-name sentinel cannot be imported");
     }
     final NameEntry existing = nameMap.get(key);
-    if (existing != null && !existing.string().equals(name)) {
-      throw new IllegalStateException("Conflicting imported name binding at " + key);
-    }
     if (existing != null) {
-      addCount(key, 1, writer);
-      return;
-    }
-    keepEntriesInFront(key, name, sourceNames, writer);
-    createEntry(key, name, 1, writer);
-  }
-
-  /**
-   * Give every free key on the walk of a name a kept entry with the name the source has there. A kept
-   * entry is reached by the walk of its own name, so the same holds for each one this adds.
-   */
-  private void keepEntriesInFront(final int key, final String name, final IntFunction<@Nullable String> sourceNames,
-      final StorageEngineWriter writer) {
-    IntArrayList added = null; // almost always none: only names with colliding hashes stand behind another one
-    int currentKey = key;
-    String currentName = name;
-    while (true) {
-      for (int front = firstKey(currentName.hashCode()); front != currentKey; front = nextKey(front)) {
-        if (!nameMap.containsKey(front)) {
-          final String sourceName = sourceNames.apply(front);
-          if (sourceName == null) {
-            throw new IllegalStateException(
-                "The source has the name '" + currentName + "' at " + currentKey + " behind the free key " + front);
-          }
-          createEntry(front, sourceName, 0, writer);
-          if (added == null) {
-            added = new IntArrayList();
-          }
-          added.add(front);
-        }
-      }
-      if (added == null || added.isEmpty()) {
+      if (existing.string().equals(name)) {
+        addCount(key, 1, writer);
         return;
       }
-      currentKey = added.popInt();
-      currentName = nameMap.get(currentKey).string();
+      if (countNameMapping.get(key) != 0) {
+        throw new IllegalStateException("Conflicting imported name binding at " + key);
+      }
+      // A revert gave the key of a removed name to another one, which the source says by the binding.
+      removeEntry(key, writer);
     }
+    createEntry(key, name, 1, writer);
   }
 
   private void createEntry(final int key, final String name, final long count, final StorageEngineWriter writer) {
@@ -425,6 +384,61 @@ public final class Names {
     countNodeMap.put(key, countKey);
     nameMap.put(key, new NameEntry(name, encoded));
     countNameMapping.put(key, count);
+  }
+
+  private void removeEntry(final int key, final StorageEngineWriter writer) {
+    nameMap.remove(key);
+    countNameMapping.remove(key);
+    final long countNodeKey = countNodeMap.remove(key);
+    writer.removeRecord(countNodeKey - 1, IndexType.NAME, indexNumber);
+    writer.removeRecord(countNodeKey, IndexType.NAME, indexNumber);
+  }
+
+  /** The kept entries of removed names (FMT-503), by ascending key. O(live). */
+  public Int2ObjectSortedMap<String> keptNames() {
+    final var kept = new Int2ObjectRBTreeMap<String>();
+    for (final var entry : Int2LongMaps.fastIterable(countNameMapping)) {
+      if (entry.getLongValue() == 0) {
+        kept.put(entry.getIntKey(), nameMap.get(entry.getIntKey()).string());
+      }
+    }
+    return kept;
+  }
+
+  /**
+   * Make the kept entries those of an imported revision, after its names were imported. Which entries
+   * stay depends on the edits in between, which an importer does not see. O(live).
+   *
+   * @param kept the names of the kept entries by key
+   * @param writer the writer
+   * @throws IllegalStateException if an entry of {@code kept} is one that FMT-503 does not keep, or
+   *         if a name of the revision is not found by a walk from its hash
+   */
+  public void importKeptNames(final Int2ObjectMap<String> kept, final StorageEngineWriter writer) {
+    Objects.requireNonNull(kept);
+    Objects.requireNonNull(writer);
+    for (final var entry : keptNames().int2ObjectEntrySet()) {
+      if (!entry.getValue().equals(kept.get(entry.getIntKey()))) {
+        removeEntry(entry.getIntKey(), writer);
+      }
+    }
+    for (final var entry : kept.int2ObjectEntrySet()) {
+      final int key = entry.getIntKey();
+      if (!nameMap.containsKey(key)) {
+        createEntry(key, entry.getValue(), 0, writer);
+      } else if (countNameMapping.get(key) != 0) {
+        throw new IllegalStateException("The name key " + key + " is in use, so it belongs to no removed name");
+      }
+    }
+    for (final var entry : Int2ObjectMaps.fastIterable(nameMap)) {
+      final int key = entry.getIntKey();
+      if (key == NO_NAME_KEY || probe(entry.getValue().string(), entry.getValue().string().hashCode()) != key) {
+        throw new IllegalStateException("The name '" + entry.getValue().string() + "' is not found at its key " + key);
+      }
+      if (countNameMapping.get(key) == 0 && !nameMap.containsKey(nextKey(key))) {
+        throw new IllegalStateException("The name key " + key + " is free, because no name stands behind it");
+      }
+    }
   }
 
   /**

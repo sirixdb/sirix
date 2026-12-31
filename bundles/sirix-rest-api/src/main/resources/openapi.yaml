@@ -3,10 +3,7 @@
 # Source of truth: the route definitions in io.sirix.rest.SirixVerticle and the
 # handler classes under io.sirix.rest.crud. Where behavior is unusual it is
 # documented as implemented, not as one might wish it were; anything uncertain
-# carries a TODO comment instead of an invented contract. One operation is
-# ahead of its handler by maintainer decision: getPathSummary states the typed
-# path summary of REST-501 to REST-503, and spec/REST-api.md lists how the
-# served route still diverges under "Deferred endpoint conformance work".
+# carries a TODO comment instead of an invented contract.
 #
 # Served at runtime via GET /openapi.yaml (unauthenticated, like /health and
 # /metrics — it is static documentation).
@@ -1292,9 +1289,10 @@ paths:
       description: |
         EXPERIMENTAL. Read the stored path classes for one committed revision
         of a JSON or XML resource. This operation requires VIEW access to the
-        database and always returns JSON. Rows are in path-summary preorder
-        and exclude the synthetic document root. Use typed segments for
-        structural identity. The path string is a Brackit display label.
+        database and always returns JSON, whatever Accept names. Rows are in
+        path-summary preorder and exclude the synthetic document root. Use typed
+        segments for structural identity. The path string is a Brackit display
+        label.
         If the index is disabled or has no classes at the selected revision,
         the response still identifies the revision and contains an empty list.
       operationId: getPathSummary
@@ -1316,7 +1314,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PathSummary'
         '400':
-          description: Invalid path component or invalid revision, including a revision greater than the head.
+          description: Invalid path component, query encoding or revision, including a revision greater than the head.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
@@ -1619,8 +1617,8 @@ components:
   responses:
     BadRequest:
       description: |
-        Malformed parameter, invalid query expression, unparsable body, or a
-        malformed `If-Match` token.
+        Malformed parameter or percent-encoding, invalid query expression,
+        unparsable body, or a malformed `If-Match` token.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1702,7 +1700,8 @@ components:
       description: |
         Unexpected server-side failure (details are logged, not returned). A
         request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout`, revert and `PUT` of a JSON resource, which
+        by `/token`, `/logout`, revert and, for a JSON body, `PUT` of a
+        resource and `POST /{database}/{resource}` with a `nodeId`, which
         answer 400.
       content:
         application/json:
@@ -2270,9 +2269,9 @@ components:
                 description: Brackit display label, for example `/store/[]/title`.
               references:
                 type: integer
-                format: int32
+                format: int64
                 minimum: 1
-                maximum: 2147483647
+                maximum: 9223372036854775807
                 description: Stored count of document occurrences represented by this row.
               level:
                 type: integer

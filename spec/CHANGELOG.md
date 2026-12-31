@@ -5,6 +5,9 @@
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
   overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
   number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
+- Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name), FMT-701, FMT-703, FMT-704 and
+  [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision). A copy of a
+  history has the kept entries of removed names with their keys, and an export states them.
 - Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
   at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
   the root element with it, stood below the node they should stand beside.
@@ -219,6 +222,17 @@
   output is the same on every platform apart from a closed list of differences, the answers a reader
   has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
   byte changes its form.
+- Add [FMT-701](FMT-disk-format.md#fmt-701--exported-form-of-a-history) to
+  [FMT-705](FMT-disk-format.md#fmt-705--export-and-import-on-the-command-line) and amend
+  [FMT-402](FMT-disk-format.md#fmt-402--history-preserving-export-and-import): the exported form of a
+  history (JSON lines, a full first revision and the changed nodes of every later one, running
+  SHA-256 checks), what an export covers and refuses, what an import guarantees, what it carries,
+  rebuilds and leaves out, and the commands `export` and `import`. JSON resources are covered; XML
+  resources and the adjustment of tied timestamps stay open in FMT-402.
+
+- Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
+  must not wait for each other either, a request whose client left before its worker started must not
+  start its computation, and a record read counts as 16 page loads after a close.
 
 - Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
   must not wait for each other either, a request whose client left before its worker started must not
@@ -288,6 +302,51 @@
   absent node only; a node on an unreadable page fails the movement.
 - Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): an unreadable page answers
   500 with the message that names it, also when the failure arrives inside a query error.
+- Implement [TXN-614](TXN-transactions-durability.md#txn-614--backup-start-snapshot-and-fail-fast-resource-drop),
+  moving its status from `designed` to `partial`. The requirement paragraph is unchanged. New clauses
+  say when the start instant is, who holds the pins and for how long, what counts as a drop (removing
+  or replacing the resource, removing its database), how the pinned bytes stay available while writers
+  go on, and what is not covered. A pin is an open reader, so TXN-404 refuses to truncate below it.
+  The target of an unfinished backup or restore never passes for a database: its settings enter last.
+  The copy ends with the pinned revision root, so it holds the value page (FMT-274) and the fragment
+  checksums (FMT-249) of every revision up to it.
+  TXN-613 now refers to the common start instant.
+- Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
+  can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
+  opening a reader and the check of a truncate are coordinated without a lock on the read path, how
+  the engine's own truncations behave, and that another process is not covered. The decided rule is
+  unchanged. It also says that state a process derived from a revision is never used for another
+  revision with the same number, that the refusal names the remedy, and that a query compile chain
+  holds the readers it keeps.
+- Add [JAPI-119](JAPI-java-api.md#japi-119--the-inventory-is-generated-from-the-compiled-classes): the
+  declarations in the API manifest are generated from the compiled classes, the tiers live in
+  [JAPI-api-tiers.txt](JAPI-api-tiers.txt), and default CI names each member in which the manifest
+  and the code differ.
+- Add [JAPI-120](JAPI-java-api.md#japi-120--freezing-a-release-and-comparing-later-ones-with-it): one
+  command freezes the API of a release, which it refuses while a declaration is undecided, and
+  default CI compares every build with each frozen release. There is none yet.
+- Amend [JAPI-101](JAPI-java-api.md#japi-101--small-stable-java-core),
+  [JAPI-109](JAPI-java-api.md#japi-109--stable-expert-and-internal-tiers) and
+  [JAPI-110](JAPI-java-api.md#japi-110--signature-compatibility-gate-from-10): they are partly
+  implemented, and a declaration that nobody has classified is shown as `undecided`.
+
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clause 7: opening a path summary reads every class of the revision or fails with a
+  `SirixIOException`. A record that a stored link names and that cannot be read never yields a
+  shorter summary, and none is cached. No new default.
+  Clause 6 says the same for the root of an open summary: a move to it that the storage cannot answer
+  fails, so a path lookup never returns the classes of a subtree as if they were all.
+- Clarify [QRY-403](QRY-query-execution.md#qry-403--result-and-plan-caches): an unchanged page count
+  does not make a page-skip bitmap valid for another revision, and a revision is identified by the
+  incarnation of the resource and its number. The rule itself was there; the scans broke it.
+- Amend [REST-501](REST-api.md#rest-501--path-summary-request-and-revision-selection) and
+  [REST-503](REST-api.md#rest-503--empty-summaries-and-refusal): the path summary is JSON whatever
+  `Accept` names, and a failure while reading it is a 500 whatever type the engine reports it with.
+- Amend [REST-502](REST-api.md#rest-502--typed-entries-and-display-fields): `references` has the 64 bits of
+  the stored count. The schema still allowed 32.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a request whose path or
+  query string is not valid percent-encoding is refused with 400 in the JSON error envelope on every
+  route.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

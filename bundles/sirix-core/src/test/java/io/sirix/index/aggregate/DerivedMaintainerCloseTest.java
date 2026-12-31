@@ -63,10 +63,10 @@ final class DerivedMaintainerCloseTest {
     final var refusal = assertThrows(IllegalStateException.class, maintainer::close);
 
     assertTrue(refusal.getMessage().contains("did not stop"), refusal::toString);
-    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionSignal(any());
     letTheWorkerEnd();
     maintainer.close();
-    verify((InternalResourceSession<?, ?>) source).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source).removeRevisionSignal(any());
   }
 
   @Test
@@ -79,10 +79,10 @@ final class DerivedMaintainerCloseTest {
     assertThrows(IllegalStateException.class, maintainer::close);
 
     assertTrue(Thread.interrupted(), "the caller still learns that it was interrupted");
-    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source, never()).removeRevisionSignal(any());
     letTheWorkerEnd();
     maintainer.close();
-    verify((InternalResourceSession<?, ?>) source).removeRevisionListener(any());
+    verify((InternalResourceSession<?, ?>) source).removeRevisionSignal(any());
   }
 
   private void letTheWorkerEnd() throws InterruptedException {

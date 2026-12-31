@@ -1,8 +1,12 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.Databases
+import io.sirix.api.json.JsonResourceSession
 import io.sirix.axis.DescendantAxis
+import io.sirix.index.IndexType
+import io.sirix.index.path.summary.PathNode
 import io.sirix.node.NodeKind
+import io.sirix.spec.Verifies
 import io.vertx.core.json.JsonArray
 import io.vertx.core.json.JsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -11,12 +15,13 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.random.Random
 
-@PlannedRestPathSummary
+@Verifies("REST-502")
 internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
     @Test
     fun jsonNamesAndArrayStepsKeepTheirIdentityAfterColdReopen() {
         val controls = (0..31).map { "control" + it.toChar() }
-        val names = listOf("", "0", "01", " left ", "__array__", "quote\"and\\slash", "é", "e\u0301", "𐐷") + controls
+        val names = listOf("", "0", "01", " left ", "__array__", "quote\"and\\slash", "é", "e\u0301", "𐐷",
+            "a:b", "{urn:u}n", "@id", "*", "..", "%2F", "</script>", "\u007f", "\u2028", "\ufeff") + controls
         val document = JsonObject().put("a/b", 1).put("a", JsonObject().put("b", 2))
         for (name in names) document.put(name, true)
         json("names", document.encode())
@@ -57,6 +62,27 @@ internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
                 listOf(array(), key("values"), array()) to 2
             ))
             assertEquals(jsonReaderRows("names", 1), storedNames, "stored keys, counts, order and decoded labels")
+        }
+    }
+
+    /** A path can stand for more values than 32 bits count (FMT-502). */
+    @Test
+    fun aCountAbove32BitsIsServedExactly() {
+        json("manyValues", """{"member":42}""")
+        val many = 1L + Int.MAX_VALUE
+        withResource("json", "manyValues") { session ->
+            (session as JsonResourceSession).beginNodeTrx().use { document ->
+                check(document.moveToFirstChild() && document.moveToFirstChild())
+                val stored: PathNode = document.storageEngineWriter
+                    .prepareRecordForModification(document.pathNodeKey, IndexType.PATH_SUMMARY, 0)
+                stored.setReferenceCount(many)
+                document.commit()
+            }
+        }
+        Databases.clearGlobalCaches()
+        http {
+            assertEquals(listOf(1L), summary("json", "manyValues", 1, "?revision=1").map { it.references })
+            assertEquals(listOf(many), summary("json", "manyValues", 2).map { it.references })
         }
     }
 
@@ -127,6 +153,29 @@ internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
         }
     }
 
+    /** Names and namespace URIs that need escaping in JSON, and the classes each earlier revision had. */
+    @Test
+    fun xmlRevisionsKeepTheirOwnClassesAndDecodedNames() {
+        xml("history", """<r xmlns:é="urn:&quot;q&quot;&amp;&#x2028;"><é:x a.b="1"/></r>""") {
+            moveToDocumentRoot()
+            check(moveToFirstChild())
+            check(moveToFirstChild())
+            remove()
+            commit()
+        }
+        Databases.clearGlobalCaches()
+        http {
+            val uri = "urn:\"q\"&\u2028"
+            val root = xmlStep("element", "r", "")
+            val declaration = listOf(root, xmlStep("namespace", "é", uri))
+            val item = listOf(root, xmlStep("element", "x", uri))
+            assertClasses(summary("xml", "history", 2), mapOf(listOf(root) to 1, declaration to 1))
+            assertClasses(summary("xml", "history", 1, "?revision=1"), mapOf(
+                listOf(root) to 1, declaration to 1, item to 1, item.plusElement(xmlStep("attribute", "a.b", "")) to 1
+            ))
+        }
+    }
+
     @Test
     fun seededJsonDocumentsMatchThePersistedReader() {
         val seeds = listOf(23, 1009, 8243, 104729, 185161, 297121, 378661, 433494)
@@ -159,23 +208,6 @@ internal class RestPathSummaryEntriesConformance : RestPathSummaryFixture() {
                 paths[reader.nodeKey] = segments
                 add(Row(reader.nodeKey, reader.path.toString(), reader.references, reader.level, segments))
             }
-        }
-    }
-
-    private fun assertClasses(rows: List<Row>, expected: Map<List<JsonObject>, Int>) {
-        assertOrderedPrefixes(rows)
-        assertEquals(expected.mapValues { it.value.toLong() }, rows.associate { it.segments to it.references })
-    }
-
-    private fun assertOrderedPrefixes(rows: List<Row>) {
-        val visited = mutableSetOf<List<JsonObject>>()
-        val keys = mutableSetOf<Long>()
-        for (row in rows) {
-            for (length in 1 until row.level) {
-                assertTrue(row.segments.take(length) in visited, "missing earlier prefix for $row")
-            }
-            assertTrue(visited.add(row.segments), "duplicate path class $row")
-            assertTrue(keys.add(row.nodeKey), "duplicate path-node key $row")
         }
     }
 

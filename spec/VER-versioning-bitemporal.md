@@ -640,7 +640,7 @@ Let `L` be the number of vectors on a layer that are not deleted and `B` the bou
 ## Deferred work
 
 - VER-201/204: remaining timestamp evidence and implementation gaps are recorded under each requirement above; historical import follows FMT-402.
-- VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate now has the decided fail-fast reader protection in TXN-404.
+- VER-303: automatic retention scheduling and physical reclamation remain deferred designs. Explicit truncate has the fail-fast reader protection of TXN-404.
 - VER-206: see TXN-311 for the outstanding conditional checks.
 - VER-207: XML records no node history; recording it in `XmlNodeTrxImpl` needs no format change. `sdb:item-history` without a stored list returns the newest state in the revision it reads at, not in the revision that wrote it, as it did before VER-207.
 - VER-208: a past axis inside a gap could take the next revision to open from a stored history.

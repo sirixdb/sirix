@@ -38,6 +38,11 @@ class ExactTextRouteTest {
         /** The same text as [DOCUMENT] with half a pair, once in a value and once in a name. */
         val HALVES = listOf("[1,{\"a\":\"ab\\ud800\"}]", "[1,{\"ab\\ud800\":2}]", "[1,{\"ab\\ud800\":{\"c\":[]}}]")
 
+        /** No JSON, or more than one document: a bare word, a number and a literal in a wrong form, cut off, trailing, blank. */
+        val NOT_JSON = listOf(
+            "foobar", "NaN", "01", "'a'", "[1,{]", "[1", "{\"a\":", "\"a", "[2] x", "[2][3]", "{\"a\":1}{\"b\":2}", "44 x", "\"a\" \"b\"", " "
+        )
+
         val NOT_UTF8: Buffer = Buffer.buffer().appendString("[\"ab").appendByte(0xE9.toByte()).appendString("\"]")
     }
 
@@ -46,8 +51,10 @@ class ExactTextRouteTest {
             client.put(port, "localhost", "/db/$resource").putHeader("Content-Type", "application/json")
                 .putHeader("Accept", "application/json").sendBuffer(body).coAwait()
 
-        suspend fun insert(body: Buffer, target: String = "nodeId=1&insert=asFirstChild"): HttpResponse<Buffer> =
-            client.post(port, "localhost", "/db/data?$target").putHeader("Content-Type", "application/json")
+        suspend fun insert(
+            body: Buffer, target: String = "nodeId=1&insert=asFirstChild", resource: String = "data"
+        ): HttpResponse<Buffer> =
+            client.post(port, "localhost", "/db/$resource?$target").putHeader("Content-Type", "application/json")
                 .putHeader("Accept", "application/json").sendBuffer(body).coAwait()
 
         suspend fun upload(resource: String, body: Buffer): HttpResponse<Buffer> =
@@ -134,5 +141,42 @@ class ExactTextRouteTest {
         assertRefused(put("new", Buffer.buffer("[1,{]")), "is not JSON")
         assertAbsent("new")
         assertSame("[1]", get("data"))
+    }
+
+    @Test
+    @Verifies("TXN-921")
+    fun anUpdateWhoseBodyIsNotOneJsonDocumentIsRefusedAndChangesNothing() = withServer {
+        assertEquals(201, put("data", Buffer.buffer("[1]")).statusCode())
+        val modes = listOf("nodeId=1&insert=asFirstChild", "nodeId=2&insert=asLeftSibling", "nodeId=2&insert=asRightSibling")
+        val accepted = NOT_JSON.flatMap { body ->
+            modes.map { mode ->
+                val response = insert(Buffer.buffer(body), mode)
+                "$body with $mode: ${response.statusCode()} ${response.bodyAsString()}, then ${get("data").bodyAsString()}"
+            }
+        }.filterNot { it.contains(": 400 ") && it.contains("is not JSON") && it.endsWith("then [1]") }
+        assertEquals("", accepted.joinToString("\n"))
+        assertRefused(insert(Buffer.buffer()), "has no body")
+        assertSame("[1]", get("data"))
+        // The refused calls published no revision: the next one is the second.
+        val inserted = insert(Buffer.buffer("\"foobar\""))
+        assertEquals(200, inserted.statusCode())
+        assertTrue(inserted.getHeader("ETag")!!.trim('"').endsWith(".2"), inserted.getHeader("ETag"))
+        assertSame("[\"foobar\",1]", get("data"))
+    }
+
+    @Test
+    @Verifies("TXN-921")
+    fun aScalarOfEveryKindIsInsertedWhereItWasAskedFor() = withServer {
+        for ((number, scalar) in listOf("\"a b\"", "\"\"", "0.10", "-7", "1E+400", "true", "false", "null").withIndex()) {
+            val resource = "data$number"
+            assertEquals(201, put(resource, Buffer.buffer("[1,2]")).statusCode())
+            // Node 1 is the array, 2 and 3 are its values.
+            assertEquals(200, insert(Buffer.buffer(scalar), "nodeId=1&insert=asFirstChild", resource).statusCode())
+            assertSame("[$scalar,1,2]", get(resource))
+            assertEquals(200, insert(Buffer.buffer(scalar), "nodeId=3&insert=asLeftSibling", resource).statusCode())
+            assertSame("[$scalar,1,$scalar,2]", get(resource))
+            assertEquals(200, insert(Buffer.buffer(" $scalar\n"), "nodeId=3&insert=asRightSibling", resource).statusCode())
+            assertSame("[$scalar,1,$scalar,2,$scalar]", get(resource))
+        }
     }
 }

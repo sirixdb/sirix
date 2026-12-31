@@ -36,6 +36,9 @@ import static java.util.Objects.requireNonNull;
 public final class Indexes implements Materializable {
   public static final QNm INDEXES_TAG = new QNm("indexes");
 
+  /** The attribute {@code version} that the element of a catalogue has. */
+  public static final String CATALOGUE_VERSION = IndexCatalogueForm.VERSION;
+
   /**
    * Thread-safe set for index definitions. CopyOnWriteArraySet provides lock-free reads with
    * copy-on-write semantics for modifications - ideal for read-heavy, write-rare workloads like index

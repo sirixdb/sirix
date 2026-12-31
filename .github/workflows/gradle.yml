@@ -183,10 +183,12 @@ jobs:
           key: build-${{ github.run_id }}
       - name: Verify documented work-budget selection (CONV-301)
         run: python3 .github/scripts/work_budget_selection.py
-      - name: Test query, Kotlin, benchmarks, and PIT tooling
+      # sirix-api-manifest compares the committed API manifest and the frozen releases with the
+      # compiled engine (JAPI-110, JAPI-119, JAPI-120).
+      - name: Test query, Kotlin, benchmarks, PIT tooling, and the API manifest
         run: >-
           ./gradlew :sirix-query:test :sirix-kotlin-api:test :sirix-kotlin-cli:test
-          :sirix-benchmarks:test :sirix-pit-changed-lines:test
+          :sirix-benchmarks:test :sirix-pit-changed-lines:test :sirix-api-manifest:test
           ${{ needs.Build.outputs.sonar-enabled == 'true' && '-Pcoverage' || '' }} --parallel --info --stacktrace
       # These also ran in the old Sonar build. Keep their probes, including offline REST's
       # contribution to the query report, without starting the Docker-backed REST suite.
@@ -196,6 +198,7 @@ jobs:
           ./gradlew :sirix-query:jacocoTestReport :sirix-kotlin-api:jacocoTestReport
           :sirix-kotlin-cli:jacocoTestReport :sirix-mcp:jacocoTestReport :sirix-rest-api:jacocoTestReport
           :sirix-benchmarks:jacocoTestReport :sirix-pit-changed-lines:jacocoTestReport
+          :sirix-api-manifest:jacocoTestReport
           -x :sirix-rest-api:test --info --stacktrace
       - name: Upload PIT tooling coverage
         if: needs.Build.outputs.sonar-enabled == 'true'
@@ -204,6 +207,15 @@ jobs:
           name: coverage-pit-tooling
           overwrite: true
           path: tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: error
+          retention-days: 3
+      - name: Upload API manifest tooling coverage
+        if: needs.Build.outputs.sonar-enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-api-manifest
+          overwrite: true
+          path: tools/api-manifest/build/reports/jacoco/test/jacocoTestReport.xml
           if-no-files-found: error
           retention-days: 3
       - name: Upload query, Kotlin, MCP, and offline REST coverage
@@ -775,6 +787,12 @@ jobs:
         with:
           name: coverage-pit-tooling
           path: tools/pit-changed-lines/build/reports/jacoco/test
+      - name: Download API manifest tooling coverage
+        if: needs.TestQuery.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: coverage-api-manifest
+          path: tools/api-manifest/build/reports/jacoco/test
       - name: Merge core coverage and verify reports
         env:
           CORE: ${{ needs.TestCore.result }}
@@ -792,6 +810,7 @@ jobs:
           fi
           if [[ "$QUERY" == 'success' ]]; then
             test -s tools/pit-changed-lines/build/reports/jacoco/test/jacocoTestReport.xml
+            test -s tools/api-manifest/build/reports/jacoco/test/jacocoTestReport.xml
             modules+=(sirix-query sirix-kotlin-api sirix-kotlin-cli sirix-mcp sirix-rest-api sirix-benchmarks)
           fi
           for module in "${modules[@]}"; do

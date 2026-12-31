@@ -56,4 +56,13 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
 
   /** Ends the scope that {@link #beginChange()} opened, also after a close went first. */
   void endChange();
+
+  /**
+   * Commit an imported revision as its source was committed (FMT-703): with that timestamp, author
+   * and message, whoever runs the import and whether or not the resource lets callers supply
+   * timestamps.
+   *
+   * @param commit how the source committed the revision
+   */
+  void commitImported(ImportedCommit commit);
 }

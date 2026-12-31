@@ -38,6 +38,7 @@ here, so the index stays a complete map of the directory. A new document needs a
 | [operations.md](operations.md) | Guide | Running SirixDB in production: configuration, memory/JVM tuning, supported environments, and deployment guidance. |
 | [API_COMPATIBILITY.md](API_COMPATIBILITY.md) | Reference | The current REST surface and the caveats it carries, next to the 1.0 baseline that the REST specification owns. |
 | [BACKUP.md](BACKUP.md) | Guide | Backing up and restoring resources: which files to copy, what a copy taken while no writer runs preserves, and what it cannot. |
+| [EXPORT_IMPORT.md](EXPORT_IMPORT.md) | Guide | Moving a JSON history between installations as text: the `export` and `import` commands and their Java API, damage, reading the file without SirixDB, and what is not covered. |
 | [BULK_IMPORT.md](BULK_IMPORT.md) | Guide | The sequential and parallel bulk JSON loaders: API, the configurations they refuse, which index families they maintain in the load's single pass, verification guarantees, tuning knobs, and measured numbers. |
 | [ERASURE_PREPARATION.md](ERASURE_PREPARATION.md) | Guide | How to create a resource that a later erasure feature can work on, why node hashes are off by default, what a resource that keeps them remembers about deleted values, and what erasure still needs. |
 | [NATIVE_IMAGE.md](NATIVE_IMAGE.md) | Guide | The GraalVM toolchain, native benchmark executable and libsirix shared library, with build modes and native-versus-JVM measurements. |
@@ -64,6 +65,7 @@ reports help readers understand and use those contracts.
 | [HOT_INDEX_SPECIFICATION.md](HOT_INDEX_SPECIFICATION.md) | Spec | The HOT index as the code stands, and which of the older HOT documents are stale. |
 | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
 | [STORAGE_BASE.md](STORAGE_BASE.md) | Report | The second landing of the 1.0 format: value page, data integrity, path summary and fragment checksums joined with the format; decisions, counts against `main`, what costs more, proof that nothing is lost, and what is open. |
+| [RELEASE_FEATURES.md](RELEASE_FEATURES.md) | Report | Backup, export and import, API manifest and path summary on the storage base: parts, counts against the base, mutants, the proof of the backup, choices open to the maintainer, where other branches change the same place. |
 | [FORMAT_PULL_REQUEST.md](FORMAT_PULL_REQUEST.md) | Report | The text for the pull request of the joined 1.0 format: a section per part, contract class, vision check, and what needs the maintainer's decision. |
 | [HOT_LEAF_SECTIONS.md](HOT_LEAF_SECTIONS.md) | Design | The layout of a HOT leaf by example, its limits, and the choices still open. |
 | [PROJECTION_INDEXES.md](PROJECTION_INDEXES.md) | Guide | The user-facing feature: what a columnar projection index is, how to create one in JSONiq, and which analytical queries it accelerates. Start here. |

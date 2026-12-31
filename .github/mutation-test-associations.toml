@@ -54,7 +54,7 @@ tests = ["io.sirix.diff.XmlProcessingInstructionDiffTest"]
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
-tests = ["io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.ProjectionReissuedRevisionTest", "io.sirix.io.CommitTimestampPrecisionConformanceTest", "io.sirix.io.CommitTimestampLateFailureTest", "io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.access.trx.page.WriterCatalogueRecoveryTest", "io.sirix.access.trx.page.PostDurableStorageCleanupTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.trx.page.AsyncFlushFailurePathTest", "io.sirix.access.trx.page.LastRevisionNumberConformanceTest", "io.sirix.access.trx.page.AdoptedOverflowCarrierStagingTest", "io.sirix.index.vector.VectorIndexLaterCommitTest", "io.sirix.access.trx.page.WriterNamePageCacheTest", "io.sirix.access.trx.page.WriterRecordPageCacheTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.access.trx.page.PageReferenceCommitTest", "io.sirix.access.trx.page.StorageEpochStoreIdentityTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.RecordPageGuardOwnershipTest", "io.sirix.access.trx.node.FailedTruncationConformanceTest", "io.sirix.access.trx.node.UnknownCommitOutcomeConformanceTest", "io.sirix.page.FsstDensePageCanonicalOverflowVersioningTest", "io.sirix.page.StringCompressionKeepsRecordsTest", "io.sirix.format.OverflowChecksumConformanceTest", "io.sirix.index.vector.VectorIndexDeletionTest"]
+tests = ["io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.ProjectionReissuedRevisionTest", "io.sirix.io.CommitTimestampPrecisionConformanceTest", "io.sirix.io.CommitTimestampLateFailureTest", "io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.access.trx.page.WriterCatalogueRecoveryTest", "io.sirix.access.trx.page.PostDurableStorageCleanupTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.trx.page.AsyncFlushFailurePathTest", "io.sirix.access.trx.page.LastRevisionNumberConformanceTest", "io.sirix.access.trx.page.AdoptedOverflowCarrierStagingTest", "io.sirix.index.vector.VectorIndexLaterCommitTest", "io.sirix.access.trx.page.WriterNamePageCacheTest", "io.sirix.access.trx.page.WriterRecordPageCacheTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.access.trx.page.PageReferenceCommitTest", "io.sirix.access.trx.page.StorageEpochStoreIdentityTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.RecordPageGuardOwnershipTest", "io.sirix.access.trx.node.FailedTruncationConformanceTest", "io.sirix.access.trx.node.UnknownCommitOutcomeConformanceTest", "io.sirix.page.FsstDensePageCanonicalOverflowVersioningTest", "io.sirix.page.StringCompressionKeepsRecordsTest", "io.sirix.format.OverflowChecksumConformanceTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.io.memorymapped.MappedTruncateRefusalConformanceTest", "io.sirix.index.projection.ProjectionCatalogRevisionTest", "io.sirix.transfer.HistoryImportConformanceTest"]
 
 # The page with the roots of the vector indexes is tested through commits.
 [[association]]
@@ -85,12 +85,12 @@ tests = ["io.sirix.index.vector.hnsw.HnswGraphDeletionPropertyTest", "io.sirix.i
 # TXN-307 spans the durable commit result, terminal admission and recovery through a new writer.
 [[association]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-tests = ["io.sirix.access.trx.TransactionImplTest", "io.sirix.access.trx.TransactionFailureConformanceTest", "io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.access.trx.page.WriterCatalogueRecoveryTest", "io.sirix.diff.JsonAsyncCommitSidecarTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.budget.JsonHashingWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.counts.DescendantCountRecoveryConformanceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.budget.AsyncFlushImportCountWorkBudgetTest", "io.sirix.access.trx.node.json.JsonConditionalWriteConformanceTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest", "io.sirix.budget.ConditionalWritePreconditionBudgetTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.access.trx.node.SessionCloseDuringWriteTest", "io.sirix.access.trx.node.MutationAdmissionTest", "io.sirix.access.trx.node.FailedTruncationConformanceTest"]
+tests = ["io.sirix.access.trx.TransactionImplTest", "io.sirix.access.trx.TransactionFailureConformanceTest", "io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.access.trx.page.WriterCatalogueRecoveryTest", "io.sirix.diff.JsonAsyncCommitSidecarTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.budget.JsonHashingWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.counts.DescendantCountRecoveryConformanceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.budget.AsyncFlushImportCountWorkBudgetTest", "io.sirix.access.trx.node.json.JsonConditionalWriteConformanceTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest", "io.sirix.budget.ConditionalWritePreconditionBudgetTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.access.trx.node.SessionCloseDuringWriteTest", "io.sirix.access.trx.node.MutationAdmissionTest", "io.sirix.access.trx.node.FailedTruncationConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest"]
 
 # JAPI-108: the lifecycle contract replaces name-based selection for this class.
 [[association]]
 class = "io.sirix.access.trx.TransactionImpl"
-tests = ["io.sirix.access.trx.TransactionImplTest", "io.sirix.access.trx.TransactionFailureConformanceTest", "io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.access.DatabaseNotificationLifecycleTest"]
+tests = ["io.sirix.access.trx.TransactionImplTest", "io.sirix.access.trx.TransactionFailureConformanceTest", "io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.access.DatabaseNotificationLifecycleTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
 
 [[association]]
 class = "io.sirix.access.trx.TransactionManagerImpl"
@@ -121,7 +121,7 @@ tests = ["io.sirix.access.HashKindConfigurationConformanceTest", "io.sirix.acces
 # factory, including cold reopen; its name spans these entry points.
 [[association]]
 class = "io.sirix.query.SirixCompileChain"
-tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixBlockPipelineStrategy"
@@ -138,16 +138,16 @@ tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest"]
 # TXN-615 lifetime, storage ownership and backup contracts cross these entry points.
 [[association]]
 class = "io.sirix.access.DatabaseHandle"
-tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
+tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.access.XmlValidTimePathTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.index.aggregate.DeclaredTemporalAggregateFailureTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.DatabaseCloseStrandingTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.access.XmlValidTimePathTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest"]
 
 # FMT-209 spans public lifecycle operations and kind-local revision-root metadata.
 [[association]]
 class = "io.sirix.page.RevisionRootPage"
-tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest"]
+tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest"]
 
 [[association]]
 class = "io.sirix.page.PageExtensions"
@@ -265,7 +265,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.ReadAuthenticationTest", "io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.ReadAuthenticationTest", "io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.UndecodableRequestTest", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.AuthNegativeTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -358,7 +358,7 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.b
 # TXN-613 backup/restore exercises isolated readers and derived-store acceptance end to end.
 [[association]]
 class = "io.sirix.backup.BackupManager"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.backup.BackupRestoreTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.IncarnationIdConformanceTest"]
+tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.backup.BackupRestoreTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.access.IncarnationIdConformanceTest", "io.sirix.backup.BackupManagerInMemoryResourcesTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
 
 [[association]]
 class = "io.sirix.access.DatabaseConfiguration"
@@ -370,7 +370,7 @@ tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.p
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
-tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.index.aggregate.DerivedMaintainerCloseTest"]
+tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.index.aggregate.DerivedRevisionMappingTest", "io.sirix.index.aggregate.DerivedIndexMaintainerHistoryTest", "io.sirix.index.aggregate.DerivedMaintainerCloseTest", "io.sirix.index.aggregate.DerivedIndexTruncateFenceTest"]
 
 [[association]]
 class = "io.sirix.io.IOStorage"
@@ -386,7 +386,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.ResourceSweepRacingLoadTest"]
+tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.ResourceSweepRacingLoadTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.cache.RevisionStateInvalidationTest", "io.sirix.cache.ReissuedRevisionCacheTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
@@ -421,10 +421,6 @@ class = "io.sirix.page.KeyValueLeafPage"
 tests = ["io.sirix.page.NodeHistoryPageRefusalConformanceTest", "io.sirix.page.NodeHistoryIntoSlotsConformanceTest", "io.sirix.page.NodeHistoryCommonListsTest", "io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.NumberRegionInvalidationTest", "io.sirix.page.StringRegionIntegrationTest", "io.sirix.page.ColumnRegionInvalidationSymmetryTest", "io.sirix.page.KeyValueLeafPageFrameClassTest", "io.sirix.page.KeyValueLeafPageSecondaryFrameReliefTest", "io.sirix.format.NumberTypeTagConformanceTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.DetachedCountFieldOverflowTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.page.StoredOverflowPagesTest", "io.sirix.page.KeyValueLeafPageSlotInstallationTest", "io.sirix.page.ResizeFieldCorrectnessTest", "io.sirix.page.SlotCopyRefusalTest", "io.sirix.page.FsstDensePageCanonicalOverflowVersioningTest", "io.sirix.page.OverflowSlotSidecarVersioningTest", "io.sirix.page.OverflowSlotSidecarWireTest", "io.sirix.page.DeferredOverflowDeweyIdTest", "io.sirix.access.trx.node.xml.DensePageDirectCreationFallbackTest", "io.sirix.access.trx.node.json.DensePageDirectCreationFallbackTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.format.OverflowChecksumConformanceTest"]
 
 [[association]]
-class = "io.sirix.page.StoredOverflowPages"
-tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest"]
-
-[[association]]
 class = "io.sirix.page.UberPageFormat"
 tests = ["io.sirix.format.FormatVersionBaselineTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.page.ReservedEncryptionIdsConformanceTest"]
 
@@ -434,7 +430,7 @@ tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.Revisi
 
 [[association]]
 class = "io.sirix.io.memorymapped.MMStorage"
-tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.io.memorymapped.MappedTruncateRefusalConformanceTest"]
 
 # A decorator must expose the same acknowledged cleanup outcome as the real storage writer.
 [[association]]
@@ -458,7 +454,7 @@ tests = ["io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.page.ByteRunC
 
 [[association]]
 class = "io.sirix.access.Databases"
-tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.access.ResourceReplacementTest"]
+tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.access.DatabaseOwnershipTest"]
 
 [[association]]
 class = "io.sirix.io.DurableFiles"
@@ -782,7 +778,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryReader"
-tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
+tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
@@ -882,7 +878,7 @@ tests = ["io.sirix.service.json.replay.DescendantCountReplayValidatorConformance
 
 [[association]]
 class = "io.sirix.service.json.replay.JsonReplayTransitionValidator"
-tests = ["io.sirix.service.json.replay.DescendantCountReplayValidatorConformanceTest"]
+tests = ["io.sirix.service.json.replay.DescendantCountReplayValidatorConformanceTest", "io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
 
 [[association]]
 class = "io.sirix.cli.parser.CreateResourceSubCommand"
@@ -976,7 +972,7 @@ tests = ["io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.Query
 # QRY-801: every implicit-revision read site and function answers the store's resolver.
 [[association]]
 class = "io.sirix.query.StoreBoundExecutorCache"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
@@ -1033,11 +1029,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 # TXN-921: a scan finds the key of a field in the name dictionary, with and without a projection.
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = [
-    "io.sirix.query.CollidingFieldNamesQueryTest",
-    "io.sirix.query.ImplicitRevisionResolverTest",
-    "io.sirix.query.FailedQueryReaderReleaseTest",
-]
+tests = ["io.sirix.query.CollidingFieldNamesQueryTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest", "io.sirix.query.PageSkipRevisionPropertyTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1194,11 +1186,7 @@ tests = ["io.sirix.format.SingleFormConformanceTest"]
 # read that does not end keeps.
 [[association]]
 class = "io.sirix.query.Main"
-tests = ["io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StalledTaskReleaseTest", "io.sirix.query.ShellCommandLineTest"]
-
-[[association]]
-class = "io.sirix.access.ReadTransactionScope"
-tests = ["io.sirix.access.trx.node.ReadTransactionReleaseFailureTest"]
+tests = ["io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StalledTaskReleaseTest", "io.sirix.query.ShellCommandLineTest", "io.sirix.access.ReadTransactionScope", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest"]
 
 [[association]]
 class = "io.sirix.axis.temporal.RevisionPrefetcher"
@@ -1216,7 +1204,7 @@ tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.project
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexCatalog"
-tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest"]
+tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.index.projection.ProjectionTruncateRaceConformanceTest", "io.sirix.index.projection.ProjectionCatalogRevisionTest"]
 
 [[association]]
 class = "io.sirix.index.projection.GlobalValueDictionary"
@@ -1283,11 +1271,11 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Req
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractUpdateHandler"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ExactTextRouteTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonUpdate"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.ExactTextRouteTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlUpdate"
@@ -1307,7 +1295,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Rea
 
 [[association]]
 class = "io.sirix.rest.RequestFailureHandlingKt"
-tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.UndecodableRequestTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QueryWritePolicy"
@@ -1352,11 +1340,11 @@ tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.T
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
-tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.node.json.JsonNodeTrxMoveTest", "io.sirix.access.node.json.JsonNodeTrxRemoveTest", "io.sirix.access.node.json.JsonNodeTrxInsertTest", "io.sirix.access.node.json.JsonNodeTrxCopyTest", "io.sirix.access.node.json.JsonNodeTrxUpdateTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.JsonHashedDiffReorderTest", "io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.access.trx.node.json.RevisionFixupPagePressureTest", "io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.access.trx.node.RefusedMoveTest", "io.sirix.access.trx.node.MutationAdmissionTest", "io.sirix.access.trx.node.RefusedMutationTest", "io.sirix.access.trx.node.json.JsonCopyPlacementTest", "io.sirix.access.trx.node.PreCommitHookChangesTest", "io.sirix.index.path.summary.PathSummaryNameReuseTest", "io.sirix.index.path.summary.PathSummaryHistoryPropertyTest", "io.sirix.index.name.CopiedNameKeysPropertyTest"]
+tests = ["io.sirix.access.trx.node.json.FusedMemberRenameTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.json.JsonNodeTrxImplTest", "io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.node.json.JsonNodeTrxMoveTest", "io.sirix.access.node.json.JsonNodeTrxRemoveTest", "io.sirix.access.node.json.JsonNodeTrxInsertTest", "io.sirix.access.node.json.JsonNodeTrxCopyTest", "io.sirix.access.node.json.JsonNodeTrxUpdateTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.JsonHashedDiffReorderTest", "io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.sirix.budget.JsonStructuralHashingWorkBudgetTest", "io.sirix.access.trx.node.NodeRevisionTest", "io.sirix.access.trx.node.json.RevisionFixupPagePressureTest", "io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.access.trx.node.RefusedMoveTest", "io.sirix.access.trx.node.MutationAdmissionTest", "io.sirix.access.trx.node.RefusedMutationTest", "io.sirix.access.trx.node.json.JsonCopyPlacementTest", "io.sirix.access.trx.node.PreCommitHookChangesTest", "io.sirix.index.path.summary.PathSummaryNameReuseTest", "io.sirix.index.path.summary.PathSummaryHistoryPropertyTest", "io.sirix.index.name.CopiedNameKeysPropertyTest", "io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractResourceSession"
-tests = ["io.sirix.format.UnknownReferenceSlotConformanceTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest"]
+tests = ["io.sirix.format.UnknownReferenceSlotConformanceTest", "io.sirix.budget.ResourceReplacementRetirementWorkBudgetTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.ReadTransactionReleaseFailureTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.revert.NodeHistoryAfterRevertTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.budget.ReaderOpenWorkBudgetTest", "io.sirix.index.projection.ProjectionTruncateRaceConformanceTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.index.path.summary.PathSummaryLoadFailureTest", "io.sirix.cache.ReissuedRevisionCacheTest"]
 
 [[association]]
 class = "io.sirix.page.PageKind"
@@ -1414,7 +1402,7 @@ tests = ["io.sirix.access.trx.node.xml.XmlNameAndValueNodeTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
-tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
+tests = ["io.sirix.revert.NodeHistoryAcrossRevertsConformanceTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest", "io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
 
 [[association]]
 class = "io.sirix.page.pax.NumberRegionCompact"
@@ -1499,7 +1487,6 @@ tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.format.OlderF
 [[association]]
 class = "io.sirix.page.OverflowReferences"
 tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest", "io.sirix.page.NodeHistoryPageRefusalConformanceTest", "io.sirix.page.OverflowChecksumWireTest", "io.sirix.page.OverflowReferenceRulesTest"]
-
 # VER-402, CONF-112, QRY-910: the XML valid-time suites are named after the requirements, not the classes.
 [[association]]
 class = "io.sirix.access.XmlValidTimePaths"
@@ -1603,6 +1590,225 @@ tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.rever
 [[association]]
 class = "io.sirix.query.function.sdb.trx.RecordStampHistory"
 tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]
+
+# TXN-404: the reader fence and its refusals are tested through truncations.
+[[association]]
+class = "io.sirix.access.trx.node.TruncationFence"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.access.DatabaseOwnershipTest"]
+
+[[association]]
+class = "io.sirix.exception.SirixRevisionInUseException"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+
+[[association]]
+class = "io.sirix.cache.NamesCache"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.cache.RevisionStateInvalidationTest", "io.sirix.cache.ReissuedRevisionCacheTest"]
+
+[[association]]
+class = "io.sirix.cache.PathSummaryCache"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.cache.RevisionStateInvalidationTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonResourceSessionImpl"
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.index.interval.json.ValidTimeIndexFormatTest"]
+
+# TXN-614: the start snapshot, its pins and its file copy are observed through whole backups.
+[[association]]
+class = "io.sirix.backup.BackupSnapshot"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest"]
+
+[[association]]
+class = "io.sirix.access.BackupPins"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.BackupPinRegistry"
+tests = ["io.sirix.access.BackupPinRegistryTest", "io.sirix.backup.BackupStartSnapshotConformanceTest"]
+
+[[association]]
+class = "io.sirix.io.filechannel.PinnedRevisionFiles"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest", "io.sirix.backup.BackupDerivedResourceTest"]
+
+[[association]]
+class = "io.sirix.diff.JsonDiffSidecar"
+tests = ["io.sirix.backup.BackupStartSnapshotConformanceTest"]
+
+# FMT-701..605: the exported form and what an import restores are tested through whole exports.
+[[association]]
+class = "io.sirix.service.json.replay.JsonDetachedSideState"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonIdentityDelta"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayPathRecord"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplayPaths"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonReplaySideState"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonRevisionChanges"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonRevisionStream"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.service.json.replay.JsonSourceSideState"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.transfer.ExportLines"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.ExportRefusedException"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.ExportedIndexes"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.ExportedSettings"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.HistoryExport"
+tests = ["io.sirix.budget.HistoryTransferWorkBudgetTest", "io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.HistoryImport"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.ImportLines"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.NodeKinds"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.NumberKinds"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.RevisionLines"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.transfer.TransferredResource"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonImportedTree"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.JsonIndexController"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.json.InternalJsonNodeTrx"
+tests = ["io.sirix.transfer.DamagedExportConformanceTest", "io.sirix.transfer.ExportedFormConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest", "io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest", "io.sirix.access.trx.node.json.JsonIdentityReclassifiedValueTest", "io.sirix.access.trx.node.json.JsonIdentityHistoryTest", "io.sirix.access.trx.node.json.JsonIdentityImportTest", "io.sirix.access.trx.node.json.JsonIdentityDerivedIndexTest"]
+
+[[association]]
+class = "io.sirix.access.DatabasesInternals"
+tests = ["io.sirix.transfer.HistoryImportConformanceTest", "io.sirix.transfer.HistoryExportConformanceTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.ImportedCommit"
+tests = ["io.sirix.transfer.HistoryImportConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.CASPage"
+tests = ["io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.PathPage"
+tests = ["io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.NamePage"
+tests = ["io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.ProjectionIndexPage"
+tests = ["io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.ValidTimeIndexPage"
+tests = ["io.sirix.transfer.TransferredIndexesConformanceTest", "io.sirix.transfer.TransferredStatisticsConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.StoredOverflowPages"
+tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest"]
+
+[[association]]
+class = "io.sirix.access.ReadTransactionScope"
+tests = ["io.sirix.access.trx.node.ReadTransactionReleaseFailureTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.Revisions"
+tests = ["io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
+
+[[association]]
+class = "io.sirix.cli.commands.XmlCreate"
+tests = ["io.sirix.cli.commands.CreateCommitTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.HeadHandler"
+tests = ["io.sirix.rest.crud.GetHandlerFormatTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+tests = ["io.sirix.rest.crud.GetHandlerFormatTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.json.JsonHead"
+tests = ["io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.xml.XmlHead"
+tests = ["io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.json.JsonReadShape"
+tests = ["io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.QueryRequestKt"
+tests = ["io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest"]
+
+[[association]]
+class = "io.sirix.cli.commands.Update"
+tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.UpdateTest"]
+
+[[association]]
+class = "io.sirix.cli.commands.XmlInsertionMode"
+tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.UpdateTest"]
+
+[[association]]
+class = "io.sirix.query.SirixQueryContext"
+tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PathSummaryHandler"
+tests = ["io.sirix.rest.crud.RestPathSummaryRequestConformance", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.PathSummarySerializer"
+tests = ["io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.crud.RestPathSummaryErrorConformance", "io.sirix.budget.RestPathSummaryWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.axis.pathsummary.LevelOrderSettingInMemoryInstancesAxis"
