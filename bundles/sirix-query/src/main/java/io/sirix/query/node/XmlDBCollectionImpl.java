@@ -395,12 +395,16 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       // Historical caches must use revision-specific readers, never the mutable writer.
       return new XmlDBNode(wtx, this);
     } catch (final Exception e) {
+      // A writer with pending changes refuses to close: that would hide this failure and keep it open.
       try {
-        // A transaction with changes refuses to close, and that refusal would hide the failure.
         wtx.rollback();
+      } catch (final RuntimeException rollbackFailure) {
+        e.addSuppressed(rollbackFailure);
+      }
+      try {
         closeResourceSession(resource); // closes the writer too
-      } catch (final RuntimeException cleanupFailure) {
-        e.addSuppressed(cleanupFailure);
+      } catch (final RuntimeException closeFailure) {
+        e.addSuppressed(closeFailure);
       }
       throw e;
     }

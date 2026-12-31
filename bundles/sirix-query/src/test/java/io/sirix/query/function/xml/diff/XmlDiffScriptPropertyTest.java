@@ -172,6 +172,7 @@ class XmlDiffScriptPropertyTest {
     return writer.getParentKind() == NodeKind.XML_DOCUMENT;
   }
 
+  /** Whether a node inserted at the position would stand beside the root element. */
   private static boolean isTopLevel(final XmlNodeTrx writer, final Position position) {
     return isRoot(writer) && (position == Position.LEFT_SIBLING || position == Position.RIGHT_SIBLING);
   }
@@ -292,7 +293,9 @@ class XmlDiffScriptPropertyTest {
 
   private static boolean insert(final XmlNodeTrx writer, final Edit edit) {
     final int kind = edit.value() % 4;
-    if (!select(writer, edit.anchor(), () -> fits(writer, edit.position()) && !isTopLevel(writer, edit.position()))) {
+    // Beside the root element a document has comments and processing instructions only.
+    if (!select(writer, edit.anchor(),
+        () -> fits(writer, edit.position()) && (kind >= 2 || !isTopLevel(writer, edit.position())))) {
       return false;
     }
     insertAt(writer, edit.position(), kind, edit.target());
@@ -377,8 +380,13 @@ class XmlDiffScriptPropertyTest {
       return false;
     }
     final long moved = writer.getNodeKey();
+    // A writer moves a node beside a top-level one, but not to the front of the document.
+    final boolean standsBesideRoot = writer.isComment() || writer.isPI();
     if (!select(writer, edit.anchor(),
-        () -> fits(writer, edit.position()) && !isTopLevel(writer, edit.position()) && !isInSubtree(writer, moved))) {
+        () -> fits(writer, edit.position())
+            && (standsBesideRoot && (edit.position() == Position.RIGHT_SIBLING || writer.hasLeftSibling())
+                || !isTopLevel(writer, edit.position()))
+            && !isInSubtree(writer, moved))) {
       return false;
     }
     switch (edit.position()) {

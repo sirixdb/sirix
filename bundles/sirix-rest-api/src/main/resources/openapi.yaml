@@ -967,6 +967,8 @@ paths:
         * `application/xml` — **XML update** (requires `modify`): like JSON,
           plus `replace`; when `insert` is omitted the target node is
           **replaced** by the body.
+          An update that would give the document a second root element is
+          refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as

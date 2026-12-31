@@ -77,7 +77,8 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
     return startNodeKey;
   }
 
-  private void noteStart() {
+  /** Keeps the key of the first node the content brings, whatever its kind is. */
+  private void recordStartNode() {
     if (first) {
       first = false;
       startNodeKey = wtx.getNodeKey();
@@ -163,7 +164,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void comment(final Atomic content) throws DocumentException {
     try {
       processComment(content.asStr().stringValue());
-      noteStart();
+      recordStartNode();
       subtreeProcessor.notifyComment(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
@@ -174,7 +175,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   public void processingInstruction(final QNm target, final Atomic content) throws DocumentException {
     try {
       processPI(content.asStr().stringValue(), target.getLocalName());
-      noteStart();
+      recordStartNode();
       subtreeProcessor.notifyProcessingInstruction(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);
@@ -189,7 +190,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       while (!namespaces.isEmpty()) {
         wtx.insertNamespace(namespaces.pop()).moveToParent();
       }
-      noteStart();
+      recordStartNode();
       final XmlDBNode node = new XmlDBNode(wtx, collection);
       parents.push(node);
       subtreeProcessor.notifyStartElement(node);
@@ -208,8 +209,12 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   @Override
   public void text(final Atomic content) throws DocumentException {
     try {
-      processText(content.stringValue());
-      noteStart();
+      final String text = content.stringValue();
+      processText(text);
+      if (!text.isEmpty()) {
+        // An empty text is no node.
+        recordStartNode();
+      }
       subtreeProcessor.notifyText(new XmlDBNode(wtx, collection));
     } catch (final SirixException e) {
       throw DocumentFailures.of(e);

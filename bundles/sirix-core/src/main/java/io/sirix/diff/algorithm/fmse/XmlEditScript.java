@@ -153,29 +153,8 @@ final class XmlEditScript extends EditScript {
       wtx.moveTo(parent);
       return wtx.copySubtreeAsFirstChild(rtx).getNodeKey();
     }
-    wtx.moveTo(parent);
-    if (wtx.getKind() == NodeKind.XML_DOCUMENT && rtx.getKind() == NodeKind.ELEMENT) {
-      // A copy refuses to put an element beside the root element, and here the old root still stands.
-      return insertRootElement(node, parent, left);
-    }
     wtx.moveTo(left);
     return wtx.copySubtreeAsRightSibling(rtx).getNodeKey();
-  }
-
-  private long insertRootElement(final long node, final long parent, final long left) {
-    final long key = insertNode(node, parent, left);
-    long last = NO_KEY;
-    for (boolean more = rtx.moveToFirstChild(); more; more = rtx.hasRightSibling() && rtx.moveToRightSibling()) {
-      if (last == NO_KEY) {
-        wtx.moveTo(key);
-        wtx.copySubtreeAsFirstChild(rtx);
-      } else {
-        wtx.moveTo(last);
-        wtx.copySubtreeAsRightSibling(rtx);
-      }
-      last = wtx.getNodeKey();
-    }
-    return key;
   }
 
   @Override

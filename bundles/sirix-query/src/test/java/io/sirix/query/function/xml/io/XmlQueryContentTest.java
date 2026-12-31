@@ -285,7 +285,7 @@ final class XmlQueryContentTest {
             collection.close();
             throw second;
           })));
-      assertEquals(1, second.getSuppressed().length, "the writer was closed already");
+      assertEquals(2, second.getSuppressed().length, "neither the writer nor its session was open any more");
     }
   }
 

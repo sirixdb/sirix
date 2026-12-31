@@ -21,6 +21,7 @@
 package io.sirix.diff.algorithm.fmse;
 
 import io.brackit.query.atomic.QNm;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.diff.algorithm.ImportDiff;
@@ -83,7 +84,8 @@ public final class FMSE implements ImportDiff, AutoCloseable {
     }
     final TreeSnapshot oldTree = TreeSnapshot.of(wtx, new XmlNodeContent(wtx, idName));
     final TreeSnapshot newTree = TreeSnapshot.of(rtx, new XmlNodeContent(rtx, idName));
-    new XmlEditScript(oldTree, newTree, TreeMatcher.match(oldTree, newTree), wtx, rtx).apply();
+    final XmlEditScript script = new XmlEditScript(oldTree, newTree, TreeMatcher.match(oldTree, newTree), wtx, rtx);
+    ((InternalXmlNodeTrx) wtx).applyEditScript(script::apply);
     diffSucceeded = true;
   }
 

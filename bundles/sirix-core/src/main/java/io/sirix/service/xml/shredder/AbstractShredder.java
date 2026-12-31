@@ -32,9 +32,6 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   /** Determines the import location of a new node. */
   private InsertPosition insertLocation;
 
-  /** Whether the content goes beside the node the transaction stood on, not below it. */
-  private final boolean besideAnchor;
-
   /**
    * Constructor.
    *
@@ -44,39 +41,46 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   public AbstractShredder(final XmlNodeTrx wtx, final InsertPosition insertLocation) {
     this.wtx = requireNonNull(wtx);
     this.insertLocation = requireNonNull(insertLocation);
-    besideAnchor = insertLocation != InsertPosition.AS_FIRST_CHILD;
     parents = new LongArrayList();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
 
   /**
-   * Where the next item goes: beside the item before it, or, as the first of its level, below its
-   * parent. Only the first item of all goes where the caller wants the content to be.
+   * Where the next node goes, relative to the cursor. The first node of the content takes the asked
+   * position, of whatever kind it is (JAPI-315). Every later one stands beside the node inserted
+   * before it, or is the first child of the element just opened.
    */
   private InsertPosition nextPosition() {
     if (parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty()) {
       return InsertPosition.AS_RIGHT_SIBLING;
     }
     final InsertPosition position = insertLocation;
-    insertLocation = InsertPosition.AS_FIRST_CHILD;
+    if (position != InsertPosition.AS_FIRST_CHILD) {
+      if (wtx.getKind() == NodeKind.XML_DOCUMENT) {
+        throw new IllegalStateException("Subtree can not be inserted as sibling of document root!");
+      }
+      insertLocation = InsertPosition.AS_FIRST_CHILD;
+    }
     return position;
   }
 
-  private void replaceTop(final long key) {
+  /** Records the node the cursor stands on as the one inserted last. */
+  private void inserted() {
     parents.popLong();
-    parents.push(key);
+    parents.push(wtx.getNodeKey());
   }
 
   // spec: JAPI-318 -- an empty comment is an item as well
   @Override
   public void processComment(final String commentValue) throws SirixException {
     final String value = requireNonNull(commentValue);
-    replaceTop(switch (nextPosition()) {
-      case AS_FIRST_CHILD -> wtx.insertCommentAsFirstChild(value).getNodeKey();
-      case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value).getNodeKey();
-      case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value).getNodeKey();
-      default -> throw new AssertionError();
-    });
+    switch (nextPosition()) {
+      case AS_FIRST_CHILD -> wtx.insertCommentAsFirstChild(value);
+      case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value);
+      case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value);
+      default -> throw new AssertionError();// Must not happen.
+    }
+    inserted();
   }
 
   @Override
@@ -85,12 +89,13 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     final String target = requireNonNull(processingTarget);
 
     if (!target.isEmpty()) {
-      replaceTop(switch (nextPosition()) {
-        case AS_FIRST_CHILD -> wtx.insertPIAsFirstChild(target, content).getNodeKey();
-        case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content).getNodeKey();
-        case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content).getNodeKey();
-        default -> throw new AssertionError();
-      });
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertPIAsFirstChild(target, content);
+        case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content);
+        case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content);
+        default -> throw new AssertionError();// Must not happen.
+      }
+      inserted();
     }
   }
 
@@ -98,29 +103,26 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   public void processText(final String textValue) throws SirixException {
     final String text = requireNonNull(textValue);
     if (!text.isEmpty()) {
-      replaceTop(switch (nextPosition()) {
-        case AS_FIRST_CHILD -> wtx.insertTextAsFirstChild(text).getNodeKey();
-        case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text).getNodeKey();
-        case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text).getNodeKey();
-        default -> throw new AssertionError();
-      });
+      switch (nextPosition()) {
+        case AS_FIRST_CHILD -> wtx.insertTextAsFirstChild(text);
+        case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text);
+        case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text);
+        default -> throw new AssertionError();// Must not happen.
+      }
+      inserted();
     }
   }
 
   @Override
   public void processStartTag(final QNm elementName) throws SirixException {
     final QNm name = requireNonNull(elementName);
-    // The items before the element may have taken the caller's position already, so the level decides.
-    if (besideAnchor && parents.size() == 1 && (wtx.getKind() == NodeKind.XML_DOCUMENT
-        || wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty())) {
-      throw new IllegalStateException("Subtree can not be inserted as sibling of document root or the root-element!");
+    switch (nextPosition()) {
+      case AS_FIRST_CHILD -> wtx.insertElementAsFirstChild(name);
+      case AS_LEFT_SIBLING -> wtx.insertElementAsLeftSibling(name);
+      case AS_RIGHT_SIBLING -> wtx.insertElementAsRightSibling(name);
+      default -> throw new AssertionError();// Must not happen.
     }
-    replaceTop(switch (nextPosition()) {
-      case AS_FIRST_CHILD -> wtx.insertElementAsFirstChild(name).getNodeKey();
-      case AS_RIGHT_SIBLING -> wtx.insertElementAsRightSibling(name).getNodeKey();
-      case AS_LEFT_SIBLING -> wtx.insertElementAsLeftSibling(name).getNodeKey();
-      default -> throw new AssertionError();
-    });
+    inserted();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
 

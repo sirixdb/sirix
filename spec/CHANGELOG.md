@@ -6,6 +6,30 @@
   The message, author and timestamp of a revision describe the commit that published it. A commit
   without a message has none, also after a revert, a truncate, an automatic commit or a failed
   attempt. No stored byte changes its form.
+- Amend [QRY-901](QRY-query-execution.md#qry-901--an-xndiff-script-applied-to-the-first-revision-yields-the-second):
+  a script replaces a root element that gives way to another one, and the nodes beside the root element
+  are compared also when the first top-level node is unchanged.
+- Add [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a
+  text that joins the text before it leaves the value indexes and the path statistics. No stored byte
+  changes its meaning; an index built by an older version can still hold such entries.
+- Add [JAPI-314](JAPI-java-api.md#japi-314--an-xml-replacement-is-one-change): an XML replacement is one
+  change. The node is removed first and the content inserted in its place, inside one publication
+  scope; nothing is inserted beside the old node, and a failed replacement is in no revision. No stored
+  byte changes.
+- Add [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place):
+  the content of an XML import stands at the asked place whatever its first node is. No stored byte
+  changes.
+- Add [JAPI-317](JAPI-java-api.md#japi-317--the-cursor-after-an-xml-removal): the node the cursor is on
+  after the removal of an XML node, also when the transaction changed that node before. No stored byte
+  changes.
+- Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
+  document has at most one root element. Whether an element may become a child of the document node
+  depends on the document, not on the position the caller names, for single nodes, moves, copies,
+  imports and replacements alike. A refused element changes nothing, a replaced root element goes
+  before the new one comes, and a failed call of the node API releases its writer.
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) answers such a refusal with 400.
+  [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) refers to it for the place of a
+  copied element. No stored byte changes.
 - Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
   On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
   expressions even when numeric path class keys remain stable. No stored byte changes its form.
