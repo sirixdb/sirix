@@ -97,6 +97,14 @@ final class ServerFileAccessTest {
     }
   }
 
+  @Test
+  void embeddedEvaluationAppliesThroughTheCallingContext() {
+    run("jn:store('db','r','[1,2]')");
+    run("bit:eval(\"delete json jn:doc('db','r')[0]\")");
+    assertEquals("[2]", run("jn:doc('db','r')"));
+    assertEquals("1 2 3", run("bit:eval('for $i in 1 to 3 return $i')"));
+  }
+
   private static boolean refused(final Throwable failure) {
     for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
       if (cause instanceof Refused) {

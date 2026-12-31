@@ -108,6 +108,7 @@ class PermissionCheckingQuery {
                 serializer.serialize(result)
             }
         }
+        if (!module.body.isUpdating && ctx.updateList?.list()?.isNotEmpty() == true) ctx.applyUpdates()
     }
 
     fun serialize(ctx: QueryContext, serializer: Serializer) {
@@ -115,6 +116,7 @@ class PermissionCheckingQuery {
         serializer.use {
             serializer.serialize(result)
         }
+        if (!module.body.isUpdating && ctx.updateList?.list()?.isNotEmpty() == true) ctx.applyUpdates()
     }
 
     fun prettyPrint(): PermissionCheckingQuery {

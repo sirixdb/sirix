@@ -174,6 +174,66 @@ class QueryRightsHttpTest {
         }
     }
 
+    private fun evaluated(text: String): String = "bit:eval(\"${text.replace("\"", "\"\"")}\")"
+
+    @Test
+    fun evaluatedUpdatesBelongToTheWholeRequest() = live {
+        put("/other/r", "application/json", """[{"a":1}]""")
+        val allowed = "replace json value of jn:doc('$JSON','r')[0].a with 9"
+        val refused = "replace json value of jn:doc('other','r')[0].a with 9"
+        for (depth in 1..2) {
+            fun nested(text: String): String = (1..depth).fold(text) { query, _ -> evaluated(query) }
+            for (text in listOf(
+                nested("($allowed, $refused)"),
+                "($allowed, insert json (${nested(refused)}, {'z':1}) into jn:doc('$JSON','r')[0])",
+                "replace json value of jn:doc('other','r')[0].a with (${nested(allowed)}, 9)",
+                "(${nested(allowed)}, xn:drop-resource('$XML','r'))"
+            )) {
+                val before = stored()
+                val answer = query("view,$JSON-modify", text)
+                assertEquals(403, answer.statusCode(), "$text: ${answer.bodyAsString()}")
+                assertEquals(before, stored(), text)
+            }
+        }
+        for (text in listOf("($allowed, $refused)", "($allowed, replace json value of jn:doc('$JSON','r')[1].a with (xn:drop-resource('$XML','r'),9))")) {
+            val before = stored()
+            assertEquals(403, query("view,$JSON-modify", text).statusCode())
+            assertEquals(before, stored())
+        }
+    }
+
+    @Test
+    fun evaluatedUpdatesRecordRequestMetadata() = live {
+        for ((database, type, document, change) in listOf(
+            listOf(JSON, "application/json", "[1,2]", "delete json jn:doc('$JSON','timed')[0]"),
+            listOf(XML, "application/xml", "<a><b/></a>", "delete node xn:doc('$XML','timed')/a/b")
+        )) {
+            put("/$database/timed?commitTimestamp=2019-01-01T00:00:00Z", type, document)
+            val timestamp = "2020-01-01T00:00:00.123456Z"
+            val answer = query("view,$database-modify", evaluated(change),
+                "/?commitMessage=evaluated&commitTimestamp=$timestamp")
+            assertEquals(200, answer.statusCode(), answer.bodyAsString())
+            val response = send(HttpMethod.GET, "/$database/timed/history", administrator, null, "")
+            assertEquals(200, response.statusCode(), response.bodyAsString())
+            val revision = response.bodyAsJsonObject()!!.getJsonArray("history").getJsonObject(0)
+            assertEquals(2, revision.getInteger("revision"))
+            assertEquals("evaluated", revision.getString("commitMessage"))
+            assertEquals(timestamp, revision.getString("revisionTimestamp"))
+        }
+    }
+
+    @Test
+    fun evaluatedUpdatesKeepRightsAndWindowRefusals() = live {
+        for (text in listOf("delete json jn:doc('$JSON','r')[0]", "delete node xn:doc('$XML','r')/a/b")) {
+            val before = stored()
+            assertEquals(403, query("view", evaluated(text)).statusCode())
+            assertEquals(before, stored())
+            assertEquals(400, query("view,modify", evaluated(text), window = true).statusCode())
+            assertEquals(before, stored())
+        }
+        assertEquals(200, query("view", evaluated("for \$i in 1 to 3 return \$i")).statusCode())
+    }
+
     @Test
     fun privateImportStagingUsesOnlyTheTargetRight() = live {
         for ((database, prefix, content) in listOf(Triple(JSON, "jn", "[3,4]"), Triple(XML, "xn", "<a><b>3</b></a>"))) {
@@ -219,7 +279,7 @@ class QueryRightsHttpTest {
     /** Two databases, one right: what the caller may change is rolled back with what it may not. */
     @Test
     fun anUpdatingQueryRefusedOnOneDatabaseChangesNeither() = live {
-        put("/other/r", "application/json", "[1,2]")
+        put("/other/r", "application/json", """[{"a":1}]""")
         val before = stored()
         for ((first, second) in listOf(JSON to "other", "other" to JSON)) {
             val answer = query(

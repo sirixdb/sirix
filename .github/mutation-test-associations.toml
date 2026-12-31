@@ -571,7 +571,7 @@ tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractGetHandler"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.QueryRightsHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HandlerPreconditionsKt"
@@ -1397,7 +1397,7 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
-tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
@@ -1437,7 +1437,7 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
 class = "io.sirix.query.function.EvalQuery"
-tests = ["io.sirix.query.function.ServerFileAccessTest"]
+tests = ["io.sirix.query.function.ServerFileAccessTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]

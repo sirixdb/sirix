@@ -39,3 +39,5 @@
   replacement requests cover scoped and global roles, current and stale tokens, and cleanup.
   The read allocation assertion now uses the shared exact-zero instrument.
 - Lesson: [put a right where the effect happens](../LESSONS.md).
+
+- Nested evaluation correction: sharing stores alone bypassed Sirix update cleanup and commit metadata; evaluated updates now share the caller’s pending updates and REST finalizes them after successful result evaluation.

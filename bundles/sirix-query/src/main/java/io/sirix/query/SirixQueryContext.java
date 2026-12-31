@@ -88,6 +88,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
    * The commit strategy.
    */
   private final CommitStrategy commitStrategy;
+  private boolean evaluationUpdatesDeferred;
 
   /**
    * The query context delegate.
@@ -222,6 +223,14 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     this.commitStrategy = requireNonNull(commitStrategy);
     this.commitMessage = commitMessage;
     this.commitTimestamp = commitTimestamp;
+  }
+
+  public void deferEvaluationUpdates() {
+    evaluationUpdatesDeferred = true;
+  }
+
+  public boolean areEvaluationUpdatesDeferred() {
+    return evaluationUpdatesDeferred;
   }
 
   @Override
