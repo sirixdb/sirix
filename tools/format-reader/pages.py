@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from roaring import roaring64
 from wire import Cursor, FormatError, bit_set, require
 
 RECORD, NAME, UBER, INDIRECT, REVISION_ROOT, PATH_SUMMARY, CAS, OVERFLOW, PATH, DEWEY, HOT_LEAF, HOT_INNER, \
@@ -218,8 +219,14 @@ class PathSummaryPage:
         c.finish("the path summary")
 
 
+def _live(c: Cursor) -> set:
+    out = roaring64(c)
+    c.finish("the live names of a dictionary")
+    return out
+
+
 class NamePage:
-    """Dictionary number -> the trie of its names. The blob of each dictionary is a Roaring64Bitmap."""
+    """Dictionary number -> the trie of its names. ``live`` are the keys of its names that are in use."""
 
     def __init__(self, page: Page):
         c = page.cursor
@@ -227,7 +234,7 @@ class NamePage:
         self.max_keys = _counted(c, c.i64)
         self.allocated = allocator(c)
         self.levels = _counted(c, c.u8)
-        self.live = _counted(c, lambda: c.take(c.i32()))
+        self.live = _counted(c, lambda: _live(Cursor(c.take(c.i32()))))
         c.finish("the name page")
 
 

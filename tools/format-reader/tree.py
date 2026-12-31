@@ -183,17 +183,21 @@ class Resource:
             require(out[-1].revision == revision, f"a history fragment of revision {out[-1].revision}")
         return out
 
-    def names(self, root: pages.RevisionRoot) -> dict:
-        """Dictionary number -> (name key -> name)."""
-        out = {}
+    def name_page(self, root: pages.RevisionRoot) -> pages.NamePage:
         page = self.page(root.refs[pages.NAME_SLOT])
         if not hasattr(page, "names"):
             page.names = pages.NamePage(page)
-        for number, ref in page.names.refs.items():
-            if number >= len(page.names.levels):
+        return page.names
+
+    def names(self, root: pages.RevisionRoot) -> dict:
+        """Dictionary number -> (name key -> name)."""
+        out = {}
+        page = self.name_page(root)
+        for number, ref in page.refs.items():
+            if number >= len(page.levels):
                 continue  # The root of a NAME index: its slot is the number of dictionaries plus its own number.
             found = out[number] = {}
-            for key, (record, place, _) in self.records(ref, page.names.levels[number], NAME_INDEX).items():
+            for key, (record, place, _) in self.records(ref, page.levels[number], NAME_INDEX).items():
                 raw = record.raw if place is None else self.outside(place)
                 if raw is not None and raw[0] == 32:
                     c = Cursor(raw, 1)
