@@ -208,6 +208,9 @@ final class XmlNodeTrxImpl extends
         final long originalParentKey = toMove.getParentKey();
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
+        if (getFirstChildKey() != fromKey) {
+          indexController.validateStructuralChange();
+        }
         accountMutation();
 
         final ElementNode nodeAnchor = (ElementNode) nodeReadOnlyTrx.getStructuralNode();
@@ -446,6 +449,9 @@ final class XmlNodeTrxImpl extends
         final long originalParentKey = toMove.getParentKey();
         final long formerLeftSiblingKey = toMove.getLeftSiblingKey();
         final long formerRightSiblingKey = toMove.getRightSiblingKey();
+        if (getRightSiblingKey() != fromKey) {
+          indexController.validateStructuralChange();
+        }
         accountMutation();
 
         final StructNode nodeAnchor = nodeReadOnlyTrx.getStructuralNode();
@@ -1964,6 +1970,9 @@ final class XmlNodeTrxImpl extends
           if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
               || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
             validateOwnedName(name, currentKind);
+          }
+          if (currentKind == NodeKind.ELEMENT) {
+            indexController.validateStructuralChange();
           }
           accountMutation();
 

@@ -25,6 +25,7 @@ import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
+import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -187,6 +188,14 @@ final class RefusedMutationTest {
     writer.moveToFirstChild();
   }
 
+  private static long textOfTheChild(final XmlNodeReadOnlyTrx reader) {
+    reader.moveToDocumentRoot();
+    reader.moveToFirstChild();
+    reader.moveToFirstChild();
+    assertTrue(reader.moveToFirstChild());
+    return reader.getNodeKey();
+  }
+
   private static void jsonObject(JsonNodeTrx writer) {
     writer.moveToFirstChild();
     writer.moveToFirstChild();
@@ -204,6 +213,14 @@ final class RefusedMutationTest {
     final var definition = IndexDefs.createProjectionIdxDef(parse("/[]/rows/[]", PathParser.Type.JSON),
         List.of(parse("/[]/rows/[]/score", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
     controller.createProjectionIndexesAtLoadStart(Set.of(definition), writer);
+  }
+
+  private static void armProjection(final XmlNodeTrx writer) {
+    final var controller =
+        (XmlIndexController) writer.getResourceSession().getWtxIndexController(writer.getRevisionNumber());
+    final var definition = IndexDefs.createProjectionIdxDef(parse("/rows/row", PathParser.Type.XML),
+        List.of(parse("/rows/row/score", PathParser.Type.XML)), List.of(Type.LON), 0, IndexDef.DbType.XML);
+    controller.createProjectionIndexesAtLoadStart(Set.of(definition), writer, 1);
   }
 
   private record InvalidValue(NodeKind kind, Object payload) implements ObjectRecordValue<Object> {
@@ -493,7 +510,18 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           r.moveToAttribute(0);
           w.copySubtreeAsFirstChild(r);
-        }), xml("move left refused by delegate", w -> {
+        }), xml("rename during append-only projection load", w -> {
+          armProjection(w);
+          w.moveToFirstChild();
+        }, (w, r) -> w.setName(new QNm("changed"))), xml("move during append-only projection load", w -> {
+          armProjection(w);
+          w.moveToFirstChild();
+        }, (w, r) -> w.moveSubtreeToFirstChild(textOfTheChild(r))),
+        xml("move right during append-only projection load", w -> {
+          armProjection(w);
+          w.moveToFirstChild();
+          w.moveToFirstChild();
+        }, (w, r) -> w.moveSubtreeToRightSibling(textOfTheChild(r))), xml("move left refused by delegate", w -> {
           w.moveToFirstChild();
           w.moveToFirstChild();
         }, (w, r) -> w.moveSubtreeToLeftSibling(w.getParentKey())), xml("move ancestor", w -> {
@@ -552,6 +580,65 @@ final class RefusedMutationTest {
         writer.moveSubtreeToRightSibling(second);
         assertTrue(writer.moveTo(first));
         assertEquals(second, writer.getRightSiblingKey());
+        writer.rollback();
+      }
+    }
+  }
+
+  /** The same for XML; an attribute has no subtree, so its name is no structural change either. */
+  @Test
+  @Verifies("JAPI-312")
+  void xmlCallsThatChangeNoStructureAreAcceptedDuringAnAppendOnlyLoad() {
+    final Path path = directory.resolve("xml-same-place");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").build());
+      try (final XmlResourceSession session = database.beginResourceSession("data");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r x='1'><a/><b/></r>"), XmlNodeTrx.Commit.No);
+        writer.commit();
+        armProjection(writer);
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        final long root = writer.getNodeKey();
+        final long first = writer.getFirstChildKey();
+        writer.moveSubtreeToFirstChild(first);
+        assertTrue(writer.moveTo(first));
+        final long second = writer.getRightSiblingKey();
+        writer.moveSubtreeToRightSibling(second);
+        assertTrue(writer.moveTo(first));
+        assertEquals(second, writer.getRightSiblingKey());
+        writer.setName(new QNm("a"));
+        assertTrue(writer.moveTo(root));
+        assertEquals(first, writer.getFirstChildKey());
+        assertTrue(writer.moveToAttribute(0));
+        writer.setName(new QNm("y"));
+        assertEquals(new QNm("y"), writer.getName());
+        writer.rollback();
+      }
+    }
+  }
+
+  /**
+   * The load appends records in document order, so a changed structure would leave them wrong. Its
+   * listener refuses the change itself, also when the caller did not ask before.
+   */
+  @Test
+  @Verifies("TXN-921")
+  void theRunningLoadItselfRefusesAStructuralChange() {
+    final Path path = directory.resolve("load");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").build());
+      try (final XmlResourceSession session = database.beginResourceSession("data");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r><a/></r>"), XmlNodeTrx.Commit.No);
+        writer.commit();
+        writer.moveToDocumentRoot();
+        final long root = writer.getFirstChildKey();
+        armProjection(writer);
+        final var controller = session.getWtxIndexController(writer.getRevisionNumber());
+        assertThrows(IllegalStateException.class, () -> controller.notifyBeforeStructuralChange(root));
         writer.rollback();
       }
     }
