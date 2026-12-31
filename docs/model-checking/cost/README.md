@@ -108,7 +108,7 @@ Each number is the smallest of the runs after a warm-up, all threads together, e
 ## The sort of an index that a commit builds in bulk
 
 Before is `IntArrays.parallelQuickSort`, after is `BoundedParallelSort`, both on the common pool with four processors. The comparisons are the
-mean of twenty random orders (three for 8,000,000), the bytes the smallest of sixty sorts, all threads together.
+mean of twenty random orders (three for 8,000,000), the bytes the smallest of sixty sorts (nine), all threads together.
 
 | entries | comparisons | change | bytes allocated |
 |---|---|---|---|

@@ -4076,10 +4076,10 @@ class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
 method = "acquireFlushPermitUntilProgressStalls"
 descriptor = "(Z)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [81]
+indexes = [93]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+checked_at = "c5f26748e69c170633f5fc01fe8f86e19066a841"
 justification = """The comparison ends the wait for a flush once the time since its last progress has
 reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
 apart, and there by one extra constant-time step: one more poll interval, after which it gives up with the same error.
@@ -4272,3 +4272,29 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.index.hot.BoundedParallelSort"
+method = "first"
+descriptor = "(IILit/unimi/dsi/fastutil/ints/IntComparator;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c5f26748e69c170633f5fc01fe8f86e19066a841"
+justification = """The method returns the first of two values in a total order, after one comparison. The mutant returns the
+other one only if the order holds the two for equal. The range is then split by a value that every comparison
+treats as it treats the first, so each comparison, each exchange and the place of the split are the same."""
+
+[[mutant]]
+class = "io.sirix.index.hot.BoundedParallelSort"
+method = "last"
+descriptor = "(IILit/unimi/dsi/fastutil/ints/IntComparator;)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c5f26748e69c170633f5fc01fe8f86e19066a841"
+justification = """The method returns the last of two values in a total order, after one comparison. The mutant returns the
+other one only if the order holds the two for equal. The range is then split by a value that every comparison
+treats as it treats the first, so each comparison, each exchange and the place of the split are the same."""
