@@ -1978,7 +1978,7 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
-- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`
+- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java)
 - **Evidence class:** code+test (source inspection and focused execution)
 - **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
 
@@ -2005,6 +2005,11 @@ If the writer cannot establish correct maintenance for a supported document, the
 be marked unavailable from that revision onward, with a diagnostic and an explicit rebuild route.
 The document edit and commit MUST succeed. Genuine inconsistent persistent state remains an error.
 Previously committed revisions retain their own projection state.
+
+Whether the source is an array, and whether a compared field holds arrays, is decided once for each
+committed revision. A repeated query over the same source and fields MUST NOT allocate or read a record
+for these checks. A live writer decides the kind of its root again after a change, a rollback or a
+revert, and not between two queries without one.
 
 ## Conditional write preconditions (TXN-311)
 

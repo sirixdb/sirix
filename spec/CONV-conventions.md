@@ -1047,6 +1047,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `HOTNodeLookupAllocationTest` (CONV-310) | the routing of a key through an indirect HOT page, for one, two and four bytes per partial key, with and without a gather of key bytes | drained top tier: the search's vectors exist only in top-tier code |
 | `sirix-core` `HOTLeafCodecAllocationTest` | the raw leaf writer and the cached leaf lookup | drained top tier: the class's arm-to-arm comparison needs the same JVM |
 | `sirix-query` `StoredDateTimeAllocationBudgetTest` | the fixed-layout primitive parse, a repeated stored field cast | no top tier |
+| `sirix-query` `RootArrayGateAllocationBudgetTest` | the repeated shape checks of compared fields and of a live writer's root | no top tier |
 | `sirix-query` `BitemporalLoaderBudgetTest` | canonical event parsing, the interval replacement/read/write cycle | no top tier |
 
 ### CONV-307 — Evidence manifest and its freshness check
