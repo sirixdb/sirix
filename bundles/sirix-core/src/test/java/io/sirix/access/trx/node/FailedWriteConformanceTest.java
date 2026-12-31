@@ -836,17 +836,18 @@ final class FailedWriteConformanceTest {
         final Path database = newDatabase(files, shape, StorageType.IN_MEMORY, null);
         String name = "creation";
         try {
-          boolean unknown = false;
+          boolean untilTheReopen = false;
           try (final Database<? extends ResourceSession<?, ?>> db = shape.open(database)) {
             files.arm(operation, fault);
             try {
               shape.createResource(db, storage);
             } catch (final RuntimeException failure) {
-              unknown = CommitOutcomeUnknownException.findIn(failure) != null;
+              untilTheReopen =
+                  CommitOutcomeUnknownException.findIn(failure) != null || isRefusedUntilTheReopen(failure);
             }
             name = files.fired() + ", " + fault;
             files.free();
-            if (!unknown && fault == Fault.REFUSED) {
+            if (!untilTheReopen && fault == Fault.REFUSED) {
               complete(shape, storage, db);
             }
           }
@@ -871,6 +872,16 @@ final class FailedWriteConformanceTest {
       }
     }
     assertEquals(List.of(), problems, () -> String.join("\n", problems));
+  }
+
+  /**
+   * The close of the new, empty resource could not force its files: no commit has begun, and the
+   * resource takes none before the database is opened again (TXN-705 clause 3).
+   */
+  private static boolean isRefusedUntilTheReopen(final RuntimeException failure) {
+    final String message = failure.getMessage();
+    return failure instanceof SirixIOException && message != null && message.contains("wrote nothing")
+        && message.contains("reopen the database");
   }
 
   /** What a caller does about a creation that failed: it creates what is missing. */
