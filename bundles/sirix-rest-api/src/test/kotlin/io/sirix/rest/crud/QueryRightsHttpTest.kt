@@ -192,6 +192,24 @@ class QueryRightsHttpTest {
         assertTrue(Files.exists(storage.resolve(JSON)))
         assertEquals(200, query("view,$JSON-delete", "jn:drop-database('$JSON')").statusCode())
         assertFalse(Files.exists(storage.resolve(JSON)))
+        // A database without a resource is a database: nothing else in it asks for the right.
+        Databases.createJsonDatabase(DatabaseConfiguration(storage.resolve("empty")))
+        assertEquals(403, query("view,modify,create", "jn:drop-database('empty')").statusCode())
+        assertTrue(Databases.existsDatabase(storage.resolve("empty")))
+        assertEquals(200, query("view,empty-delete", "jn:drop-database('empty')").statusCode())
+        assertFalse(Databases.existsDatabase(storage.resolve("empty")))
+    }
+
+    @Test
+    fun onlyWhatAQueryCreatedItselfMayItTakeBackWithTheCreateRight() = live {
+        Databases.createJsonDatabase(DatabaseConfiguration(storage.resolve("empty")))
+        for ((own, other) in listOf("mine" to "empty", "alsomine" to JSON)) {
+            val removal = "jn:drop-database('$other')"
+            val answer = query("view,create", "let \$mine := jn:store('$own','r','[1]') return $removal")
+            assertEquals(403, answer.statusCode(), "$removal: ${answer.bodyAsString()}")
+        }
+        assertTrue(Databases.existsDatabase(storage.resolve("empty")))
+        assertTrue(Files.exists(storage.resolve("$JSON/resources/r/data/sirix.data")))
     }
 
     /** The right to create covers taking back a creation that failed half way. */

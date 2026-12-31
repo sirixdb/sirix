@@ -6,6 +6,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryContext;
+import io.brackit.query.atomic.Int32;
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.compiler.Bits;
+import io.brackit.query.function.AbstractFunction;
+import io.brackit.query.function.io.IOFun;
+import io.brackit.query.jdm.Function;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.Signature;
+import io.brackit.query.jdm.type.SequenceType;
+import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.query.SirixCompileChain;
@@ -18,7 +29,10 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -85,5 +99,61 @@ final class ServerFileAccessTest {
     final Path source = Files.writeString(directory.resolve("source.xml"), "<source/>");
     run("bit:load('loaded','%s')".formatted(source));
     assertTrue(Files.isDirectory(directory.resolve("data/loaded")));
+  }
+
+  @Test
+  void onlyFunctionsThatOpenFilesAreGuarded() {
+    final Map<QNm, Function[]> functions = new HashMap<>();
+    for (final QNm name : List.of(new QNm(IOFun.IO_NSURI, "io", "added-later"), new QNm(Bits.BIT_NSURI, "bit", "load"),
+        new QNm(Bits.BIT_NSURI, "bit", "len"), new QNm("urn:other", "other", "load"))) {
+      functions.put(name, new Function[] {answering(name, 0), answering(name, 1)});
+    }
+    ServerFileAccess.guard(functions);
+    functions.forEach((name, overloads) -> {
+      final boolean opensFiles = name.getLocalName().equals("added-later")
+          || name.getNamespaceURI().equals(Bits.BIT_NSURI) && name.getLocalName().equals("load");
+      for (int arity = 0; arity < overloads.length; arity++) {
+        final Function function = overloads[arity];
+        final Sequence[] arguments = new Sequence[arity];
+        assertEquals(name, function.getName());
+        assertEquals(arity, function.getSignature().getParams().length);
+        assertEquals(new Int32(arity), function.execute(null, null, arguments), "without a policy");
+        if (opensFiles) {
+          assertThrows(Refused.class,
+              () -> ResourceAccessScope.where(new NoFiles()).run(() -> function.execute(null, null, arguments)),
+              name::toString);
+        } else {
+          ResourceAccessScope.where(new NoFiles())
+                             .run(() -> assertEquals(new Int32(arguments.length),
+                                 function.execute(null, null, arguments)));
+        }
+      }
+    });
+  }
+
+  private static Function answering(final QNm name, final int arity) {
+    final SequenceType[] parameters = new SequenceType[arity];
+    Arrays.fill(parameters, SequenceType.ITEM_SEQUENCE);
+    return new AbstractFunction(name, new Signature(SequenceType.ITEM_SEQUENCE, parameters), true) {
+      @Override
+      public Sequence execute(final StaticContext context, final QueryContext query, final Sequence[] arguments) {
+        return new Int32(arguments.length);
+      }
+    };
+  }
+
+  @Test
+  void neitherStoreMakesADirectoryUnderSuchAPolicy() {
+    final String made = directory.resolve("made").toString();
+    try (final BasicXmlDBStore nodes = BasicXmlDBStore.newBuilder().location(directory.resolve("data")).build();
+        final BasicJsonDBStore items = BasicJsonDBStore.newBuilder().location(directory.resolve("data")).build()) {
+      ResourceAccessScope.where(new NoFiles()).run(() -> {
+        assertThrows(Refused.class, () -> nodes.makeDir(made));
+        assertThrows(Refused.class, () -> items.makeDir(made));
+      });
+      assertFalse(Files.exists(Path.of(made)));
+      items.makeDir(made);
+      assertTrue(Files.isDirectory(Path.of(made)));
+    }
   }
 }

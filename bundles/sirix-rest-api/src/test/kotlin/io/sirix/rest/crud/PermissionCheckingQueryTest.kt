@@ -22,6 +22,7 @@ import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.service.json.shredder.JsonShredder
 import io.vertx.core.Future
+import io.vertx.core.Promise
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.Authorization
 import io.vertx.ext.auth.authorization.AuthorizationProvider
@@ -114,6 +115,40 @@ class PermissionCheckingQueryTest {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /** REST-226: rights that cannot be loaded are a failure of their own, not the lack of a right. */
+    @ParameterizedTest
+    @ValueSource(strings = ["execute", "evaluate", "serialize", "paginate"])
+    fun aFailureToLoadTheRightsIsReportedAsThatFailure(mode: String) {
+        createDatabase(false)
+        val user = userWith("auth-view", "modify")
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        // The rights arrive after the query began to wait for them, as they do from a remote provider.
+        Mockito.`when`(authz.getAuthorizations(user)).thenAnswer {
+            val pending = Promise.promise<Void>()
+            Thread.ofVirtual().start {
+                Thread.sleep(50)
+                pending.fail(IllegalStateException("the provider is down"))
+            }
+            pending.future()
+        }
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            SirixQueryContext.createWithJsonStore(store).use { context ->
+                SirixCompileChain.createWithJsonStore(store).use { chain ->
+                    val failure = assertThrows(IllegalStateException::class.java) {
+                        run(mode, chain, context, "delete json jn:doc('auth','records')[0]",
+                            Mockito.mock(OAuth2Auth::class.java), authz, user)
+                    }
+                    assertEquals("the provider is down", failure.message)
+                }
+            }
+        }
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            store.lookup("auth")!!.database.beginResourceSession("records").use {
+                assertEquals(1, it.mostRecentRevisionNumber)
             }
         }
     }

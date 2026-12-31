@@ -29,6 +29,7 @@ import io.brackit.query.compiler.optimizer.Optimizer;
 import io.brackit.query.compiler.translator.BlockPipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.Translator;
+import io.brackit.query.module.Functions;
 import io.brackit.query.module.Module;
 import io.brackit.query.util.Cfg;
 
@@ -67,7 +68,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     SDBFun.register();
     XMLFun.register();
     JNFun.register();
-    ServerFileAccess.guard();
+    ServerFileAccess.guard(new Functions().getPredefinedFunctions());
   }
 
   /** The XML node store. */
