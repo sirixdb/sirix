@@ -208,7 +208,7 @@ tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
-tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest"]
+tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest"]
 
 # REST-101 createMultipleResources / REST-210: the multipart bulk-creation contract of these
 # classes is specified by one suite whose name matches none of them.
@@ -1280,7 +1280,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Rea
 
 [[association]]
 class = "io.sirix.rest.RequestFailureHandlingKt"
-tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.xml.XmlContentRestTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QueryWritePolicy"
@@ -1365,7 +1365,7 @@ tests = ["io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.Xm
 
 [[association]]
 class = "io.sirix.query.node.SubtreeBuilder"
-tests = ["io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest"]
+tests = ["io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest"]
 
 [[association]]
 class = "io.sirix.axis.visitor.ModificationVisitor"
@@ -1413,7 +1413,7 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
-tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest"]
 
 # JAPI-318, JAPI-319: the ways an XML document goes in and out are tested through the caller's API.
 [[association]]
@@ -1427,3 +1427,32 @@ tests = ["io.sirix.mcp.XmlContentToolTest"]
 [[association]]
 class = "io.sirix.cli.parser.UpdateSubCommand"
 tests = ["io.sirix.cli.commands.XmlContentCommandTest"]
+
+# JAPI-320: the readers of XML documents are tested through the ways that use them.
+[[association]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+
+[[association]]
+class = "io.sirix.service.xml.shredder.DeclaredContentReader"
+tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+
+[[association]]
+class = "io.sirix.service.xml.shredder.DocumentTypeDeclarations"
+tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+
+[[association]]
+class = "io.sirix.service.xml.shredder.XmlShredder"
+tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+
+[[association]]
+class = "io.sirix.service.xml.shredder.WikipediaImport"
+tests = ["io.sirix.service.xml.shredder.WikipediaImportTest"]
+
+[[association]]
+class = "io.sirix.query.node.XmlDocumentParser"
+tests = ["io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
+
+[[association]]
+class = "io.sirix.query.node.XmlNodeFactory"
+tests = ["io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
