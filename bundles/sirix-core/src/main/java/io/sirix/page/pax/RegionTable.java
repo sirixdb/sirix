@@ -259,11 +259,52 @@ public final class RegionTable implements AutoCloseable {
    */
   private volatile int allocatorClassMask;
 
+  /**
+   * The names whose members on this page are not all texts or null, as
+   * {@link ObjectKeyNameKeyRegion#namesOfOtherValues} gives them; read only behind
+   * {@link #valueKindsKnown}.
+   */
+  private long namesOfOtherValues;
+
+  private volatile boolean valueKindsKnown;
+
   /** Live count — number of region slots whose payload is non-empty. */
   private int liveCount;
 
   public RegionTable() {
     this(false);
+  }
+
+  /**
+   * Take the kinds of this page's values, which no column has for all of them (QRY-208). Without a name
+   * column nothing is known afterwards either.
+   *
+   * @param directory the slot directory, see {@link ObjectKeyNameKeyRegion#namesOfOtherValues}
+   * @param slots how many slots it describes
+   */
+  public void noteValueKinds(final byte[] directory, final int slots) {
+    final MemorySegment names = payload(KIND_OBJECT_KEY_NAMEKEY);
+    if (names != null && names.byteSize() > 0) {
+      namesOfOtherValues = ObjectKeyNameKeyRegion.namesOfOtherValues(names, directory, slots);
+      valueKindsKnown = true;
+    }
+  }
+
+  /** @return whether {@link #holdsOnlyTextOrNull} can answer for this page */
+  public boolean knowsValueKinds() {
+    return valueKindsKnown;
+  }
+
+  /**
+   * @return whether every member of this page with the name {@code nameKey} is a text or null;
+   *         {@code false} also if that is not known
+   */
+  public boolean holdsOnlyTextOrNull(final int nameKey) {
+    if (!valueKindsKnown) {
+      return false;
+    }
+    final MemorySegment names = payload(KIND_OBJECT_KEY_NAMEKEY);
+    return names != null && !ObjectKeyNameKeyRegion.isNameIn(names, nameKey, namesOfOtherValues);
   }
 
   private RegionTable(final boolean confinedWriterTable) {

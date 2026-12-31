@@ -312,7 +312,7 @@ stored form.
 - **Code:** sirix `SirixVectorizedExecutor` `loadFields`, `loadFieldsTypedGroups`, `loadArrayElements`, `arrayContainsAt`, `evalCompiled`, `CompiledPredicate.requireDecided`; `SirixTranslator` `withGenericCall`
 - **Verified by:** `MembershipBehindAggregatesTest` (sum, avg, min, max, both counts, groupings by one and two fields; elements that are no strings), `ArrayContainsScopeDifferentialTest.anElementTheInterpreterCannotCompareIsItsError`, `GroupingAndMembershipPropertyTest`.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** The other comparisons of the route (`$r.f eq "x"`, `$r.f gt 1`) still read a value of another type as missing, where the interpreter raises an error (`XPTY0004`, `FOTY0012`), and `where $r.f` selects only `true`, where the interpreter takes the effective boolean value of a number or a text (QRY-201). A maintainer decides whether queries that answer today shall raise that error. For the membership test this follows QRY-201: a `count` over `[3, "L"]` counted the record before and raises `XPTY0004` now. Counting such records in every result instead would keep those answers, and would break QRY-201.
+- **Gap/note:** For the membership test this follows QRY-201: a `count` over `[3, "L"]` counted the record before and raises `XPTY0004` now. The other conditions of a `where` follow the same rule under QRY-208.
 
 `some $g in $r.f[] satisfies $g eq "L"` MUST select the same records for `count`, `sum`, `avg`, `min`, `max`
 and `group by`, and these MUST be the records the interpreter selects.
@@ -321,6 +321,65 @@ and `group by`, and these MUST be the records the interpreter selects.
 - An element that is a number, a boolean, an array or an object is an error of the interpreter unless an
   element before it matches. The route MUST then refuse the whole query after its workers have ended, so that
   the interpreter answers, also when the aggregated field occurs nowhere in the document.
+
+### QRY-208 — The vectorized route decides `where` as the interpreter does
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** sirix `WhereRules`, `WhereOrder`; `SirixVectorizedExecutor` `loadFields`, `evalCompiled`, `collectColumns`, `requireDecided`, `requireDecidableElsewhere`, `countPageFromStringRegion`, `anyColumnMissesArrays`; `CheapFirstConjunctStage`; `SirixTranslator`, `TextComparisonExpr`; `DecNumericJsonDBItem.booleanValue`; `RegionTable.holdsOnlyTextOrNull`, `ObjectKeyNameKeyRegion.namesOfOtherValues`, `SlotKindsScratch`, `SirixLZ77Codec.decodePrefix`
+- **Verified by:** `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `WhereConditionWorkBudgetTest`; `ValueKindsOnReadTest`; `ValueKindsOfNamesTest`; `SirixLZ77PrefixDecodeTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The interpreter answers `false` for `eq` with a text on the left and a number on the right, where the language asks for `XPTY0004`; the comparison belongs to Brackit. The route gives the same answer as the interpreter for it. A record that holds one member name twice is outside this requirement.
+
+A query with a `where` clause MUST give the same answer, or raise the same error code, whether the
+vectorized route or the interpreter runs it. The value `v` of a compared field, `$r.f`, decides as follows.
+`N` is a numeric literal, `T` a text literal, and "error" is the error of the interpreter.
+
+| `v` | `v op N` | `v op T` | `v` as a condition | `contains(v, T)` |
+|---|---|---|---|---|
+| missing | false | false | false | false |
+| `null` | `eq`, `gt`, `ge` false; `ne`, `lt`, `le` true | as for `N` | false | error `XPTY0004` |
+| `true`, `false` | error `XPTY0004` | error `XPTY0004` | itself | error `XPTY0004` |
+| number | compared by value | error `XPTY0004` | true unless zero | error `XPTY0004` |
+| text | error `XPTY0004`; see the note for `eq` | compared by code point | true unless empty | substring test |
+| array, object | error `FOTY0012` | error `FOTY0012` | error `FOTY0012` | error `FOTY0012` |
+
+1. `=`, `!=`, `<`, `<=`, `>`, `>=` between single values decide like `eq`, `ne`, `lt`, `le`, `gt`, `ge`.
+2. A text is not comparable with a number or a boolean. `ne` and `!=` between them MUST raise `XPTY0004`
+   in the interpreter too, whichever side the text stands on.
+3. `not(c)` is the opposite of `c`, and the error of `c` where `c` has one.
+4. A condition that an earlier one has made superfluous is not evaluated and raises no error. "Earlier" is the
+   order in which the interpreter evaluates the conditions of the same query.
+5. The route MAY answer by itself where the table gives `true` or `false`. Where the table gives an error, and
+   wherever it cannot decide, it MUST refuse the whole query before it has given any result, so that the
+   interpreter answers or raises the error (QRY-304).
+6. A page that a stored summary lets the route skip, and a record that the route never visits because it lacks
+   the scanned field, MUST be judged by the same table. The route MUST NOT skip them unless it has proven that
+   no condition the interpreter evaluates there has an error.
+7. A refusal costs the scan and the evaluation by the interpreter. A query that the route answers MUST NOT
+   read more pages, or allocate more per record, than without this requirement.
+8. The value of a member with a number is true unless the number is zero, also between -1 and 1.
+9. A conjunction in parentheses is part of the conjunction around it. Its cheap conditions are evaluated before
+   its expensive ones, like those of the outer one.
+10. A projection index has one value for each record in a column that is no set. The route MUST NOT answer
+   from such a column if a record holds an array under its field.
+
+### QRY-209 — The pages a scan leaves out belong to one revision
+
+- **Level:** MUST · **Status:** implemented · **Since:** 1.0
+- **Code:** sirix `PageSkipRegistry`; `SirixVectorizedExecutor` `planPageScan`, `PageScanSchedule`
+- **Verified by:** `PageSkipRegistryTest`; `WhereConditionTest.theNextRevisionIsScannedByItsOwnPages`; `WhereConditionPropertyTest`.
+- **Evidence class:** code+test (local execution)
+
+A scan that goes by one field visits every page the first time and remembers which pages hold the field, so
+that the next scan by the same field leaves out the others.
+
+1. The remembered pages MUST be used only for a scan of the revision they were read from. The number and the
+   commit time identify the revision. The number of pages does not: a change can give the field to a record on
+   an existing page.
+2. Changes of an open write transaction belong to no revision. A `where` clause over them MUST be left to the
+   interpreter.
+3. A scan that stopped early MUST NOT leave remembered pages.
+4. The remembered pages of one resource MUST be bounded in number, however many revisions are read.
 
 ## Requirements — scope, attribution and fallback
 
@@ -1117,6 +1176,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-204 | `RegionPredicatedAggregateDifferentialTest` rows N1–N3 | proposed |
 | QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableTest`; `CompressedTextRoutesTest`; `CompressedFieldTextReadTest`; `GroupTableAllocationBudgetTest` | partial |
 | QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
+| QRY-208 | jqwik `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `WhereConditionWorkBudgetTest`; `ValueKindsOnReadTest`; `ValueKindsOfNamesTest`; jqwik `SirixLZ77PrefixDecodeTest` | partial |
+| QRY-209 | `PageSkipRegistryTest`; `WhereConditionTest`; jqwik `WhereConditionPropertyTest` | implemented |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |
 | QRY-303 | `RegionPredicatedAggregateSeamTest` | proposed |

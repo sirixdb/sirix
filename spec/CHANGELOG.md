@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-208](QRY-query-execution.md#qry-208--the-vectorized-route-decides-where-as-the-interpreter-does). The
+  vectorized route decides every condition of a `where` clause as the interpreter does, for null, numbers, texts,
+  arrays and objects, or hands the query over before it has given a result. A text is not comparable with a number
+  or a boolean by `ne` either.
+- Add [QRY-209](QRY-query-execution.md#qry-209--the-pages-a-scan-leaves-out-belong-to-one-revision). The pages that
+  a scan remembers for the next one are used for the same revision only.
 - Add [TXN-710](TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory). Removing a subtree needs a
   memory pool that does not grow with the subtree, also when the document has indexes, and a crash in the middle
   leaves the revision before whole. TXN-709 no longer names the removal as open.

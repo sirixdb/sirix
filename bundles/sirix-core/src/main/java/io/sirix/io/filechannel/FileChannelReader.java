@@ -544,7 +544,8 @@ public final class FileChannelReader extends AbstractReader {
     final long regionOffset;
     final long[] probe = PROBE_OUT.get();
     final long[] bitmap = PROBE_BITMAP.get();
-    final int probeBytes = regionProbeBytes(resourceConfiguration);
+    final boolean withSlotKinds = PagePersister.needsSlotKinds(regionKindMask);
+    final int probeBytes = regionProbeBytes(resourceConfiguration, withSlotKinds);
     final ScratchLease lease = borrow(4 + probeBytes);
     try {
       final ByteBuffer header = lease.buffer();
@@ -558,6 +559,9 @@ public final class FileChannelReader extends AbstractReader {
       checkDataLength(dataLength);
       final MemorySegment headerSeg = MemorySegment.ofBuffer(header.slice());
       regionOffset = pagePersister.probeRegionTableOffset(new MemorySegmentBytesIn(headerSeg), probe, bitmap);
+      if (withSlotKinds) {
+        pagePersister.readSlotKinds(new MemorySegmentBytesIn(headerSeg));
+      }
     } catch (final IOException e) {
       throw new SirixIOException(e);
     } catch (final IndexOutOfBoundsException | IllegalStateException e) {

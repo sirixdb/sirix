@@ -3440,6 +3440,48 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Read the kinds of this page's values if a read of these regions needs them and {@code regions} does
+   * not have them yet. They stay with the thread until {@link #noteValueKinds}, so that a caller
+   * without a guard can first check that the page was not closed meanwhile.
+   *
+   * @return whether there is something to note
+   */
+  public boolean readValueKinds(final RegionTable regions, final int regionKindMask) {
+    if (!SlotKindsScratch.isNeededFor(regionKindMask) || regions.knowsValueKinds()) {
+      return false;
+    }
+    SlotKindsScratch.get().read(this);
+    return true;
+  }
+
+  /** Give the kinds that this thread has just read to the regions of the same page. */
+  public static void noteValueKinds(final RegionTable regions) {
+    SlotKindsScratch.get().noteIn(regions);
+  }
+
+  /**
+   * Write the node kinds of the populated slots the way the stored slot directory has them: two bytes
+   * for each, the kind in the low bits of the second one.
+   *
+   * @return how many slots, or {@code -1} for a page without a slotted image
+   */
+  int slotKindsInto(final byte[] directory) {
+    final MemorySegment page = slottedPage;
+    if (page == null || overflowSlotSidecar != null) {
+      return -1;
+    }
+    int slots = 0;
+    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
+      for (long left = PageLayout.getBitmapWord(page, word); left != 0L; left &= left - 1L) {
+        final int slot = (word << 6) + Long.numberOfTrailingZeros(left);
+        directory[2 * slots + 1] = (byte) PageLayout.getDirNodeKindId(page, slot);
+        slots++;
+      }
+    }
+    return slots;
+  }
+
+  /**
    * Read a slot's parent node key straight from the slot bytes, without binding a flyweight or moving
    * a transaction cursor.
    *

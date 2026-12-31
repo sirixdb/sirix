@@ -736,6 +736,92 @@ public final class SirixLZ77Codec {
   }
 
   /**
+   * Decode only the first {@code wanted} bytes of a frame, for a reader that needs the front of a body
+   * and not the body. A match reaches backwards only, so nothing behind those bytes is looked at.
+   *
+   * <p>
+   * The frame may be cut off behind {@code inputLen}, and it may be corrupt: whatever keeps the wanted
+   * bytes from being produced is a {@code false}, never an exception.
+   *
+   * @param output receives the bytes, from its first one
+   * @return whether {@code output} holds the first {@code wanted} bytes of the frame
+   */
+  public static boolean decodePrefix(final byte[] input, final int inputLen, final byte[] output, final int wanted) {
+    Objects.checkFromIndexSize(0, inputLen, input.length);
+    Objects.checkFromIndexSize(0, wanted, output.length);
+    if (inputLen < 2 || input[0] != FRAME_MARKER) {
+      return false;
+    }
+    int in = 1;
+    int size = 0;
+    for (int shift = 0;; shift += 7) {
+      if (in == inputLen || shift > 28) {
+        return false;
+      }
+      final int part = input[in++];
+      size |= (part & 0x7F) << shift;
+      if (part >= 0) {
+        break;
+      }
+    }
+    if (size < wanted) {
+      return false;
+    }
+    int out = 0;
+    while (out < wanted) {
+      if (in >= inputLen) {
+        return false;
+      }
+      final int token = input[in++] & 0xFF;
+      int literals = token >>> 4;
+      if (literals == 15) {
+        int more;
+        do {
+          if (in >= inputLen) {
+            return false;
+          }
+          more = input[in++] & 0xFF;
+          literals += more;
+        } while (more == 0xFF);
+      }
+      final int copied = Math.min(literals, wanted - out);
+      if (copied > inputLen - in) {
+        return false;
+      }
+      System.arraycopy(input, in, output, out, copied);
+      in += literals;
+      out += copied;
+      if (out == wanted) {
+        break;
+      }
+      if (in > inputLen - 2) {
+        return false;
+      }
+      final int distance = readInputShort(input, in);
+      in += 2;
+      int length = token & 0x0F;
+      if (length == 15) {
+        int more;
+        do {
+          if (in >= inputLen) {
+            return false;
+          }
+          more = input[in++] & 0xFF;
+          length += more;
+        } while (more == 0xFF);
+      }
+      if (distance == 0 || distance > out) {
+        return false;
+      }
+      final int end = Math.min(length + MIN_MATCH, wanted - out) + out;
+      for (int from = out - distance; out < end; from++, out++) {
+        output[out] = output[from];
+      }
+    }
+    return true;
+  }
+
+  /**
    * Hottest decode path — both output and input have ≥ 16 byte tail slack. Per-token input-bound
    * checks are elided; wildCopy8 overshoots harmlessly into slack.
    *

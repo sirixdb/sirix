@@ -22,4 +22,10 @@ public final class DecNumericJsonDBItem extends NumericJsonDBItem implements Dec
       final DecNumeric atomic) {
     super(rtx, collection, atomic);
   }
+
+  /** Only zero is false; the library's decimal is also false between -1 and 1 (QRY-208). */
+  @Override
+  public boolean booleanValue() {
+    return decimalValue().signum() != 0;
+  }
 }
