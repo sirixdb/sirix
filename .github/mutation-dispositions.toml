@@ -1285,7 +1285,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [65]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "15f5ee2fa37008d3e483afca50f97b12ed66f8d2"
+checked_at = "17f68e8bc75028abc4bc55d8ff8f172e691ca0c3"
 justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The
