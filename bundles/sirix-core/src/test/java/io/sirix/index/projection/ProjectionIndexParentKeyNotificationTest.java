@@ -123,7 +123,7 @@ final class ProjectionIndexParentKeyNotificationTest {
     final var database = JsonTestHelper.getDatabaseWithDeweyIdsEnabled(JsonTestHelper.PATHS.PATH1.getFile());
     try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
         final var writer = session.beginNodeTrx()) {
-      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[],{\"value\":1}]"), JsonNodeTrx.Commit.NO);
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[],[],{\"value\":1}]"), JsonNodeTrx.Commit.NO);
       writer.commit();
       writer.moveToDocumentRoot();
       assertTrue(writer.moveToFirstChild());
@@ -151,6 +151,53 @@ final class ProjectionIndexParentKeyNotificationTest {
         listener.listen(IndexController.ChangeType.INSERT, nested, NodeKind.ARRAY, root, nestedPcr, null, null);
         assertEquals(nested, load.currentRecordKey());
         assertTrue(load.isArrayRootInstance(root));
+        // A notification with the stored nested-array PCR must also start a row on its own.
+        assertTrue(writer.moveTo(nested));
+        assertTrue(writer.moveToRightSibling());
+        final long nextNested = writer.getNodeKey();
+        listener.listen(IndexController.ChangeType.INSERT, nextNested, NodeKind.ARRAY, root, writer.getPathNodeKey(),
+            null, null);
+        assertEquals(nextNested, load.currentRecordKey());
+        assertTrue(load.isArrayRootInstance(root));
+        assertFalse(load.isArrayRootInstance(nextNested));
+      } finally {
+        load.abort();
+        writer.rollback();
+      }
+    }
+  }
+
+  @Test
+  void exactPathFieldNotificationAttributesTheStoredParent() {
+    final var database = JsonTestHelper.getDatabaseWithDeweyIdsEnabled(JsonTestHelper.PATHS.PATH1.getFile());
+    try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":{\"b\":{\"value\":1}}}"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit();
+      writer.moveToDocumentRoot();
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToFirstChild());
+      final long record = writer.getNodeKey();
+      final long rootPcr = writer.getPathNodeKey();
+      assertTrue(writer.moveToFirstChild());
+      final long field = writer.getNodeKey();
+      final IndexDef definition = IndexDefs.createProjectionIdxDef(parse("/a/b", PathParser.Type.JSON),
+          List.of(parse("/a/b/value", PathParser.Type.JSON)), List.of(Type.LON), INDEX_NUMBER, IndexDef.DbType.JSON);
+      final var load = ProjectionBulkLoad.begin(definition, session.getResourceConfig().getResource().toString(),
+          writer.getPathSummary(), writer.getStorageEngineWriter());
+      try {
+        final var listener = new ProjectionIndexChangeListener(writer.getStorageEngineWriter(), writer.getPathSummary(),
+            definition, writer, load);
+        // A field's provisional insert PCR can be its enclosing object's PCR. The parent-aware
+        // notification must identify that object even when the load has not seen its root event.
+        listener.listen(IndexController.ChangeType.INSERT, field, NodeKind.OBJECT_NAMED_NUMBER, record, rootPcr, null,
+            null);
+        assertEquals(record, load.currentRecordKey());
+        listener.listen(IndexController.ChangeType.INSERT, field, NodeKind.OBJECT_NAMED_NUMBER, record,
+            writer.getPathNodeKey(), null, null);
+        assertEquals(record, load.currentRecordKey());
       } finally {
         load.abort();
         writer.rollback();

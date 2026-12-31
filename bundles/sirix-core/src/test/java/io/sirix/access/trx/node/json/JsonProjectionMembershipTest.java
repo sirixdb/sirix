@@ -7,12 +7,18 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
+import io.sirix.index.projection.ProjectionIndexBuilder;
+import io.sirix.index.projection.ProjectionIndexByteScan;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
+import io.sirix.index.projection.ProjectionIndexScan;
 import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.JsonNewVersion;
@@ -30,8 +36,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
@@ -124,6 +132,237 @@ class JsonProjectionMembershipTest {
           }
         });
       }
+    }
+  }
+
+  @Test
+  void exactObjectRootEditHistory() throws Exception {
+    for (final String rootPath : List.of("/a", "/a/b", "/[]/a/b")) {
+      for (final boolean streaming : new boolean[] {false, true}) {
+        final boolean nested = rootPath.endsWith("/b");
+        final boolean topArray = rootPath.startsWith("/[]");
+        final var definition = IndexDefs.createProjectionIdxDef(parse(rootPath, PathParser.Type.JSON),
+            List.of(parse(rootPath + "/Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
+        withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+          try (final var writer = session.beginNodeTrx()) {
+            final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+            if (streaming) {
+              controller.createProjectionIndexAtLoadStart(definition, writer, -1);
+            }
+            final String object = nested
+                ? "{\"a\":{\"b\":{\"Aa\":1}}}"
+                : "{\"a\":{\"Aa\":1}}";
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(topArray
+                ? "[" + object + "]"
+                : object), JsonNodeTrx.Commit.NO);
+            if (!streaming) {
+              controller.createIndexes(Set.of(definition), writer);
+            }
+            writer.commit();
+            checkExactRoot(session, 1, definition, topArray, nested);
+
+            assertTrue(moveToExactRoot(writer, topArray, nested));
+            final long record = writer.getNodeKey();
+            assertTrue(moveToMember(writer, "Aa"));
+            writer.setNumberValue(2);
+            writer.commit();
+            checkExactRoot(session, 2, definition, topArray, nested);
+
+            assertTrue(writer.moveTo(record));
+            assertTrue(moveToMember(writer, "Aa"));
+            writer.remove();
+            writer.commit();
+            checkExactRoot(session, 3, definition, topArray, nested);
+
+            assertTrue(writer.moveTo(record));
+            writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(3));
+            writer.commit();
+            checkExactRoot(session, 4, definition, topArray, nested);
+
+            assertTrue(writer.moveTo(record));
+            assertTrue(moveToMember(writer, "Aa"));
+            writer.replaceObjectRecordValue(new NumberValue(4));
+            writer.commit();
+            checkExactRoot(session, 5, definition, topArray, nested);
+
+            assertTrue(writer.moveTo(record));
+            writer.replaceObjectRecordValue(new ObjectValue());
+            writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(5));
+            writer.commit();
+            checkExactRoot(session, 6, definition, topArray, nested);
+
+            assertTrue(moveToExactRoot(writer, topArray, nested));
+            writer.remove();
+            writer.commit();
+            checkExactRoot(session, 7, definition, topArray, nested);
+
+            final long parent = writer.getNodeKey();
+            writer.insertObjectRecordAsFirstChild(nested
+                ? "b"
+                : "a", new ObjectValue());
+            writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(6));
+            writer.commit();
+            checkExactRoot(session, 8, definition, topArray, nested);
+
+            assertTrue(writer.moveTo(parent));
+            writer.remove();
+            writer.commit();
+            checkExactRoot(session, 9, definition, topArray, nested);
+          }
+          for (int revision = 1; revision <= 9; revision++) {
+            checkExactRoot(session, revision, definition, topArray, nested);
+          }
+        });
+      }
+    }
+  }
+
+  private static boolean moveToMember(final JsonNodeReadOnlyTrx trx, final String name) {
+    if (!trx.moveToFirstChild()) {
+      return false;
+    }
+    do {
+      if (trx.isObjectKey() && name.equals(trx.getName().getLocalName())) {
+        return true;
+      }
+    } while (trx.moveToRightSibling());
+    return false;
+  }
+
+  private static boolean moveToExactRoot(final JsonNodeReadOnlyTrx trx, final boolean topArray, final boolean nested) {
+    trx.moveToDocumentRoot();
+    return trx.moveToFirstChild() && (!topArray || trx.moveToFirstChild()) && moveToMember(trx, "a")
+        && (!nested || moveToMember(trx, "b"));
+  }
+
+  private static void checkExactRoot(final JsonResourceSession session, final int revision, final IndexDef definition,
+      final boolean topArray, final boolean nested) {
+    ProjectionIndexCatalog.clearCache();
+    final var handle = ProjectionIndexCatalog.load(session, revision, definition);
+    assertNotNull(handle);
+    try (final var scan = session.beginNodeReadOnlyTrx(revision)) {
+      if (!moveToExactRoot(scan, topArray, nested)) {
+        assertEquals(0, handle.rowGroupCount(), "the removed root has no row at revision " + revision);
+        return;
+      }
+      final long key = scan.getNodeKey();
+      final boolean hasField = moveToMember(scan, "Aa");
+      final long value = hasField
+          ? scan.getNumberValue().longValue()
+          : 0;
+      final var page = singlePage(session, revision, definition);
+      assertExactRow(page, key, hasField, value);
+      try (final var summary = session.openPathSummary(revision)) {
+        final List<byte[]> leaves = new ArrayList<>();
+        new ProjectionIndexBuilder(definition, summary, leaves::add).build(scan);
+        assertEquals(1, leaves.size());
+        assertExactRow(ProjectionIndexRowGroupPage.deserialize(leaves.getFirst()), key, hasField, value);
+      }
+    }
+  }
+
+  private static void assertExactRow(final ProjectionIndexRowGroupPage page, final long key, final boolean hasField,
+      final long value) {
+    assertEquals(1, page.getRowCount());
+    assertEquals(key, page.recordKeys()[0]);
+    assertEquals(hasField
+        ? 1L
+        : 0L, page.presenceColumnBits(0)[0] & 1L);
+    if (hasField) {
+      assertEquals(value, page.numericColumn(0)[0]);
+    }
+  }
+
+  @Test
+  void namedArrayElementsAndUnrelatedArrayEdits() throws Exception {
+    for (final boolean initiallyPresent : new boolean[] {false, true}) {
+      for (final boolean streaming : new boolean[] {false, true}) {
+        final var definition = IndexDefs.createProjectionIdxDef(parse("/records/[]", PathParser.Type.JSON),
+            List.of(parse("/records/[]/value", PathParser.Type.JSON), parse("/records/[]/tags", PathParser.Type.JSON),
+                parse("/records/[]/tags/[]", PathParser.Type.JSON)),
+            List.of(Type.LON, Type.STR, Type.STR), 0, IndexDef.DbType.JSON);
+        withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+          try (final var writer = session.beginNodeTrx()) {
+            final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+            if (streaming) {
+              controller.createProjectionIndexAtLoadStart(definition, writer, -1);
+            }
+            final String json = initiallyPresent
+                ? "{\"records\":[{\"value\":7,\"tags\":[\"before\"]}],\"other\":[[]]}"
+                : "{\"records\":[{\"value\":7}],\"other\":[[]]}";
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json), JsonNodeTrx.Commit.NO);
+            if (!streaming) {
+              controller.createIndexes(Set.of(definition), writer);
+            }
+            writer.commit();
+            checkNamedArrayColumns(session, 1, definition, initiallyPresent
+                ? "before"
+                : null);
+
+            writer.moveToDocumentRoot();
+            assertTrue(writer.moveToFirstChild());
+            final long object = writer.getNodeKey();
+            assertTrue(moveToMember(writer, "records"));
+            assertTrue(writer.moveToFirstChild());
+            final long row = writer.getNodeKey();
+            if (!initiallyPresent) {
+              writer.insertObjectRecordAsFirstChild("tags", new ArrayValue());
+              writer.insertStringValueAsFirstChild("before");
+              writer.commit();
+              checkNamedArrayColumns(session, 2, definition, "before");
+            }
+            assertTrue(writer.moveTo(row));
+            assertTrue(moveToMember(writer, "tags"));
+            assertTrue(writer.moveToFirstChild());
+            writer.setStringValue("after");
+            writer.commit();
+            checkNamedArrayColumns(session, writer.getRevisionNumber() - 1, definition, "after");
+
+            assertTrue(writer.moveTo(object));
+            assertTrue(moveToMember(writer, "other"));
+            writer.insertArrayAsFirstChild().insertNumberValueAsFirstChild(9);
+            writer.commit();
+            checkNamedArrayColumns(session, writer.getRevisionNumber() - 1, definition, "after");
+
+            assertTrue(writer.moveTo(row));
+            assertTrue(moveToMember(writer, "tags"));
+            writer.remove();
+            writer.commit();
+            checkNamedArrayColumns(session, writer.getRevisionNumber() - 1, definition, null);
+
+            assertTrue(writer.moveTo(row));
+            writer.insertObjectRecordAsFirstChild("tags", new StringValue("scalar"));
+            writer.commit();
+            final var scalar = singlePage(session, writer.getRevisionNumber() - 1, definition);
+            assertEquals(1L, scalar.presenceColumnBits(1)[0] & 1L);
+            assertFalse(scalar.columnUnrepresentable(1));
+            assertEquals(0L, scalar.presenceColumnBits(2)[0] & 1L);
+          }
+        });
+      }
+    }
+  }
+
+  private static void checkNamedArrayColumns(final JsonResourceSession session, final int revision,
+      final IndexDef definition, final String tag) {
+    final var page = singlePage(session, revision, definition);
+    assertEquals(1, page.getRowCount());
+    assertEquals(7, page.numericColumn(0)[0]);
+    assertEquals(tag == null
+        ? 0L
+        : 1L, page.presenceColumnBits(1)[0] & 1L);
+    assertEquals(tag != null, page.columnUnrepresentable(1));
+    assertEquals(tag == null
+        ? 0L
+        : 1L, page.presenceColumnBits(2)[0] & 1L);
+    assertEquals(tag == null
+        ? 0
+        : 1, page.stringSetCountColumn(2)[0]);
+    if (tag != null) {
+      assertEquals(1L,
+          ProjectionIndexByteScan.conjunctiveCount(List.of(page.serialize()),
+              new ProjectionIndexScan.ColumnPredicate[] {
+                  ProjectionIndexScan.ColumnPredicate.stringEq(2, tag.getBytes(StandardCharsets.UTF_8))}));
     }
   }
 
@@ -228,13 +467,25 @@ class JsonProjectionMembershipTest {
         check(session, 4);
 
         writer.moveTo(array);
+        writer.insertArrayAsFirstChild();
+        final long emptyArray = writer.getNodeKey();
+        writer.commit();
+        check(session, 5);
+
+        // The empty array's deletion has no descendant notifications to identify its row.
+        writer.moveTo(emptyArray);
+        writer.remove();
+        writer.commit();
+        check(session, 6);
+
+        writer.moveTo(array);
         writer.remove();
         writer.moveToDocumentRoot();
         writer.insertObjectAsFirstChild();
         writer.commit();
-        check(session, 5);
+        check(session, 7);
       }
-      for (int revision = 2; revision <= 5; revision++) {
+      for (int revision = 2; revision <= 7; revision++) {
         check(session, revision);
       }
     });
