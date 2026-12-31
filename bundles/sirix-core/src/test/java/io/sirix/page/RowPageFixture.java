@@ -40,7 +40,8 @@ final class RowPageFixture {
     for (final RowRecordFixture fixture : records) {
       final long nodeKey = (pageKey << 10) + fixture.slot();
       if (isOverflow(fixture)) {
-        page.setPageReference(nodeKey, new PageReference().setKey(8L * nodeKey + 512));
+        // A place of its own in the page that a file can have, whatever the page key is.
+        page.setPageReference(nodeKey, new PageReference().setKey(8L * (nodeKey & (1L << 40) - 1) + 512));
       }
       page.setSlotWithNodeKind(MemorySegment.ofArray(fixture.image(pageKey << 10)), fixture.slot(), fixture.kind() == 5
           ? 0
