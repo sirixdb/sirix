@@ -43,6 +43,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.immutable.json.ImmutableStringNode;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
@@ -375,6 +376,7 @@ public final class StringNode extends AbstractFlyweightNode
 
     // Read value bytes
     final long dataOffset = lenOffset + lenBytes;
+    StoredLength.requireInSlot(page, slotIndex, recordBase, dataOffset, length, "value");
     this.value = new byte[length];
     MemorySegment.copy(page, ValueLayout.JAVA_BYTE, dataOffset, this.value, 0, length);
     this.valueParsed = true;
@@ -1013,9 +1015,7 @@ public final class StringNode extends AbstractFlyweightNode
     // Read compression flag (1 byte: 0 = none, 1 = FSST)
     this.isCompressed = bytesIn.readByte() == 1;
 
-    int length = DeltaVarIntCodec.decodeSigned(bytesIn);
-    this.value = new byte[length];
-    bytesIn.read(this.value);
+    this.value = StoredLength.readValue(bytesIn, "value");
     this.valueParsed = true;
   }
 

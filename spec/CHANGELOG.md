@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain) and FMT-245. The rule that a
+  length is compared with the bytes that remain holds for every length and number of entries inside a record, with the
+  end of the record as the bound, and for the largest path number and the level of a path. A record page whose
+  header names two heap sizes, or another one than its records have, is refused.
 - Add [FMT-250](FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page) to FMT-265. The inside of a record
   page is specified: its parts and frames, slot directory, templates and heap, each form of the columns of node keys
   and path numbers, each region, the records on overflow pages, and the fields of every record kind. They describe

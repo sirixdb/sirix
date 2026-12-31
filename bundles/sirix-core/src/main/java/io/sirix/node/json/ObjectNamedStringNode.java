@@ -41,6 +41,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
@@ -299,6 +300,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     }
     this.isCompressed = flag == PAYLOAD_FLAG_FSST;
     final int length = DeltaVarIntCodec.decodeSigned(bytesIn);
+    StoredLength.requireInSlot(page, slotIndex, recordBase, bytesIn.position(), length, "value");
     this.value = new byte[length];
     bytesIn.read(this.value);
     this.valueParsed = true;
@@ -341,15 +343,9 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     final boolean compressed = flag == PAYLOAD_FLAG_FSST;
     final long lengthOffset = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(page, lengthOffset);
-    if (length < 0) {
-      throw new IllegalStateException("Corrupted fused string payload: negative byte length " + length);
-    }
     final int lengthWidth = DeltaVarIntCodec.readSignedVarintWidth(page, lengthOffset);
     final long valueStart = lengthOffset + lengthWidth;
-    if (valueStart < 0 || valueStart > page.byteSize() || length > page.byteSize() - valueStart) {
-      throw new IllegalStateException("Corrupted fused string payload: " + length + " bytes at offset " + valueStart
-          + " exceed page size " + page.byteSize());
-    }
+    StoredLength.requireInSlot(page, slotIndex, recordBase, valueStart, length, "value");
     if (!compressed) {
       if (valueOut.length < length) {
         return FusedStringCursor.insufficientCapacity(length);
@@ -755,9 +751,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
         final long lengthOffset = payloadStart + 1;
         final int length = DeltaVarIntCodec.decodeSignedFromSegment(page, lengthOffset);
         final long valueStart = lengthOffset + DeltaVarIntCodec.readSignedVarintWidth(page, lengthOffset);
-        if (length < 0 || valueStart < 0 || valueStart > page.byteSize() || length > page.byteSize() - valueStart) {
-          throw new IllegalStateException("Corrupted fused string payload length " + length + " for node " + nodeKey);
-        }
+        StoredLength.requireInSlot(page, slotIndex, recordBase, valueStart, length, "value");
         bytes.writeSegment(page, valueStart, length);
         return bytes.hashDirect(hashFunction);
       }
@@ -1203,9 +1197,7 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
       throw new IllegalStateException("Corrupted fused string payload flag " + flag + " for node " + nodeKey);
     }
     this.isCompressed = flag == PAYLOAD_FLAG_FSST;
-    final int length = DeltaVarIntCodec.decodeSigned(bytesIn);
-    this.value = new byte[length];
-    bytesIn.read(this.value);
+    this.value = StoredLength.readValue(bytesIn, "value");
     this.valueParsed = true;
   }
 

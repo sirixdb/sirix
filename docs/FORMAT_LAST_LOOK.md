@@ -111,6 +111,8 @@ later release could not tell a rule from an accident of the writer.
 
 ### S1. Lengths of strings and arrays that are not compared with what remains
 
+*Status: repaired on this branch, see [S1 and S2, the repair](#s1-and-s2-the-repair).*
+
 FMT-246 asks it "for the length of a string […] in any page". With valid checksums and one changed
 byte, these allocate by the stored number and end in `NegativeArraySizeException`. A large positive
 number would allocate that much. In a compressed page the changed byte is not the length itself but
@@ -128,6 +130,8 @@ last two fields in FMT-246. Reader only, no byte changes. The checksum hides thi
 it shows with a faulty writer.
 
 ### S2. A second copy that is not compared
+
+*Status: repaired on this branch, for the two heap sizes.*
 
 The head of a record page stores the end of the heap and the bytes used in it, always equal (bytes 23
 to 30 of the page image when its key takes one byte), and no reader compares them with anything: each
@@ -344,6 +348,52 @@ is what the engine did when I wrote such a value and put every checksum right.
 **Change:** one table in the FMT chapter. A user meets the length of a value first, and should read it
 there and not in an exception.
 
+## S1 and S2, the repair
+
+**Requirement.** FMT-246 now holds for every length and number of entries inside a record, with the *end of the
+record* as the bound, and names the largest path number and the level of a path. FMT-245 has a fifth clause: a
+head that names two heap sizes, or another one than its records have, is refused.
+
+**What was wrong, beyond the four places of S1.** The bound that some readers had was the end of the page. A
+length that is only too large by a little then reached into the next record, and the value came back with bytes of a
+neighbour and no message. Every reader of a record now asks for the end that the slot directory states. The heap size is compared
+before the page is allocated by it.
+
+**What failed before.** The new tests ran against the classes from before the change: 25 fail, and in 10 of these nothing was
+thrown. The largest path number has a test of its own on a method that did not exist.
+
+**Cost.** Two stores of 4,000 records each (32,001 nodes in JSON, 28,001 in XML), each store written before the change and read
+by both versions. A point read moves to a random node and reads its value; a scan does the same in the order of the
+keys; a cold pass clears every cache of the process and reads all nodes.
+
+| Bytes allocated | Before | After |
+|---|---|---|
+| JSON, point read | 205.25 | 205.17 |
+| JSON, node of a scan | 27.18 | 27.18 |
+| JSON, cold pass | 1,005,174 | 1,000,778 |
+| XML, point read | 222.86 | 222.86 |
+| XML, node of a scan | 45.82 | 45.82 |
+| XML, cold pass | 1,353,783 | 1,353,783 |
+
+| Page reads (calls of `pread64`, bytes) of a whole process | Before | After |
+|---|---|---|
+| JSON, 2 and 12 cold passes | 986 (4,659,813), 1,686 (6,475,503) | the same |
+| JSON, 100,000 point reads; as many nodes of a scan | 906 (4,465,907) each | the same |
+| XML, 2 and 12 cold passes | 948 (4,128,458), 1,569 (5,737,613) | the same |
+| XML, 100,000 point reads; as many nodes of a scan | 876 (3,955,200) each | the same |
+
+So a cold pass is 70 reads in JSON and 62 in XML, and a point read or a scan of a store that is in memory
+makes none.
+
+A first form of the change cost 48 bytes for each JSON number of an object field: a larger method no longer let the compiler remove
+a small object. The number is now decoded from the page itself, as the other number kind did.
+
+| Choice taken | Other choice | Its price |
+|---|---|---|
+| The two heap sizes stay in the head and are compared | write both as zero and reserve them | changes 8 bytes of each record page, and a later release could use them |
+| A record that a writer moved while a cursor still reads its old image is bounded by the page | copy the length into each cursor | 4 bytes and one store for each move, for bytes that this process wrote itself |
+| The refusal inside a record is an `IllegalStateException`, as for other damage there | an exception of its own | every caller that names the page would have to change |
+
 ## Checked and found right
 
 - **Content.** Every revision of every store equals the document that the engine or its recorded
@@ -381,7 +431,7 @@ there and not in an exception.
 - Byte mutation of projections, aggregates, change logs and vector pages. Pages the driver did not
   read count as "same" in the runs, so these say nothing about them.
 - Windows, ARM, and the platform's LZ4 and Deflate against the Java ones.
-- Speed. Nothing here changes product code.
+- Time. Only S1 and S2 change product code; [their cost](#s1-and-s2-the-repair) is counted and not timed.
 - Mutation of the reader itself. Its test found one fault of the reader: it did not compare a revision
   root with the hash in its revision record. It does now, and all stores were read again.
 

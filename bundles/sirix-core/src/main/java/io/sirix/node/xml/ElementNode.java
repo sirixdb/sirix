@@ -44,6 +44,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.immutable.xml.ImmutableElement;
 import io.sirix.node.interfaces.CountedFlyweightNode;
 import io.sirix.node.interfaces.FlyweightNode;
@@ -354,13 +355,12 @@ public final class ElementNode extends AbstractFlyweightNode
     if (payloadParsed || page == null) {
       return;
     }
-    payloadParsed = true;
 
     final int payloadFieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_PAYLOAD) & 0xFF;
     long pos = dataRegionStart + payloadFieldOff;
 
     // Read attribute count and keys
-    final int attrCount = DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
+    final int attrCount = readCount(pos, "attributes");
     pos += DeltaVarIntCodec.readSignedVarintWidth(page, pos);
     if (attributeKeys == null) {
       attributeKeys = new LongArrayList(attrCount);
@@ -375,7 +375,7 @@ public final class ElementNode extends AbstractFlyweightNode
     }
 
     // Read namespace count and keys
-    final int nsCount = DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
+    final int nsCount = readCount(pos, "namespaces");
     pos += DeltaVarIntCodec.readSignedVarintWidth(page, pos);
     if (namespaceKeys == null) {
       namespaceKeys = new LongArrayList(nsCount);
@@ -388,6 +388,8 @@ public final class ElementNode extends AbstractFlyweightNode
       pos += width;
       namespaceKeys.add(nsKey);
     }
+    // Last, so that lists that were refused are refused again and do not answer as empty ones.
+    payloadParsed = true;
   }
 
   // ==================== DIRECT WRITE ====================
@@ -1241,6 +1243,16 @@ public final class ElementNode extends AbstractFlyweightNode
     }
   }
 
+  /**
+   * Read the number of keys of one of the two lists. Every key takes one byte at least, so a number
+   * above the bytes that remain of the record is refused before anything loops or allocates by it.
+   */
+  private int readCount(final long offset, final String keys) {
+    final int count = DeltaVarIntCodec.decodeSignedFromSegment(page, offset);
+    StoredLength.requireInSlot(page, slotIndex, recordBase, offset + 1, count, keys);
+    return count;
+  }
+
   /** Absolute offset of the payload region ({@code [attrCount][attrKeys][nsCount][nsKeys]}). */
   private long payloadStart() {
     final int payloadFieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_PAYLOAD) & 0xFF;
@@ -1252,7 +1264,7 @@ public final class ElementNode extends AbstractFlyweightNode
       if (!payloadParsed) {
         // Count-only fast path: the attribute count is the leading varint of the payload —
         // no need to materialize the key lists.
-        return DeltaVarIntCodec.decodeSignedFromSegment(page, payloadStart());
+        return readCount(payloadStart(), "attributes");
       }
     } else if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -1306,12 +1318,12 @@ public final class ElementNode extends AbstractFlyweightNode
         // Count-only fast path: width-skip the attribute keys, then read the namespace count —
         // allocation-free, no list materialization.
         long pos = payloadStart();
-        final int attrCount = DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
+        final int attrCount = readCount(pos, "attributes");
         pos += DeltaVarIntCodec.readSignedVarintWidth(page, pos);
         for (int i = 0; i < attrCount; i++) {
           pos += DeltaVarIntCodec.readDeltaEncodedWidth(page, pos);
         }
-        return DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
+        return readCount(pos, "namespaces");
       }
     } else if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -1461,12 +1473,14 @@ public final class ElementNode extends AbstractFlyweightNode
         ? DescendantCountCodec.decode(bytesIn)
         : 0L;
 
-    final int attributeCount = DeltaVarIntCodec.decodeSigned(bytesIn);
+    final int attributeCount =
+        StoredLength.requireEntries(DeltaVarIntCodec.decodeSigned(bytesIn), 1, bytesIn.remaining(), "attributes");
     for (int i = 0; i < attributeCount; i++) {
       this.attributeKeys.add(DeltaVarIntCodec.decodeDelta(bytesIn, nodeKey));
     }
 
-    final int namespaceCount = DeltaVarIntCodec.decodeSigned(bytesIn);
+    final int namespaceCount =
+        StoredLength.requireEntries(DeltaVarIntCodec.decodeSigned(bytesIn), 1, bytesIn.remaining(), "namespaces");
     for (int i = 0; i < namespaceCount; i++) {
       this.namespaceKeys.add(DeltaVarIntCodec.decodeDelta(bytesIn, nodeKey));
     }

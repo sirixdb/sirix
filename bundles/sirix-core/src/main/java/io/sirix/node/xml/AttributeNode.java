@@ -43,6 +43,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.immutable.xml.ImmutableAttributeNode;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
@@ -646,6 +647,7 @@ public final class AttributeNode extends AbstractFlyweightNode
 
     // Read value bytes
     final long dataOffset = lenOffset + lenBytes;
+    StoredLength.requireInSlot(page, slotIndex, recordBase, dataOffset, length, "value");
     this.value = new byte[length];
     if (length > 0) {
       MemorySegment.copy(page, ValueLayout.JAVA_BYTE, dataOffset, this.value, 0, length);
@@ -829,7 +831,8 @@ public final class AttributeNode extends AbstractFlyweightNode
     this.lastModifiedRevision = DeltaVarIntCodec.decodeSigned(source);
 
     source.readByte(); // reserved compression flag
-    final int valueLength = DeltaVarIntCodec.decodeSigned(source);
+    final int valueLength =
+        StoredLength.require(DeltaVarIntCodec.decodeSigned(source), source.remaining(), "value");
     final long valueOffset = source.position();
     setLazyRawValue(source.getSource(), valueOffset, valueLength);
     source.position(valueOffset + valueLength);

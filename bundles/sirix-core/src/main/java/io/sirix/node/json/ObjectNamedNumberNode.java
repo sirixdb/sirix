@@ -46,6 +46,7 @@ import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NumberTypeTag;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.Node;
@@ -299,9 +300,11 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       throw new IllegalStateException("Overflow descriptor for node " + nodeKey
           + " was bound as an inline value instead of resolving its OverflowPage");
     }
-    final MemorySegmentBytesIn bytesIn = new MemorySegmentBytesIn(page);
-    bytesIn.position(payloadStart);
-    this.value = NodeKind.deserializeNumber(bytesIn);
+    // Only an arbitrary-precision number has a length; the others need no look into the slot directory.
+    final long end = NumberTypeTag.hasLength(payloadType)
+        ? StoredLength.recordEnd(page, slotIndex, recordBase)
+        : payloadStart;
+    this.value = NumberNode.deserializeNumberFromSegment(page, payloadStart, end);
     this.valueParsed = true;
   }
 

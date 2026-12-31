@@ -39,6 +39,7 @@ import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
 import io.sirix.node.json.JsonDocumentRootNode;
 import io.sirix.node.xml.XmlDocumentRootNode;
+import io.sirix.page.PathSummaryPage;
 import io.sirix.settings.Constants;
 import io.sirix.settings.DiagnosticSettings;
 import io.sirix.settings.Fixed;
@@ -81,6 +82,12 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    * @see DiagnosticSettings#PATH_SUMMARY_DEBUG
    */
   private static final boolean DEBUG_PATH_SUMMARY = DiagnosticSettings.PATH_SUMMARY_DEBUG;
+
+  /** Array sizes end a few elements below this number on the common virtual machines. */
+  private static final int MAX_PATH_NUMBER = Integer.MAX_VALUE - 8;
+
+  /** Tree levels from which on the tree has room for more numbers than an array has elements. */
+  private static final int MAX_SIZED_TREE_LEVELS = 3;
 
   /**
    * Strong reference to currently selected node.
@@ -169,9 +176,10 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
         throw new IllegalStateException("Node couldn't be fetched from persistent storage!");
       }
 
+      final PathSummaryPage summaryPage =
+          this.storageEngineReader.getPathSummaryPage(this.storageEngineReader.getActualRevisionRootPage());
       final int maxNrOfNodes =
-          (int) this.storageEngineReader.getPathSummaryPage(this.storageEngineReader.getActualRevisionRootPage())
-                                        .getMaxNodeKey(0);
+          largestPathNumber(summaryPage.getMaxNodeKey(0), summaryPage.getCurrentMaxLevelOfIndirectPages(0));
       final int maxNrOfNodesForMap = (int) Math.ceil(maxNrOfNodes / 0.75);
       pathNodeMapping = new StructNode[maxNrOfNodes + 1];
       qnmMapping = new HashMap<>(maxNrOfNodesForMap);
@@ -221,6 +229,26 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
 
     init = false;
+  }
+
+  /**
+   * The largest path number, compared with the numbers that the tree of the path summary has room for
+   * before an array is sized by it (FMT-246).
+   *
+   * @param largest the stored largest path number
+   * @param levels the stored levels of indirect pages above the record pages
+   * @return {@code largest}
+   * @throws IllegalStateException if the tree has no place, or an array no element, for it
+   */
+  static int largestPathNumber(final long largest, final int levels) {
+    // Every level multiplies the room by 1,024; three of them already pass every array size.
+    final long room = 1L << Constants.NDP_NODE_COUNT_EXPONENT
+        + Constants.INP_REFERENCE_COUNT_EXPONENT * Math.clamp(levels, 0, MAX_SIZED_TREE_LEVELS);
+    if (largest < 0 || largest >= room || largest >= MAX_PATH_NUMBER) {
+      throw new IllegalStateException("Corrupt path summary: largest path number " + largest + " in a tree of " + levels
+          + " levels, which has room for " + room + " numbers");
+    }
+    return (int) largest;
   }
 
   /**
@@ -935,8 +963,14 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
     final long nodeKey = getNodeKey();
     moveTo(node.getNodeKey());
-    final PathNode[] paths = new PathNode[node.getLevel()];
-    for (int i = node.getLevel() - 1; i >= 0; i--) {
+    final int level = node.getLevel();
+    // A path has one number per level, so its level is never above the largest number (FMT-246).
+    if (level < 0 || level > getMaxNodeKey()) {
+      throw new IllegalStateException("Corrupt path summary: path " + node.getNodeKey() + " has the level " + level
+          + ", the largest path number is " + getMaxNodeKey());
+    }
+    final PathNode[] paths = new PathNode[level];
+    for (int i = level - 1; i >= 0; i--) {
       paths[i] = node;
       moveToParent();
       node = getPathNode();

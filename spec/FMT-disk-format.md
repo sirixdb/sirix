@@ -2033,10 +2033,14 @@ states them again. A reader MUST refuse a record page:
 3. whose structural flags have bit `0x40`, or whose extended flags have a bit other than `0x01` and
    `0x02`, or are zero;
 4. whose region table has one region kind of this version twice, whether or not the reader wants that
-   kind. A kind that this version does not define is stepped over, however often it stands there.
+   kind. A kind that this version does not define is stepped over, however often it stands there;
+5. whose header names two heap sizes, that is a heap end and a heap used that differ, or whose heap
+   used differs from the length of the heap in memory that the directory, the templates and the record
+   lengths put together (FMT-252). The comparison comes before the memory for the page is taken.
 
 Each path that reads a record page MUST apply these rules: the read of the whole page, the search for
-its region table and the read of its columns alone.
+its region table and the read of its columns alone. The second half of rule 5 belongs to the read of
+the whole page: the other two paths put no heap together.
 
 A reader that follows a reference to the newest fragment of a record page MUST compare the key of the
 page with the key it was looking for, and the index type where it reads the records, and MUST refuse
@@ -2045,7 +2049,9 @@ puts in the place of another one is found by this even when no checksum is verif
 is made once for each page that a transaction resolves and never for a record.
 
 **Acceptance criteria.** For each unknown bit, each empty extended byte and each changed byte of the
-two copies require a refusal from each of the three readers; for a region kind that is there twice a
+two copies require a refusal from each of the three readers, and the same for a heap end or a heap used
+that is changed alone. Change both to one other number and require the refusal that names it and the
+length of the records from the read of the whole page. For a region kind that is there twice require a
 refusal with and without interest in it. Point the reference of one record page at another intact page
 of the same index, with its checksum, and require a refusal that names both keys from the record read
 and from the column read, while the other page stays readable in its own place.
@@ -2055,8 +2061,8 @@ and from the column read, while the other page stays readable in its own place.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
-- **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java)
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [StoredLength.java](../bundles/sirix-core/src/main/java/io/sirix/node/StoredLength.java); [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`largestPathNumber`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
+- **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java); [StoredLengthConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/StoredLengthConformanceTest.java); [RecordLengthsInPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordLengthsInPageConformanceTest.java); [PathStatsLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathStatsLengthsConformanceTest.java); [LargestPathNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/LargestPathNumberConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The counts inside a live-key bitmap of the name page belong to the format of the RoaringBitmap library, which allocates by them without a check; the checksum of the name page (FMT-202) is the only protection there. Node-history pages have the same rule in FMT-242.
 
@@ -2067,11 +2073,23 @@ smallest size need more bytes than remain, MUST be refused with an error that na
 same holds for the length of a string and of an arbitrary-precision integer in any page. Damage in a
 length MUST NOT end in an out-of-memory error, which a caller cannot tell from a real lack of memory.
 
+The same holds inside a record (FMT-263 to FMT-265), where it stands on a record page or an overflow
+page: for the length of a value, of the digits of a number, of a symbol table and of a history, and for the
+number of attributes, namespaces, dictionary entries, vector parts and neighbours. The bytes that remain are those of
+the record: a length that ends in the next record of the page MUST be refused too. A reader that asks only for the
+number of attributes compares it as well. A read that was refused MUST be refused again when it is repeated.
+
+A path summary names two numbers that no bytes stand behind: the largest path number of its page and the level of a
+path. A reader sizes tables by them, so it MUST refuse a largest path number that is negative or that its
+levels cannot address, and a level that is negative or above the largest path number.
+
 **Acceptance criteria.** For the commit message, the user name, the maximum node keys, the levels, the
 number of live-key bitmaps and the size of one, require a refusal by name for the largest int32, for
 one byte more than remains, and for negative values. Overwrite every four consecutive bytes of each
 metadata page outside the live-key bitmaps with such values and require that no read ends with an
-out-of-memory error or a negative array size.
+out-of-memory error or a negative array size. For each length and number of a record, on a record page
+and alone, take the length that fills the record as accepted, and one more, the largest int32 and -1 as refused
+by name, once and again at a second read; the next record of the page stays readable.
 
 ### FMT-247 — The last revision number
 

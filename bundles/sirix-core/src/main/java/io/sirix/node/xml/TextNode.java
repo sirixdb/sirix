@@ -42,6 +42,7 @@ import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.immutable.xml.ImmutableText;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.Node;
@@ -287,6 +288,7 @@ public final class TextNode extends AbstractFlyweightNode
 
     // Read value bytes
     final long dataOffset = lenOffset + lenBytes;
+    StoredLength.requireInSlot(page, slotIndex, recordBase, dataOffset, length, "value");
     this.value = new byte[length];
     MemorySegment.copy(page, ValueLayout.JAVA_BYTE, dataOffset, this.value, 0, length);
     this.valueParsed = true;
@@ -816,7 +818,7 @@ public final class TextNode extends AbstractFlyweightNode
     bytes.writeLong(nodeKey).writeLong(getParentKey()).writeByte(NodeKind.TEXT.getId()).writeLong(getLeftSiblingKey());
 
     // A bound record hashes the value its page stores, without copying it to the heap first.
-    if (page == null || !StoredValuePayload.appendUncompressed(page,
+    if (page == null || !StoredValuePayload.appendUncompressed(page, slotIndex, recordBase,
         dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.TEXT_PAYLOAD) & 0xFF),
         bytes)) {
       bytes.write(getRawValue());
@@ -907,7 +909,7 @@ public final class TextNode extends AbstractFlyweightNode
     if (fixedValueEncoding) {
       BytesIn<?> bytesIn = createBytesIn(valueOffset);
       this.isCompressed = fixedValueCompressed;
-      this.value = new byte[fixedValueLength];
+      this.value = new byte[StoredLength.require(fixedValueLength, bytesIn.remaining(), "value")];
       if (fixedValueLength > 0) {
         bytesIn.read(this.value, 0, fixedValueLength);
       }
@@ -918,9 +920,7 @@ public final class TextNode extends AbstractFlyweightNode
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
 
     this.isCompressed = bytesIn.readBoolean();
-    int length = DeltaVarIntCodec.decodeSigned(bytesIn);
-    this.value = new byte[length];
-    bytesIn.read(this.value);
+    this.value = StoredLength.readValue(bytesIn, "value");
     this.valueParsed = true;
   }
 

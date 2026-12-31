@@ -44,6 +44,7 @@ import io.sirix.node.DescendantCountCodec;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 import io.sirix.node.immutable.xml.ImmutablePI;
 import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.interfaces.NameNode;
@@ -346,6 +347,7 @@ public final class PINode extends AbstractFlyweightNode
 
     // Read value bytes
     final long dataOffset = lenOffset + lenBytes;
+    StoredLength.requireInSlot(page, slotIndex, recordBase, dataOffset, length, "value");
     this.value = new byte[length];
     MemorySegment.copy(page, ValueLayout.JAVA_BYTE, dataOffset, this.value, 0, length);
     this.valueParsed = true;
@@ -1109,7 +1111,8 @@ public final class PINode extends AbstractFlyweightNode
         : 0L;
 
     final boolean compressed = source.readByte() == (byte) 1;
-    final int valueLength = DeltaVarIntCodec.decodeSigned(source);
+    final int valueLength =
+        StoredLength.require(DeltaVarIntCodec.decodeSigned(source), source.remaining(), "value");
     final long valueOffset = source.position();
     setLazyRawValue(source.getSource(), valueOffset, valueLength, compressed);
     source.position(valueOffset + valueLength);
@@ -1158,7 +1161,7 @@ public final class PINode extends AbstractFlyweightNode
     bytes.writeLong(getNodeKey()).writeLong(getParentKey()).writeByte(getKind().getId()).writeLong(getLeftSiblingKey());
     bytes.writeInt(getPrefixKey()).writeInt(getLocalNameKey()).writeInt(getURIKey());
     // A bound record hashes the value its page stores, without copying it to the heap first.
-    if (page == null || !StoredValuePayload.appendUncompressed(page,
+    if (page == null || !StoredValuePayload.appendUncompressed(page, slotIndex, recordBase,
         dataRegionStart + (page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.PI_PAYLOAD) & 0xFF),
         bytes)) {
       final byte[] rawValue = getRawValue();

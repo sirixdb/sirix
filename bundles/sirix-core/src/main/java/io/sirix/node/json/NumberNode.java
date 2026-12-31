@@ -45,6 +45,7 @@ import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.NodeKind;
 import io.sirix.node.NumberTypeTag;
 import io.sirix.node.SirixDeweyID;
+import io.sirix.node.StoredLength;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -325,7 +326,11 @@ public final class NumberNode extends AbstractFlyweightNode
   private void readPayloadFromPage() {
     final int payloadFieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.NUMVAL_PAYLOAD) & 0xFF;
     final long payloadStart = dataRegionStart + payloadFieldOff;
-    this.value = deserializeNumberFromSegment(page, payloadStart);
+    // Only an arbitrary-precision number has a length; the others need no look into the slot directory.
+    final long end = NumberTypeTag.hasLength(page.get(ValueLayout.JAVA_BYTE, payloadStart))
+        ? StoredLength.recordEnd(page, slotIndex, recordBase)
+        : payloadStart;
+    this.value = deserializeNumberFromSegment(page, payloadStart, end);
     this.valueParsed = true;
   }
 
@@ -345,10 +350,11 @@ public final class NumberNode extends AbstractFlyweightNode
    *
    * @param segment the MemorySegment containing the serialized number
    * @param offset the byte offset of the number type byte
+   * @param end the offset behind the record, which bounds the length of an arbitrary-precision number
    * @return the deserialized Number
    * @throws io.sirix.exception.SirixIOException if the tag is not in the FMT-219 table
    */
-  static Number deserializeNumberFromSegment(final MemorySegment segment, final long offset) {
+  static Number deserializeNumberFromSegment(final MemorySegment segment, final long offset, final long end) {
     final byte valueType = segment.get(ValueLayout.JAVA_BYTE, offset);
     long pos = offset + 1;
 
@@ -362,15 +368,17 @@ public final class NumberNode extends AbstractFlyweightNode
       case NumberTypeTag.LONG -> // Long (zigzag varlong)
         DeltaVarIntCodec.decodeSignedLongFromSegment(segment, pos);
       case NumberTypeTag.BIG_INTEGER -> { // BigInteger (unsigned varint byte-length + bytes)
-        final int bytesLen = (int) DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
+        final long length = DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
         pos += DeltaVarIntCodec.readVarintWidth(segment, pos);
+        final int bytesLen = StoredLength.require(length, end - pos, "number");
         final byte[] bytes = new byte[bytesLen];
         MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
         yield new BigInteger(bytes);
       }
       case NumberTypeTag.BIG_DECIMAL -> { // BigDecimal (BigInteger body of the unscaled value + zigzag scale)
-        final int bytesLen = (int) DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
+        final long length = DeltaVarIntCodec.readVarLongFromSegment(segment, pos);
         pos += DeltaVarIntCodec.readVarintWidth(segment, pos);
+        final int bytesLen = StoredLength.require(length, end - pos, "number");
         final byte[] bytes = new byte[bytesLen];
         MemorySegment.copy(segment, ValueLayout.JAVA_BYTE, pos, bytes, 0, bytesLen);
         pos += bytesLen;

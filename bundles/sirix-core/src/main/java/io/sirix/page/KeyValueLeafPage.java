@@ -53,6 +53,7 @@ import io.sirix.node.BytesOut;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.MemorySegmentBytesIn;
 import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.node.StoredLength;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1823,8 +1824,9 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     try {
-      // Off the page no slot directory states the record's length; the scratch is larger than it.
-      fn.bindDetached(scratch, newRecordLength, nodeKey, slotIndex);
+      // Off the page no slot directory states the record's length; the scratch is larger than it. The view
+      // ends where the record ends, so that a stored length cannot reach the bytes of an earlier record.
+      fn.bindDetached(scratch.asSlice(0L, newRecordLength), newRecordLength, nodeKey, slotIndex);
       if (fn instanceof Node node) {
         node.setDeweyIDBytes(deweyIdBytes);
       }
@@ -3421,6 +3423,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Refuse a stored length that goes beyond its record (FMT-246). The record ends where the slot
+   * directory or the side slot ends it, in front of its DeweyID.
+   */
+  private void requireStoredLength(final MemorySegment segment, final int slotNumber, final long recordBase,
+      final long valueStart, final int length) {
+    if (segment == slottedPage) {
+      StoredLength.requireInSlot(segment, slotNumber, recordBase, valueStart, length, "value");
+    } else {
+      StoredLength.require(length, recordBase + overflowSlotSidecar.imageLength(slotNumber) - valueStart, "value");
+    }
+  }
+
+  /**
    * Get the logical nodeKindId for a slot. Sidecar images are consulted only when no inline image is
    * populated, preserving the ordinary directory-only fast path.
    *
@@ -3820,11 +3835,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     final long lenOff = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(sp, lenOff);
-    if (length < 0)
-      return null;
     if (length == 0)
       return EMPTY_STRING_VALUE_BYTES;
     final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
+    requireStoredLength(sp, slotNumber, recordBase, lenOff + lenBytes, length);
     final byte[] out = new byte[length];
     MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, lenOff + lenBytes, out, 0, length);
     return out;
@@ -3868,14 +3882,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
     final long lenOff = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(sp, lenOff);
-    if (length < 0) {
-      return -1;
-    }
+    final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
+    requireStoredLength(sp, slotNumber, recordBase, lenOff + lenBytes, length);
     if (length > destination.length) {
       return length;
     }
     if (length > 0) {
-      final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
       MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, lenOff + lenBytes, destination, 0, length);
     }
     return length;
@@ -3911,13 +3923,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final boolean compressed = sp.get(ValueLayout.JAVA_BYTE, payloadStart) == 1;
     final long lenOff = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(sp, lenOff);
-    if (length < 0) {
-      return null;
-    }
     if (length == 0) {
       return EMPTY_STRING_VALUE_BYTES;
     }
     final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
+    requireStoredLength(sp, slotNumber, recordBase, lenOff + lenBytes, length);
     final long dataOff = lenOff + lenBytes;
     final byte[] stored = new byte[length];
     MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, dataOff, stored, 0, length);
@@ -3947,9 +3957,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     final boolean compressed = payloadFlag == ObjectNamedStringNode.PAYLOAD_FLAG_FSST;
     final long lenOff = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(sp, lenOff);
-    if (length <= 0)
+    if (length == 0)
       return null;
     final int lenBytes = DeltaVarIntCodec.readSignedVarintWidth(sp, lenOff);
+    requireStoredLength(sp, slotNumber, recordBase, lenOff + lenBytes, length);
     final long dataOff = lenOff + lenBytes;
     if (!compressed) {
       final byte[] out = new byte[length];

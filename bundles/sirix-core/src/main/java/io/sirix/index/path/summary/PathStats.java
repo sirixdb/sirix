@@ -2,6 +2,7 @@ package io.sirix.index.path.summary;
 
 import io.sirix.node.BytesIn;
 import io.sirix.node.BytesOut;
+import io.sirix.node.StoredLength;
 import it.unimi.dsi.fastutil.ints.IntIterator;
 import org.jspecify.annotations.Nullable;
 import org.roaringbitmap.RoaringBitmap;
@@ -349,8 +350,8 @@ public final class PathStats {
     s.minBytes = readOptionalBytes(source);
     s.maxBytes = readOptionalBytes(source);
     final int hllLen = source.readInt();
-    if (hllLen >= 0) {
-      final byte[] hllBytes = new byte[hllLen];
+    if (hllLen != -1) {
+      final byte[] hllBytes = new byte[StoredLength.require(hllLen, source.remaining(), "distinct-value sketch")];
       source.read(hllBytes, 0, hllLen);
       s.hll = HyperLogLogSketch.deserialize(hllBytes);
     }
@@ -367,7 +368,7 @@ public final class PathStats {
     }
     final int bitmapLen = source.readInt();
     if (bitmapLen > 0) {
-      final byte[] bmBytes = new byte[bitmapLen];
+      final byte[] bmBytes = new byte[StoredLength.require(bitmapLen, source.remaining(), "page-key bitmap")];
       source.read(bmBytes, 0, bitmapLen);
       final RoaringBitmap bm = new RoaringBitmap();
       try {
@@ -380,6 +381,8 @@ public final class PathStats {
       // Empty bitmap was explicitly serialised — preserve it (a completed scan
       // that proved the nameKey is present nowhere).
       s.pageKeys = new RoaringBitmap();
+    } else if (bitmapLen != -1) {
+      throw StoredLength.refused(bitmapLen, source.remaining(), "page-key bitmap");
     }
     // bitmapLen == -1 → leave pageKeys null (no bitmap).
     return s;
@@ -413,10 +416,10 @@ public final class PathStats {
 
   private static byte @Nullable [] readOptionalBytes(final BytesIn<?> source) {
     final int length = source.readInt();
-    if (length < 0) {
+    if (length == -1) {
       return null;
     }
-    final byte[] bytes = new byte[length];
+    final byte[] bytes = new byte[StoredLength.require(length, source.remaining(), "smallest or largest text")];
     if (length > 0) {
       source.read(bytes, 0, length);
     }

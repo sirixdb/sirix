@@ -125,14 +125,16 @@ public enum NodeKind implements DeweyIdSerializer {
           : 0L;
 
       // Attribute keys.
-      final int attrCount = DeltaVarIntCodec.decodeSigned(source);
+      final int attrCount =
+          StoredLength.requireEntries(DeltaVarIntCodec.decodeSigned(source), 1, source.remaining(), "attributes");
       final LongList attrKeys = new LongArrayList(attrCount);
       for (int i = 0; i < attrCount; i++) {
         attrKeys.add(DeltaVarIntCodec.decodeDelta(source, nodeKey));
       }
 
       // Namespace keys.
-      final int nsCount = DeltaVarIntCodec.decodeSigned(source);
+      final int nsCount =
+          StoredLength.requireEntries(DeltaVarIntCodec.decodeSigned(source), 1, source.remaining(), "namespaces");
       final LongList namespaceKeys = new LongArrayList(nsCount);
       for (int i = 0; i < nsCount; i++) {
         namespaceKeys.add(DeltaVarIntCodec.decodeDelta(source, nodeKey));
@@ -208,8 +210,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final int lastModifiedRevision = DeltaVarIntCodec.decodeSigned(source);
 
       source.readByte(); // reserved compression flag
-      final byte[] value = new byte[DeltaVarIntCodec.decodeSigned(source)];
-      source.read(value, 0, value.length);
+      final byte[] value = StoredLength.readValue(source, "value");
 
       return new AttributeNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, pathNodeKey, prefixKey,
           localNameKey, uriKey, 0, value, resourceConfiguration.nodeHashFunction, deweyID, EMPTY_QNM);
@@ -288,8 +289,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final int lastModifiedRevision = DeltaVarIntCodec.decodeSigned(source);
 
       final boolean isCompressed = source.readByte() == (byte) 1;
-      final byte[] value = new byte[DeltaVarIntCodec.decodeSigned(source)];
-      source.read(value, 0, value.length);
+      final byte[] value = StoredLength.readValue(source, "value");
 
       // Hash is NOT deserialized - it's computed on-the-fly in getHash()
       return new TextNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
@@ -349,8 +349,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final long descendantCount = 0;
 
       final boolean isCompressed = source.readByte() == (byte) 1;
-      final byte[] value = new byte[DeltaVarIntCodec.decodeSigned(source)];
-      source.read(value, 0, value.length);
+      final byte[] value = StoredLength.readValue(source, "value");
 
       return new PINode(recordID, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey, leftSiblingKey,
           firstChildKey, lastChildKey, childCount, descendantCount, 0, pathNodeKey, prefixKey, localNameKey, uriKey,
@@ -407,8 +406,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final int lastModifiedRevision = DeltaVarIntCodec.decodeSigned(source);
 
       final boolean isCompressed = source.readByte() == (byte) 1;
-      final byte[] value = new byte[DeltaVarIntCodec.decodeSigned(source)];
-      source.read(value, 0, value.length);
+      final byte[] value = StoredLength.readValue(source, "value");
 
       // Hash is NOT deserialized - it's computed on-the-fly in getHash()
       return new CommentNode(nodeKey, parentKey, previousRevision, lastModifiedRevision, rightSiblingKey,
@@ -967,9 +965,7 @@ public enum NodeKind implements DeweyIdSerializer {
       int prevRev = DeltaVarIntCodec.decodeSigned(source);
       int lastModRev = DeltaVarIntCodec.decodeSigned(source);
       boolean isCompressed = source.readByte() == 1;
-      int length = DeltaVarIntCodec.decodeSigned(source);
-      byte[] value = new byte[length];
-      source.read(value);
+      final byte[] value = StoredLength.readValue(source, "value");
       return new ObjectNamedStringNode(recordID, parentKey, rightSiblingKey, leftSiblingKey, nameKey, pathNodeKey,
           prevRev, lastModRev, 0L, value, resourceConfiguration.nodeHashFunction, deweyID, isCompressed, null);
     }
@@ -1228,9 +1224,7 @@ public enum NodeKind implements DeweyIdSerializer {
       int lastModRev = DeltaVarIntCodec.decodeSigned(source);
       // Compression flag (1 byte: 0 = none, 1 = FSST)
       boolean isCompressed = source.readByte() == 1;
-      int length = DeltaVarIntCodec.decodeSigned(source);
-      byte[] value = new byte[length];
-      source.read(value);
+      final byte[] value = StoredLength.readValue(source, "value");
       // Note: fsstSymbolTable will be set by the page after deserialization if needed
       return new StringNode(recordID, parentKey, prevRev, lastModRev, rightSiblingKey, leftSiblingKey, 0, value,
           resourceConfiguration.nodeHashFunction, deweyID, isCompressed, null);
@@ -1540,8 +1534,9 @@ public enum NodeKind implements DeweyIdSerializer {
     @SuppressWarnings("java:S2184")
     private static int[] readJoined(final BytesIn<?> source, final long nodeKey, final int length) {
       final int ownBytes = source.readShort();
+      final int joined = StoredLength.require((long) length - Short.BYTES, source.remaining(), "joined history");
       final byte[] both = new byte[length + RevisionListCodec.SLACK];
-      source.read(both, 0, length - Short.BYTES);
+      source.read(both, 0, joined);
       return requireDecoded(
           RevisionListCodec.decodeJoined(MemorySegment.ofArray(both), 0, ownBytes, ownBytes, length - Short.BYTES),
           nodeKey);
@@ -1615,7 +1610,7 @@ public enum NodeKind implements DeweyIdSerializer {
         throw new IllegalStateException("FSST symbol table record " + recordID + " declares a length of " + length
             + "; an absent table is encoded by omitting the record, not by an empty one");
       }
-      final byte[] table = new byte[length];
+      final byte[] table = new byte[StoredLength.require(length, source.remaining(), "symbol table")];
       source.read(table);
       return new FsstSymbolTableNode(recordID, table);
     }
@@ -2289,7 +2284,8 @@ public enum NodeKind implements DeweyIdSerializer {
       // Document node key (delta from recordID).
       final long documentNodeKey = recordID + getVarLong(source);
       // Vector dimension and raw float data.
-      final int dimension = (int) getVarLong(source);
+      final int dimension =
+          StoredLength.requireEntries(getVarLong(source), Float.BYTES, source.remaining(), "vector");
       final float[] vector = new float[dimension];
       for (int i = 0; i < dimension; i++) {
         vector[i] = source.readFloat();
@@ -2303,7 +2299,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final long[][] neighbors = new long[maxLayer + 1][];
       final int[] neighborCounts = new int[maxLayer + 1];
       for (int layer = 0; layer <= maxLayer; layer++) {
-        final int count = (int) getVarLong(source);
+        final int count = StoredLength.requireEntries(getVarLong(source), 1, source.remaining(), "neighbours");
         neighborCounts[layer] = count;
         if (count > 0) {
           final long[] keys = new long[count];
@@ -2398,7 +2394,7 @@ public enum NodeKind implements DeweyIdSerializer {
       final int maxLevel = (int) getVarLong(source);
       final int dimension = (int) getVarLong(source);
       // Distance type: length-prefixed UTF-8.
-      final int dtLen = (int) getVarLong(source);
+      final int dtLen = StoredLength.require(getVarLong(source), source.remaining(), "distance type");
       final byte[] dtBytes = new byte[dtLen];
       source.read(dtBytes, 0, dtLen);
       final String distanceType = new String(dtBytes, StandardCharsets.UTF_8);
@@ -2807,7 +2803,8 @@ public enum NodeKind implements DeweyIdSerializer {
   }
 
   private static BigInteger deserializeBigInteger(final BytesIn<?> source) {
-    final byte[] bytes = new byte[(int) source.readStopBit()];
+    final long length = source.readStopBit();
+    final byte[] bytes = new byte[StoredLength.require(length, source.remaining(), "number")];
     source.read(bytes);
     return new BigInteger(bytes);
   }

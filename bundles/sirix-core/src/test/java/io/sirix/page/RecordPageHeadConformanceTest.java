@@ -124,6 +124,33 @@ final class RecordPageHeadConformanceTest {
     }
   }
 
+  @ParameterizedTest(name = "chunked={0}")
+  @ValueSource(booleans = {false, true})
+  @DisplayName("a header whose two heap sizes differ is refused by each of the three readers")
+  void twoHeapSizes(final boolean chunked) throws IOException {
+    final byte[] image = image(chunked);
+    // The end of the heap at 14 and the bytes used of it at 18, each an i32.
+    for (int offset = 14; offset < 22; offset++) {
+      final byte[] changed = image.clone();
+      changed[HEADER + offset] ^= 0x01;
+      assertRefused(changed, "two heap sizes");
+    }
+  }
+
+  @ParameterizedTest(name = "chunked={0}")
+  @ValueSource(booleans = {false, true})
+  @DisplayName("a header that names a heap which the records do not fill is refused before memory is taken for it")
+  void heapSizeOfOtherRecords(final boolean chunked) throws IOException {
+    final byte[] image = image(chunked);
+    final int size = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).getInt(HEADER + 14);
+    for (final int wrong : new int[] {size - 1, size + 1, 0, -1, Integer.MAX_VALUE, Integer.MIN_VALUE}) {
+      final byte[] changed = image.clone();
+      ByteBuffer.wrap(changed).order(ByteOrder.LITTLE_ENDIAN).putInt(HEADER + 14, wrong).putInt(HEADER + 18, wrong);
+      assertNamed("names a heap of " + wrong + " bytes, its records take " + size,
+          () -> PageKind.KEYVALUELEAFPAGE.deserializePage(CONFIGURATION, input(changed), SerializationType.DATA));
+    }
+  }
+
   @Test
   @DisplayName("a region kind that stands twice in a region table is refused, wanted or not")
   void repeatedRegionKind() {

@@ -375,6 +375,21 @@ public enum PageKind {
         throw new SirixIOException("page " + pageKey + " declares unknown header flags 0x"
             + Integer.toHexString(PageLayout.unknownFlags(headerBitmap)));
       }
+      if (PageLayout.getHeapEnd(headerBitmap) != PageLayout.getHeapUsed(headerBitmap)) {
+        throw new SirixIOException("page " + pageKey + " names two heap sizes: heap end "
+            + PageLayout.getHeapEnd(headerBitmap) + ", heap used " + PageLayout.getHeapUsed(headerBitmap));
+      }
+    }
+
+    /**
+     * Compare the heap size that the header names with the length of the heap that the page's directory
+     * and templates put together (FMT-245), before the page is allocated by it.
+     */
+    private static void validateHeapSize(final long pageKey, final byte[] headerBitmap, final int heapSize) {
+      if (PageLayout.getHeapUsed(headerBitmap) != heapSize) {
+        throw new SirixIOException("page " + pageKey + " names a heap of " + PageLayout.getHeapUsed(headerBitmap)
+            + " bytes, its records take " + heapSize);
+      }
     }
 
     /** Validate the fixed header before it can index any page-sized scratch array. */
@@ -1297,6 +1312,7 @@ public enum PageKind {
         // the initial class. At 100M records the working set shrinks from ~68 GB
         // to ~35-40 GB at 64 KiB → 32 KiB splits, dramatically reducing LZ4
         // decompress calls on cache-miss paths (was 21% CPU in the v3 profile).
+        validateHeapSize(recordPageKey, headerBitmapBytes, inMemHeapSize);
         final int allocSize =
             checkedPageBodySize(recordPageKey, "in-memory slotted page", (long) PageLayout.HEAP_START + inMemHeapSize);
         slottedPage = memorySegmentAllocator.allocate(allocSize);

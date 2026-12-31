@@ -501,6 +501,16 @@ public final class PageLayout {
         && (int) HEADER_INT_LE.get(header, OFF_REVISION) == revision && header[OFF_INDEX_TYPE] == indexType;
   }
 
+  /** The end of the heap in memory that an on-disk header held in a byte array names (FMT-245). */
+  static int getHeapEnd(final byte[] header) {
+    return (int) HEADER_INT_LE.get(header, OFF_HEAP_END);
+  }
+
+  /** The bytes used of the heap in memory that an on-disk header held in a byte array names (FMT-245). */
+  static int getHeapUsed(final byte[] header) {
+    return (int) HEADER_INT_LE.get(header, OFF_HEAP_USED);
+  }
+
   /** Read the flags byte of an on-disk header held in a byte array. */
   public static byte getFlags(final byte[] header) {
     return header[OFF_FLAGS];
