@@ -91,7 +91,8 @@ def key_column(raw: bytes, keys: list) -> list:
     if form in (0x01, 0x02, 0x04):
         first = -1 if form == 0x01 else c.i64be()
         c.finish("a key column")
-        return [None if first == -1 else first + (i if form == 0x04 else 0) for i in range(n)]
+        keys = range(first, first + n) if form == 0x04 else [first] * n
+        return [None if key == -1 else key for key in keys]
     usual, bits = (c.svarint(), 2) if form & 0x10 else (0, 1)
     if form & 0x20:
         runs = [(c.u8(), c.uvarint()) for _ in range(c.uvarint())]

@@ -1030,6 +1030,14 @@ python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
 FORMAT_CORPUS=<directory of members> python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
 ```
 
+[`tools/record-page-decoder`](../tools/record-page-decoder/README.md) tests the text of FMT-250 to FMT-265: its author
+saw only that text. Run it over the members when the text or the inside of a record page changes.
+
+```bash
+python3 -B -m unittest discover -s tools/record-page-decoder/tests -p 'test_*.py'
+python3 tools/record-page-decoder/compare.py <directory of members>
+```
+
 ## Evidence manifest
 
 `Evidence manifest` in [gradle.yml](../.github/workflows/gradle.yml) binds evidence that is not a

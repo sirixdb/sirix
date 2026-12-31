@@ -235,7 +235,7 @@ afterwards. The two sources differed here. "Reader" is `tools/format-reader/` as
 | D9 | FMT-252, a chunk without bytes | the checksum of no bytes | 0 | the writer |
 | D10 | FMT-257, region kinds 2, 3, 6, 7 | never seen | declared, never written | both: assigned, without content |
 | D11 | FMT-263, `children` | always there | there and 0 when the resource does not count them; in the raw form of FMT-264 it has no bytes then, but for kinds 52 and 53 | the writer; the members without counts agree |
-| D12 | FMT-264, hash and children | one order for all forms | the raw form has `children` before `hash` in kinds 1, 24 and 25 and after it in kinds 52 and 53 | the writer; of these only kind 1 is raw in the corpus |
+| D12 | FMT-264, hash and children | one order for all forms | the raw form has `children` before `hash` in kinds 1, 24 and 25 and after it in kinds 52 and 53 | the writer; none of these is raw in the corpus |
 | D13 | FMT-259, encodings 0 and 1, size of a dictionary | taken as it is | a negative size would mean a global dictionary that these encodings cannot name. The engine refuses such a text when it is read | refused |
 | D14 | FMT-256, place of a value | a record with an exception for its place was not counted under its tag | it counts | the writer |
 
@@ -245,8 +245,65 @@ on all members with every one of them. Neither source alone would have shown the
 
 ## The text alone
 
-FMT-250 to FMT-265 are given to somebody who sees nothing but this text and the requirements it refers to, and
-who writes a second decoder from it. *Not finished yet; the questions and their answers will stand here.*
+FMT-250 to FMT-265 were given to an author who saw nothing but this text and the requirements it refers to: no
+Java code, no `tools/format-reader/`, no other document. The author wrote a second decoder from it,
+[`tools/record-page-decoder/`](../tools/record-page-decoder/README.md), and first a list of questions. Every
+question counts as a gap of the text. After the repair the author read the new text again and changed the decoder where the
+text now decides something.
+
+**Result.** The decoder reads all 68 members: 2,911 record pages and 3,698 overflow pages, none refused. Compared with
+`tools/format-reader/` it has the same 1,537,542 records with a field table, 13,059,454 fields one by one and DeweyIDs.
+
+**What it found in the other two.**
+
+| # | Place | What was wrong | Now |
+|---|---|---|---|
+| E1 | FMT-216, end of an LZ77 frame | the text did not name the empty token `00` behind a match that ends the frame; read to the letter it refuses 2,001 pages | written down, a reader takes both |
+| E2 | FMT-261, region 11, bounds | exact in the text; one f64 further out for a tag with a decimal (632 of 712 tags) | written down |
+| E3 | FMT-251, revision of a page | "the revision that wrote the page"; 1,185 first images of a page are one lower than their records | the meaning corrected, and what a reader must not do with it |
+| E4 | FMT-256, types | "the first byte of the field"; it is 0 for a true boolean, and the derived form expects 0 for every text | written down for each form |
+| E5 | FMT-263, *absent* | `uri` is 0 and not -1 in kinds 2 and 7, `previous` is 0 in the document records, `last` can be none beside a `first` | the column corrected |
+| E6 | FMT-265, kinds 41 to 45 | nothing said how a value is found from its id or its id from the value, and that two hash functions are used | both ways described |
+| E7 | `tools/format-reader/`, key column of form 4 | from -1 on it counts up; the reader took every key for "none". No document shows it, because reading one follows the first children and right siblings only | repaired with a test; found by comparing the fields |
+
+**The questions.** The author asked 93: 70 before looking at a page (A), 13 with the pages (B), 10 while writing images by hand (C).
+
+| Questions | About | Answer in the text |
+|---|---|---|
+| A1, A2 | numbers of the index types; the sub-trie of a page of type 15 | FMT-251 |
+| A3, C1 | form of the length of the extension block | FMT-203, with an example |
+| A4 to A7, B6 | longest varint, unused bits, wrap at 64 bits, part 16, -2^63 | FMT-250, FMT-251, FMT-258 |
+| A8 to A14, C6 | heap in memory, seed and byte order of the checksum, parts without bytes, empty page | FMT-251, FMT-252 |
+| A15, A16, B1 | end of an LZ77 frame | FMT-216 |
+| A17 to A22 | offsets, zero hashes, width 0, last field, filling of a DeweyID | FMT-253 |
+| A23 to A26, B13 | node before the first entry, empty runs, order of the paths | FMT-254, FMT-255 |
+| A27 to A32, B4, B5, C2, C3 | tag of a slot without a path, distance of an exception, types and widths, how the field is put together | FMT-256 |
+| A33, A34 | codec of an unknown region, two decoded lengths | FMT-257 |
+| A35 to A39 | order of the tags, width of a lane | FMT-258 |
+| A40 to A44, C4, C5 | tag of an array, sizes of dictionaries of times, ids of a global dictionary, calendar | FMT-259, FMT-265 |
+| A45 to A49, B2, B7, B8 | which texts and numbers the regions 4, 8 and 11 have, bounds, lost scale | FMT-260 to FMT-262 |
+| A50 to A54, C7 | `own` on an overflow page, its flag, remains | FMT-262 |
+| A55 to A58, B9 | *absent*, empty compressed text, other forms | FMT-263 |
+| A59 to A61, C8 | types, DeweyID and place of `children` in the raw form | FMT-264 |
+| A62 to A66, B10, B12, C9 | fields of kind 16, key 0, blocks of values | FMT-265 |
+| A12, A67 | LZ4 block, RoaringBitmap: public formats without a reference | with S4 and S3 |
+| A68 | kind 35 stands on no record page | FMT-241 has it |
+| A69, C10, A70, B3, B11 | the task or a confirmation; B3 is E3 | — |
+
+**The second and the third reading.** After the second reading nine of the 93 were still open, two of them only for want of a public reference, and 13 points were new: six places where the
+new text and the pages, or two requirements, contradicted each other (bounds of region 11, width 0, order of dictionary ids of
+a sorted load, the unknown codec, the hash forms in FMT-403, the raw kinds), one sentence without a meaning, one in the
+wrong place, and the way through the ordered prefix of a dictionary, which was missing. After the third reading none of these was
+open; it asked three small ones (which arrays a reader can check, what kinds 42, 45 and 60 count, the count in the root of
+a path summary against FMT-501), and they are answered in FMT-259, FMT-265 and FMT-501.
+
+**The decoder by itself.** It maps all 7,418 ids of the dictionaries in the members to their values, and back: 1,215
+by the hash tree and 6,203 by the ordered prefix. 2,625 checks on images written by hand cover forms that no member has, and
+every cut of these images is refused. Written by nobody: the eight nodes of depth 3 to 10 of a hash tree.
+
+**What is not compared.** `tools/format-reader/` keeps the bytes of a raw record, so for 7,994 raw records only kind and
+DeweyID are compared. The author ran one command that listed the processes of the machine and so saw some file names of the engine;
+nothing of it is in the decoder.
 
 ## The questions, structure by structure
 

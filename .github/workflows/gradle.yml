@@ -250,6 +250,7 @@ jobs:
           python3 -B -m coverage run --append --branch --source=.github/scripts,spec/tools --omit='*/tests/*' \
             -m unittest discover -s spec/tools/tests -p 'test_*.py'
           python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
+          python3 -B -m unittest discover -s tools/record-page-decoder/tests -p 'test_*.py'
           python3 -m coverage xml -o "$RUNNER_TEMP/python-coverage.xml"
           python3 -m coverage report --fail-under=85
       - name: Upload Python coverage

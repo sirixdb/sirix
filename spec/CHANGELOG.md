@@ -6,6 +6,11 @@
   page is specified: its parts and frames, slot directory, templates and heap, each form of the columns of node keys
   and path numbers, each region, the records on overflow pages, and the fields of every record kind. They describe
   the bytes a 1.0 writer already stores.
+- Amend [FMT-203](FMT-disk-format.md#fmt-203--optional-page-extensions), FMT-216, FMT-220,
+  FMT-245, FMT-307, FMT-403 and FMT-501, where a decoder written from the text alone read them differently: the form of the length of an
+  extension block, the empty token at the end of a Sirix LZ77 frame, the codec of a region that is stepped over, the
+  name of a header flag, the order of dictionary ids of a sorted load, the hash forms a reader knows, and the count in the root of a path
+  summary, which is 0.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
   overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
   number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.

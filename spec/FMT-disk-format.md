@@ -181,7 +181,7 @@ and data belong to the running process.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Mapped source/tests inspected; runtime conformance was not executed for this documentation change.
 
-Flag 0x80 MUST introduce a length-delimited extension block immediately after the page flags. Each entry MUST encode an unsigned one-byte tag, unsigned stop-bit payload length and payload. Tags MUST be strictly ascending and unique. Unknown optional entries MUST be skipped within their declared bounds and discarded on rewrite; unknown required entries (tag bit 0x80) MUST fail. Tag bit 0x40 denotes kind-local scope. A writer MUST reject blocks exceeding its 255-byte supported write limit before changing builder state. Shared required tags `0x81` to `0x83` are reserved and stay unsupported (FMT-223), as is shared required tag `0x84` (FMT-225); the shared optional tag `0x04` is reserved, skipped by a reader and never written (FMT-225).
+Flag 0x80 MUST introduce a length-delimited extension block immediately after the page flags: the number of its bytes as an unsigned stop-bit integer (FMT-211) and then exactly that many bytes of entries. A reader MUST refuse a length above the bytes that remain. So a block with one entry of tag `0x05` and the payload `aa bb` is `04 05 02 aa bb`. Each entry MUST encode an unsigned one-byte tag, unsigned stop-bit payload length and payload. Tags MUST be strictly ascending and unique. Unknown optional entries MUST be skipped within their declared bounds and discarded on rewrite; unknown required entries (tag bit 0x80) MUST fail. Tag bit 0x40 denotes kind-local scope. A writer MUST reject blocks exceeding its 255-byte supported write limit before changing builder state. Shared required tags `0x81` to `0x83` are reserved and stay unsupported (FMT-223), as is shared required tag `0x84` (FMT-225); the shared optional tag `0x04` is reserved, skipped by a reader and never written (FMT-225).
 
 ### FMT-204 — Store feature access matrix
 
@@ -437,6 +437,11 @@ MUST be positive and refer into previously decoded bytes. A
 match copies from that distance behind the current output
 position and MAY overlap the bytes it is producing. Decoding
 MUST produce exactly the declared number of decoded bytes.
+A Sirix LZ77 frame ends with a token without a match. When a
+match produces the last decoded bytes, a writer MUST therefore
+append the empty token `00`. A reader MUST accept a frame with
+this token and one without it, which ends with the match, and
+MUST ignore the lower nibble of a last token without a match.
 
 Readers MUST reject a truncated or invalid outer length before
 allocating for decoding. On compressed frames, the codec size
@@ -467,6 +472,9 @@ zero-run     09 00 03 40 00 00 00 03 00 00 00 00 ff 40 be
 byte-run     09 00 03 40 00 00 00 05 00 00 00 02 fe 40 fe 40 2a
 Sirix LZ77  09 00 03 40 00 00 00 07 00 00 00 03 fd 40 1f 2a 01 00 2c
 ```
+
+The last image has no end token, which a reader accepts. A 1.0 writer
+makes it one byte longer: stored length `08` and `00` behind `2c`.
 
 The zero-run fixture produces 64 zero bytes. The other encoded
 fixtures produce 64 copies of `2a`. Exercise the ordinary
@@ -680,7 +688,8 @@ ID `5` MUST be reserved for Zstandard in every page-local codec ID field. A 1.0 
 emit it, under any configuration. A 1.0 reader that decodes a frame MUST refuse a frame whose
 field holds `5` before it decodes any byte of that frame, with an error stating that the ID is
 reserved for Zstandard and is not supported by this version. A reader that only steps over a
-frame by its stored length decodes nothing and need not inspect the field. No release may give
+frame by its stored length decodes nothing and need not inspect the field, unless the codec decides how
+many bytes there are, as in a region (FMT-257). No release may give
 ID `5` another meaning in any of these fields, and no release may give Zstandard another ID in
 them. A codec field added to the format later MUST keep the same reservation.
 
@@ -2020,7 +2029,7 @@ states them again. A reader MUST refuse a record page:
 
 1. whose header has another key, revision or index type than the fields in front of it;
 2. whose header has a flag other than the stored DeweyIDs (bit 0), the string table (bit 1) and the
-   complete column coverage (bit 2);
+   absence of overflow references (bit 2), which tells a reader of columns that they cover every record;
 3. whose structural flags have bit `0x40`, or whose extended flags have a bit other than `0x01` and
    `0x02`, or are zero;
 4. whose region table has one region kind of this version twice, whether or not the reader wants that
@@ -2208,7 +2217,7 @@ list for the three kinds and of a reference with a hash in every body.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [DeltaVarIntCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/DeltaVarIntCodec.java); [VarInt.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/VarInt.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** FMT-250 to FMT-265 write down what the 1.0 engine stores; they change no byte. They were taken from the stored bytes with a reader that shares no code with the engine and compared with the writer afterwards. [Where the two sources differed](../docs/FORMAT_LAST_LOOK.md#where-the-bytes-and-the-writer-differed) lists each difference. The engine does not refuse every form these requirements call illegal; the known gaps are named in the notes.
 
@@ -2217,14 +2226,16 @@ The terms of this requirement hold in FMT-251 to FMT-265.
 - A fixed-width integer is *little-endian*, least significant byte first, unless the text says BE. `u8`, `u16`
   are unsigned; `i16`, `i32`, `i64` are signed two's complement; `f32` and `f64` are IEEE 754.
 - `uvarint` and `svarint` are those of FMT-228: groups of seven bits, least significant first; `svarint` is the
-  `uvarint` of the zigzag form, so 0, -1, 1, -2 are the bytes `00`, `01`, `02`, `03`.
+  `uvarint` of the zigzag form, so 0, -1, 1, -2 are the bytes `00`, `01`, `02`, `03`. Both have at most 64 bits,
+  and sums of them wrap at 64 bits. A writer MUST use the smallest number of bytes. A reader MAY refuse a longer
+  form; the 1.0 engine does not in a record page.
 - A *node key* is a signed 64-bit number. -1 means *none*. Slot `s`, 0 to 1,023, of the record page with key `p`
   belongs to the node key `p * 1024 + s`.
 - A `nodekey` field is one node key stored relative to the key `own` of the record it is in: `uvarint` 0 for
   none, otherwise 1 plus the zigzag form of `value - own`. In the page of key 0, record 5 stores the key 4 as
   `02` and the key 6 as `03`.
 - A *bitmap* of `n` bits takes `ceil(n / 8)` bytes. Bit `i` is bit `i & 7` of byte `i >> 3`, where bit 0 is the
-  lowest of a byte. A *slot bitmap* has 1,024 bits, 128 bytes.
+  lowest of a byte. Bits from `n` on MUST be 0. A *slot bitmap* has 1,024 bits, 128 bytes.
 - A *lane* of `n` values of `w` bits takes `ceil(n * w / 8)` bytes. Value `i` stands in the bits `i * w` to
   `i * w + w - 1`, counted as in a bitmap, its lowest bit first. Unused bits at the end are 0. With `w` = 0 a
   lane has no bytes and every value is 0.
@@ -2243,7 +2254,7 @@ every record page of the frozen corpus (FMT-405) and gets the records the engine
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`serializeKeyValueLeafPage`, `decodeSlottedPage`; [PageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageLayout.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
@@ -2255,8 +2266,8 @@ parts in this order:
 | # | Part | Bytes | Meaning |
 |---|---|---|---|
 | 1 | page key | uvarint | `p` |
-| 2 | revision | i32 | the revision that wrote the page |
-| 3 | index type | u8 | the tree the page belongs to |
+| 2 | revision | i32 | the revision whose state the writer started from when it made the page, or the one it wrote; see below |
+| 3 | index type | u8 | the tree the page belongs to: 1 document, 4 path summary, 7 names, 8 nodes by DeweyID, 9 vector index, 15 value page. The other index types have no record pages; 3 is retired (FMT-224) |
 | 4 | header | 32 | below |
 | 5 | slots | 128 | slot bitmap: which slots have a record in this page |
 | 6 | records | i32 | number of bits set in part 5 |
@@ -2269,10 +2280,18 @@ parts in this order:
 | 13 | regions | | FMT-257 |
 | 14 | overflow references | | FMT-262 |
 | 15 | remains | | only with page flag `0x02` (FMT-262) |
-| 16 | symbol table | i32 | only without page flag `0x01`: 0 = none; -1 = the number of the table follows as uvarint |
+| 16 | symbol table | i32 | only without page flag `0x01`: 0 = none; -1 = the number of the table follows as uvarint, above 0. No other value is assigned |
 
 No byte follows part 16. The page flags are `0x01` *chunked body*, `0x02` *remains*, `0x40` checksums of older
 fragments (FMT-249) and `0x80` extension block (FMT-203).
+
+*The revision of part 2* is a remark and no key. A page that a transaction makes new can carry the revision
+before its own; its records then have a `revision` that is 1 higher. A reader MUST NOT refuse such a page, MUST
+NOT choose a symbol table or a fragment by this number, and takes the revision of a page from the revision root
+it came from.
+
+*Index type 15* (the value page) does not say to which sub-trie the page belongs (FMT-274); the way to the page
+says it. Both sub-tries give out their own keys.
 
 *The header* repeats some fields (FMT-245):
 
@@ -2288,9 +2307,11 @@ fragments (FMT-249) and `0x80` extension block (FMT-203).
 | 24 | 8 | salt (FMT-206) |
 
 The *heap in memory* is the heap a reader gets when it puts everything back that FMT-253 to FMT-256 take out:
-for each record the kind, one offset byte for each field, and every field at its full width. For a page without
-templates this is the stored heap, so the number equals part 7. A reader that does not build this heap can
-ignore the two fields. Without flag `0x04` nothing is said about overflow references: part 14 decides.
+for each record the kind, one offset byte for each field, every field at its full width, and the DeweyID with
+its number of bytes, without alignment. A record on an overflow page counts only with what the page itself has
+of it. For a page without templates this is the stored heap, so the number equals part 7. A reader that does not
+build this heap can ignore the two fields. Without flag `0x04` nothing is said about overflow references: part
+14 decides.
 
 *The symbol table* is the FSST table with which texts of the page are compressed: the record of kind 36 with
 this key in sub-trie 0 of the value page (FMT-274). In a page with a chunked body its number stands in front of
@@ -2305,7 +2326,7 @@ header name the same number of records; the two copies of key, revision and inde
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`emitSmallestBody`, `emitChunkedFrames`, `readChunkedBody`; [ChunkedBodyConfig.java](../bundles/sirix-core/src/main/java/io/sirix/page/ChunkedBodyConfig.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** The writer emits the chunked form and codec 1 only under a process property. Both are forms of 1.0 (FMT-404).
 
@@ -2330,18 +2351,20 @@ without a header, whose decoded length is found by decoding it to its end.
 | symbol table | uvarint | number of the table of part 16 of FMT-251, 0 = none |
 | length | i32 | length of all fields below |
 | sections: decoded length, stored length | i32, i32 | |
-| sections: codec, checksum | u8, i64 | XXH3-64 of the stored bytes; 0 if there are none |
+| sections: codec, checksum | u8, i64 | XXH3-64 with seed 0 of the stored bytes, least significant byte first (FMT-249 stores its own the other way round). When there are no stored bytes: codec 4, checksum 0 |
 | chunks | u8 | 0 to 128 |
 | for each chunk: first entry, entries | u16, u16 | the entries whose records are in it |
 | decoded length, stored length | i32, i32 | |
 | codec, checksum | u8, i64 | as above |
 | the stored sections, then the stored chunks | | in the order of the table |
 
-The codecs here are 0, 2, 3 and 4. Codec 4 means the bytes are stored as they are. A chunk holds whole records.
-The decoded chunks one after the other are the heap. The chunks MUST cover the entries from 0 on without gap and
-overlap; their decoded lengths MUST add up to part 7 of FMT-251.
+The codecs here are 0, 2, 3 and 4. Codec 4 means the bytes are stored as they are. A chunk holds whole records,
+at least one. The decoded chunks one after the other are the heap. The chunks MUST cover the entries from 0 on
+without gap and overlap; their decoded lengths MUST add up to part 7 of FMT-251.
 
-A page without records has a heap of 0 bytes and no templates; its body is still there.
+A page without records has a heap of 0 bytes and no templates; its body is still there. In one piece it is a
+frame that decodes to nothing, `02 00 00 00 02 fe 00`. In chunks it is a section part of 0 decoded and 0 stored
+bytes and 0 chunks.
 
 **Acceptance criteria.** The profiles of the corpus with LZ4 and with chunks give the same records as the
 default one. Every length of a frame changed by one is refused.
@@ -2352,7 +2375,7 @@ default one. Every length of a frame changed by one is refused.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageLayout.java):`writeCompactDirEntry`; [OffsetTableTemplatePool.java](../bundles/sirix-core/src/main/java/io/sirix/page/OffsetTableTemplatePool.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`writeEncodedBody`, `writeInlineBody`, `stageEncodedHeap`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
@@ -2376,9 +2399,9 @@ share. Behind the directory stand these sections, each only if its condition hol
 
 | Section | Condition | Bytes |
 |---|---|---|
-| template pool | always | for each template: kind u8, number of fields u8, the offsets u8 each. Its length is part 11 of FMT-251 |
+| template pool | always | for each template: kind u8, number of fields u8, the offsets u8 each. Its length is part 11 of FMT-251. The first offset is 0 and none is below the one before |
 | template numbers | always | u8 for each entry, counted from 0 |
-| zero hashes | flag `0x01` | a bitmap with one bit for each entry: the hash of the record is 0 and is left out |
+| zero hashes | flag `0x01` | a bitmap with one bit for each entry: the hash of the record is 0 and is left out. The bit of a record whose kind has no hash is 0 |
 | parent keys | flag `0x02` | i32 BE length, then a column (FMT-254) |
 | right siblings | extended flag `0x01` | the same |
 | left siblings | extended flag `0x02` | the same |
@@ -2392,12 +2415,14 @@ assigned. Flag `0x80` says that extended flags follow (FMT-245).
 A stored record is then the kind u8, its template number u8, and the fields that are not left out, without its
 offsets. The offsets of the template are those of the record with *all* fields, so the width of a field is the
 difference of two offsets, whether it is left out or not. The width of the last field is what remains of the
-record. A reader goes through the fields in the order of the table and takes each one either from its section or
-from the heap:
+record; a last field that is left out has 8 bytes when it is `hash` and the width of FMT-256 when it is `value`.
+Only `descendants` can have the width 0. A reader goes through the fields in the order of the table and takes
+each one either from its section or from the heap:
 
 - `parent`, `right`, `left`: from the column when the page has the column, the kind has the field and its width
   by the template is not 0;
-- `path`: from the column when the column has an entry for the slot;
+- `path`: from the column when the column has an entry for the slot; the column has the node key itself, not the
+  distance to `own`;
 - `hash`: 0 when the bit of the entry is set;
 - `name`, for kinds 48 to 51 only: from the regions when flag `0x10` is set;
 - `value`, for kinds 48, 49 and 50 only: from the regions when the value section names the entry;
@@ -2416,7 +2441,7 @@ bits, highest bit of the first byte first, filled with 0 to a whole byte:
 | 2,113,663 to 270,549,118 | `1110`, then division - 2,113,663 in 28 bits |
 | from 270,549,119 | `1111`, then division - 270,549,119 in 31 bits |
 
-The suffix of 7 zero bits, which the filling can produce, is no division.
+The filling is at most 7 bits. A suffix of 7 zero bits, which it can produce, is no division.
 
 **Refusals.** The lengths of the directory MUST add up to the heap. The kind in front of a record and that of
 its template MUST be the one of the directory, and the number of fields the one of the kind. The sections MUST
@@ -2431,7 +2456,7 @@ sections at its start, and each field is read to its last byte.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [StructuralKeyColumnCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/StructuralKeyColumnCodec.java):`encodeByteArray`, `decodeAll`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** The parent column is written by default, the sibling columns only under a process property (`json-sibling-key-columns` of the corpus). A 1.0 writer takes the shortest of the forms and no column when the column is not shorter than the fields.
 
@@ -2449,9 +2474,9 @@ MUST be that of the page. Then:
 | `0x28`, `0x30` | as `0x08`, `0x10`, with the bits or codes as *runs* | |
 
 The codes of form `0x10` are a lane of 2 bits. As *runs* the bitmap or the lane is a uvarint number of runs and
-for each the bit or code as u8 and the number of entries as uvarint; the runs MUST cover the entries exactly.
-The steps and own distances follow the bitmap, lane or runs. In every form a key of -1 means none. No other form
-is assigned.
+for each the bit or code as u8 and the number of entries as uvarint; the runs MUST cover the entries exactly. A
+run has at least one entry. The steps and own distances follow the bitmap, lane or runs. In every form a key of
+-1 means none. No other form is assigned.
 
 **Acceptance criteria.** Decode a column of each of the seven forms: those the corpus has and one written by
 hand for each other. A column of another number of entries, with bytes behind its last field or of another form
@@ -2463,7 +2488,7 @@ is refused.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PathNodeKeyRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/PathNodeKeyRegion.java):`encode`, `compact`, `expand`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** The long form appears where the short one is not shorter.
 
@@ -2484,10 +2509,11 @@ form* with 0.
 
 Flags of the short form: bits 0 and 1 are 0, 1 or 2 for 1, 2 or 4 bytes. With bit 3 (`0x08`) clear a path is `m`
 plus the stored unsigned number. With it set this holds for the first path only; each other one is the path
-before it plus the zigzag form of the stored number. With bit 2 (`0x04`) clear the indices are u8 each. With it
-set they are a uvarint number of runs, and for each a step as svarint and a length as uvarint: each of the next
-*length* indices is the one before it plus the step, starting from 0 in front of the first. Bits 4 to 7 are not
-assigned.
+before it plus the number whose zigzag form is the stored number. There are `n` stored numbers, the first one
+included, and `n` is not 0. The paths stand in no order and none twice. With bit 2 (`0x04`) clear the indices
+are u8 each. With it set they are a uvarint number of runs, and for each a step as svarint and a length as
+uvarint: each of the next *length* indices is the one before it plus the step, starting from 0 in front of the
+first. Bits 4 to 7 are not assigned.
 
 An index counts from 0 in the order of the paths. A reader MUST refuse an index of `n` or more and a bitmap with
 another number of slots.
@@ -2501,7 +2527,7 @@ is that of the record as the engine reads it.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ElisionDeriver.java](../bundles/sirix-core/src/main/java/io/sirix/page/ElisionDeriver.java):`parseValueSection`, `parseNameKeySection`, `deriveValueMetadata`; [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`appendValueElision`, `appendNameKeyElision`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** The listed form is written only under a process property. No 1.0 writer produces an exception for a width.
 
@@ -2520,29 +2546,37 @@ order of their slots. The *place* of a value counts from 0 over the whole region
 | widths | exceptions, value svarint | flag `0x08` |
 
 Call the entries that left out their value the *chosen* ones and count them from 0. A list of *exceptions* is a
-number of exceptions as svarint, at least 1, and for each the distance to the chosen entry before it as svarint,
-at least 1 (the first counted from -1), and the value.
+number of exceptions as svarint, at least 1, and for each its distance to the exception before it, counted in
+chosen entries, as svarint, at least 1 (the first counted from -1), and the value.
 
 The place of a chosen entry is that of its exception. Without one it follows from the tag: take the *tag* of the
-entry, which is its path number (FMT-255) for a region with tag kind 1 and its name key (region 4) for one with
-tag kind 0. The place is the first place of this tag in the region plus the number of chosen entries of the same
-kind and tag in front of this one whose tag the region has, those with an exception for their place included. An
-entry without an exception whose tag the region does not have MUST be refused.
+entry, which is its field `path`, from the column or the heap, for a region with tag kind 1 and its name key
+(region 4, or the heap when the names are there) for one with tag kind 0. The place is the first place of this
+tag in the region plus the number of chosen entries of the same kind and tag in front of this one whose tag the
+region has, those with an exception for their place included. An entry without an exception whose tag the region
+does not have MUST be refused.
 
-*Types* and *widths* are only needed to rebuild the field byte for byte: the value field of kind 49 is the
-number tag and the varint (FMT-219), with the tag 2 for a value that fits an i32 and 3 for another; that of kind
-50 is the byte 1 for a compressed text and 0 for another, the length and the bytes; that of kind 48 is the byte
-0 or 1. An exception gives the first byte of the field, or its whole width, where these rules give another one.
-A reader that wants the value and not the field can skip them.
+The region alone gives the value; *types* and *widths* say how the field in the record was written. A reader
+that wants the value can skip them, but for the number tag of kind 49. The *type* of a value is, for kind 49,
+its number tag (FMT-219), 2 or 3; for kind 50, 1 for a text the region has compressed and 0 for another; for
+kind 48 always 0, for true as well. The *width* is that of the whole field: for kind 49 the tag and the varint,
+for kind 50 the byte of the form, the length and the stored bytes, for kind 48 one byte. The derived form
+expects the tag 2 for a number that fits an i32 and 3 for another, 0 for a boolean, and 0 for *every* text, so
+each compressed text stands among the exceptions with the value 1; for the widths it expects what this paragraph
+says. A record whose field cannot be put together from the region and these two MUST NOT leave out its value.
+
+The field is rebuilt like this: kind 49, the number tag, which is the type, and the svarint of the number; kind
+50, the byte 1 for a compressed text or 0, the length as svarint and the stored bytes; kind 48, the byte 0 or 1
+*from the region*, not from the type. A day or second text (FMT-259) is a text that is not compressed.
 
 **Values, listed form** (flag `0x20` clear): a number i32 **BE**, and for each value the distance of its slot
-from the one before as svarint (the first counted from -1), the first byte of the field u8, the width of the
-field svarint and the place svarint.
+from the one before as svarint (the first counted from -1), the type u8, the width svarint and the place
+svarint.
 
 **Names, derived form:** flags u8. With flag `0x01` a list of exceptions for the widths, value u8, counted over
 the entries of kind 48 to 51. **Listed form:** a number i32 **BE** and a width u8 for each entry of kind 48 to
-51. In both forms the name of each such entry is that of its slot in region 4, and the widths only tell how long
-the field is: the width of the svarint of the name.
+51. In both forms the name of each such entry is that of its slot in region 4. The width is that of the svarint
+of the name; no exception can occur as long as names are written in the smallest form.
 
 A reader MUST refuse a page that leaves a value or a name to a region it does not have, a place behind the last
 value of the region, and flags that are not named here.
@@ -2556,7 +2590,7 @@ engine reads, in both forms. A page whose region is removed, with its length and
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RegionTable.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/RegionTable.java):`write`, `read`, `skipRegion`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** The rule for later releases is that of FMT-403; this requirement gives the reason why it is safe for regions.
 
@@ -2568,7 +2602,7 @@ i32 and for each region
 | kind | u8 | below |
 | codec | u8 | 0 = as it is, 3 = Sirix LZ77 (FMT-216) |
 | length | i32 | decoded length |
-| stored length | i32 | only with codec 3 |
+| stored length | i32 | only with codec 3. The frame names its decoded length again; both MUST agree |
 | content | | *length* or *stored length* bytes |
 
 in any order. No kind of the table below stands there twice (FMT-245).
@@ -2596,6 +2630,9 @@ answer, for two reasons:
 2. *Every other region repeats or summarises what the records hold.* A reader that does not have it reads the records and gets
    the same answer with more work.
 
+An unknown *codec* is another matter: it is refused in every region, known or not, because it leaves open how
+many bytes follow.
+
 A release that adds a region kind MUST keep both: the records of the page give every answer without the region,
 or the page has a flag that a reader without the region refuses.
 
@@ -2610,14 +2647,15 @@ the answers stay the same.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NumberRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegion.java); [NumberRegionCompact.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionCompact.java); [NumberRegionDelta.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberRegionDelta.java); [NumberZoneMapRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/NumberZoneMapRegion.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** A 1.0 writer emits encodings 6 and 7 by default and 2 to 5 where they are shorter or a process property says so. Encodings 0 and 1 are refused (FMT-404).
 
-Region 0 holds numbers of kind 49 with number tag 2 or 3 (FMT-219) as signed 64-bit integers, in groups. A group
-has a *tag*, a signed 32-bit number. All values of a tag stand together, in the order of their slots. The first
-byte is the *encoding*, the second the *tag kind*: 0 = a tag is a name key, 1 = a tag is a path number. No tag
-stands there twice.
+Region 0 holds numbers of kind 49 with number tag 2 or 3 (FMT-219) as signed 64-bit integers, in groups. The
+number -2^63 is not in it (FMT-219): a record with it keeps its value. A group has a *tag*, a signed 32-bit
+number. All values of a tag stand together, in the order of their slots. The first byte is the *encoding*, the
+second the *tag kind*: 0 = a tag is a name key, 1 = a tag is a path number. No tag stands there twice. The tags
+stand in no particular order.
 
 **Encoding 6.** Behind the two bytes a *short list of tags*:
 
@@ -2629,8 +2667,9 @@ stands there twice.
 | smallest | svarint | smallest value |
 | spread | uvarint | largest value minus smallest, unsigned |
 
-Then for each tag in this order its values. With `w = bits(spread)`: for `w` up to 56 a lane of `w` bits with
-the value minus the smallest; for `w` above 56 the values themselves, i64 each. Each tag starts at a new byte.
+Then for each tag in this order its values. With `w = bits(spread)`, 0 when all values are equal: for `w` up to
+56 a lane of `w` bits with the value minus the smallest; for `w` above 56 the values themselves, i64 each. Each
+tag starts at a new byte.
 
 **Encoding 7.** The same without the short list. The tags, counts, smallest values and spreads are those of
 region 9, whose order of tags is the one here.
@@ -2646,7 +2685,8 @@ region 9, whose order of tags is the one here.
 | smallest values; largest values | i64 each, `t` times each | |
 | values | below | |
 
-A first place is the sum of the counts in front of it.
+A first place is the sum of the counts in front of it. The width is 0 to 64 and large enough for every number;
+in encoding 3 a 1.0 writer uses at least 1, in encodings 4 and 5 it can be 0.
 
 | Encoding | Values |
 |---:|---|
@@ -2673,13 +2713,16 @@ encoding and version it does not have. The bounds are those of the values.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [StringRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/StringRegion.java):`parseVarintFramed`, `Encoder.finish`; [TemporalTextCodec.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/TemporalTextCodec.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** The corpus has encodings 0, 1 and 2 with texts and times; it has no tag with numbers of a global dictionary, which a 1.0 writer emits only for a projection with global dictionaries over a resource without byte handlers.
 
 Region 1 holds texts in groups by tag, with the tag kinds and the order of FMT-258. It has the texts of kind 50,
-and it can have those of the elements of an array (kind 30), whose tag is the path number of the array. The tag
--2^31 marks elements of an array whose own record is on the page before.
+and it can have the elements (kind 30) of arrays that are the value of a field (kind 53), whose tag is that of
+the record of kind 53: its path number, or its name key with tag kind 0. When a text of the page is an element
+of any other array, the region has no elements of arrays at all. Of an array on a page before, a reader sees
+only that its element has a tag; it can take the kind as given. The tag -2^31 marks elements of an array whose
+own record is on the page before.
 
 A text is stored as *stored bytes* and a signed length. A negative length says that the bytes, as many as its
 amount, are compressed with the symbol table of the page (FMT-251). Within one tag each text can stand once in a
@@ -2715,17 +2758,20 @@ amount, are compressed with the symbol table of the page (FMT-251). Within one t
   all. *Plain* means that there is no dictionary: there is one text for each value, in the order of the values,
   and the tag has no numbers in the last lane.
 - `c` = 3 with bit 0 set, *times*: three more fields, a time form uvarint, a base svarint and a width uvarint.
-  Bits 0 and 1 of the time form are 1 for a day or 2 for a second; bit 2 is *plain* in place of bit 0. The texts
+  Bits 0 and 1 of the time form are 1 for a day or 2 for a second; bit 2 is *plain* in place of bit 0; without
+  it the texts are a dictionary whose size stands in the bits above of the form, as for other texts. The texts
   are a lane of *width* bits; each is the base plus the stored number, a number of days or seconds since
-  1970-01-01T00:00:00 in the Gregorian calendar without leap seconds, for the years 0 to 9999. Its text is
-  `YYYY-MM-DD` or `YYYY-MM-DD hh:mm:ss`.
+  1970-01-01T00:00:00 in the Gregorian calendar, continued backwards to the year 0 (proleptic, ISO 8601),
+  without leap seconds, for the years 0 to 9999. Its text is `YYYY-MM-DD` or `YYYY-MM-DD hh:mm:ss`.
 - `c` = 3 with bit 0 clear, *numbers of a global dictionary* (FMT-307): three more fields, the key of the
   dictionary uvarint, above 0, its number of entries `e` uvarint, and a length code uvarint, 0, 1 or 2 as above.
   The texts are a lane of `bits(e)` bits with the number of each text in this dictionary, then its signed
-  lengths in 1, 2 or 4 bytes. The bytes are not on the page.
+  lengths in 1, 2 or 4 bytes. The bytes are not on the page. A number is the id of the value, 1 to `e`
+  (FMT-307), the lengths are above or equal to 0, and the way from the key of the dictionary to the value is in
+  FMT-265.
 
-The width of the last lane is `bits(d - 1)`, at least 1, with `d` the largest dictionary of a tag that is not
-plain. Without such a tag there is no lane.
+The width of the last lane, and that of encodings 0 and 1, is `bits(d - 1)`, at least 1, with `d` the largest
+dictionary of a tag that is not plain. Without such a tag there is no lane.
 
 **What the region promises.** For a tag that is there it holds every text of this tag on the page. A *left-out
 tag* is one whose texts are on the page but not in the region, because one of them lies on an overflow page.
@@ -2743,7 +2789,7 @@ dictionary.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ObjectKeyNameKeyRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/ObjectKeyNameKeyRegion.java); [BooleanRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/BooleanRegion.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
@@ -2764,34 +2810,43 @@ records where these hold them.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [StringDictSketch.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/StringDictSketch.java); [RecordOrdinalRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/RecordOrdinalRegion.java); [DoubleRegion.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/DoubleRegion.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
 No record depends on these regions (FMT-257). A reader can step over them. One that uses them MUST decline
 another version than 1 and read the records.
 
-**Region 8, filter over the texts of region 1.** Version u8 = 1; probes `k` u8; number of texts i32; number of
-bits `m` i32, a multiple of 8; a bitmap of `m` bits. For each stored text (the stored bytes, compressed or not)
-with `h` = XXH3-64 of these bytes, `a` = its low 32 bits and `b` = its high 32 bits with bit 0 set, both as i32,
-the bits `a mod m`, `(a + b) mod m`, up to `(a + (k - 1) * b) mod m` are set. The sums wrap in 32 bits; `mod`
-gives 0 to `m - 1`. A text with a bit that is not set is not in region 1.
+**Region 8, filter over the texts of region 1.** Version u8 = 1; probes `k` u8; number of texts i32, an entry of
+a dictionary counted once; number of bits `m` i32, a multiple of 8; a bitmap of `m` bits. For each stored text
+(the stored bytes, compressed or not; a day or second and a value of a global dictionary by its text) with `h` =
+XXH3-64 of these bytes, `a` = its low 32 bits and `b` = its high 32 bits with bit 0 set, both as i32, the bits
+`a mod m`, `(a + b) mod m`, up to `(a + (k - 1) * b) mod m` are set. The sums wrap in 32 bits; `mod` gives 0 to
+`m - 1`. A text with a bit that is not set is not in region 1.
 
 **Region 10, record numbers.** Version u8 = 1; number of slots `n` u16, those of region 4 in their order;
 skipped slots `q` u16; number of objects `r` u16; width u8, `bits(r - 1)`, 0 for `r` up to 1; a lane of `n - q`
 numbers. It says which fields belong to the same object. The first `q` slots belong to an object on the page
 before. For each other one it holds the number of its parent, counted from 0 in the order of first appearance.
 
-**Region 11, real numbers.** The numbers of kind 49 with number tag 0, 1 or 5 that it can hold, by tag:
+**Region 11, real numbers.** The numbers of kind 49 with number tag 0 or 1 except not-a-number, and those with
+number tag 5 whose scale is 0 to 14 and whose unscaled number has at most 8 bytes in its record, by tag. A
+writer MAY leave out a tag. The region does not say whether it has every number of a tag: a number that is
+neither in region 0 nor in region 11 is only in the record, so a reader that wants all of them compares the
+counts with the records of kind 49 of the page.
 
 | Field | Bytes |
 |---|---|
 | version = 1, tag kind | u8, u8 |
 | count, number of tags `t` | i32, i32 |
 | tags; first places; counts | i32 each, `t` times each |
-| smallest values; largest values | f64 each, `t` times each |
+| lower bounds; upper bounds | f64 each, `t` times each |
 | where the block of each tag begins; where its places begin | i32 each, `t` times each, from the first byte of the region; -1 = no places |
 | the blocks, then the places | below |
+
+The bounds of a tag are its smallest and largest value. When one or more of its numbers have number tag 5, the
+smallest and the largest are first rounded to the nearest f64, and the bounds are the next f64 below the one and
+the next above the other (156.32 gives 156.31999999999996), so that a decimal never lies outside by rounding.
 
 A block starts with an encoding u8, for `n` values of the tag:
 
@@ -2799,7 +2854,7 @@ A block starts with an encoding u8, for `n` values of the tag:
 |---:|---|---|
 | 0 | f64 each | |
 | 1 | `e` u8, `f` u8, base i64, width u8, exceptions `x` u16, a lane of `n` numbers, `x` positions u16, `x` values f64 | (base + number) * 10^f / 10^e in f64, first the product; at a position the exception |
-| 3 | as 1, with `f` and `x` 0 | exactly (base + number) / 10^e, a decimal number |
+| 3 | as 1, with `f` and `x` 0 | exactly (base + number) / 10^e, a decimal number. The scale of the record, which tells 294.0 from 294, is not kept: the largest scale of the tag is `e` |
 | 2 | right width `s` u8, size `d` of the dictionary u8, width of a code u8, exceptions `x` u16, `d` entries i64, a lane of `n` codes, a lane of `n` right parts of `s` bits, `x` positions u16, `x` left parts u16 | the f64 whose bits are left * 2^s + right; left is the entry of the code, at a position the exception |
 
 The places of a tag are u16 for each value: the number of the value's record among all records of kind 49 with
@@ -2814,13 +2869,14 @@ records of its page.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`writeOverflowSlotSidecar`, `readOverflowSlotSidecar`; [OverflowReferences.java](../bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java); [KeyValueLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/KeyValueLeafPage.java):`installCanonicalOverflowCarrier`
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
 A record that needs more than 1,023 bytes, or for which the page has no room, lies on an overflow page (kind 9)
 of its own. The payload of that page is the raw record: its kind and the fields of FMT-264 or FMT-265, a text in
-it uncompressed, without a DeweyID.
+it uncompressed, without a DeweyID. The key `own` of its fields is the node key of the slot. Flag `0x02` of the
+overflow page (FMT-216) is not set.
 
 *Overflow references* are a short bitmap of the slots with such a record and their number as i32. If this is not
 0, there follow the hash form u8, the key width u8 and for each slot, ascending, the frame number in that many
@@ -2838,11 +2894,12 @@ A slot with a reference whose bit in the slot bitmap (FMT-251) is set is of the 
 the page and the overflow page both have a field, they MUST agree.
 
 *Remains* are there with page flag `0x02`: a short bitmap of slots, at least one; their number i32; the length
-of what follows i32; and for each slot, ascending, a kind u8, a length i32, 1 to 1,023, and that many bytes.
-Kind 0: the bytes are only the DeweyID with its length (FMT-253). Kinds 48 to 53: they are a record with a field
-table as in a page without templates, with a DeweyID if the page stores them, whole or in the form of the second
-row. Such a slot MUST have an overflow reference and MUST NOT have a bit in the slot bitmap of the page. A
-reader that wants the record takes it from the overflow page.
+of what follows i32; and for each slot, ascending, a kind u8, a length i32, 1 to 1,023, and that many bytes. The
+kind stands there and again as the first byte of the bytes, except for kind 0. Kind 0: the bytes are only the
+DeweyID with its length (FMT-253); this occurs only with header flag `0x01`. Kinds 48 to 53: they are a record
+with a field table as in a page without templates, with a DeweyID if the page stores them, whole or in the form
+of the second row. Such a slot MUST have an overflow reference and MUST NOT have a bit in the slot bitmap of the
+page. A reader that wants the record takes it from the overflow page. A page with remains has no regions.
 
 **Acceptance criteria.** Records with values of 1,023 bytes and more, texts and numbers, in a page with and
 without DeweyIDs, and a page without room for its records: each gives the value the engine reads.
@@ -2853,7 +2910,7 @@ without DeweyIDs, and a page without room for its records: each gives the value 
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeFieldLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/NodeFieldLayout.java); [PageLayout.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageLayout.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
 - **Gap/note:** See FMT-250 for the origin of the text.
 
@@ -2863,11 +2920,11 @@ table, so the last one plus 1 is the number of offsets. The columns below name t
 | Field | Type | Meaning | Absent |
 |---|---|---|---|
 | `parent`, `right`, `left` | nodekey | parent, next and previous sibling | none: `00` |
-| `first`, `last` | nodekey | first and last child | none: `00` |
-| `path` | nodekey | node of the path summary: its key is relative to the record like the others, but it is a key of the path summary (index type 4) | -1 or 0 if the resource has no path summary |
+| `first`, `last` | nodekey | first and last child | none: `00`. A document record can have a first child and no `last`; a reader finds the last child by the siblings. The document record of the path summary has no descendants counted: 0 |
+| `path` | nodekey | node of the path summary: its key is relative to the record like the others, but it is a key of the path summary (index type 4) | 0 if the resource has no path summary; -1 means the same |
 | `name` | svarint | key of the name in the dictionary of names (FMT-503) | never |
-| `prefix`, `local`, `uri` | svarint | keys of the parts of a qualified name | -1 |
-| `previous` | svarint | revision before `revision` in which the record was changed | -1 |
+| `prefix`, `local`, `uri` | svarint | keys of the parts of a qualified name | -1; the `uri` of kinds 2 and 7 is 0 |
+| `previous` | svarint | revision before `revision` in which the record was changed | -1; in the document records 0 |
 | `revision` | svarint | revision that last changed the record | never |
 | `hash` | i64 | hash of the node | 0 when the resource has no hashes; the 8 bytes are there |
 | `children` | svarint | number of children | 0 when the resource does not store it; the byte is there |
@@ -2900,10 +2957,11 @@ table, so the last one plus 1 is the number of offsets. The columns below name t
 The document records stand under node key 0 and have no parent.
 
 *Values.* `value` of the kinds 27 and 48 is a u8, 0 or 1; of the kinds 28 and 49 a number payload (FMT-219). Of
-the kinds 2, 3, 7, 8, 30 and 50 it is a *text*: form u8, length svarint, 0 or more, and that many bytes. Form 0
-is UTF-8. Form 1 is compressed: with the symbol table of the page in JSON (kinds 30 and 50), as a zlib stream in
-XML (kinds 2, 3, 7 and 8). In kind 50 form 2 with length 0, and in kind 49 the byte `7f`, say that the value is
-on an overflow page (FMT-262).
+the kinds 2, 3, 7, 8, 30 and 50 it is a *text*: form u8, length svarint, 0 or more, and that many bytes, in form
+1 at least one. Form 1 with a symbol table needs a page that names one (FMT-251). Any other form is refused.
+Form 0 is UTF-8. Form 1 is compressed: with the symbol table of the page in JSON (kinds 30 and 50), as a zlib
+stream in XML (kinds 2, 3, 7 and 8). In kind 50 form 2 with length 0, and in kind 49 the byte `7f`, say that the
+value is on an overflow page (FMT-262).
 
 *Texts compressed with a symbol table.* The stored bytes, in a record and in region 1 (FMT-259) alike, are the
 byte 1 and then codes. The code 255 stands for the byte behind it. A code below the number of symbols stands for
@@ -2922,14 +2980,15 @@ of children, counts of descendants and path summary.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serialize` of each constant
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
-- **Gap/note:** For kinds 9, 24, 25 and 31 the raw form has other fields or another order than the field table. In the corpus the raw form occurs for the kinds with a value, and for kind 1, on overflow pages.
+- **Gap/note:** For kinds 1, 9, 13, 24, 25 and 31 the raw form has other fields or another order than the field table. In the corpus the raw form occurs on overflow pages for the kinds 3, 30, 49 and 50, and on record pages for kind 5 alone.
 
 A document record is stored *raw* on an overflow page and wherever a record page gives it the directory kind 0:
-its kind u8, then its fields without offsets. The types are those of FMT-263. Three fields depend on the
-resource alone: `children?`, `hash?` and `descendants?` have no bytes when the resource does not store children
-counts, hashes or descendant counts.
+its kind u8, then its fields without offsets. The types are those of FMT-263, so `name`, `previous` and
+`revision` are svarint. On a record page a raw record ends with its DeweyID like every other (FMT-253). Three
+fields depend on the resource alone: `children?`, `hash?` and `descendants?` have no bytes when the resource
+does not store children counts, hashes or descendant counts.
 
 | Kind | Fields in their order |
 |---:|---|
@@ -2949,8 +3008,8 @@ counts, hashes or descendant counts.
 | 51 | parent, right, left, name, path, previous, revision |
 | 52, 53 | parent, right, left, first, last, name, path, previous, revision, hash?, children, descendants? |
 
-Kinds 52 and 53 always have `children`. Kind 5 stands in every tree of record pages: a slot with it hides the
-record of an older fragment, and no record is there.
+Kinds 52 and 53 always have `children`, and there it stands *behind* `hash`. Kind 5 stands in every tree of
+record pages: a slot with it hides the record of an older fragment, and no record is there.
 
 **Acceptance criteria.** Every raw document record of the corpus is read to its last byte. One of each other
 kind of the table is written by hand and by the engine and compared.
@@ -2961,17 +3020,18 @@ kind of the table is written by hand and by the engine and compared.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`serialize` of each constant; [PathStats.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathStats.java):`writeTo`; [ValueDictionaryValueBlockCodec.java](../bundles/sirix-core/src/main/java/io/sirix/node/ValueDictionaryValueBlockCodec.java)
-- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine
+- **Verified by:** [test_format_reader.py](../tools/format-reader/tests/test_format_reader.py) reads every page of the corpus and compares records and answers with those of the engine; [test_record_page_decoder.py](../tools/record-page-decoder/tests/test_record_page_decoder.py) runs a decoder written from this text alone
 - **Evidence class:** code+test
-- **Gap/note:** Kinds 38, 40 and 44 are read but no 1.0 writer emits them (FMT-404). Kind 45 needs two values with the same 64-bit hash, and kind 34 belongs to an index the engine does not offer; the corpus has neither. The bitmap of path statistics is the subject of a proposal of its own ([report](../docs/FORMAT_LAST_LOOK.md#s3-bytes-that-belong-to-the-version-of-a-library)).
+- **Gap/note:** Kinds 38, 40 and 44 are assigned and read but no 1.0 writer emits them (FMT-404). Kind 45 needs two values with the same 64-bit hash, and kind 34 belongs to an index the engine does not offer; the corpus has neither. The bitmap of path statistics is the subject of a proposal of its own ([report](../docs/FORMAT_LAST_LOOK.md#s3-bytes-that-belong-to-the-version-of-a-library)).
 
 These records are always raw: the kind u8, then the fields of the table one after the other. `own` is the key of
 the record; a *varlong* is a uvarint of the 64 bits of a signed number, without zigzag, so a negative number
-takes 10 bytes. Integers without another remark are fixed-width.
+takes 10 bytes. A key of 0 in kinds 39, 41 to 43, 45, 58 and 62 means that there is no such record. Integers
+without another remark are fixed-width.
 
 | Kind | Record | Fields |
 |---:|---|---|
-| 16 | node of the path summary | `own` - parent varlong; previous i32; revision i32; right i64; left i64; first i64; last i64; children i64, only if the resource stores children counts; descendants uvarint, only if it stores descendant counts; uri i32; prefix i32; local i32; path varlong; kind of the nodes on the path u8; number of these nodes uvarint (FMT-502); level i32; *statistics*, only if the resource has path statistics |
+| 16 | node of the path summary | `own` - parent varlong, so `own` + 1 without a parent; previous i32; revision i32; right i64; left i64; first i64; last i64: not used, -1 in JSON and -2 in XML; children i64, only if the resource stores children counts; descendants uvarint, only if it stores descendant counts; uri i32; prefix i32; local i32; 0 varlong, not used; kind of the nodes on the path u8; number of these nodes uvarint (FMT-502); level i32; *statistics*, only if the resource has path statistics |
 | 32 | name | key of the name i32; its text (below) |
 | 33 | count of a name | uvarint (FMT-502) |
 | 34 | node by DeweyID | nothing: the DeweyID behind the record is all |
@@ -2980,6 +3040,7 @@ takes 10 bytes. Integers without another remark are fixed-width.
 | 37 | value of a dictionary | length i32; bytes |
 | 38 | (not written) | `n` i32; `n` hashes i64; `n` ids i32 |
 | 39 | head of a dictionary | version i32 = 0; number of values i32; root of the hash tree i64; root of the id tree i64; generation i32; then nothing, or: length of the ordered prefix i32, key of the block index i64, key of the rank table i64 |
+| 40 | (not written) | i64; i32; i32; i64; i64; i32 |
 | 41 | inner node of a hash or id tree | tree u8, 0 hashes or 1 ids; depth u8; `n` u16; `n` times (branch u8, key i64), ascending |
 | 42 | bucket of the hash tree | bucket i32; depth u8; prefix i64; key of the next bucket i64; `n` i32, 1 to 128; `n` hashes i64; `n` ids i32 |
 | 43 | bucket of the id tree | first id i32; number of ids i32; blocks `b` i32; single values `v` i32; `b` times (first id i32, ids i32, key of the record of kind 59 i64); `v` times (id i32, key of the record of kind 37 i64) |
@@ -2999,6 +3060,35 @@ length of all bytes i32; the end of each value i32, counted from the first byte;
 `n` i32; minus the length of the rests i32, below 0; for each value the length it shares with the value before
 uvarint; for each the length of its rest uvarint; the rests. *Coded:* -`n` i32, below 0; stored length i32;
 decoded length i32; a frame of codec 3 (FMT-216) of the three last parts of the form before.
+
+*From an id to its value.* Values stand in the order of their *positions*, 1 to the number of values. In a
+dictionary without a rank table the position is the id. With one, this holds for ids above the ordered prefix
+`P` only; the position of another id is in the table: it has `r` = `P / 16384`, rounded up, records of kind 61
+under the key of the table and the keys that follow, the position of an id each, and behind them `r` more with
+the id of each position. Record `i` of both halves begins with the number `16384 * i + 1`.
+
+The id tree and the kinds 43, 59 and 60 count positions where they say id. Kinds 42 and 45 hold ids; a
+dictionary with a rank table has no hash tree, so the two never meet. With `b = (position - 1) >> 8`, 0 to 2^24
+- 1, go from the root of the id tree through three nodes of kind 41, depth 0, 1 and 2, by the branches
+`b >> 16`, `(b >> 8) & 255` and `b & 255`. The last branch names the record of kind 43 with the ids
+`256 * b + 1` to `256 * b + 256`, as far as they are given out; it names the block of kind 59 or the value of
+kind 37 that has the position.
+
+*From a value to its id.* With `h` = FNV-1a with 64 bits (start `cbf29ce484222325`, factor `100000001b3`) of the
+bytes of the value, go from the root of the hash tree through three nodes of kind 41, depth 0, 1 and 2, by the
+highest three bytes of `h`, the highest first. The last branch names a record of kind 42 with depth 0 and those
+three bytes as its bucket; its hashes ascend as unsigned numbers. When more values share the bucket than it can
+hold, the branch names a node of kind 41 with depth 3 instead, the first of eight, depth 3 to 10, that are
+followed by the eight bytes of a second hash `g` = XXH3-64, seed 0, of the value, the highest first. Behind them
+stands a record of kind 42 with depth 8 and the prefix `g`, whose hashes are still `h` and which can name a next
+one, or a record of kind 45: a binary tree of values with the same `g`, ordered by their bytes as unsigned
+numbers. An equal hash is no equal value; the bytes decide.
+
+The values of the ordered prefix, positions 1 to `P`, ascend by their UTF-8 bytes as unsigned numbers and can be
+missing in the hash tree. They are found by a binary search over the positions, and the id of the position found
+by the second half of the rank table. The record of kind 60 shortens the search: its separators ascend, a value
+stands in the last of its blocks whose separator is not above the value, and the first separator is empty. A
+block here is 256 positions.
 
 *Statistics of a path:* count i64; number of nulls i64; low and high 64 bits of the sum, i64 each; smallest i64;
 largest i64; smallest text, largest text: each a length i32, -1 for none, and bytes; estimator of distinct
@@ -3415,7 +3505,8 @@ of the value page (FMT-274). It maps the distinct
 values of that column to ids and back. It has a header, a value index (id to value) and a lookup
 index (hash of the value to id).
 
-1. Ids MUST be dense, start at 1 and follow the order in which the values were first seen. An id
+1. Ids MUST be dense and start at 1. They follow the order in which the values were first given to the
+   dictionary, which is that of the values themselves when a load sorts them first. An id
    MUST NOT change or be reused in a later revision, and two ids MUST NOT name the same value.
 2. The value index MUST cover every id from 1 to the header's entry count, at every point where the
    header is readable, inside the writing transaction as well as in a published revision.
@@ -3702,7 +3793,7 @@ feature bits a 1.0 reader MUST refuse, where it reads them: a format version oth
 (FMT-401); a page kind, record kind or index type it does not know (FMT-201); a reference slot it does not
 know (FMT-227); a page flag outside
 the mask of its page kind and a required page-extension entry it does not know (FMT-203); a hash
-form other than 0 and 1 and a malformed reference (FMT-207); a codec ID it does not decode
+form other than those of FMT-228 and FMT-249 (0, 3 and 4) and a malformed reference (FMT-207); a codec ID it does not decode
 (FMT-220); a settings member it does not know outside `extensions` (CONF-102); bytes behind the
 body of a page kind that is read whole; a nonzero reserved header field (FMT-226); and a version or
 encoding of a persisted structure that no 1.0 writer emits (FMT-404). There is no downgrade path:
@@ -3914,7 +4005,8 @@ field of the record and every other record of the page. The exact image of each 
 under each legal setting MUST be pinned by a golden vector (FMT-208) before the format freeze.
 A path-summary record (`NodeKind.PATH`) MUST follow the same rule. It carries one descendant-count
 field, encoded as above, exactly when `descendantCounts` is true, and none when it is false.
-`hashKind` MUST NOT influence it. This is the only layout of these kinds: under FMT-401 no reader
+`hashKind` MUST NOT influence it. The document record of a path summary has the field too, and it
+holds 0: TXN-901 counts for path records and for documents, not for the root of the summary. This is the only layout of these kinds: under FMT-401 no reader
 exists for images written under the earlier rule, which tied the field to `hashKind`.
 
 ### FMT-502 — Reference counts of paths and names

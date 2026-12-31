@@ -522,7 +522,7 @@ fail-fast lookups, never ordinals.
   16 bytes)`. Publication, historical range retention and identity validation follow
   [the temporal aggregate contract](TEMPORAL_AGGREGATE_INDEX.md).
 
-- **KeyValueLeafPage** (the data page): 1024 implicit-keyed slots
+- **KeyValueLeafPage** (the data page; its bytes are FMT-250 to FMT-265 of [FMT](../spec/FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page)): 1024 implicit-keyed slots
   (`nodeKey = recordPageKey << 10 | slot`), 160-byte header+slot-bitmap, then a
   compact directory with one big-endian `u16` per populated slot: 10 high bits encode the
   inline length (0..1023 — the field's full reach, which is also `MAX_RECORD_SIZE`; zero is legal

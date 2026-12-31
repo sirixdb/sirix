@@ -131,6 +131,7 @@ class KeyColumnTest(unittest.TestCase):
         self.assertEqual(self.read(0x01, b''), [None] * 5)
         self.assertEqual(self.read(0x02, big), [98] * 5)
         self.assertEqual(self.read(0x04, big), [98, 99, 100, 101, 102])
+        self.assertEqual(self.read(0x04, struct.pack('>q', -1)), [None, 0, 1, 2, 3])  # Only a key of -1 means none.
         steps = svarint(99) + svarint(-98) + svarint(-1)
         self.assertEqual(self.read(0x08, bytes([0b01010]) + steps), [98, 98, 0, 0, None])
         self.assertEqual(self.read(0x28, uvarint(4) + bytes([0, 1, 1, 1, 0, 1, 1, 2]) + steps[:-1]),
