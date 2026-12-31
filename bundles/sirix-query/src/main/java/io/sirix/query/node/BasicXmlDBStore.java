@@ -446,7 +446,8 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
       try (final XmlResourceSession resourceSession = database.beginResourceSession(resName);
           final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
-        parser.parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
+        XmlDocumentParser.keepingWhitespace(
+            parser).parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
         wtx.commit(commitMessage, commitTimestamp);
       }
       return created.keep(collection);
@@ -497,8 +498,9 @@ public final class BasicXmlDBStore implements XmlDBStore {
           imports.add(importPool.submit(() -> {
             try (final XmlResourceSession resourceSession = database.beginResourceSession(resourceName);
                 final XmlNodeTrx wtx = settings.beginImportTrx(resourceSession)) {
-              nextParser.parse(
-                  new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList()));
+              XmlDocumentParser.keepingWhitespace(nextParser)
+                               .parse(new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD,
+                                   Collections.emptyList()));
               wtx.commit();
             }
             return null;

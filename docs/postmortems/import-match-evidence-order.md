@@ -62,8 +62,7 @@
 - Contract change: unique small subtrees now precede name and position fallbacks; no existing test
   expectations were relaxed. Content evidence among matched parents and the single-edit rule
   still take precedence. A disappearing short value that reappears elsewhere otherwise counts as
-  moved. The loader's existing whitespace and trailing-node limits are stated in JAPI-310;
-  the loader is unchanged.
+  moved.
 - Lesson: rank and consume evidence consistently across bounded candidate selection and matching
   transitions; see [the lesson fragment](../lessons.d/import-match-evidence-order.md), collected
   into [LESSONS.md](../LESSONS.md).

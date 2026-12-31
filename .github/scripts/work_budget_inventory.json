@@ -72,7 +72,8 @@
     "io.sirix.access.trx.node.WriterCatalogueHandoffTest",
     "io.sirix.budget.WriterListenerRetentionBudgetTest",
     "io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest",
-    "io.sirix.budget.XmlHashRefreshWorkBudgetTest"
+    "io.sirix.budget.XmlHashRefreshWorkBudgetTest",
+    "io.sirix.budget.XmlLoadAllocationBudgetTest"
   ],
   "sirix-query": [
     "io.sirix.query.bench.bitemporal.BitemporalLoaderBudgetTest",

@@ -32,7 +32,6 @@ import io.sirix.Holder;
 import io.sirix.XmlTestHelper;
 import io.sirix.XmlTestHelper.PATHS;
 import io.sirix.exception.SirixException;
-import io.sirix.service.xml.shredder.XmlShredder;
 
 /**
  * Performes the XPathFunctionalityTest provided on
@@ -50,7 +49,7 @@ public class XPathFunctionTest {
   @Before
   public void setUp() throws Exception {
     XmlTestHelper.deleteEverything();
-    XmlShredder.main(XML.toAbsolutePath().toString(), PATHS.PATH1.getFile().toAbsolutePath().toString());
+    XmlTestHelper.loadWithoutIndentation(XML, PATHS.PATH1.getFile());
     holder = Holder.generateRtx();
   }
 

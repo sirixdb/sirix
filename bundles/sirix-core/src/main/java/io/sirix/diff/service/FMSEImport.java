@@ -65,11 +65,17 @@ public final class FMSEImport {
    * @throws NullPointerException if {@code resNewRev} or {@code newRev} is {@code null}
    */
   public void shredder(final Path resNewRev, final Path newRev) {
+    shredder(resNewRev, newRev, false);
+  }
+
+  private void shredder(final Path resNewRev, final Path newRev, final boolean dropWhitespaceOnlyText) {
     requireNonNull(resNewRev, "resNewRev");
     try (final var input = new FileInputStream(resNewRev.toFile())) {
       final XMLEventReader reader = XmlShredder.createFileReader(input);
       try {
-        shredder(reader, newRev);
+        shredder(dropWhitespaceOnlyText
+            ? XmlShredder.dropWhitespaceOnlyText(reader)
+            : reader, newRev);
       } finally {
         reader.close();
       }
@@ -158,8 +164,24 @@ public final class FMSEImport {
    */
   public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName)
       throws IOException {
+    return importNewVersion(target, document, idName, false);
+  }
+
+  /**
+   * Imports a file as {@link #importNewVersion(XmlResourceSession, XMLEventReader, QNm)} does.
+   *
+   * @param target the session of the resource; stays open
+   * @param document the file with the new document
+   * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   * @param dropWhitespaceOnlyText whether texts of white space only are left out, as
+   *        {@link XmlShredder#dropWhitespaceOnlyText(XMLEventReader)} does it
+   * @return the number of the new revision
+   * @throws IOException if the document cannot be staged beside the resource
+   */
+  public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName,
+      final boolean dropWhitespaceOnlyText) throws IOException {
     requireNonNull(document, "document");
-    return importNewVersion(target, staged -> shredder(document, staged), idName);
+    return importNewVersion(target, staged -> shredder(document, staged, dropWhitespaceOnlyText), idName);
   }
 
   private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> staging,

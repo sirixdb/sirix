@@ -385,7 +385,7 @@ A replacement copied from another JSON item MUST NOT reuse that source item’s 
 - **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`copy`, `copyNode`, `copyRecord`, `copyElement`
 - **Verified by:** [XmlSubtreeCopyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSubtreeCopyTest.java); [XmlSubtreeCopyPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlSubtreeCopyPropertyTest.java); [XmlSubtreeCopyFidelityTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlSubtreeCopyFidelityTest.java); [XmlNodeReplacementCopyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlNodeReplacementCopyTest.java)
 - **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-24 a copy refused for an attribute or namespace source kept its read transaction open ([write-up](../docs/postmortems/2026-12-24-xml-copy-refused-source-reader.md)). The JSON copy opens its reader the same way but has no refusal between opening and closing it. A document node as the source stands for the first node below it, so a comment or processing instruction before the root element is copied instead of the root element. That is unchanged and not claimed as a design.
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-24 a copy refused for an attribute or namespace source kept its read transaction open ([write-up](../docs/postmortems/2026-12-24-xml-copy-refused-source-reader.md)). The JSON copy opens its reader the same way but has no refusal between opening and closing it. Until 2026-12-30 a document node as the source stood for the first node below it, so a comment before the root element was copied instead of the root element ([write-up](../docs/postmortems/2026-12-30-xml-load-changed-the-text.md)).
 
 `copySubtreeAsFirstChild`, `copySubtreeAsLeftSibling`, `copySubtreeAsRightSibling` and `replaceNode(XmlNodeReadOnlyTrx)` MUST insert a subtree that equals the source subtree node by node, for a source of any retained revision of the same or of another resource. Equal means, in document order: the node kind; the prefix, local name and namespace URI; the value of every text, comment, processing instruction and attribute, character for character, including leading, trailing and inner white space, a text that holds only white space, and an empty comment, attribute or processing instruction; and the namespace and attribute nodes of every element in their stored order. Node keys, DeweyIDs and hashes belong to the target and are not part of the comparison. The source MUST be unchanged, and so MUST the position of the caller's source cursor.
 
@@ -393,7 +393,9 @@ The copy holds the nodes of the subtree and no others: a namespace binding decla
 
 A source that resolves to the document node of an empty document copies nothing: the call MUST insert no node and MUST NOT raise an error. `copySubtreeAsFirstChild`, `copySubtreeAsLeftSibling` and `copySubtreeAsRightSibling` then leave this transaction's cursor on the current node's existing first child, left sibling or right sibling, and on the current node itself when it has none, so the node key they report is not the key of a copy. That is unchanged behaviour and not claimed as a design.
 
-A copy is no import. `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling`, `replaceNode(XMLEventReader)` and `XmlShredder` read a document: they trim each run of character data, and drop a run that is then empty and an empty comment. This requirement does not change them, and a copy MUST NOT apply those rules.
+A document node as the source stands for all of its children: the call MUST insert every one of them in document order at the given position, the comments and processing instructions before and after the root element included. The cursor then stands on the first of them after `copySubtreeAsFirstChild` and `copySubtreeAsRightSibling`, and on the last after `copySubtreeAsLeftSibling`.
+
+A copy keeps what is stored, and [JAPI-318](#japi-318--a-load-keeps-the-content-of-an-xml-document) decides what a load stores. A copy takes no part in the option to leave out text of white space only.
 
 ### JAPI-305 — Stored DeweyIDs follow the document
 
@@ -509,7 +511,7 @@ Words that very many nodes share may be left out when partners are looked for. W
 An import takes the head revision of a resource to a new document as one revision: `xn:import`, `jn:import`, `FMSEImport` and `JsonFMSEImport`, by whatever way the query functions are called (Java API, REST, shell, MCP). For any stored document, any new document and any id attribute, present or not, unique or not:
 
 1. The import MUST end. Its work is bounded by the sizes of the two documents.
-2. The new revision MUST hold exactly the new document as the import read it: the same nodes in the same order with the same kinds, names with their prefixes, namespace declarations, attributes and values, and nothing else. The new document is compared as the resource holds it that an import of the same source into an empty resource creates. A load, and therefore an import, omits white space at both ends of a text, and comments and processing instructions after the root element. The order of the attributes and of the namespace declarations of one element is not part of a document (XML 1.0, section 3.1) and may differ. The order of the members of a JSON object MUST be that of the new document.
+2. The new revision MUST hold exactly the new document as the import read it: the same nodes in the same order with the same kinds, names with their prefixes, namespace declarations, attributes and values, and nothing else. The new document is compared as the resource holds it that an import of the same source into an empty resource creates. What a load keeps of an XML document, white space and the items outside the root element included, is said by [JAPI-318](#japi-318--a-load-keeps-the-content-of-an-xml-document), and so is the option to leave out texts of white space only, which an import takes too. The order of the attributes and of the namespace declarations of one element is not part of a document (XML 1.0, section 3.1) and may differ. The order of the members of a JSON object MUST be that of the new document.
 3. Every older revision MUST stay as it was.
 4. An import that fails MUST say so to its caller, MUST commit nothing, and MUST leave no temporary database behind.
 5. An import that fails, in its commit too, MUST leave no write transaction open: the next writer of the resource, an import or any other, works without a restart and starts from the last committed revision. If the outcome of the commit is unknown, [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) decides about both rules: the new revision exists completely or not at all, and no write transaction stays open either.
@@ -593,6 +595,53 @@ now: each node of the moved subtree under its new path, and none under the path 
 or becomes a child of the document root, which has no path of its own. A numeric CAS index MUST count a moved value that
 is not a number, `null` included, as it counts an inserted one: it no longer claims that its paths hold only numbers.
 
+### JAPI-318 — A load keeps the content of an XML document
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java):`insertNewContent`, `dropWhitespaceOnlyText`; [AbstractShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/AbstractShredder.java); [WhitespaceOnlyTextFilter.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/WhitespaceOnlyTextFilter.java); [XmlDocumentParser.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDocumentParser.java); [XmlStoreOptions.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlStoreOptions.java); [ReplaceResourceFrom.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/io/ReplaceResourceFrom.java); [Import.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/io/Import.java)
+- **Verified by:** [XmlLoadContentTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/content/XmlLoadContentTest.java); [XmlWhitespaceOnlyTextOptionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/content/XmlWhitespaceOnlyTextOptionTest.java); [XmlContentPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/content/XmlContentPropertyTest.java); [XmlQueryContentTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/XmlQueryContentTest.java); [XmlQueryContentPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/XmlQueryContentPropertyTest.java); [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt); [XmlContentCommandTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/XmlContentCommandTest.kt); [XmlContentToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/XmlContentToolTest.java); [XmlLoadAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlLoadAllocationBudgetTest.java) for the work
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The default is a proposal that waits for the maintainer; [XML_FIDELITY.md](../docs/XML_FIDELITY.md#the-default) names the alternatives and their price, and what is [still open](../docs/XML_FIDELITY.md#still-open). Until 2026-12-30 a load cut the ends of every text ([write-up](../docs/postmortems/2026-12-30-xml-load-changed-the-text.md)).
+
+What a load stores is the content of the document by the [XML Information Set](https://www.w3.org/TR/xml-infoset/), after the parser has done what [XML 1.0](https://www.w3.org/TR/xml/) demands of it. This holds for every way in: `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling` and `replaceNode(XMLEventReader)`, `XmlShredder`, `FMSEImport`, `xn:load`, `xn:replace-resource-from`, `xn:import`, REST, the MCP server, the shell and the command-line client.
+
+1. **Text.** Every run of character data between two items of markup that are stored MUST be stored as one text with every character, white space at its ends included. How the parser divides the run, a CDATA section, a character reference and a replaced entity reference among its parts, MUST NOT matter. An empty run is no text.
+2. **Text of white space only.** Such a run inside the root element, indentation included, MUST be kept as any other text. Only a document type definition that the loader reads and that declares the element to have element content makes it no content; it is then left out.
+3. **Comments and processing instructions.** Each MUST be stored where it stands, before the root element, inside it and after it, a comment with every character and an empty one too.
+4. **Outside the root element** white space is markup by XML 1.0 (`Misc`) and MUST NOT be stored.
+5. **Changes XML 1.0 demands** are no loss: CR LF and CR become LF (2.11), a literal tab or line break in an attribute value becomes a space (3.3.3). One written as a character reference MUST be kept.
+6. **Not stored,** because the data model has no place for them: the XML declaration, the document type declaration, the division of a text into CDATA sections and references, the order of the attributes of an element, and the difference between `<p></p>` and `<p/>`.
+7. **An entity reference** that the loader does not replace MUST make the load fail. It MUST NOT vanish.
+8. **Encoding.** Bytes, a file for one, MUST be decoded as the document says (XML 1.0, 4.3.3). A string is already decoded: its characters are the document, an encoding it declares MUST NOT change them, and a byte order mark at its start is skipped. A character XML 1.0 does not allow, half of a surrogate pair among them, MUST make the load fail. It MUST NOT be replaced by another.
+
+**How much is read.** From a reader that starts at the start of a document the load MUST read to its end. A document that is not well-formed after its root element therefore fails and stores nothing. From a reader that starts elsewhere the load takes the items before the next element, that element, and stops behind its end tag, so a caller can load one element out of a longer stream.
+
+**Position.** The items of one load MUST be stored in document order: as the first children of the current node, directly before it, or directly after it. A load that contains an element MUST be refused beside the document node or the root element. After the call the cursor stands on the loaded element.
+
+**The option.** `XmlShredder.dropWhitespaceOnlyText(XMLEventReader)` MUST return a reader that leaves out every run that consists only of white space (space, tab, CR, LF), and nothing else: every other text keeps its ends. A run below an element with `xml:space="preserve"` MUST be kept until an inner `xml:space="default"` (XML 1.0, 2.10). The run decides, not the parts in which the parser reports it. The other ways in offer the same choice under the name `dropWhitespaceOnlyText`, and its absence MUST mean that the text is kept.
+
+**Work.** A load gathers the parts of a run once, as before, and MUST NOT look at the characters of a text in the default case. A document without white space at the ends of its texts MUST store the same bytes and allocate no more than before this requirement.
+
+### JAPI-319 — Writing out an XML document keeps its content
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/XmlSerializer.java); [SAXSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/SAXSerializer.java); [StAXSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/serialize/StAXSerializer.java); [XmlNodePrinter.java](../bundles/sirix-query/src/main/java/io/sirix/query/XmlNodePrinter.java); [SirixStringSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixStringSerializer.java)
+- **Verified by:** [XmlWriteContentTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/content/XmlWriteContentTest.java); [XmlContentPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/content/XmlContentPropertyTest.java); [XmlQueryContentTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/XmlQueryContentTest.java); [XmlQueryContentPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/XmlQueryContentPropertyTest.java); [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt); [XmlContentCommandTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/XmlContentCommandTest.kt); [XmlContentToolTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/XmlContentToolTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane.
+
+A document written out and parsed again MUST have the content that is stored, item by item, in the sense of [JAPI-318](#japi-318--a-load-keeps-the-content-of-an-xml-document). This holds for `XmlSerializer`, `SAXSerializer`, `StAXSerializer` and a query result written as text.
+
+1. A document node MUST be written with all of its children, comments and processing instructions outside the root element included.
+2. A character that a parser would change MUST be written as a reference: CR in a text; tab, LF and CR in an attribute value.
+3. A comment and a processing instruction MUST be written with exactly their characters. `SAXSerializer` MUST report a comment to a content handler that is also a `LexicalHandler`, and MUST NOT report it as character data to any handler.
+
+**Pretty printing** adds line breaks and indentation, so it is not exact. It MUST add them only inside an element that has no text among its children, and at the top level. Inside an element that has one, and everywhere below it, everything MUST be written as it is stored: a sentence that runs through inline elements keeps its spaces and gets no others, and a document stored with its indentation is not indented twice.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -644,3 +693,5 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |
 | JAPI-312 | See [JAPI-312 verification](#japi-312--a-refused-move-changes-nothing). | partial |
 | JAPI-313 | See [JAPI-313 verification](#japi-313--a-move-keeps-the-indexes-in-step). | partial |
+| JAPI-318 | See [JAPI-318 verification](#japi-318--a-load-keeps-the-content-of-an-xml-document). | partial |
+| JAPI-319 | See [JAPI-319 verification](#japi-319--writing-out-an-xml-document-keeps-its-content). | partial |

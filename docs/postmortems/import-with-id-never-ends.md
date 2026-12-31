@@ -51,13 +51,10 @@
   - The order of attributes and namespace declarations is not restored when an element is kept,
     because XML gives it no meaning (XML 1.0, section 3.1). To restore it, attributes would have to be
     removed and inserted again and would lose their history.
-  - Not repaired: what the XML loader (`XmlShredder`) drops on every load, first load and import alike.
-    It trims the white space at both ends of each text, so `<p>see <b>section 5</b> of</p>` is stored as
-    `<p>see<b>section 5</b>of</p>`, and it stops at the end of the root element, so comments and
-    processing instructions after it are not stored. An import therefore holds the document as a load
-    holds it (JAPI-310, clause 2), not byte for byte. For texts with mixed content, such as laws, this
-    is a loss. To keep the white space changes what every load stores, and existing tests and stored
-    data rest on the trimmed form; it needs a decision of its own.
+  - Not part of this repair: the XML loader cut the white space at both ends of each text and stopped at
+    the end of the root element, for a first load and an import alike. That has
+    [its own write-up](2026-12-30-xml-load-changed-the-text.md); an import now holds the document as a
+    load holds it, with its whole content (JAPI-310, clause 2, and JAPI-318).
   - `FMSEImport.xmlDataImport` and `JsonFMSEImport.jsonDataImport` throw in the two cases in which
     they logged. Callers that relied on silence have to catch; the price of the old way is data that is missing unnoticed.
 - Regression test: `ImportExactnessPropertyTest`, `ImportConformanceTest`, `XmlPrefixRenameTest`.

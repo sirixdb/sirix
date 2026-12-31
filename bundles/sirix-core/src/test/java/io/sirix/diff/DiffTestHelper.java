@@ -32,6 +32,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamException;
 
 import io.sirix.utils.XmlDocumentCreator;
@@ -96,7 +97,7 @@ public final class DiffTestHelper {
   static void setUpThird(final Holder holder) throws IOException {
     try (final FileInputStream fis =
         new FileInputStream(RESOURCES.resolve("revXMLsDelete1").resolve("1.xml").toFile())) {
-      new XmlShredder.Builder(holder.getXmlNodeTrx(), XmlShredder.createFileReader(fis),
+      new XmlShredder.Builder(holder.getXmlNodeTrx(), withoutIndentation(fis),
           InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
       final XmlNodeTrx wtx = holder.getXmlNodeTrx();
       wtx.moveToDocumentRoot();
@@ -152,13 +153,21 @@ public final class DiffTestHelper {
     rtx.close();
   }
 
+  /**
+   * The differences these tests expect are those of the elements and sentences, not of the
+   * indentation.
+   */
+  private static XMLEventReader withoutIndentation(final FileInputStream document) {
+    return XmlShredder.dropWhitespaceOnlyText(XmlShredder.createFileReader(document));
+  }
+
   private static void initializeData(final Holder holder, final Path... files) throws SirixException, IOException {
 
     int i = 0;
     for (final Path file : files) {
       try (final FileInputStream fis = new FileInputStream(file.toFile())) {
         if (i == 0) {
-          final XmlShredder init = new XmlShredder.Builder(holder.getXmlNodeTrx(), XmlShredder.createFileReader(fis),
+          final XmlShredder init = new XmlShredder.Builder(holder.getXmlNodeTrx(), withoutIndentation(fis),
               InsertPosition.AS_FIRST_CHILD).commitAfterwards().build();
           init.call();
         } else {

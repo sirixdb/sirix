@@ -550,6 +550,32 @@ CONF-112 refuses, or one path without the other, MUST be answered with 400 befor
 before anything is created or replaced. The document and its index MUST be in one revision, as
 REST-221 requires for name indexes. The OpenAPI description MUST stop calling the parameters JSON only.
 
+### REST-226 — The content of an XML document over REST
+
+- **Level:** MUST
+- **Status:** enforced
+- **Since:** 1.0
+- **Code:** [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`dropsWhitespaceOnlyText`; [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [XmlUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlUpdate.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`dropWhitespaceOnlyText`
+- **Verified by:** [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt)
+- **Evidence class:** code+test
+- **Gap/note:** Until 2026-12-30 every XML answer was indented. That the exact form is now the default is a proposal that waits for the maintainer; [XML_FIDELITY.md](../docs/XML_FIDELITY.md#the-default) names the price of the other one.
+
+Every route that takes an XML document (`POST /{database}`, `PUT /{database}/{resource}` and
+`POST /{database}/{resource}`) MUST store its content as JAPI-318 defines it, and
+`GET /{database}/{resource}` and the query routes MUST answer with it as JAPI-319 defines it. Every
+one of these routes MUST decode the body as the document itself declares; a `charset` in the
+`Content-Type` header is not read. The
+three routes accept the query parameter `dropWhitespaceOnlyText`, which is JAPI-318's option to leave
+out texts of white space only. Its values are `true` and `false`, and the default is `false`. The
+creating routes MUST answer any other value with 400, naming the parameter, before anything is created
+or replaced, for a JSON body too; the update of an XML resource MUST answer it with 400 and change
+nothing. For a JSON body a supported value has no effect.
+
+An XML answer (a resource, the result of a query, the echo of a creation or an update) MUST NOT add
+white space to the content of an item. `rest:sequence`, `rest:item` and the `rest:` attributes on the
+elements are the envelope, not content. With the parameter `prettyPrint`, whatever its value, the
+answer is indented by JAPI-319's rule for pretty printing, as a JSON answer is.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1710,6 +1736,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-223 | See [REST-223 verification](#rest-223--commit-metadata-of-an-update). | partial |
 | REST-224 | See [REST-224 verification](#rest-224--value-and-extent-of-a-json-resource-read). | partial |
 | REST-225 | See [REST-225 verification](#rest-225--valid-time-parameters-when-creating-an-xml-resource). | proposed |
+| REST-226 | [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt) | enforced |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
