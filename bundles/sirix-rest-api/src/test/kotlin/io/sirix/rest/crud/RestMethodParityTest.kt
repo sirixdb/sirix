@@ -168,6 +168,30 @@ class RestMethodParityTest {
         }
     }
 
+    /** Every kind of JSON value arrives where the mode puts it: below, before or behind the array `[1]`. */
+    @Test
+    @Verifies("REST-223")
+    fun everyInsertedValueIsReadBackAtItsPlace() = runBlocking {
+        val format = WriteFormat.JSON
+        OfflineRestServer.withHttp(directory) { client, port ->
+            var row = 0
+            for (payload in format.payloads + listOf("1.5", "-12345678901234567890", "false", "\"\"", "[]", "{}")) {
+                val expected = mapOf(
+                    "asFirstChild" to "[[$payload,1],2]", "asLeftSibling" to "[$payload,[1],2]", "asRightSibling" to "[[1],$payload,2]"
+                )
+                assertEquals(expected.keys, format.modes.toSet())
+                for ((mode, document) in expected) {
+                    val path = "/db/v${row++}"
+                    CommitMetadataSupport.create(client, port, format, path, "")
+                    val written = CommitMetadataSupport.update(client, port, format, path, mode, "", payload)
+                    assertEquals(200, written.statusCode(), "$mode $payload: ${written.bodyAsString()}")
+                    val stored = client.get(port, HOST, path).putHeader("Accept", format.contentType).send().coAwait()
+                    assertEquals(document, stored.bodyAsString(), "$mode $payload")
+                }
+            }
+        }
+    }
+
     /** A writer that commits automatically would publish parts of a subtree of this size. */
     @ParameterizedTest(name = "{0}")
     @EnumSource(WriteFormat::class)

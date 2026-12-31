@@ -541,7 +541,7 @@ constructor or its import fails, the database MUST be gone.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/AbstractSerializer.java):`serializeRevision`; [JsonLimitedSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonLimitedSerializer.java):`call`; [JsonRecordSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonRecordSerializer.java):`serializeWithParentWrapper`
-- **Verified by:** [AbsentNodeSerializationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/AbsentNodeSerializationTest.java)
+- **Verified by:** [AbsentNodeSerializationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/AbsentNodeSerializationTest.java); [JsonReadCommandTest.kt](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/commands/JsonReadCommandTest.kt):`anAbsentNodeIsRefused`
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** The serializers wrote the whole document, and with a limit nothing, for a start node the revision does not hold ([write-up](../docs/postmortems/2026-12-rest-refusals.md)). Before a refusal in a series of revisions, the revisions in front of it and the head of the refused one may already be written; checking all of them first would open every revision twice. The cursor of a record page (`JsonRecordSerializer.startNodeKey`) is no start node: behind a cursor that is not there no record follows, and the page is empty.
 

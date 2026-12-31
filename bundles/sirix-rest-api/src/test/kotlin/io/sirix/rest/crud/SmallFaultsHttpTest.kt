@@ -11,6 +11,7 @@ import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
@@ -103,6 +104,34 @@ internal class SmallFaultsHttpTest {
             val posted = send(HttpMethod.POST, route, body.encode())
             assertEquals(setOf("results", "plan"), posted.bodyAsJsonObject()!!.fieldNames(), "$body: ${posted.bodyAsString()}")
         }
+    }
+
+    /** Each stage a request names is the plan it promises, in any letter case; without one it is the optimized plan. */
+    @Test
+    @Verifies("REST-228")
+    fun thePlanIsTheOneOfTheRequestedStage() = live {
+        put("/j/r", """[{"a":1,"b":1},{"a":2,"b":2}]""")
+        val join = "for \$i in jn:doc('j','r')[], \$k in jn:doc('j','r')[] where \$i.a eq \$k.b and \$i.a gt 1 return \$k.a"
+        suspend fun plan(query: String, stage: String) = send(
+            HttpMethod.GET, "/?query=${URLEncoder.encode(query, StandardCharsets.UTF_8)}&plan=true$stage"
+        ).bodyAsJsonObject()!!.getJsonObject("plan")
+
+        val both = plan(join, "&planStage=both")
+        assertNotEquals(both.getJsonObject("parsed"), both.getJsonObject("optimized"))
+        assertEquals(both.getJsonObject("parsed"), plan(join, "&planStage=parsed"))
+        assertEquals(both.getJsonObject("parsed"), plan(join, "&planStage=PARSED"))
+        for (stage in listOf("", "&planStage=optimized", "&planStage=unknown")) {
+            assertEquals(both.getJsonObject("optimized"), plan(join, stage), stage)
+        }
+        // The optimizer decided about the join, and has nothing to decide about a sum.
+        val decided = plan(join, "&planStage=candidates")
+        assertEquals(setOf("parsed", "optimized", "candidates"), decided.fieldNames())
+        assertTrue("Join" in decided.getValue("optimized").toString() && "Join" !in decided.getValue("parsed").toString())
+        assertEquals(decided.getValue("optimized"), decided.getJsonObject("candidates").getValue("chosenPlan"))
+        assertEquals(
+            JsonObject().putNull("chosenPlan").put("candidates", JsonArray()),
+            plan("1+1", "&planStage=candidates").getJsonObject("candidates")
+        )
     }
 
     /** The limit of REST-224 with every form of metadata: one JSON value, and never more of them than plain. */

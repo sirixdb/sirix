@@ -1,20 +1,30 @@
 package io.sirix.rest.crud
 
+import io.sirix.exception.SirixIOException
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpMethod
 import io.vertx.ext.web.client.HttpResponse
 import io.vertx.ext.web.client.WebClient
 import io.vertx.kotlin.coroutines.coAwait
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
+import java.io.EOFException
+import java.io.IOException
+import java.net.Socket
 import java.nio.file.Path
 
 /**
@@ -114,7 +124,7 @@ internal class RefusalStatusHttpTest {
 
     @Test
     @Verifies("REST-227")
-    fun aBodyThatCannotBeParsedIsRefused() = refused(400, listOf("{", "[1,", "nope", "{\"a\" 1}", "[1]]", "[1] [2]", "1 2", "'a'").flatMap { body ->
+    fun aBodyThatCannotBeParsedIsRefused() = refused(400, listOf("{", "[1,", "nope", "{\"a\" 1}", "[1]]", "[1] [2]", "1 2", "null 1", "1 {\"a\":1}", "{} {}", "'a'").flatMap { body ->
         listOf(
             Case(HttpMethod.PUT, "/j/new", body, JSON),
             Case(HttpMethod.PUT, "/j/r", body, JSON),
@@ -144,6 +154,46 @@ internal class RefusalStatusHttpTest {
     fun aLongBodyIsRefusedAtItsFirstFault() {
         val rest = "1,".repeat(1_500_000)
         refused(400, listOf("[1] [${rest}1]", "1 $rest", "[1,,$rest").map { Case(HttpMethod.PUT, "/j/new", it, JSON) })
+    }
+
+    /** A refused import holds neither the resource nor the database: both can be written and removed at once. */
+    @Test
+    @Verifies("REST-227")
+    fun aRefusedBodyHoldsNothingOpen() = live {
+        for ((database, type, valid) in listOf(Triple("j", JSON, "[1]"), Triple("x", XML, "<a/>"))) {
+            for (resource in listOf("r", "new")) {
+                assertEquals(400, send(Case(HttpMethod.PUT, "/$database/$resource", "<a>[", type)).statusCode(), database)
+                assertEquals(400, send(Case(HttpMethod.POST, "/$database/r?nodeId=1&insert=asFirstChild", "<a>[", type)).statusCode(), database)
+            }
+            assertTrue(send(Case(HttpMethod.PUT, "/$database/new", valid, type)).statusCode() in 200..201, database)
+            assertEquals(204, send(Case(HttpMethod.DELETE, "/$database")).statusCode(), database)
+        }
+        assertEquals("""{"databases":[]}""", listing())
+    }
+
+    /** This client writes its whole request before it reads a byte, as a script that uploads a file may. */
+    @Test
+    @Verifies("REST-227")
+    fun aClientThatWritesTheWholeBodyFirstSeesTheRefusal() = runBlocking {
+        OfflineRestServer.withHttp(directory) { _, port -> withContext(Dispatchers.IO) {
+            val body = ("[1] [" + "1,".repeat(8_000_000) + "1]").toByteArray()
+            Socket(CommitMetadataSupport.HOST, port).use { socket ->
+                socket.soTimeout = 60_000
+                val head = "PUT /j/new HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\n\r\n"
+                val written = async { runCatching { socket.getOutputStream().run { write(head.toByteArray()); write(body); flush() } } }
+                assertTrue(withTimeoutOrNull(60_000) { written.await() } != null, "the server takes the rest of the body")
+                assertEquals("HTTP/1.1 400 Bad Request", socket.getInputStream().bufferedReader().readLine())
+            }
+        } }
+    }
+
+    /** Only the parser's own failure is the client's: a damaged file or a full disk is not a bad request. */
+    @Test
+    @Verifies("REST-227")
+    fun anotherFailureWhileABodyIsReadIsNotTheClients() {
+        for (failure in listOf(IOException("disk full"), SirixIOException(EOFException("damaged page")), IllegalStateException())) {
+            assertSame(failure, assertThrows(Exception::class.java) { readingBody { throw failure } })
+        }
     }
 
     @Test

@@ -5,6 +5,7 @@ import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.access.DatabaseType
+import io.sirix.rest.crud.malformedBody
 import io.sirix.rest.crud.openDatabaseOrRefuse
 import io.sirix.rest.crud.readingBody
 import io.vertx.core.buffer.Buffer
@@ -252,7 +253,11 @@ class JsonCreate(
                 // Resume request AFTER handlers are attached
                 ctx.request().resume()
                 // Await the future (suspends until processing is complete)
-                readingBody { future.coAwait() }
+                try {
+                    future.coAwait()
+                } catch (e: Exception) {
+                    throw malformedBody(e) ?: e
+                }
             }
             // #region debug trace
             debugLog("shredder_completed")

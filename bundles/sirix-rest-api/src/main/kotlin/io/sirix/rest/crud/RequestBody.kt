@@ -16,7 +16,7 @@ import javax.xml.stream.XMLStreamException
  * REST-227: runs [read], which parses the body of the request, and refuses a body its parser cannot read
  * with 400 and the parser's own message. Every other failure passes unchanged.
  */
-internal inline fun <T> readingBody(read: () -> T): T = try {
+internal fun <T> readingBody(read: () -> T): T = try {
     read()
 } catch (e: Exception) {
     throw malformedBody(e) ?: e

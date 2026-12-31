@@ -9,8 +9,10 @@ import io.sirix.service.json.serialize.JsonReadFixture
 import io.sirix.service.json.serialize.JsonReadModel
 import io.sirix.service.json.serialize.JsonReadModel.Metadata
 import io.sirix.service.json.serialize.JsonReadModel.Read
+import io.sirix.service.json.shredder.JsonShredder
 import io.sirix.spec.Verifies
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -51,6 +53,26 @@ internal class JsonReadCommandTest {
             Databases.removeDatabase(database)
         }
         assertEquals(emptyList<String>(), wrong)
+    }
+
+    /** A key the revision does not hold is refused; it does not print the whole document instead. */
+    @Test
+    @Verifies("JAPI-313")
+    fun anAbsentNodeIsRefused() {
+        val database = directory.resolve("absent")
+        Databases.createJsonDatabase(DatabaseConfiguration(database))
+        Databases.openJsonDatabase(database).use { db ->
+            db.createResource(ResourceConfiguration.newBuilder("res").build())
+            db.beginResourceSession("res").use { session ->
+                session.beginNodeTrx().use { it.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""{"a":[1,2]}""")) }
+            }
+        }
+        for (metadata in listOf(Metadata.NONE, Metadata.FULL)) {
+            val refusal = assertThrows(IllegalArgumentException::class.java) {
+                print(database, Read.of(metadata, 99, null, null, null, false))
+            }
+            assertEquals("Node 99 does not exist in revision 1", refusal.message, metadata.name)
+        }
     }
 
     private fun reads(model: JsonReadModel): List<Read> = buildList {
