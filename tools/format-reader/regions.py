@@ -9,7 +9,7 @@ from wire import Cursor, bits_lsb, require
 
 NUMBER, STRING, NAME_KEY, BOOLEAN, SKETCH, BOUNDS, ORDINAL, DOUBLE = 0, 1, 4, 5, 8, 9, 10, 11
 # From this width on a lane holds the values themselves in 64 bits, not their distance from the smallest.
-WHOLE_WIDTH = 63
+WHOLE_WIDTH = 57
 
 
 def region_table(c: Cursor) -> dict:

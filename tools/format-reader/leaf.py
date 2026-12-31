@@ -80,26 +80,27 @@ def key_column(raw: bytes, keys: list) -> list:
 
     Form 0x08: a bit for "as the record before", else the step from the key before. The first follows a none, -1.
     Form 0x10: a code for each record. 0 none, 1 a fixed distance, 2 as the record before, 3 a distance of its own.
+    With 0x20 the bits or codes are runs: u8 count, and u8 code and uvarint length of each.
     """
     c = Cursor(raw)
     form = c.u8()
-    if form == 0x08:
-        require(c.u16be() == len(keys), "a key column of another length")
-        last, out = -1, []
-        for same in bits_lsb(c.take((len(keys) + 7) // 8), len(keys), 1, 0):
-            last += 0 if same else c.svarint()
-            out.append(None if last == -1 else last)
-        c.finish("a key column")
-        return out
-    require(form == 0x10, f"key column form {form:#x}")
+    require(form in (0x08, 0x10, 0x28, 0x30), f"key column form {form:#x}")
     n = c.u16be()
     require(n == len(keys), "a key column of another length")
-    usual = c.svarint()
-    codes = bits_lsb(c.take((2 * n + 7) // 8), n, 2, 0)
-    out, last = [], None
+    usual, bits = (c.svarint(), 2) if form & 0x10 else (0, 1)
+    if form & 0x20:
+        runs = [(c.u8(), c.uvarint()) for _ in range(c.u8())]
+        require(sum(k for _, k in runs) == n and all(code >> bits == 0 for code, _ in runs), "the runs of a key column")
+        codes = [code for code, k in runs for _ in range(k)]
+    else:
+        codes = bits_lsb(c.take((bits * n + 7) // 8), n, bits, 0)
+    out, last = [], None if form & 0x10 else -1
     for key, code in zip(keys, codes):
-        last = (None if code == 0 else key + usual if code == 1 else last if code == 2 else key + c.svarint())
-        out.append(last)
+        if bits == 1:
+            last += 0 if code else c.svarint()
+        else:
+            last = None if code == 0 else key + usual if code == 1 else last if code == 2 else key + c.svarint()
+        out.append(None if last == -1 else last)
     c.finish("a key column")
     return out
 
@@ -108,21 +109,22 @@ def path_column(raw: bytes) -> dict:
     """Slot -> number of the path node."""
     c = Cursor(raw)
     n = c.u8()
-    lane = 8
+    lane = 0
     if n:
         paths = [c.i32() for _ in range(n)]
     else:
-        lane = c.u8()
-        require(lane in (0x08, 0x0C), f"form {lane:#x} of the short path column")
-        n = c.uvarint()
-        low = c.i32()
-        paths = [low + c.uvarint()]
-        while len(paths) < n:
-            paths.append(paths[-1] + c.svarint())
+        lane = c.u8()  # Bits 0-1: 1 or 2 bytes a number. 2: runs of positions. 3: steps instead of distances to the lowest.
+        require(lane & ~0x0D == 0, f"form {lane:#x} of the short path column")
+        width, n, low = 1 << (lane & 1), c.u8(), c.i32()
+        paths = [int.from_bytes(c.take(width), "little") for _ in range(n)]
+        if lane & 0x08:
+            for i in range(1, n):
+                paths[i] = paths[i - 1] + (paths[i] >> 1 ^ -(paths[i] & 1))
+        paths = [low + p for p in paths]
         require(min(paths) == low, "a path column with another smallest path")
     count = c.u16()
     bitmap = c.take(128)
-    if lane == 8:
+    if not lane & 0x04:
         ids = list(c.take(count))
     else:
         ids, v = [], 0
