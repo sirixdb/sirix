@@ -701,12 +701,12 @@ Where a removal, a move or a replacement takes a node from between two texts, th
 What a load stores is the content of the document by the [XML Information Set](https://www.w3.org/TR/xml-infoset/), after the parser has done what [XML 1.0](https://www.w3.org/TR/xml/) demands of it. This holds for every way in: `insertSubtreeAsFirstChild`, `insertSubtreeAsLeftSibling`, `insertSubtreeAsRightSibling` and `replaceNode(XMLEventReader)`, `XmlShredder`, `FMSEImport`, `xn:load`, `xn:replace-resource-from`, `xn:import`, REST, the MCP server, the shell and the command-line client.
 
 1. **Text.** Every run of character data between two items of markup that are stored MUST be stored as one text with every character, white space at its ends included. How the parser divides the run, a CDATA section, a character reference and a replaced entity reference among its parts, MUST NOT matter. An empty run is no text.
-2. **Text of white space only.** Such a run inside the root element, indentation included, MUST be kept as any other text. Only a document type definition that the loader reads and that declares the element to have element content makes it no content; it is then left out.
+2. **Text of white space only.** Such a run inside the root element, indentation included, MUST be kept as any other text. Only a document type definition that declares the element to have element content makes it no content; it is then left out ([JAPI-320](#japi-320--one-interpretation-of-a-document-type-definition)).
 3. **Comments and processing instructions.** Each MUST be stored where it stands, before the root element, inside it and after it, a comment with every character and an empty one too.
 4. **Outside the root element of a whole document** (a reader that reported `START_DOCUMENT`), white space is markup by XML 1.0 (`Misc`) and MUST NOT be stored. White space at a document-node insertion target MUST NOT be stored either. A fragment reader that reported no `START_DOCUMENT` MUST keep white space before its first element or in a text-only fragment when inserted inside an element, unless `dropWhitespaceOnlyText` was requested.
 5. **Changes XML 1.0 demands** are no loss: CR LF and CR become LF (2.11), a literal tab or line break in an attribute value becomes a space (3.3.3). One written as a character reference MUST be kept.
-6. **Not stored,** because the data model has no place for them: the XML declaration, the document type declaration, the division of a text into CDATA sections and references, the order of the attributes of an element, and the difference between `<p></p>` and `<p/>`.
-7. **An entity reference** that the loader does not replace MUST make the load fail. It MUST NOT vanish.
+6. **Not stored,** because the data model has no place for them: the XML declaration, the document type declaration (JAPI-320 says what of it is applied), the division of a text into CDATA sections and references, the order of the attributes of an element, and the difference between `<p></p>` and `<p/>`.
+7. **An entity reference** that the loader does not replace MUST make the load fail. It MUST NOT vanish. JAPI-320 says which are replaced.
 8. **Encoding.** Bytes, a file for one, MUST be decoded as the document says (XML 1.0, 4.3.3). A string is already decoded: its characters are the document, an encoding it declares MUST NOT change them, and a byte order mark at its start is skipped. A character XML 1.0 does not allow, half of a surrogate pair among them, MUST make the load fail. It MUST NOT be replaced by another.
 
 **How much is read.** From a reader that starts at the start of a document the load MUST read to its end. A document that is not well-formed after its root element therefore fails and stores nothing. From a reader that starts elsewhere the load takes the items before the next element, that element, and stops behind its end tag, so a caller can load one element out of a longer stream.
@@ -734,6 +734,43 @@ A document written out and parsed again MUST have the content that is stored, it
 3. A comment and a processing instruction MUST be written with exactly their characters. `SAXSerializer` MUST report a comment to a content handler that is also a `LexicalHandler`, and MUST NOT report it as character data to any handler.
 
 **Pretty printing** adds line breaks and indentation, so it is not exact. It MUST add them only inside an element that has no text among its children, and at the top level. Inside an element that has one, and everywhere below it, everything MUST be written as it is stored: a sentence that runs through inline elements keeps its spaces and gets no others, and a document stored with its indentation is not indented twice.
+
+### JAPI-320 — One interpretation of a document type definition
+
+- **Level:** MUST
+- **Status:** designed
+- **Since:** 1.0
+- **Code:** [XmlShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/XmlShredder.java); [XmlDocumentParser.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDocumentParser.java)
+- **Verified by:** No existing test mapped.
+- **Evidence class:** design
+- **Gap/note:** Until this requirement `xn:load`, the shell and the store functions read a document with a parser that applied the internal subset and opened every external entity it named; the library, `xn:import`, REST and the command line read it with one that left out declared attribute defaults without a message; REST queries and the MCP server refused every document type declaration.
+
+A document type definition (DTD) decides part of a document's content: the text behind an entity reference, attributes the document does not write, how an attribute value is normalized, and which white space is no content. The same text MUST have the same outcome by every way in that [JAPI-318](#japi-318--a-load-keeps-the-content-of-an-xml-document) names, and by `bit:load`, `bit:parse` and a store function that is given a parser: the same stored content, or a refusal. The outcome is the one [XML 1.0, 5.1](https://www.w3.org/TR/xml/#proc-types) demands of a processor that does not validate and reads no external entity.
+
+**The internal subset is applied.** The load MUST read all of its declarations, those a parameter entity of the internal subset holds included, and MUST
+
+1. replace a reference to an internal general entity, in content and in an attribute value, by its replacement text, markup included (4.4). The first declaration of a name is the one that counts (4.2);
+2. add an attribute that is declared with a default or a fixed value and that the start tag does not write (3.3.2), with its declared value, normalized. The first declaration of an attribute counts (3.3). Its prefix is bound by the declarations in scope at the element;
+3. normalize the value of an attribute by its declared type (3.3.3): white space becomes spaces, and for every type but `CDATA` spaces at the ends are left out and runs of them become one;
+4. leave out a run of text that is only white space in an element whose declared content model holds elements only, as JAPI-318 says. A run that holds another character, or a CDATA section, is content and is kept whole. An element with no declaration, `EMPTY`, `ANY` or mixed content keeps every run.
+
+`xml:id` is an attribute like any other: it is normalized as an ID only if it is declared as one, and its uniqueness is not checked. `xml:space` that the internal subset supplies has its meaning for `dropWhitespaceOnlyText`. The document is not validated.
+
+**Nothing outside the document is read.** No load opens a file, a connection or any other resource that a document names. This holds for the external subset, for external parameter entities and for external general entities, whatever the scheme of their identifier and whatever the program or the JVM configured.
+
+**What is not supported is refused by name.** The load MUST fail, store nothing and name the construct in its message when the document has
+
+1. an external subset, unless the document declares `standalone="yes"`. By that declaration (2.9) no declaration outside the document changes its content, so the load ignores the subset and is still exact. A reference to an entity that only the subset could declare fails;
+2. a reference to an external parameter entity, or to an external general entity. A declaration nobody refers to does no harm;
+3. an attribute of the declared type `ENTITY`, `ENTITIES` or `NOTATION`, written or supplied. Its value is a name whose meaning, an unparsed entity or a notation, stands only in the declarations, and those are not stored;
+4. a namespace declaration that only the DTD supplies (`<!ATTLIST p xmlns CDATA #FIXED "u">`), unless the same binding is in scope at the element without it. The refusal stands in for the many wrong names that would be stored otherwise;
+5. a supplied attribute whose prefix is not bound, or that has the expanded name of another attribute of the element ([Namespaces in XML 1.0, 6.3](https://www.w3.org/TR/xml-names/#uniqAttrs)).
+
+**Expansion is bounded.** One document MUST NOT make the load do work without bound. The load MUST refuse an entity that contains a reference to itself, directly or not (4.1), and a document that needs more than 64,000 entity replacements, or more than 1,000,000 characters of replacement text in all; that declares more than 1,000 attributes for one element type, or more than 200 with a default value; or whose supplied attributes have more characters, names and values together, than 1,000,000 and 1,000 for each element read. These numbers are the same for every way in, and JVM properties do not move them.
+
+**Not stored** are the declarations themselves: the name of the document type, its identifiers, the declared types of attributes (that an attribute is an ID, for one), notations, unparsed entities, comments and processing instructions inside the declaration. An attribute that was supplied is stored like one that was written.
+
+**Work.** The load looks at the characters before the root element once to see whether there is a declaration. A document without one MUST be read as if this requirement did not exist: no further pass, no work and no allocation for each element, attribute or text.
 
 ## Replacement rationale (informative)
 
@@ -793,3 +830,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-317 | [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java) | partial |
 | JAPI-318 | See [JAPI-318 verification](#japi-318--a-load-keeps-the-content-of-an-xml-document). | partial |
 | JAPI-319 | See [JAPI-319 verification](#japi-319--writing-out-an-xml-document-keeps-its-content). | partial |
+| JAPI-320 | See [JAPI-320 verification](#japi-320--one-interpretation-of-a-document-type-definition). | designed |
