@@ -299,7 +299,9 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       throw new IllegalStateException("Overflow descriptor for node " + nodeKey
           + " was bound as an inline value instead of resolving its OverflowPage");
     }
-    this.value = NumberNode.deserializeNumberFromSegment(page, payloadStart);
+    final MemorySegmentBytesIn bytesIn = new MemorySegmentBytesIn(page);
+    bytesIn.position(payloadStart);
+    this.value = NodeKind.deserializeNumber(bytesIn);
     this.valueParsed = true;
   }
 

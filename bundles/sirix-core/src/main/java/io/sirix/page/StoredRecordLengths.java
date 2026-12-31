@@ -106,6 +106,9 @@ final class StoredRecordLengths {
       final long pageKey) {
     final long entry = PageLayout.getDirEntry(page, slot);
     final int kindId = PageLayout.dirEntryNodeKindId(entry);
+    if (!deweyIds && FORM[kindId] == NOTHING) {
+      return;
+    }
     final long base = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
     final int length = PageLayout.dirEntryDataLength(entry);
     if (deweyIds || !fitsPlainly(page, base, base + length, kindId)) {
@@ -114,15 +117,12 @@ final class StoredRecordLengths {
   }
 
   /**
-   * Whether a record without a DeweyID is intact, by the few loads that answer it for nearly every
-   * record: it has no length, or one of a single byte. A page has up to 1,024 records, so the full
-   * check with its refusals is left to those that do not pass here.
+   * Whether a record with a payload and without a DeweyID is intact, by the few loads that answer it
+   * for nearly every record: a length of a single byte. A page has up to 1,024 records, so the full check
+   * with its refusals is left to those that do not pass here.
    */
   private static boolean fitsPlainly(final MemorySegment memory, final long base, final long end, final int kindId) {
     final byte form = FORM[kindId];
-    if (form == NOTHING) {
-      return true;
-    }
     final long fields = base + FIELDS[kindId];
     if (fields >= end) {
       return false;

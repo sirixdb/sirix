@@ -2803,10 +2803,15 @@ public enum NodeKind implements DeweyIdSerializer {
   }
 
   private static BigInteger deserializeBigInteger(final BytesIn<?> source) {
-    final long length = source.readStopBit();
-    final byte[] bytes = new byte[StoredLength.require(length, source.remaining(), "number")];
+    final byte[] bytes = new byte[bigIntegerLength(source)];
     source.read(bytes);
     return new BigInteger(bytes);
+  }
+
+  /** A method of its own keeps the decoder of a number small enough to be compiled into its callers. */
+  private static int bigIntegerLength(final BytesIn<?> source) {
+    final long length = source.readStopBit();
+    return StoredLength.require(length, source.remaining(), "number");
   }
 
   /**
