@@ -21,8 +21,10 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -85,7 +87,7 @@ final class LaneAgentTest {
 
   @ParameterizedTest
   @NullAndEmptySource
-  void withoutAFileOnlyTheRecordIsLeftOut(final String argument) throws Exception {
+  void withoutAFileOnlyTheRecordIsLeftOut(final @Nullable String argument) throws Exception {
     final LoadingMachine machine = new LoadingMachine(LIMITS, COVERAGE, EXECUTOR);
     LaneAgent.premain(argument, machine.instrumentation());
     assertEquals(Set.of(LIMITS, EXECUTOR), machine.changed.keySet());
@@ -148,7 +150,7 @@ final class LaneAgentTest {
 
     /** The changed class, in a loader that takes everything else from this JVM. */
     Class<?> load(final String name) throws ClassNotFoundException {
-      final byte[] bytes = changed.get(name);
+      final byte[] bytes = Objects.requireNonNull(changed.get(name), name);
       return new ClassLoader(LaneAgentTest.class.getClassLoader()) {
         @Override
         protected Class<?> loadClass(final String wanted, final boolean resolve) throws ClassNotFoundException {
