@@ -22,4 +22,11 @@
   task or the thread, none stopped it, and none failed a step behind the hardening but in front of the publication.
 - Regression test: `BackgroundCommitFailureConformanceTest`, `BackgroundCommitTest`, `BoundedParallelPassTest`. On the
   old code `aCommitDoesNotNeedAThreadOfTheCommonPool` waits until its time limit.
+- Two faults of the repair itself, found by its later tests:
+  - A part that failed with an unknown outcome was fenced behind the attempt to close its storage writer. That attempt
+    leaves an unfenced writer open, and nobody closed it afterwards, so one buffer outside the heap was lost each
+    time. The part closes it behind the fence now, and the fixture of the tests compares the lent buffers before and
+    after every case. Until then the tests looked only at the open files.
+  - A refused task that the calling thread then could not finish was reported with that failure itself unless a
+    durability barrier had failed. TXN-705 clause 2 asks for the unknown outcome in both cases.
 - Lesson: see [the lessons](../LESSONS.md), "A wait for another thread".
