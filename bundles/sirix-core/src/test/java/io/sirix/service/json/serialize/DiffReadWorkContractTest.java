@@ -125,6 +125,28 @@ final class DiffReadWorkContractTest extends CoreDiffReadFixture {
     unobserved.readerClosed();
   }
 
+  /** REST-310: noticing a closed connection stays a small, fixed share of the record reads. */
+  @Test
+  void anOpenConnectionIsAskedForAtMostOncePerHundredAndTwentyEightRecordReads() {
+    history("asked", HashType.NONE, false, "[0]", writer -> {
+    });
+    final AtomicInteger asked = new AtomicInteger();
+    final var work = new DiffReadWork(() -> {
+      asked.incrementAndGet();
+      return false;
+    }, null);
+    try (var database = Databases.openJsonDatabase(databasePath());
+        var session = database.beginResourceSession("asked");
+        var reader = session.beginNodeReadOnlyTrx(1)) {
+      final int reads = 12_800;
+      for (int i = 0; i < reads; i++) {
+        work.position(1, reader);
+      }
+      assertTrue(asked.get() > 0, "control: the reads do ask");
+      assertTrue(asked.get() <= reads / 128, "questions asked: " + asked.get());
+    }
+  }
+
   @Test
   void cancellationBeforeAndDuringAnExternalCallbackStopsTheCaller() {
     final AtomicBoolean cancelled = new AtomicBoolean(true);
