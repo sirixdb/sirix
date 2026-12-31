@@ -23,6 +23,7 @@ import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -443,6 +444,30 @@ final class RefusedMutationTest {
         }), xml("replace namespace with duplicate", RefusedMutationTest::xmlNamespace, (w, r) -> {
           r.moveToFirstChild();
           r.moveToNamespace(1);
+          w.replaceNode(r);
+        }),
+        xml("replace attribute with invalid name", RefusedMutationTest::xmlAttribute,
+            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(new QNm("bad name"), "v")),
+        xml("replace attribute with invalid value", RefusedMutationTest::xmlAttribute,
+            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(new QNm("n"), "\uD800")),
+        xml("replace attribute at an element", XmlNodeTrx::moveToFirstChild,
+            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(new QNm("n"), "v")),
+        xml("replace attribute with element", RefusedMutationTest::xmlAttribute, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
+        }), xml("replace namespace with element", RefusedMutationTest::xmlNamespace, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
+        }), xml("replace document with element", w -> {
+        }, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
+        }), xml("replace root with element after a top-level PI", w -> {
+          w.moveToFirstChild();
+          w.insertPIAsLeftSibling("pre", "v");
+          w.moveToRightSibling();
+        }, (w, r) -> {
+          r.moveToFirstChild();
           w.replaceNode(r);
         }), xml("copy left sibling of document", w -> {
         }, (w, r) -> {

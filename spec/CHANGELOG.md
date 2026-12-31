@@ -24,6 +24,9 @@
   text that was compressed with FSST no longer keeps a page in the slotted form by itself.
 - Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write): it says that the
   path summary stays consistent also after a transaction has written pages before its commit.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
+  at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
+  the root element with it, stood below the node they should stand beside.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
   [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
   Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page
