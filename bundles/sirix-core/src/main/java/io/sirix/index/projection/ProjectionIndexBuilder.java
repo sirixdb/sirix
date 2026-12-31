@@ -124,9 +124,9 @@ public final class ProjectionIndexBuilder {
   private boolean[] segmentColumns = new boolean[0];
 
   /**
-   * Resolved pathNodeKeys of the projection root (e.g. {@code $doc[]}). Multi-PCR roots — the same
-   * path shape under sibling subtrees — are supported: every node whose pathNodeKey is in this set is
-   * a record (set) root.
+   * Resolved pathNodeKeys of the projection root (e.g. {@code /[]}). Multi-PCR roots — the same path
+   * shape under sibling subtrees — are supported. A PCR match still requires the node-kind admission
+   * described on this class.
    */
   private final LongSet rootPathNodeKeys;
   private final boolean arrayElementRoot;

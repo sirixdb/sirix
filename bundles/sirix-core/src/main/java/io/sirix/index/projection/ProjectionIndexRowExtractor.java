@@ -80,7 +80,7 @@ public final class ProjectionIndexRowExtractor {
   /** Declared source type per column; XML lexical conversion must retain this provenance. */
   private final Type[] fieldTypes;
 
-  /** The declared record-root path, kept for membership refresh after XML renames/moves. */
+  /** The declared record-root path, kept for membership refresh as the path summary changes. */
   private final Path<QNm> rootPath;
 
   /** Per-field column kind, index-aligned with projection fields. */
