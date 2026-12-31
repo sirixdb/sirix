@@ -141,7 +141,7 @@ def strings(raw: bytes) -> Column:
     """Values are (stored bytes, whether FSST made them)."""
     c = Cursor(raw)
     encoding, column = c.u8(), Column(c.u8() == 1)
-    if encoding == 1:
+    if encoding in (0, 1):
         count, width = c.i32(), c.u8()
         tags = _tag_table(c, count)
         sizes = [c.i32() for _ in tags]

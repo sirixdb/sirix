@@ -16,7 +16,7 @@ KIND_NAMES = {
     AGGREGATE: "aggregate indexes", CHANGE_LOG: "change logs", HISTORY: "node-history page", VALUE: "value page",
 }
 # Which flags the 1.0 rules assign to a kind; 0x80 belongs to all (FMT-201, FMT-210, FMT-216, FMT-241, FMT-249).
-FLAGS = {RECORD: 0x40, HOT_LEAF: 0x41, OVERFLOW: 0x03, HISTORY: 0x4F}
+FLAGS = {RECORD: 0x43, HOT_LEAF: 0x41, OVERFLOW: 0x03, HISTORY: 0x4F}
 NO_KEY = -15
 
 

@@ -55,6 +55,9 @@ class Cursor:
     def u32(self) -> int:
         return self._scalar("<I", 4)
 
+    def u32be(self) -> int:
+        return self._scalar(">I", 4)
+
     def i32be(self) -> int:
         return self._scalar(">i", 4)
 
