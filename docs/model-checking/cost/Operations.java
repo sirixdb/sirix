@@ -64,6 +64,14 @@ public final class Operations {
       writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()),
           JsonNodeTrx.Commit.NO);
       writer.commit();
+      count(storage + " 1000 ordinary inserts", 20, 10, () -> {
+        for (int i = 0; i < STEPS; i++) {
+          writer.moveToDocumentRoot();
+          writer.moveToFirstChild();
+          writer.insertObjectAsFirstChild();
+        }
+      });
+      writer.rollback();
       for (final int records : new int[] {1, 200}) {
         count(storage + " commit of " + records + " records", 12, 8, () -> {
           for (int i = 0; i < records; i++) {
