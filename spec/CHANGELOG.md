@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
+  overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
+  number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
 - Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
   at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
   the root element with it, stood below the node they should stand beside.

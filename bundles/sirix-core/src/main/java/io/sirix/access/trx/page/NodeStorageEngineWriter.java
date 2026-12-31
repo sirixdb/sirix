@@ -2210,6 +2210,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         || reference.hasPendingPageWrite()) {
       throw new IllegalArgumentException("The staged OverflowPage reference must be fresh and unresolved");
     }
+    if (withHash) {
+      reference.requestOverflowChecksum();
+    }
 
     // A backend that cannot take a page ahead of the root (RAM) keeps it resident until the final
     // commit. The legacy append-at-physical-size profile can take it; it only cannot reuse the bytes
@@ -3744,6 +3747,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
       shadowRef.setKey(Constants.NULL_ID_LONG);
       shadowRef.clearHash();
+      if (sidePages.carriesHash[i]) {
+        shadowRef.requestOverflowChecksum();
+      }
       if (spillingStorageEpochs) {
         storagePageReaderWriter.writeSpilled(config, shadowRef, overflowPage, bgBuffer);
       } else {

@@ -30,7 +30,10 @@ package io.sirix.node;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.math.BigInteger;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -41,6 +44,8 @@ import java.util.Arrays;
  * @author Johannes Lichtenberger
  */
 public final class ByteArrayBytesIn implements BytesIn<byte[]> {
+
+  private static final VarHandle LONG_LE = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
   private final byte[] data;
   private int position;
@@ -113,6 +118,16 @@ public final class ByteArrayBytesIn implements BytesIn<byte[]> {
         | ((data[position + 7] & 0xFFL) << 56);
     position += 8;
     return value;
+  }
+
+  @Override
+  public long readUnsignedLong(final int width) {
+    if (data.length - position >= Long.BYTES) {
+      final long value = (long) LONG_LE.get(data, position);
+      position += width;
+      return value & (-1L >>> ((Long.BYTES - width) * Byte.SIZE));
+    }
+    return BytesIn.super.readUnsignedLong(width);
   }
 
   @Override

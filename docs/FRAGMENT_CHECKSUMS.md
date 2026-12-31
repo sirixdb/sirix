@@ -354,7 +354,7 @@ checksum lists, the reference blocks and the XML histories pass. The whole suite
 - Whoever makes the page that follows another sets its list with `OlderFragmentChecksums.ofSuccessor`, while the reference still has the key
   and the checksum of the head. A copy that is written in place of the same page takes the list over; a page without older
   fragments has none. `OlderFragmentChecksums.requireStorable` refuses a wrong count before the page is written.
-- Hash form 3 of a reference block replaces form 1. Overflow references still use form 1.
+- Hash form 3 of a reference block replaces form 1. Overflow references use form 4, a four-byte CRC32C of the stored image. This saves four bytes per reference. HOT side-map descriptor checksums retain their existing form.
 - Stores written by the other branch cannot be read. Golden pins and archives with a chain have to be made again.
 
 **The row form (page kind 22)** conflicts, besides the base, in three places of `NodeStorageEngineReader` and one each of

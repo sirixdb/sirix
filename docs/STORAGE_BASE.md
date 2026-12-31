@@ -16,6 +16,7 @@ In the order of their merges.
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
 | Joined format, as it went on | | `43d70d7c9` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Overflow references: CRC32C in four bytes, frame numbers of a shared width | FMT-249 | `82a9028b7` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
@@ -249,7 +250,8 @@ leaves of 4,128 bytes, and the merge of its limit for large values on the heap. 
 | Query suite, 6,785 tests in 473 classes (34 skipped) | the merged head | passed |
 | Clean processes of core and query, 476 tests; MCP, 165; REST without a network, 1,259 | the merged head | passed |
 | The proof, full size, new seeds | the merged head | 0 wrong, see below |
-| Mutation lane over all lines since `f1eddc979` | the merged head | query, REST, MCP and CLI done; core running, see [the mutants](#mutants-of-the-added-lines) |
+| Mutation lane over all lines since `f1eddc979` | the merged head and the repairs that the lane led to | done, no mutant left, see [the mutants](#mutants-of-the-added-lines) |
+| Core tests of XML, projections, DeweyIDs and node transactions, 7,781 tests (3 skipped); 178 allocation tests in clean processes | after the last repair | passed |
 
 The proof on the merged head has the sizes of the table above:
 
@@ -296,27 +298,57 @@ cover both sides now.
 
 ### All lines since `f1eddc979`, on the merged head
 
-| Module | Changed lines | Mutants | Killed | Endless wait, stopped | Killed out of the lane, with an entry | Left |
+| Module | Changed lines | Mutants | Killed | Endless loop or wait, stopped | With an entry | Left |
 |---|---:|---:|---:|---:|---:|---:|
 | Query | 365 | 64 | 63 | 1 | 0 | 0 |
 | REST, tests without Docker | 98 | 13 | 12 | 1 | 0 | 0 |
 | MCP | 55 | 9 | 9 | 0 | 0 | 0 |
 | CLI | 66 | 11 | 10 | 0 | 1 | 0 |
+| Core | 4,072 | 1,523 | 1,503 | 5 | 15 | 0 |
 
 - The first run left nine mutants of the query module alive. They showed cases without a test, and no wrong answer: a request for a
   single function of a single field (`TemporalAggregateSingleFunctionTest`); a refused name conflict with the writer on the document, or
   with a writer that the call opened itself, and the node that a replacement returns (`XmlNameConflictTest`). One case had a test that the
   lane did not know (`TemporalAggregateDerivedLagTest`).
-- Both endless waits are the effect of the mutant: a released document that is never let go, and a request that never gets an answer.
+- The endless waits of the query module and REST are the effect of the mutant: a released document that is never let go, and a request that never gets an answer.
 - The first run of the core module stopped before its first mutant. A static mock of `DeweyIDEncoder` made the allocation tests behind it
   fail; [the post-mortem](postmortems/allocation-test-beside-mocks.md) says how the test counts the calls now.
-- The core module, 51 files, is still running. What it showed so far: cases without a test in the aggregate parts, in the merge of
-  aggregate summaries, in the checks and counts that every call of the two writers makes first, and in the place where a copied JSON node
-  may stand. Each has a test now.
+- The entry of the CLI is a mutant that a test outside the lane kills. The 15 entries of the core are equivalent mutants: the same
+  answers and refusals, and at most one more step or one more row in memory, once for a call. Each has its reason in
+  `.github/mutation-dispositions.toml`.
+- The core module has 51 changed files. The lane over all of them at once finished 11 of its 49 parts in five hours, because each mutant
+  met every test that reaches its line. The numbers above are from smaller runs of the same lane on the code after the last repair: every
+  changed file, against the tests that belong to it. A mutant that such a run killed is killed by the whole suite as well. A mutant
+  that it left was run against further tests of its requirement.
+  What this is not: one complete run of the lane. `pr_mutation.py dispositions --check` finds a living mutant for each of the 15 entries, and
+  withholds its judgement because the reports are not from one complete run. The lane of the continuous integration still has to give it.
+- An older entry, for the log line in `NodeStorageEngineReader`, pointed to a place that a new parameter had moved. It is confirmed at its new place.
+- Of the five stopped mutants of the core, four count without end in `TemporalAggregatePacking`, and one looks for a parent without end in
+  `JsonNodeTrxImpl`. Two of the killed ones ran out of memory in the same way.
+- The core run showed cases without a test: the aggregate parts and the merge of their summaries, the checks and counts that every call of
+  the two writers makes first, the place where a copied JSON node may stand, two HOT leaves whose union has exactly the largest size, the
+  release of an overflow page when its slot is written again, and the lending of a chunk by the page that holds it. Each has a test now.
 - It also found one wrong answer: an XML import with a comment or a processing instruction before its root element
   [stood in the wrong place](postmortems/xml-import-sibling-placement.md) when it was asked for as a sibling. It is repaired.
+- And one wrong count: a move or a new name in an XML document, refused while a projection was loading, had
+  [counted as a change before it was refused](postmortems/xml-refused-move-count.md). JSON already asked first. XML does now, at the price of
+  one pass over the listeners of the indexes for each move or new name.
 - Two pieces of code went because nothing depended on them: a second count of the lanes in `TemporalAggregateParts`, and a second store of
   a renumbered node in `XmlDeweyIDManager`, which the merge had brought back.
+
+### The lines of the shorter overflow references, 31 December
+
+The two commits that brought CRC32C and the frame numbers changed 362 lines in 16 files of the core. The lane makes 167 mutants of them; 165
+are killed, none left, and two have an entry: with exactly eight bytes left in a source, a number is read byte by byte instead of with one load.
+
+- The runs were small ones, as above: the changed classes against the tests of their requirement.
+- The first run left 19 alive. No wrong answer was among them, but cases without a test, which have one now: an offset without a frame number, a
+  checksum of another algorithm or one wider than four bytes, a page of another kind that asks for CRC32C (`OverflowReferenceRulesTest`,
+  `RAMStorageContractTest`, `FileChannelWriterEmptyPipelineTest`); a frame number read from an array with other bytes right behind it
+  (`BytesInReadUnsignedLongTest`); which pages the background writer marks for CRC32C (`AsyncFlushFailurePathTest`); and what the refusal of
+  a cut-off node-history page says.
+- A test of the store in memory had asked for the first page behind its array. Offsets in steps of eight had moved that page, so the test no longer
+  met it. It asks for the right one again.
 
 ## SonarQube
 

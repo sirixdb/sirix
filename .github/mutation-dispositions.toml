@@ -26,6 +26,7 @@
 # proposes their new identities for review.
 
 # TXN-921: lines of the exact text and number routes that PIT reports as SURVIVED.
+
 [[mutant]]
 class = "io.sirix.service.json.shredder.JsonPartitioner$RecordsArrayProbe"
 method = "captureKey"
@@ -218,7 +219,6 @@ checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
 
 # FMT-216 overflow frame decoders: diagnostic text of a refusal.
-
 [[mutant]]
 class = "io.sirix.page.ByteRunCodec"
 method = "decode"
@@ -328,7 +328,6 @@ path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.ja
 sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
 
 # SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
-
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
 method = "decodeCoreSafe"
@@ -410,7 +409,6 @@ same IllegalStateException. Valid frames take identical steps. On a refused fram
 ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
-
 [[mutant]]
 class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
 method = "decodeHeap"
@@ -647,7 +645,6 @@ because storedLength - position is negative. Ordinary and projection reads there
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
 # Cost-only or practically unreachable boundaries approved by the maintainer.
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "ensureMutableSlotMemory"
@@ -882,7 +879,6 @@ above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
 # RoutingContext.currentRoute() as Route rather than Route?.
-
 [[mutant]]
 class = "io.sirix.rest.Auth"
 method = "handle"
@@ -1141,7 +1137,6 @@ The call is kept deliberately as a guard on a data-safety path for a later brack
 without marking the transaction rollback-only; a comment at the call site says so."""
 
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
-
 [[mutant]]
 class = "io.sirix.cache.CompactImagePool"
 method = "blockBytesFor"
@@ -2540,7 +2535,6 @@ four bytes as the first word of the packed key tail, the mutant assembles the sa
 one through packedKeyByte; both return the same big-endian int."""
 
 # HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
 method = "requireAscendingWords"
@@ -2955,19 +2949,6 @@ justification = """The mutant reads a sixth byte when five have their high bit s
 is, the varint is refused: with a payload other than 0 the value is at least 2^35, beyond an int,
 with payload 0 the varint is not minimal, and with a high bit the loop ends. The byte lies in the
 slack that every caller keeps behind a list."""
-
-[[mutant]]
-class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-method = "getSlottedValue"
-descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [74]
-description = "negated conditional"
-kind = "equivalent"
-checked_at = "7399e7f1263ebc64e0f982af21d3bf1c1e61e9e2"
-justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
-property sets, and all it guards is one line in the log about a record that a page does not have. The method
-returns null behind it either way."""
 
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
@@ -4112,6 +4093,7 @@ writer stores one: every change adds at its start and takes the same away at its
 endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
 endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
 the mutant allocates one row that it does not read, once for the part."""
+
 # TXN-506: the limited wait for the lock of a write transaction.
 [[mutant]]
 class = "io.sirix.access.trx.node.TransactionExecutionLock"
@@ -4145,3 +4127,51 @@ announced itself first: the close then takes the free lock before it. The two wa
 TXN-506 gives neither a right to be first; clause 3 orders a waiting close only against changes that begin
 later, and those still wait. The other thread keeps its announcement and is next. The lock is taken by the
 same compare-and-set, so two threads never hold it."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "getSlottedValue"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [79]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "00a5da0d21f7eeb892443c8d01594a4847381b6d"
+justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
+property sets, and all it guards is one line in the log about a record that a page does not have. The method
+returns null behind it either way."""
+
+# FMT-249: the last number of a source that ends with it.
+[[mutant]]
+class = "io.sirix.node.MemorySegmentBytesIn"
+method = "readUnsignedLong"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "661230fe23f46ace438cfba9881617b98482ba22"
+justification = """The two differ at one input only: exactly eight bytes remain. The original then
+reads them with one load and masks what lies behind the number; the mutant takes the byte route that
+the method uses for fewer than eight bytes. Both return the same number for every width from 1 to 8,
+leave the position behind it and allocate nothing. Within CONV-201's boundary-step exception: a
+decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
+extra step there is a loop over at most eight bytes that are already in the same cache line or its
+neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.node.ByteArrayBytesIn"
+method = "readUnsignedLong"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "661230fe23f46ace438cfba9881617b98482ba22"
+justification = """The two differ at one input only: exactly eight bytes remain. The original then
+reads them with one load and masks what lies behind the number; the mutant takes the byte route that
+the method uses for fewer than eight bytes. Both return the same number for every width from 1 to 8,
+leave the position behind it and allocate nothing. Within CONV-201's boundary-step exception: a
+decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
+extra step there is a loop over at most eight bytes that are already in the same cache line or its
+neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""

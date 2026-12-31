@@ -184,7 +184,7 @@ final class NodeHistoryPagePropertyTest {
     return Combinators.combine(pages(), overflows).as((entries, keys) -> {
       final Object[] says = entries.clone();
       for (final long key : keys) {
-        says[(int) (key % SLOTS)] = new Overflow(key);
+        says[(int) (key % SLOTS)] = new Overflow(key * 8);
       }
       return says;
     }).list().ofMinSize(1).ofMaxSize(5);
