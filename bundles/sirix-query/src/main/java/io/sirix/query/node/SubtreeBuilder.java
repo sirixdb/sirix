@@ -153,9 +153,10 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   }
 
   /**
-   * Stores all parser items in source order, retaining the whitespace of a Brackit document parser. A
-   * following text is protected until completion; other destinations retain automatic commits.
-   * Boundary cleanup runs even if parsing fails, and query-deferred normalization stays deferred.
+   * Stores all parser items in source order. {@link XmlDocumentParser} reads the document of a
+   * Brackit document parser, as every other document (JAPI-320). A following text is protected until
+   * completion; other destinations retain automatic commits. Boundary cleanup runs even if parsing
+   * fails, and query-deferred normalization stays deferred.
    *
    * @param parser the content source
    * @throws DocumentException if parsing or insertion fails
@@ -166,7 +167,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
     final long mutationSequence = wtx.getMutationSequence();
     boolean success = false;
     try {
-      XmlDocumentParser.keepingWhitespace(parser).parse(this);
+      XmlDocumentParser.of(parser).parse(this);
       success = true;
     } finally {
       endContent(previous, mutationSequence, success);
@@ -175,7 +176,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
 
   @Override
   public void startMapping(final String prefix, final String uri) throws DocumentException {
-    namespaces.push(new QNm(uri, prefix, null));
+    namespaces.add(new QNm(uri, prefix, null));
   }
 
   @Override
@@ -211,7 +212,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
       processStartTag(name);
       // Ancestor bindings must not suppress local prefix rebindings or default namespace resets.
       while (!namespaces.isEmpty()) {
-        wtx.insertNamespace(namespaces.pop()).moveToParent();
+        wtx.insertNamespace(namespaces.remove()).moveToParent();
       }
       recordStartNode();
       final XmlDBNode node = new XmlDBNode(wtx, collection);

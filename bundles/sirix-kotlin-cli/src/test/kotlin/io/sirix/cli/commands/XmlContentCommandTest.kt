@@ -46,6 +46,31 @@ internal class XmlContentCommandTest {
         }
     }
 
+    /** A refused document is in no revision, whether it creates a resource or changes one. */
+    @Test
+    @Verifies("JAPI-320")
+    fun aDocumentTypeThatIsNotSupportedIsRefusedByName() {
+        val secret = Files.writeString(directory.resolve("secret"), "treasure")
+        val existing = directory.resolve("existing")
+        parseArgs(arrayOf("-l", existing.toString(), "create", "xml", "-r", RESOURCE, "-d", "<r/>"))!!.execute()
+        for ((index, refused) in XmlContent.refusedDocuments(secret.toUri().toString()).withIndex()) {
+            val file = Files.writeString(directory.resolve("in.xml"), refused.document)
+            val fresh = directory.resolve("fresh$index").toString()
+            for (arguments in listOf(
+                arrayOf("-l", fresh, "create", "xml", "-r", RESOURCE, "-d", refused.document),
+                arrayOf("-l", fresh + "file", "create", "xml", "-r", RESOURCE, "-df", file.toString()),
+                arrayOf("-l", existing.toString(), "update", refused.document, "-r", RESOURCE, "-im",
+                    "as-first-child", "-nid", "1")
+            )) {
+                val failure = assertThrows(RuntimeException::class.java) { parseArgs(arguments)!!.execute() }
+                val messages = generateSequence(failure as Throwable) { it.cause }.joinToString("\n") { "${it.message}" }
+                assertTrue(messages.contains(refused.named), messages)
+                assertFalse(messages.contains("treasure"), messages)
+            }
+            assertEquals(XmlContent.of("<r/>"), stored(existing))
+        }
+    }
+
     @Test
     @Verifies("JAPI-318")
     fun theOptionLeavesOutTextOfWhiteSpaceOnly() {

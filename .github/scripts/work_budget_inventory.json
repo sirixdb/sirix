@@ -73,7 +73,8 @@
     "io.sirix.budget.WriterListenerRetentionBudgetTest",
     "io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest",
     "io.sirix.budget.XmlHashRefreshWorkBudgetTest",
-    "io.sirix.budget.XmlLoadAllocationBudgetTest"
+    "io.sirix.budget.XmlLoadAllocationBudgetTest",
+    "io.sirix.budget.XmlReaderAllocationBudgetTest"
   ],
   "sirix-query": [
     "io.sirix.query.bench.bitemporal.BitemporalLoaderBudgetTest",
@@ -103,6 +104,7 @@
     "io.sirix.query.budget.ValidTimeRunWorkBudgetTest",
     "io.sirix.query.budget.ValidTimeSliceWorkBudgetTest",
     "io.sirix.query.budget.XmlAbsentValidTimeBoundAllocationBudgetTest",
+    "io.sirix.query.budget.XmlDocumentParserAllocationBudgetTest",
     "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest",
     "io.sirix.query.budget.XmlValidTimeScanAllocationBudgetTest"
   ],

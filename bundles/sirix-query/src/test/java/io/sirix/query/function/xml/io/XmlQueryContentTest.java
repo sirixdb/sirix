@@ -151,11 +151,7 @@ final class XmlQueryContentTest {
   @Verifies("JAPI-318")
   void aReferenceTheParserLeavesOutIsRefused() throws IOException {
     run(OTHER);
-    final Path declarations = Files.writeString(directory.resolve("p.dtd"), "<!ELEMENT p ANY><!ENTITY e 'x'>");
-    final String type = "<!DOCTYPE p SYSTEM '" + declarations.toUri() + "'>";
-    run("xn:load('db','r','" + source(type + "<p>a&e;b</p>") + "')");
-    assertEquals(XmlContent.of("<p>axb</p>"), stored("db", "r"));
-    final String source = source(type + "<p>a&unknown;b</p>");
+    final String source = source("<!DOCTYPE p [<!ENTITY % e ''>%e;]><p>a&unknown;b</p>");
     final QueryException refused =
         assertThrows(QueryException.class, () -> run("xn:load('db','lost','" + source + "')"));
     assertTrue(causes(refused).contains("unknown"), causes(refused));

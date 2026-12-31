@@ -17,7 +17,6 @@ import java.util.List;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLStreamConstants;
 
 /** Content validation before a load can create or write its target. */
 public final class ImportInput {
@@ -82,25 +81,29 @@ public final class ImportInput {
     }
   }
 
+  /** A text that starts like a document was meant as one, and what is wrong with it helps. */
+  private static QueryException invalidXml(final String content, final Exception failure) {
+    if (!content.stripLeading().startsWith("<")) {
+      return invalidContent("XML");
+    }
+    return new QueryException(failure, ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE, "The inline XML content is refused: %s",
+        failure.getMessage());
+  }
+
   public static void validateXml(final String content) {
+    // The load reads the content by the same rules: nothing the content names is opened (JAPI-320).
     final XMLEventReader reader;
     try {
       reader = XmlShredder.createStringReader(content);
-    } catch (final RuntimeException _) {
-      throw invalidContent("XML");
+    } catch (final RuntimeException failure) {
+      throw invalidXml(content, failure);
     }
     try (final AutoCloseable _ = reader::close) {
       while (reader.hasNext()) {
-        // Reject declarations rather than forwarding them to another parser. No entity resolver
-        // may turn inline XML into an indirect server-file or network read.
-        if (reader.nextEvent().getEventType() == XMLStreamConstants.DTD) {
-          throw invalidContent("XML without a DTD");
-        }
+        reader.nextEvent();
       }
-    } catch (final QueryException failure) {
-      throw failure;
-    } catch (final Exception _) {
-      throw invalidContent("XML");
+    } catch (final Exception failure) {
+      throw invalidXml(content, failure);
     }
   }
 }

@@ -75,33 +75,35 @@ fragment text.
 
 ## What is kept now
 
-Every way in and out follows the same rule. *Kept* means every character of the item.
+Every way in and out follows the same rule. *Kept* means every character of the item. There is one
+reader for all ways in, so the table has one column.
 
-| Item | Library loader | Query loader |
-|---|---|---|
-| Text, white space at its ends included | kept | kept |
-| Text of white space only, inside the root | kept, left out with `dropWhitespaceOnlyText` | the same; left out too where a DTD in the document declares element content |
-| White space outside the root of a whole document | not content: XML 1.0, `Misc` | the same |
-| Comment or processing instruction before, inside or after the root | kept, an empty comment too | the same |
-| Characters in a CDATA section, character references, `&amp;` and its kind | kept as characters | the same |
-| Boundary of a CDATA section | not kept: not in the data model | the same |
-| Entity declared in the document | refused, never dropped silently | replaced by its text |
-| Attribute default from the internal subset | **not applied**: this loader does not read the DTD | kept as an attribute |
-| Line break or tab written in an attribute value | changed to a space: XML 1.0, 3.3.3 | the same |
-| Line break or tab as a character reference in an attribute value | kept | the same |
-| Namespace declarations, used or not, `xmlns=""` | kept | kept, in another order |
-| Line endings CR LF and CR | changed to LF: XML 1.0, 2.11 | the same |
-| `<p></p>` and `<p/>` | the same element | the same |
-| Encoding of a file or a REST body | as the document declares | the same |
-| Encoding declared in a document given as a string | no effect: a string is decoded already | the same |
-| Half of a surrogate pair, which is no character | refused | refused |
-| XML declaration, document type declaration | not kept | not kept |
+| Item | A load |
+|---|---|
+| Text, white space at its ends included | kept |
+| Text of white space only, inside the root | kept; left out with `dropWhitespaceOnlyText`, and where a DTD in the document declares element content |
+| White space outside the root of a whole document | not content: XML 1.0, `Misc` |
+| Comment or processing instruction before, inside or after the root | kept, an empty comment too |
+| Characters in a CDATA section, character references, `&amp;` and its kind | kept as characters |
+| Boundary of a CDATA section | not kept: not in the data model |
+| Entity declared in the document | replaced by its text |
+| Attribute default from the internal subset | kept as an attribute |
+| Line break or tab written in an attribute value | changed to a space: XML 1.0, 3.3.3 |
+| Line break or tab as a character reference in an attribute value | kept |
+| Namespace declarations, used or not, `xmlns=""` | kept, in their order |
+| Line endings CR LF and CR | changed to LF: XML 1.0, 2.11 |
+| `<p></p>` and `<p/>` | the same element |
+| Encoding of a file or a REST body | as the document declares |
+| Encoding declared in a document given as a string | no effect: a string is decoded already |
+| Half of a surrogate pair, which is no character | refused |
+| XML declaration, document type declaration | not kept |
 
-The library loader is `XmlShredder`. It serves reader-based subtree insertions and replacements,
-`FMSEImport` and `xn:import`, REST create, update and upload routes, the MCP create tool and the
-command-line client. The query loader is `XmlDocumentParser`; it serves `xn:load`,
-`xn:replace-resource-from` and the shell's `-f`. Program-supplied Brackit `DocumentParser` instances
-also retain whitespace when passed through `SubtreeBuilder.build`, including parser-based node edits.
+`XmlDocumentReaders` opens every document. `XmlShredder` takes its events for reader-based subtree
+insertions and replacements, `FMSEImport` and `xn:import`, REST create, update and upload routes, the
+MCP create tool and the command-line client. `XmlDocumentParser` takes them for `xn:load`,
+`xn:replace-resource-from` and the shell's `-f`. A Brackit `DocumentParser` that a program or
+`bit:load` hands to a store, and the one of `bit:parse`, gives its source to `XmlDocumentParser`.
+A program that builds an event reader of its own decides itself how it is configured.
 
 `XmlSerializer`, `XmlDBSerializer`,
 `SAXSerializer`, `StAXSerializer`, query results as text and REST answers write everything that is
@@ -109,13 +111,75 @@ stored, comments and processing instructions outside the root included, and writ
 a parser would change as a reference. Pretty printing adds white space only where an element has no
 text of its own and is not inside one that has.
 
+## Documents with a document type definition
+
+[JAPI-320](../spec/JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition) says
+what a load owes such a document. XML 1.0 leaves no choice about the internal subset: a processor
+that does not validate must still read it, replace the entities it declares, supply the attribute
+defaults and normalize attribute values by their declared types (5.1). A processor need not read
+anything outside the document, and SirixDB never does.
+
+Until 31 December 2026 the same text gave two documents, and one of the two ways opened what a document
+named. The table shows small documents, read before and after; *library* stands for `XmlShredder`,
+`xn:import` of a file, REST bodies and the command line.
+
+| Document | library, before | `xn:load`, stores, before | every way, now |
+|---|---|---|---|
+| attribute default | **left out without a message** | supplied | supplied |
+| value of a declared `NMTOKEN`, `a=' x '` | **not normalized** | `x` | `x` |
+| reference to a declared entity | refused | replaced | replaced |
+| external entity, a file of the server | refused | **its content was stored** | refused by name |
+| external entity, an HTTP address | refused | **fetched and stored** | refused by name, no connection |
+| external subset or parameter entity, a file or an address | **ignored without a message** | **opened** | refused by name, no connection |
+| entity that contains itself | refused | refused | refused by name |
+| 200 defaults on each of 1,000 elements | left out | **stored without a bound** | refused |
+| undeclared parameter entity | ignored without a message | ignored without a message | refused by name |
+
+`bit:parse` left a reference to an entity in the text as `&e;` and cut the ends of texts. A query over
+REST and the MCP server refused every document type declaration; they now take one, since the reader
+is safe by itself. Over REST a refused document answers 400 with the reason; it was a 500 without one.
+
+A document without a definition costs no more than before. One more element with two attributes and a
+text allocates 1,760 bytes for its events before and after, to the byte; through the store functions
+288 instead of 336, because the reader reports a text once where the old one copied it. An empty
+document allocates 23 KB instead of 29 KB, through the store functions 19 KB instead of 31 KB.
+`XmlReaderAllocationBudgetTest` and `XmlDocumentParserAllocationBudgetTest` hold these figures. A
+document with a definition is read twice as far as the definition goes: a second parser of the JDK
+reports the declarations, because the first one supplies defaults unreliably.
+
+### Choices, and the price of the other ones
+
+These choices were made with the implementation; a maintainer could decide each of them differently.
+
+- **An external subset is refused** unless the document says `standalone="yes"`. Many real documents
+  name one: XHTML, DocBook, XMark. They were loaded before, without the defaults the subset may
+  declare. The message names the way out: leave the identifier out, or declare the document
+  standalone. Ignoring the subset instead would load them unchanged, and a document whose defaults
+  stand there would lose them without a word. An option to ignore it could be added later without
+  breaking anything.
+- **White space where element content is declared is left out**, also under `xml:space="preserve"`. The
+  XQuery data model says so, and the query loader did it before. Library loads kept it. Keeping it
+  everywhere would bring the document back more exactly, but would store what the document itself
+  declares to be no content.
+- **A namespace declaration that only the definition supplies is refused.** Applying it would be
+  exact for the names below it, but the reader of the JDK resolves names before the default is
+  known, so the load would need a namespace resolution of its own.
+- **`ENTITY` and `NOTATION` attributes are refused.** Storing their names as text would load more
+  documents, whose values mean nothing without declarations that are not stored.
+- **The bounds are fixed numbers.** 64,000 replacements and 1,000,000 characters are above the present
+  defaults of the JDK (2,500 and 100,000), because a text with a character entity in each line needs
+  thousands of replacements, and small enough that no document costs more than some megabytes. Bounds
+  an operator can move would need a setting, and the same text could load on one server and not on
+  another.
+- **The parser is the one of the JDK**, whatever StAX library stands on the class path. A faster one
+  would have to prove these rules again.
+
 ### Still open
 
-- The library loader does not read a document type definition. That is a protection against external
-  entities. An attribute default in the internal subset is absent without a message.
-- A document stored by a program through Brackit's own `DocumentParser` goes through that parser's
-  rules: it joins neighbouring comments and leaves out empty ones. `XmlDocumentParser` does not.
-  Brackit's query function `bit:parse` cuts the ends of texts; it builds a tree in memory.
+- The type of an attribute is not stored, so nothing knows after a load that an attribute was declared
+  as `ID`. `xml:id` is stored like any attribute and not checked for uniqueness.
+- The JDK refuses documents nested deeper than 100 elements and elements with more than 200
+  attributes, with or without a definition. That was so before.
 - REST does not read a `charset` in the `Content-Type` header of an XML body. The document's own
   declaration decides.
 - An XML node inside a JSON value of a query result is written by Brackit, not by SirixDB.

@@ -44,12 +44,16 @@ public final class WhitespaceOnlyTextFilter implements XMLEventReader {
   /** Whether the text has no character but the white space of XML 1.0, production 3. */
   public static boolean isWhitespace(final String text) {
     for (int i = 0, length = text.length(); i < length; i++) {
-      final char character = text.charAt(i);
-      if (character != ' ' && character != '\n' && character != '\t' && character != '\r') {
+      if (!isWhitespace(text.charAt(i))) {
         return false;
       }
     }
     return true;
+  }
+
+  /** Whether the character is white space of XML 1.0, production 3. */
+  static boolean isWhitespace(final int character) {
+    return character == ' ' || character == '\n' || character == '\t' || character == '\r';
   }
 
   /**

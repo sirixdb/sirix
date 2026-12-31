@@ -67,9 +67,17 @@ info:
     Over REST, `jn:import`, `xn:import`, `jn:load`, `xn:load`,
     `jn:replace-resource-from` and `xn:replace-resource-from` accept inline
     content only. Loads accept document strings or sequences of strings with
-    their existing arguments. Server file paths, URLs and XML DTDs are refused
+    their existing arguments. Server file paths and URLs are refused
     with 400 (invalid query content); missing mutation permission returns 403.
     These content restrictions also apply when authentication is disabled.
+
+    An XML document may carry a document type definition, in a query and in a
+    request body. Its internal subset is applied: declared entities, attribute
+    defaults, attribute types and element content. Nothing the document names is
+    ever opened. An external subset (unless the document says
+    `standalone="yes"`), a reference to an external entity and whatever else is
+    not supported or exceeds the bounds of expansion is refused with 400, and the
+    message names it (JAPI-320).
 
     Local development only: starting the server with `auth.mode=none` (or
     `SIRIX_AUTH_MODE=none`) disables authentication entirely — every request
@@ -1729,8 +1737,9 @@ components:
     ServerError:
       description: |
         Unexpected server-side failure (details are logged, not returned). A
-        request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout` and revert, which answer 400.
+        JSON request body that is not well-formed is answered with this too,
+        except by `/token`, `/logout` and revert, which answer 400. An XML
+        document that is refused is answered with 400 and the reason.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

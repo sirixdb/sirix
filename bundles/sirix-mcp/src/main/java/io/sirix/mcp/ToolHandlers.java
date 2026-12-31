@@ -13,6 +13,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixRevisionPrunedException;
 import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.api.CommitOutcome;
@@ -28,7 +29,6 @@ import io.sirix.service.json.JsonNumber;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.api.xml.XmlNodeTrx;
 import javax.xml.stream.XMLStreamException;
-import javax.xml.stream.XMLStreamConstants;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 
@@ -398,16 +398,17 @@ public final class ToolHandlers {
       } else {
         document = null;
         number = null;
-        final var reader = XmlShredder.createStringReader(data);
         try {
-          while (reader.hasNext()) {
-            if (reader.nextEvent().getEventType() == XMLStreamConstants.DTD)
-              throw new IllegalArgumentException("XML document types are not supported");
+          final var reader = XmlShredder.createStringReader(data);
+          try {
+            while (reader.hasNext())
+              reader.nextEvent();
+          } finally {
+            reader.close();
           }
-        } catch (final XMLStreamException exception) {
-          throw new IllegalArgumentException("data must contain a well-formed XML document", exception);
-        } finally {
-          reader.close();
+        } catch (final SirixException | XMLStreamException exception) {
+          throw new IllegalArgumentException("data must contain a well-formed XML document: " + exception.getMessage(),
+              exception);
         }
       }
       if (Databases.existsDatabase(path)) {

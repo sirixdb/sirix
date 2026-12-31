@@ -43,7 +43,6 @@ import org.slf4j.LoggerFactory;
 
 import javax.xml.namespace.QName;
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
@@ -57,7 +56,6 @@ import javax.xml.stream.events.XMLEvent;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.StringReader;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Iterator;
@@ -80,8 +78,6 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
   /** {@link LogWrapper} reference. */
   private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlShredder.class));
-
-  private static final char BYTE_ORDER_MARK = '\uFEFF';
 
   /** {@link XmlNodeTrx}. */
   private final XmlNodeTrx wtx;
@@ -391,7 +387,7 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
 
   /**
    * Create a new {@link XMLEventReader} instance on the bytes of a document, which are decoded as the
-   * document declares.
+   * document declares. A document type definition has the meaning JAPI-320 gives it.
    *
    * @param in the bytes; the caller closes them
    * @return an {@link XMLEventReader}
@@ -399,24 +395,17 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    */
   public static XMLEventReader createStreamReader(final InputStream in) {
     requireNonNull(in);
-    final XMLInputFactory factory = XMLInputFactory.newInstance();
-    setProperties(factory);
     try {
-      return factory.createXMLEventReader(in);
+      return XmlDocumentReaders.events(XmlDocumentReaders.open(in));
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
   }
 
-  private static void setProperties(final XMLInputFactory factory) {
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
-    factory.setProperty(XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, true);
-  }
-
   /**
    * Create a new {@link XMLEventReader} instance on a string. Its characters are the document: an
-   * encoding it declares does not change them, and a byte order mark at its start is skipped.
+   * encoding it declares does not change them, and a byte order mark at its start is skipped. A
+   * document type definition has the meaning JAPI-320 gives it.
    *
    * @param xmlString the XML file as a string to parse
    * @return an {@link XMLEventReader}
@@ -424,15 +413,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    */
   public static XMLEventReader createStringReader(final String xmlString) {
     requireNonNull(xmlString);
-    final XMLInputFactory factory = XMLInputFactory.newInstance();
-    setProperties(factory);
     try {
-      final StringReader characters = new StringReader(xmlString);
-      if (!xmlString.isEmpty() && xmlString.charAt(0) == BYTE_ORDER_MARK) {
-        characters.skip(1);
-      }
-      return factory.createXMLEventReader(characters);
-    } catch (IOException | XMLStreamException e) {
+      return XmlDocumentReaders.events(XmlDocumentReaders.open(xmlString));
+    } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
   }

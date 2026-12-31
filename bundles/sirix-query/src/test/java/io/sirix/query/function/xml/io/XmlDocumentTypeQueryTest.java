@@ -1,0 +1,202 @@
+package io.sirix.query.function.xml.io;
+
+import com.sun.net.httpserver.HttpServer;
+import io.brackit.query.Query;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.node.parser.DocumentParser;
+import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.access.Databases;
+import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.SirixStringSerializer;
+import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDocumentParser;
+import io.sirix.service.xml.content.XmlContent;
+import io.sirix.service.xml.content.XmlContent.Refused;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.xml.sax.InputSource;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** JAPI-320 for the functions and the stores of the query module. */
+@Verifies("JAPI-320")
+final class XmlDocumentTypeQueryTest {
+
+  @TempDir
+  Path directory;
+
+  private int stores;
+
+  /** The ways a document comes in through the query module. */
+  enum Way {
+    LOAD, LOAD_BESIDE, REPLACE, IMPORT_FILE, IMPORT_TEXT, BIT_LOAD, BIT_PARSE, STORE, STORE_PARSER, STORE_BYTES, STORE_FILE, ADD_PARSER
+  }
+
+  private List<String> stored(final Way way, final String document) throws IOException {
+    final Path stores = directory.resolve("stores" + this.stores++);
+    final File file = Files.writeString(directory.resolve("source.xml"), document).toFile();
+    final String source = file.toURI().toString();
+    String resource = "r";
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(stores).build()) {
+      switch (way) {
+        case LOAD -> run(store, "xn:load('db','r','" + source + "')");
+        case LOAD_BESIDE -> {
+          run(store, "xn:store('db','other',<o/>)");
+          run(store, "xn:load('db','r','" + source + "')");
+        }
+        case REPLACE -> {
+          run(store, "xn:store('db','r',<o/>)");
+          run(store, "xn:replace-resource-from('db','r','" + source + "')");
+        }
+        case IMPORT_FILE -> {
+          run(store, "xn:store('db','r',<o/>)");
+          run(store, "xn:import('db','r','" + file + "')");
+        }
+        case IMPORT_TEXT -> {
+          run(store, "xn:store('db','r',<o/>)");
+          run(store, "xn:import('db','r'," + literal(document) + ")");
+        }
+        case BIT_LOAD -> {
+          run(store, "bit:load('db','" + source + "')");
+          resource = "resource1";
+        }
+        case BIT_PARSE -> run(store, "xn:store('db','r',bit:parse(" + literal(document) + "))");
+        case STORE -> store.create("db", "r", new XmlDocumentParser(document));
+        case STORE_PARSER -> store.create("db", "r", new DocumentParser(document));
+        case STORE_BYTES -> store.create("db", "r", bytes(document));
+        case STORE_FILE -> store.create("db", "r", new DocumentParser(file));
+        case ADD_PARSER -> {
+          store.create("db", "other", new XmlDocumentParser("<o/>"));
+          store.lookup("db").add("r", new DocumentParser(document));
+        }
+      }
+    }
+    try (final var database = Databases.openXmlDatabase(stores.resolve("db"));
+        final XmlResourceSession session = database.beginResourceSession(resource)) {
+      return XmlContent.of(session);
+    }
+  }
+
+  private static NodeSubtreeParser bytes(final String document) {
+    final InputSource source = new InputSource(new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_16LE)));
+    source.setEncoding("UTF-16LE");
+    return new DocumentParser(source);
+  }
+
+  private static String literal(final String document) {
+    return "\"" + document.replace("\"", "\"\"") + "\"";
+  }
+
+  private static void run(final BasicXmlDBStore store, final String query) {
+    try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
+      final Sequence result = new Query(chain, query).execute(context);
+      if (result != null) {
+        new SirixStringSerializer(new PrintWriter(new StringWriter())).serialize(result);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Way.class)
+  void theInternalSubsetDecidesTheContent(final Way way) throws IOException {
+    assertEquals(XmlContent.DECLARED_ITEMS, stored(way, XmlContent.DECLARED));
+  }
+
+  /** Neither the file nor the server is asked, and the file's content is in no message. */
+  @ParameterizedTest
+  @EnumSource(Way.class)
+  void whatIsNotSupportedIsRefusedByName(final Way way) throws IOException {
+    final Path secret = Files.writeString(directory.resolve("secret"), "<!ENTITY stolen 'treasure'>");
+    final AtomicInteger requests = new AtomicInteger();
+    final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    server.createContext("/", exchange -> {
+      requests.incrementAndGet();
+      exchange.sendResponseHeaders(200, -1);
+      exchange.close();
+    });
+    server.start();
+    try {
+      for (final String outside : List.of(secret.toUri().toString(),
+          "http://127.0.0.1:" + server.getAddress().getPort() + "/secret")) {
+        for (final Refused refused : XmlContent.refusedDocuments(outside)) {
+          final String shown = refused.document().substring(0, Math.min(200, refused.document().length()));
+          final String messages = messages(assertThrows(RuntimeException.class, () -> {
+            final String content = stored(way, refused.document()).toString();
+            throw new AssertionError(shown + " was stored: " + content.substring(0, Math.min(200, content.length())));
+          }, shown));
+          assertTrue(messages.contains(refused.named()), shown + "\n" + messages);
+          assertFalse(messages.contains("treasure"), messages);
+        }
+      }
+      assertEquals(0, requests.get(), "the documents were read with connections");
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  private static String messages(final Throwable failure) {
+    final StringBuilder messages = new StringBuilder();
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      messages.append(cause.getMessage()).append('\n');
+    }
+    return messages.toString();
+  }
+
+  /**
+   * Namespace declarations are stored in the order of the document, as every other way in stores
+   * them.
+   */
+  @ParameterizedTest
+  @EnumSource(Way.class)
+  void namespaceDeclarationsKeepTheirOrder(final Way way) throws IOException {
+    stored(way, "<p xmlns:c='u:c' xmlns:a='u:a' xmlns:b='u:b'/>");
+    final List<String> prefixes = new ArrayList<>();
+    try (final var database = Databases.openXmlDatabase(directory.resolve("stores0").resolve("db"));
+        final XmlResourceSession session = database.beginResourceSession(way == Way.BIT_LOAD
+            ? "resource1"
+            : "r");
+        final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+      reader.moveToFirstChild();
+      for (int i = 0; i < reader.getNamespaceCount(); i++) {
+        reader.moveToNamespace(i);
+        prefixes.add(reader.getName().getPrefix());
+        reader.moveToParent();
+      }
+    }
+    assertEquals(List.of("c", "a", "b"), prefixes);
+  }
+
+  /** A source that only names a document has nothing to read. */
+  @Test
+  void aSourceWithoutContentIsRefused() {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory.resolve("empty")).build()) {
+      final String messages = messages(assertThrows(RuntimeException.class,
+          () -> store.create("db", "r", new DocumentParser(new InputSource("file:///no/such.xml")))));
+      assertTrue(messages.contains("neither characters nor bytes"), messages);
+    }
+  }
+}

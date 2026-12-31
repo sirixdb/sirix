@@ -1,5 +1,6 @@
 package io.sirix.rest.crud.xml
 
+import io.sirix.access.DatabaseConfiguration
 import io.sirix.access.Databases
 import io.sirix.rest.crud.DescendantCountRestSupport
 import io.sirix.rest.crud.DescendantCountRestSupport.Route
@@ -62,6 +63,60 @@ class XmlContentRestTest {
                 assertEquals(XmlContent.of(document), XmlContent.of(query(client, port, "xn:doc('$DB','$name')")),
                     "queried: $document")
             }
+        }
+    }
+
+    /** What a client cannot have stored is its mistake to correct, so the answer is 400 with the reason. */
+    @ParameterizedTest
+    @EnumSource(Route::class)
+    @Verifies("JAPI-320")
+    fun aDocumentTypeThatIsNotSupportedIsRefusedByName(route: Route) = runBlocking {
+        val secret = Files.writeString(directory.resolve("secret-of-the-server"), "treasure").toUri().toString()
+        OfflineRestServer.withHttp(directory) { client, port ->
+            for ((index, refused) in XmlContent.refusedDocuments(secret).withIndex()) {
+                val answer = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "doc$index",
+                    "", refused.document)
+                DescendantCountRestSupport.assertBadRequestNaming(answer, refused.document.take(200), refused.named)
+                assertTrue(!answer.bodyAsString()!!.contains("treasure"), answer.bodyAsString())
+                assertTrue(!Files.exists(directory.resolve(DB).resolve(DatabaseConfiguration.DatabasePaths.DATA.file)
+                    .resolve("doc$index")), refused.document.take(200))
+            }
+        }
+    }
+
+    /** Whatever the parser has against a document is told to the client that sent it. */
+    @ParameterizedTest
+    @ValueSource(strings = ["<r>", "<r a='1' a='2'/>", "\u0000", "<?xml version='1.0' encoding='UTF-8'?><r>\u00e4</r>"])
+    @Verifies("REST-209")
+    fun aDocumentThatIsNotWellFormedIsABadRequest(document: String) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val answer = client.put(port, "localhost", "/$DB/doc").putHeader("Content-Type", XML)
+                .putHeader("Accept", XML).sendBuffer(Buffer.buffer(document.toByteArray(Charsets.ISO_8859_1))).coAwait()
+            assertEquals(400, answer.statusCode(), answer.bodyAsString())
+            assertTrue(answer.bodyAsJsonObject()!!.getString("message").length > 20, answer.bodyAsString())
+        }
+    }
+
+    @Test
+    @Verifies("JAPI-320")
+    fun anInsertedPartIsReadByTheSameRules() = runBlocking {
+        val secret = Files.writeString(directory.resolve("secret-of-the-server"), "treasure").toUri().toString()
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val created = DescendantCountRestSupport.create(client, port, directory, Route.PUT_RESOURCE, true, DB, "doc",
+                "", "<r/>")
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            for (refused in XmlContent.refusedDocuments(secret)) {
+                val answer = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild")
+                    .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                    .sendBuffer(Buffer.buffer(refused.document)).coAwait()
+                DescendantCountRestSupport.assertBadRequestNaming(answer, refused.document.take(200), refused.named)
+                assertEquals(XmlContent.of("<r/>"), stored("doc"))
+            }
+            val updated = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild")
+                .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                .sendBuffer(Buffer.buffer(XmlContent.DECLARED)).coAwait()
+            assertEquals(200, updated.statusCode(), updated.bodyAsString())
+            assertEquals(listOf("element r {} [] []") + XmlContent.DECLARED_ITEMS + "end", stored("doc"))
         }
     }
 

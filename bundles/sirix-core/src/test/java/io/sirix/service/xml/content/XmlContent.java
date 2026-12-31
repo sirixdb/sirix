@@ -4,6 +4,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.node.NodeKind;
+import org.jspecify.annotations.Nullable;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
 import org.xml.sax.SAXException;
@@ -55,22 +56,126 @@ public final class XmlContent {
         // namespaces, in use and not
         "<p xmlns='u:a' xmlns:q='u:q' xmlns:unused='u:n' q:a='1'> <c xmlns=''/> <q:d/> </p>",
         // the same content in other words
-        "<p></p>", "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n<p> \u00e4 </p>",
-        "<!DOCTYPE p><p> a </p>");
+        "<p></p>", "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n<p> \u00e4 </p>", "<!DOCTYPE p><p> a </p>",
+        // what a document type definition decides (JAPI-320)
+        DECLARED, "<!DOCTYPE p [<!ELEMENT p (b)*><!ELEMENT b (#PCDATA)>]><p>\n <b> </b>\n</p>",
+        "<!DOCTYPE p [<!ENTITY % more \"<!ATTLIST p a CDATA 'd'><!ENTITY e 'x'>\">%more;]><p>&e;</p>");
+  }
+
+  /**
+   * A document that says little itself: its declarations supply attributes, texts and an element, and
+   * change a value.
+   */
+  public static final String DECLARED = """
+      <!DOCTYPE law [<!-- not content --><?not content?>
+        <!ELEMENT law (part)*><!NOTATION gif SYSTEM "gif"><!ENTITY logo SYSTEM "logo.gif" NDATA gif>
+        <!ATTLIST law lang CDATA "de" x:kind (act|bill) "act" date NMTOKEN #IMPLIED>
+        <!ENTITY para "&#167;"><!ENTITY five "&para; 5 <i>old</i>"><!ENTITY five "not this one">
+      ]><law date=" 2026  " xmlns:x="u:x">
+        <part title="&para;">see &five; of</part>
+      </law>""";
+
+  /** The items of {@link #DECLARED}, written down without the help of a parser. */
+  public static final List<String> DECLARED_ITEMS =
+      List.of("element law {} [xmlns:x=|u:x|] [date {}=|2026|, lang {}=|de|, x:kind {u:x}=|act|]",
+          "element part {} [] [title {}=|\u00A7|]", "text |see \u00A7 5 |", "element i {} [] []", "text |old|", "end",
+          "text | of|", "end", "end");
+
+  /** A document that every way in must refuse, and what the refusal must name. */
+  public record Refused(String document, String named) {
+  }
+
+  /**
+   * Documents that ask for something outside themselves, for an expansion without bound, or for
+   * something SirixDB does not store (JAPI-320).
+   *
+   * @param outside what an external identifier names: something that exists and must not be read
+   */
+  public static List<Refused> refusedDocuments(final String outside) {
+    final String half = "x".repeat(MAXIMUM_REPLACEMENT_CHARACTERS / 2);
+    final StringBuilder laughs = new StringBuilder("<!ENTITY l0 'ha'>");
+    for (int i = 1; i < 10; i++) {
+      laughs.append("<!ENTITY l").append(i).append(" '").append(("&l" + (i - 1) + ";").repeat(10)).append("'>");
+    }
+    final StringBuilder defaults = new StringBuilder();
+    for (int i = 0; i < 150; i++) {
+      defaults.append(" a").append(i).append(" CDATA ''");
+    }
+    return List.of(
+        // outside the document
+        new Refused("<!DOCTYPE p SYSTEM \"" + outside + "\"><p/>", outside),
+        new Refused("<!DOCTYPE p PUBLIC \"-//p\" \"" + outside + "\" [<!ENTITY e 'x'>]><p>&e;</p>", outside),
+        new Refused(typed("<!ENTITY secret SYSTEM \"" + outside + "\">", "<p>&secret;</p>"), "secret"),
+        new Refused(typed("<!ENTITY secret SYSTEM \"" + outside + "\"><!ENTITY e 'x&secret;'>", "<p>&e;</p>"),
+            "secret"),
+        new Refused(typed("<!ENTITY secret SYSTEM \"" + outside + "\">", "<p a='&secret;'/>"), "secret"),
+        new Refused(typed("<!ENTITY % secret SYSTEM \"" + outside + "\">%secret;", "<p/>"), "secret"),
+        new Refused("<?xml version='1.0' standalone='yes'?>"
+            + typed("<!ENTITY % secret SYSTEM \"" + outside + "\">%secret;", "<p/>"), "secret"),
+        // not declared
+        new Refused("<!DOCTYPE p><p>a&unknown;b</p>", "unknown"),
+        new Refused(typed("<!ENTITY % none ''>%none;", "<p>a&unknown;b</p>"), "unknown"),
+        new Refused(typed("%unknown;<!ATTLIST p a CDATA 'd'>", "<p/>"), "unknown"),
+        new Refused("<?xml version='1.0' standalone='yes'?><!DOCTYPE p SYSTEM \"" + outside + "\"><p>&unknown;</p>",
+            "unknown"),
+        // without bound
+        new Refused(typed("<!ENTITY ping '&pong;'><!ENTITY pong '&ping;'>", "<p>&ping;</p>"), "ping"),
+        new Refused(typed("<!ENTITY ping '&pong;'><!ENTITY pong '&ping;'>", "<p a='&ping;'/>"), "ping"),
+        new Refused(typed("<!ENTITY % ping '&#37;pong;'><!ENTITY % pong '&#37;ping;'>%ping;", "<p/>"), "ping"),
+        new Refused(typed(laughs.toString(), "<p>&l9;</p>"), "entity expansions"),
+        new Refused(typed(laughs.toString(), "<p a='&l9;'/>"), "entity expansions"),
+        new Refused(typed(laughs + "<!ATTLIST p a CDATA '&l9;'>", "<p/>"), "entity expansions"),
+        new Refused(typed("<!ENTITY half '" + half + "'>", "<p>&half;&half;&half;</p>"), "size of entities"),
+        new Refused(typed("<!ENTITY half '" + half + "'>", "<p a='&half;&half;&half;'/>"), "size of entities"),
+        new Refused(typed("<!ENTITY % half '<!--" + half + "-->'>%half;%half;%half;", "<p/>"), "parameter entities"),
+        new Refused(typed("<!ENTITY wide '<b" + half.replace('x', ' ') + "/>'>", "<p>&wide;</p>"), "wide"),
+        new Refused(typed("<!ATTLIST b" + defaults + ">", "<p>" + "<b/>".repeat(1_000) + "</p>"), "supplies"),
+        // stands for something that is not stored
+        new Refused(
+            typed("<!NOTATION gif SYSTEM 'g'><!ENTITY logo SYSTEM 'l' NDATA gif><!ATTLIST p src ENTITY #IMPLIED>",
+                "<p src='logo'/>"),
+            "src"),
+        new Refused(typed("<!NOTATION gif SYSTEM 'g'><!ATTLIST p kind NOTATION (gif) 'gif'>", "<p/>"), "kind"),
+        new Refused(typed("<!ATTLIST p xmlns CDATA #FIXED 'u:p'>", "<p/>"), "xmlns"),
+        new Refused(typed("<!ATTLIST p x:a CDATA 'd'>", "<p/>"), "x:a"));
+  }
+
+  private static final int MAXIMUM_REPLACEMENT_CHARACTERS = 1_000_000;
+
+  private static String typed(final String declarations, final String content) {
+    return "<!DOCTYPE p [" + declarations + "]>" + content;
   }
 
   /** The items of a document. */
   public static List<String> of(final String document) {
+    try {
+      return parsed(document);
+    } catch (final SAXException | IOException failure) {
+      throw new AssertionError("The document is no XML: " + document, failure);
+    }
+  }
+
+  /** The items of a text, or null if it is no document or names something outside itself. */
+  static @Nullable List<String> orNull(final String text) {
+    try {
+      return parsed(text);
+    } catch (final SAXException | IOException _) {
+      return null;
+    }
+  }
+
+  private static List<String> parsed(final String document) throws SAXException, IOException {
     final Collector collector = new Collector();
     try {
       final SAXParserFactory factory = SAXParserFactory.newInstance();
       factory.setNamespaceAware(true);
       final XMLReader reader = factory.newSAXParser().getXMLReader();
       reader.setContentHandler(collector);
+      reader.setErrorHandler(collector);
       reader.setProperty("http://xml.org/sax/properties/lexical-handler", collector);
       reader.parse(new InputSource(new StringReader(document)));
-    } catch (final IOException | SAXException | ParserConfigurationException failure) {
-      throw new AssertionError("The document is no XML: " + document, failure);
+    } catch (final ParserConfigurationException failure) {
+      throw new AssertionError(failure);
     }
     return collector.items;
   }
@@ -190,11 +295,15 @@ public final class XmlContent {
 
     private boolean inDocumentType;
 
+    /** Whether the run holds more than white space that the declared content model makes no content. */
+    private boolean runIsContent;
+
     private void endRun() {
-      if (!run.isEmpty()) {
+      if (!run.isEmpty() && runIsContent) {
         items.add(text(run.toString()));
-        run.setLength(0);
       }
+      run.setLength(0);
+      runIsContent = false;
     }
 
     @Override
@@ -225,6 +334,22 @@ public final class XmlContent {
     @Override
     public void characters(final char[] characters, final int start, final int length) {
       run.append(characters, start, length);
+      runIsContent = true;
+    }
+
+    @Override
+    public void ignorableWhitespace(final char[] characters, final int start, final int length) {
+      run.append(characters, start, length);
+    }
+
+    @Override
+    public void skippedEntity(final String name) throws SAXException {
+      throw new SAXException("The entity '" + name + "' is not declared.");
+    }
+
+    @Override
+    public void startCDATA() {
+      runIsContent = true;
     }
 
     @Override

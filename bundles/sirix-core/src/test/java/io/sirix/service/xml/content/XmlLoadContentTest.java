@@ -372,13 +372,7 @@ final class XmlLoadContentTest {
         return super.read(target, offset, Math.min(length, 1));
       }
     };
-    final XMLInputFactory factory = XMLInputFactory.newInstance();
-    factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
-    try {
-      return factory.createXMLEventReader(source);
-    } catch (final XMLStreamException failure) {
-      throw new AssertionError(failure);
-    }
+    return XmlShredder.createStreamReader(source);
   }
 
   /** The events of the document, with every text divided into its characters. */

@@ -8,29 +8,26 @@ import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.sirix.service.xml.shredder.WhitespaceOnlyTextFilter;
+import io.sirix.service.xml.shredder.XmlDocumentReaders;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
-import org.xml.sax.Attributes;
+import org.jspecify.annotations.Nullable;
 import org.xml.sax.InputSource;
-import org.xml.sax.SAXException;
-import org.xml.sax.SAXParseException;
-import org.xml.sax.XMLReader;
-import org.xml.sax.ext.DefaultHandler2;
 
 import javax.xml.XMLConstants;
-import javax.xml.parsers.ParserConfigurationException;
-import javax.xml.parsers.SAXParserFactory;
-import java.io.IOException;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 import java.io.InputStream;
 import java.io.StringReader;
 
 import static java.util.Objects.requireNonNull;
+import static java.util.Objects.requireNonNullElse;
 
 /**
  * Parses a whole XML document for a store and reports its content as JAPI-318 defines it: every
  * text with each of its characters, and the comments and processing instructions around the root
- * element too. What the internal subset of a document type declares is applied, as an XML processor
- * that does not validate must: entities are replaced and default attributes are added. White space
- * in an element the document type gives element content is not reported.
+ * element too. {@link XmlDocumentReaders} opens the document, as for every other way in, so a
+ * document type definition has the same meaning here (JAPI-320).
  */
 public final class XmlDocumentParser implements NodeSubtreeParser {
 
@@ -54,13 +51,7 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
    * @param dropWhitespaceOnlyText whether texts of white space only are left out (JAPI-318)
    */
   public XmlDocumentParser(final String xml, final boolean dropWhitespaceOnlyText) {
-    this(new InputSource(new StringReader(withoutByteOrderMark(requireNonNull(xml)))), dropWhitespaceOnlyText);
-  }
-
-  private static String withoutByteOrderMark(final String xml) {
-    return xml.startsWith("\uFEFF")
-        ? xml.substring(1)
-        : xml;
+    this(new InputSource(new StringReader(requireNonNull(xml))), dropWhitespaceOnlyText);
   }
 
   /**
@@ -79,159 +70,157 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
   }
 
   /**
-   * Makes a parser a store was given keep the white space of its document. The parser of the query
-   * library trims every text unless it is told otherwise.
+   * Gives a parser of the query library way to this one. That parser opens what a document names,
+   * expands entities without the bounds of JAPI-320, and trims every text.
    *
-   * @param parser the parser
-   * @return {@code parser}
+   * @param parser a parser that a store or a query was given
+   * @return a parser of the same document, or {@code parser} if it is no document parser of the query
+   *         library
    */
-  static NodeSubtreeParser keepingWhitespace(final NodeSubtreeParser parser) {
-    if (parser instanceof final DocumentParser documentParser) {
-      documentParser.setRetainWhitespace(true);
-    }
-    return parser;
+  static NodeSubtreeParser of(final NodeSubtreeParser parser) {
+    return parser instanceof final DocumentParser documentParser
+        ? new XmlDocumentParser(documentParser.getSource(), false)
+        : parser;
   }
 
   @Override
   public void parse(final NodeSubtreeHandler handler) {
-    final ContentReader reader = new ContentReader(requireNonNull(handler), dropWhitespaceOnlyText);
+    requireNonNull(handler);
     try {
-      final XMLReader parser = SAXParserFactory.newDefaultNSInstance().newSAXParser().getXMLReader();
-      parser.setContentHandler(reader);
-      parser.setErrorHandler(reader);
-      parser.setProperty("http://xml.org/sax/properties/lexical-handler", reader);
-      parser.parse(source);
-    } catch (final SAXException | IOException | ParserConfigurationException failure) {
+      final XMLStreamReader document = XmlDocumentReaders.open(source);
+      try {
+        new Content(document, handler, dropWhitespaceOnlyText).report();
+      } finally {
+        document.close();
+      }
+    } catch (final XMLStreamException failure) {
       handler.fail();
       throw new DocumentException(failure, "Error parsing document.");
     }
   }
 
   /** Turns the events of the parser into those of the store, one text event for each run of text. */
-  private static final class ContentReader extends DefaultHandler2 {
+  private static final class Content {
+
+    private final XMLStreamReader document;
 
     private final NodeSubtreeHandler handler;
 
+    /** For each open element whether its white space is kept, or {@code null} if all of it is. */
+    private final @Nullable BooleanArrayList preserved;
+
+    /** The first part of the run of text the parser is in. */
+    private String text = "";
+
+    /** The whole run where the parser divides it. */
     private final StringBuilder run = new StringBuilder();
 
-    /** For each open element whether its white space is kept, or {@code null} if all of it is. */
-    private final BooleanArrayList preserved;
-
-    private boolean inDocumentType;
-
-    private ContentReader(final NodeSubtreeHandler handler, final boolean dropWhitespaceOnlyText) {
+    private Content(final XMLStreamReader document, final NodeSubtreeHandler handler,
+        final boolean dropWhitespaceOnlyText) {
+      this.document = document;
       this.handler = handler;
       preserved = dropWhitespaceOnlyText
           ? new BooleanArrayList()
           : null;
     }
 
-    private void endRun() {
-      if (run.isEmpty()) {
-        return;
-      }
-      final String text = run.toString();
-      run.setLength(0);
-      if (preserved == null || preserved.topBoolean() || !WhitespaceOnlyTextFilter.isWhitespace(text)) {
-        handler.text(new Una(text));
-      }
-    }
-
-    @Override
-    public void startDocument() {
+    private void report() throws XMLStreamException {
       handler.begin();
       handler.beginFragment();
       handler.startDocument();
-    }
-
-    @Override
-    public void endDocument() {
+      while (document.hasNext()) {
+        switch (document.next()) {
+          case XMLStreamConstants.START_ELEMENT -> {
+            endRun();
+            startElement();
+          }
+          case XMLStreamConstants.END_ELEMENT -> {
+            endRun();
+            endElement();
+          }
+          case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> addText();
+          case XMLStreamConstants.COMMENT -> {
+            endRun();
+            handler.comment(new Str(document.getText()));
+          }
+          case XMLStreamConstants.PROCESSING_INSTRUCTION -> {
+            endRun();
+            handler.processingInstruction(new QNm(document.getPITarget()),
+                new Una(requireNonNullElse(document.getPIData(), "")));
+          }
+          case XMLStreamConstants.ENTITY_REFERENCE -> throw new XMLStreamException(
+              "The parser did not replace the reference to the entity '" + document.getLocalName() + "'.");
+          default -> {
+            // The document type declaration and the end of the document.
+          }
+        }
+      }
       handler.endDocument();
       handler.endFragment();
       handler.end();
     }
 
-    @Override
-    public void startPrefixMapping(final String prefix, final String uri) {
-      endRun();
-      handler.startMapping(prefix, uri);
+    private void addText() {
+      final String part = document.getText();
+      if (text.isEmpty()) {
+        text = part;
+      } else {
+        if (run.isEmpty()) {
+          run.append(text);
+        }
+        run.append(part);
+      }
     }
 
-    @Override
-    public void endPrefixMapping(final String prefix) {
-      handler.endMapping(prefix);
+    private void endRun() {
+      if (text.isEmpty()) {
+        return;
+      }
+      if (!run.isEmpty()) {
+        text = run.toString();
+        run.setLength(0);
+      }
+      if (preserved == null || preserved.topBoolean() || !WhitespaceOnlyTextFilter.isWhitespace(text)) {
+        handler.text(new Una(text));
+      }
+      text = "";
     }
 
-    @Override
-    public void startElement(final String uri, final String localName, final String name, final Attributes attributes) {
-      endRun();
-      handler.startElement(name(uri, localName, name));
-      for (int i = 0, length = attributes.getLength(); i < length; i++) {
-        handler.attribute(name(attributes.getURI(i), attributes.getLocalName(i), attributes.getQName(i)),
-            new Una(attributes.getValue(i)));
+    private void startElement() {
+      for (int i = 0, count = document.getNamespaceCount(); i < count; i++) {
+        handler.startMapping(requireNonNullElse(document.getNamespacePrefix(i), ""),
+            requireNonNullElse(document.getNamespaceURI(i), ""));
+      }
+      handler.startElement(elementName());
+      for (int i = 0, count = document.getAttributeCount(); i < count; i++) {
+        handler.attribute(
+            name(document.getAttributeNamespace(i), document.getAttributePrefix(i), document.getAttributeLocalName(i)),
+            new Una(document.getAttributeValue(i)));
       }
       if (preserved != null) {
-        final String space = attributes.getValue(XMLConstants.XML_NS_URI, "space");
+        final String space = document.getAttributeValue(XMLConstants.XML_NS_URI, "space");
         preserved.push(WhitespaceOnlyTextFilter.isPreserved(space, !preserved.isEmpty() && preserved.topBoolean()));
       }
     }
 
-    @Override
-    public void endElement(final String uri, final String localName, final String name) {
-      endRun();
+    private void endElement() {
       if (preserved != null) {
         preserved.popBoolean();
       }
-      handler.endElement(name(uri, localName, name));
+      handler.endElement(elementName());
+      for (int i = document.getNamespaceCount() - 1; i >= 0; i--) {
+        handler.endMapping(requireNonNullElse(document.getNamespacePrefix(i), ""));
+      }
     }
 
-    private static QNm name(final String uri, final String localName, final String name) {
-      final int colon = name.indexOf(':');
-      return new QNm(uri, colon == -1
+    private QNm elementName() {
+      return name(document.getNamespaceURI(), document.getPrefix(), document.getLocalName());
+    }
+
+    private static QNm name(final @Nullable String uri, final @Nullable String prefix, final String localName) {
+      return new QNm(requireNonNullElse(uri, ""), prefix == null || prefix.isEmpty()
           ? null
-          : name.substring(0, colon), localName);
-    }
-
-    @Override
-    public void characters(final char[] characters, final int start, final int length) {
-      run.append(characters, start, length);
-    }
-
-    @Override
-    public void comment(final char[] characters, final int start, final int length) {
-      if (!inDocumentType) {
-        endRun();
-        handler.comment(new Str(new String(characters, start, length)));
-      }
-    }
-
-    @Override
-    public void processingInstruction(final String target, final String data) {
-      if (!inDocumentType) {
-        endRun();
-        handler.processingInstruction(new QNm(target), new Una(data));
-      }
-    }
-
-    @Override
-    public void startDTD(final String name, final String publicId, final String systemId) {
-      inDocumentType = true;
-    }
-
-    @Override
-    public void endDTD() {
-      inDocumentType = false;
-    }
-
-    @Override
-    public void skippedEntity(final String name) throws SAXException {
-      throw new SAXException(
-          "The parser did not replace the reference to the entity '" + name + "', so its text cannot be stored.");
-    }
-
-    @Override
-    public void fatalError(final SAXParseException failure) throws SAXException {
-      throw failure;
+          : prefix, localName);
     }
   }
 }

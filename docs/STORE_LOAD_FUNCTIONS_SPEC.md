@@ -272,6 +272,14 @@ Nothing is created and no default is substituted. With an options object
 the call has four arguments: a fifth argument MUST be refused the same way, because the timestamp
 belongs in the object.
 
+### Document type definitions
+
+`xn:load`, `xn:replace-resource-from`, `xn:import`, `bit:load` and `bit:parse` apply the internal
+subset of a document type definition and never open what a document names
+([JAPI-320](../spec/JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition)). An
+external subset, a reference to an external entity and whatever else is not supported MUST be refused
+with an error that names it, over REST too.
+
 ### Text of white space only
 
 `xn:load`, `xn:replace-resource-from` and `xn:import` load a document and keep its content as

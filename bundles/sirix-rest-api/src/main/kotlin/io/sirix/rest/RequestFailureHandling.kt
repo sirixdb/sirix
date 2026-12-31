@@ -17,6 +17,9 @@ import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
+import java.io.CharConversionException
+import java.io.IOException
+import javax.xml.stream.XMLStreamException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -123,6 +126,8 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // faults of the server and stay a 500.
     val secondRootElement =
         generateSequence(failure) { it.cause }.filterIsInstance<SecondRootElementException>().firstOrNull()
+    // REST-209: a document that is not well-formed, or that JAPI-320 refuses, is the client's fault.
+    val refusedXml = refusedXml(failure)
     // REST-209: the revision exists and its content is gone for good, whichever read selected it. The
     // history loads its revisions on other threads, whose failure arrives wrapped.
     val pruned = generateSequence(failure) { it.cause }.filterIsInstance<SirixRevisionPrunedException>().firstOrNull()
@@ -130,7 +135,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
         preconditionFailure != null -> preconditionFailure.statusCode
         httpFailure != null -> httpFailure.statusCode
-        secondRootElement != null -> HttpResponseStatus.BAD_REQUEST.code()
+        secondRootElement != null || refusedXml != null -> HttpResponseStatus.BAD_REQUEST.code()
         // A query evaluation/type error (err:XPTY..., err:XQDY..., FO...) is a CLIENT
         // error: the query came from the request. Masking it as a generic 500 hid the
         // actionable message (e.g. "array() expected" for an object-rooted resource).
@@ -150,6 +155,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
         secondRootElement != null -> secondRootElement.message ?: "Bad request"
         failure is QueryException -> failure.message ?: "Query error"
+        refusedXml != null -> refusedXml.message ?: "Bad request"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
         pruned != null -> pruned.message
         resolvedStatus == 404 -> "Not found"
@@ -188,6 +194,15 @@ internal const val COMMIT_OUTCOME_REFUSED_MESSAGE =
     "The write was refused and changed nothing in this resource, because the outcome of an earlier commit " +
         "of this resource is unknown. The revision and the commit timestamp are those of that earlier " +
         "commit. The write may be sent again once the history of the resource has no commitOutcome member."
+
+/**
+ * What the XML parser has against a document of the request, wherever it sits in the cause chain, or
+ * null. The parser reports a failed read of the server in the same type and nests that failure; bytes
+ * that are no characters in the encoding of the document are the document's fault.
+ */
+private fun refusedXml(failure: Throwable?): XMLStreamException? =
+    generateSequence(failure) { it.cause }.filterIsInstance<XMLStreamException>().firstOrNull()
+        ?.takeIf { it.nestedException !is IOException || it.nestedException is CharConversionException }
 
 internal fun endWithErrorResponse(
     response: HttpServerResponse,

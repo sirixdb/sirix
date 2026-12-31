@@ -45,7 +45,6 @@ import javax.xml.XMLConstants;
 import javax.xml.namespace.QName;
 import javax.xml.stream.XMLEventFactory;
 import javax.xml.stream.XMLEventReader;
-import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.Attribute;
@@ -205,11 +204,9 @@ public final class WikipediaImport implements Import<StartElement> {
   }
 
   private static XMLEventReader createReader(final FileInputStream input) throws XMLStreamException {
-    final XMLInputFactory xmlif = XMLInputFactory.newInstance();
-    xmlif.setProperty(XMLInputFactory.SUPPORT_DTD, false);
     // The pages are found by their tags, so the import leaves out the indentation; it is an importer of
     // records, and no text loses a character.
-    return XmlShredder.dropWhitespaceOnlyText(xmlif.createXMLEventReader(input));
+    return XmlShredder.dropWhitespaceOnlyText(XmlDocumentReaders.events(XmlDocumentReaders.open(input)));
   }
 
   /**

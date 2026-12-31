@@ -429,6 +429,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
         // The three kinds of load are compared to the byte.
         includeTestsMatching 'io.sirix.budget.XmlLoadAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.budget.XmlReaderAllocationBudgetTest'
         // Its two documents are compared in bytes: escape analysis must not differ between them.
         includeTestsMatching 'io.sirix.budget.XmlRootElementGuardBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
@@ -821,6 +822,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/XmlLoadAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlReaderAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/XmlRootElementGuardBudgetTest*.class'
     exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
