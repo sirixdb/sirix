@@ -2250,6 +2250,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final boolean grouped = GROUP_SIDE_PAGES && retainAcrossEpochs && payloadLength <= SIDE_GROUP_TARGET_BYTES;
     SidePageBatch batch = activeSidePageBatch(grouped);
     if (batch == null) {
+      if (isPredecessorHardening()) {
+        return false;
+      }
       initializeSidePageBatches(grouped);
       batch = activeSidePageBatch(grouped);
     }
@@ -2284,6 +2287,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       flushStagedSidePagesOnly();
     }
     return true;
+  }
+
+  /**
+   * Whether the revision before this one is still hardened. This writer then takes its frontier from
+   * the revision before that and would write over the pages of the hardening one, so a page stays
+   * resident until the commit, which waits. Asked before the first page only: no later revision can
+   * start to harden while this writer is open. {@code spec: TXN-703}
+   */
+  private boolean isPredecessorHardening() {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    return session != null && session.getPendingRevisionRoot(newRevisionRootPage.getRevision() - 1) != null;
   }
 
   private @Nullable SidePageBatch activeSidePageBatch(final boolean grouped) {
