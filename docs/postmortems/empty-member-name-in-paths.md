@@ -15,3 +15,16 @@
 - Regression test: `JsonPathTextTest` and `EmptyMemberNameTest`; before, 17 of the 21 cases of the second one failed.
 - Lesson: what is absent needs its own mark, not a value that a user may give
   ([lesson](../lessons.d/empty-member-name-in-paths.md)).
+
+## Seen on the way, for ordinary names too, and not repaired
+
+An index changes the answer or the outcome in these cases. Each document is an array of records `D`.
+
+- A CAS index and a predicate over two or more names behind a named object: `D[].a[?$$.c.b eq 1]` with an index on
+  `/[]/a/c/b` gives the object `c` in place of `a`, and `D[].a[?$$.c.b eq 1].e` gives nothing. The climb from the
+  indexed value in `IndexExpr` ends one object too low, because a named object is one node in place of two.
+  `JsonCASStep.getPredicateLevel` therefore keeps a surviving mutant: a test of the right answer needs the repair.
+- A PATH index over all paths: `D[1].t[0].t[1]` gives nothing, and `D[1].t[0].t` the outer array `t`.
+- A NAME index over all names: the same two queries end with a `NullPointerException` in `IndexExpr`.
+- With all index kinds, `rename json D[1].x as 'y'` ends with `XUTY0008`, and an insert into `D[3].a` with
+  `XUTY0005`.

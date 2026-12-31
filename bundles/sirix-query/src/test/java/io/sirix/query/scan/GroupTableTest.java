@@ -4,12 +4,14 @@
 package io.sirix.query.scan;
 
 import io.sirix.query.scan.ScanResult.GroupByResult;
+import io.sirix.query.scan.ScanResult.KindCounts;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.function.IntFunction;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -106,7 +109,61 @@ final class GroupTableTest {
       }
     }
     assertEquals(model, raw);
-    assertTrue(table.size() < table.capacity(), "a probe for a new key needs a free slot to end at");
+    assertRoom(table);
+  }
+
+  /**
+   * A probe for a new key ends at a free slot, and it ends soon as long as a quarter of them is free.
+   */
+  private static void assertRoom(final GroupByResult table) {
+    assertTrue(4L * table.size() < 3L * table.capacity(),
+        table.size() + " groups in " + table.capacity() + " slots take three quarters of them");
+  }
+
+  @Test
+  @DisplayName("three quarters of the slots are never taken, whatever the number of groups")
+  void theTableDoublesInTime() {
+    final GroupByResult table = new GroupByResult();
+    for (int i = 0; i < 13_000; i++) {
+      table.add(Keys.NUMBERS.of(i));
+      assertRoom(table);
+    }
+    assertEquals(13_000, table.size());
+  }
+
+  @Test
+  @DisplayName("a merge adds the counts of the groups both tables have and takes over the others")
+  void aMergeKeepsEveryGroup() {
+    final GroupByResult left = new GroupByResult();
+    final GroupByResult right = new GroupByResult();
+    final Map<String, Long> model = new HashMap<>();
+    for (int i = 0; i < 9_000; i++) {
+      final byte[] key = Keys.ADDRESSES.of(i);
+      if (i < 6_000) {
+        left.addN(key, 0, key.length, 2);
+        model.merge(new String(key, StandardCharsets.UTF_8), 2L, Long::sum);
+      }
+      if (i >= 3_000) {
+        right.addN(key, 0, key.length, 5);
+        model.merge(new String(key, StandardCharsets.UTF_8), 5L, Long::sum);
+      }
+    }
+    left.merge(right);
+    assertTable(model, left);
+  }
+
+  @Test
+  @DisplayName("the counts of the node kinds give each kind that occurs, and their total")
+  void theCountsOfTheKinds() {
+    final long[] counts = new long[256];
+    counts[3] = 7;
+    counts[255] = 2;
+    final KindCounts kinds = new KindCounts(counts);
+    assertEquals(9, kinds.total());
+    assertEquals(7, kinds.get(3));
+    assertEquals(0, kinds.get(4));
+    assertArrayEquals(counts, kinds.counts());
+    assertEquals(Map.of(3, 7L, 255, 2L), kinds.toMap());
   }
 
   /**

@@ -13,7 +13,9 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
+import io.sirix.node.DeltaVarIntCodec;
 import io.sirix.node.NodeKind;
+import io.sirix.node.json.ObjectNamedStringNode;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.StringCompressionType;
@@ -24,11 +26,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The text a page reads for a field without a node is the text of the node, compressed or not. */
@@ -92,7 +97,9 @@ final class CompressedFieldTextReadTest {
         reader.ensureFsstSymbolTable(page);
         final int slot = (int) (key & Constants.NDP_NODE_COUNT - 1);
         if (page.isFusedObjectNamedStringValueCompressed(slot)) {
-          compressed++;
+          if (compressed++ == 0) {
+            assertNoTextWithoutItsHeader(page, slot);
+          }
         } else {
           plain++;
         }
@@ -101,6 +108,26 @@ final class CompressedFieldTextReadTest {
       }
     }
     assertTrue(compressed > 0 && plain > 0, compressed + " compressed and " + plain + " plain fields");
+  }
+
+  /**
+   * The first byte of a compressed value says that symbols follow. Without it they are not read as
+   * text.
+   */
+  private static void assertNoTextWithoutItsHeader(final KeyValueLeafPage page, final int slot) {
+    final MemorySegment slots = page.getSlottedPage();
+    final long record = PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(slots, slot));
+    final long payload = record + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT
+        + (slots.get(ValueLayout.JAVA_BYTE, record + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF);
+    assertEquals(ObjectNamedStringNode.PAYLOAD_FLAG_FSST, slots.get(ValueLayout.JAVA_BYTE, payload));
+    final long header = payload + 1 + DeltaVarIntCodec.readSignedVarintWidth(slots, payload + 1);
+    final byte stored = slots.get(ValueLayout.JAVA_BYTE, header);
+    slots.set(ValueLayout.JAVA_BYTE, header, (byte) (stored + 1));
+    try {
+      assertNull(page.readFusedObjectNamedStringBytes(slot));
+    } finally {
+      slots.set(ValueLayout.JAVA_BYTE, header, stored);
+    }
   }
 
   private static <T> T requirePresent(final T value) {

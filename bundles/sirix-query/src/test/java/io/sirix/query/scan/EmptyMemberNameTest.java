@@ -131,7 +131,7 @@ final class EmptyMemberNameTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"/[]/[], true", "/[]/[]/[], true", "/[]/I/[], false", "/[]/P, false", "/c, false"})
+  @CsvSource({"/[]/[], true", "/[]/[]/[], true", "/[]/c//[], true", "/[]/I/[], false", "/[]/P, false", "/c, false"})
   @DisplayName("a field of a projection ends in a member, by whatever name, or in the elements of one")
   void aProjectedFieldIsAMember(final String field, final boolean refusedAsNoMember) throws Exception {
     final QryFixture fixture = new QryFixture(directory.resolve("fields"), DATABASE, VersioningType.FULL, null, true);

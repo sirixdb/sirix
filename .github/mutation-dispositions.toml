@@ -4088,12 +4088,26 @@ class = "io.sirix.access.trx.node.json.JsonHashingMutation"
 method = "addToParent"
 descriptor = "(JLjava/lang/Runnable;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [115]
+indexes = [113]
 description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
 kind = "equivalent"
-checked_at = "61e08b5493ac434df6cad05f604dddc4cd4927ea"
+checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
 justification = """TXN-709: the hash of a container after an import. The node comes from
 prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
 stored the count and the hash at once and for which persistRecord returns without a change, or the object
 that already stands in the records of the page, which persistRecord puts into the same place again. The
 record of a container does not grow past the inline limit, so no other storage of it depends on the call."""
+
+[[mutant]]
+class = "io.sirix.query.scan.ScanResult$GroupByResult"
+method = "slotOf"
+descriptor = "([BII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [52]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
+justification = """QRY-206: the probe goes 31 slots back in place of 31 slots on. The number of slots is a power of two and
+31 is odd, so both directions visit every slot once before they repeat one. Every look-up, insert, merge and
+copy into a larger table goes through this method, so all of them walk the same way, and the chains have the same
+lengths on average. Only the order of the slots differs, which no result gives a meaning to."""

@@ -238,10 +238,11 @@ public final class ScanResult {
     static int longHash(byte[] buf, int off, int len) {
       long h;
       if (len >= 8) {
-        final int last = off + len - 8;
-        h = (long) LONG_LE.get(buf, last);
-        for (int i = off; i < last; i += 8) {
-          h = (h ^ (h >>> 32)) * HASH_MULTIPLIER ^ (long) LONG_LE.get(buf, i);
+        // The last eight bytes, then the words in front of the last byte: none of eight, one of nine.
+        h = (long) LONG_LE.get(buf, off + len - 8);
+        final int words = (len - 1) >>> 3;
+        for (int i = 0; i < words; i++) {
+          h = (h ^ (h >>> 32)) * HASH_MULTIPLIER ^ (long) LONG_LE.get(buf, off + (i << 3));
         }
       } else {
         // Short-value path: pack up to 7 bytes into a long via a single
