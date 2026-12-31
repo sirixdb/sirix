@@ -5,6 +5,10 @@
 - Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
   that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
   commit walked the whole HOT leaf cache for every leaf that a split had made.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 150 minutes for PIT and no longer 80. A mutant that hangs ends PIT's test process, and the next process runs
+  every test class that covers its mutants before it judges one; where nearly every test class covers the lines
+  that is 12 to 13 minutes for each such mutant, and one part of 98 held five of them.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A line of a source
   whose mutants cost many times the usual counts as several lines when the parts of a mutation analysis are sized,
   and a lane has at most 128 parts and no longer 64. Six of 43 parts of a large pull request held up to 400 lines
