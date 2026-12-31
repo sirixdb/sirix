@@ -68,6 +68,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             for (hash in listOf(HashType.NONE, HashType.ROLLING)) {
                 val path = "/db/${hash.name}?diffAgainst=1&withMetaData=all"
                 val latest = get(path)
+                assertFalse(requireNotNull(latest.bodyAsString()).contains('\n'), "default diff reads are compact")
                 val root = read(resource = hash.name)
                 assertEquals(setOf("metadata", "value", "diff"), root.fieldNames())
                 assertEquals(root, latest.bodyAsJsonObject())
