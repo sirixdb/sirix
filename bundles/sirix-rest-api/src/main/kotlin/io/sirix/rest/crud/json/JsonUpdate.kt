@@ -34,189 +34,81 @@ import io.sirix.rest.crud.moveToOrNotFound
 @Suppress("unused")
 enum class JsonInsertionMode {
     ASFIRSTCHILD {
-        override fun insertSubtree(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertSubtreeAsFirstChild(jsonReader, JsonNodeTrx.Commit.NO)
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertString(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertString(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertStringValueAsFirstChild(jsonReader.nextString())
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertNumber(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertNumber(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(jsonReader.nextString()))
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertNull(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertNull(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             jsonReader.nextNull()
             wtx.insertNullValueAsFirstChild()
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertBoolean(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertBooleanValueAsFirstChild(jsonReader.nextBoolean())
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertObjectRecord(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertObjectRecordAsFirstChild(jsonReader.nextName(), getObjectRecordValue(jsonReader))
-            wtx.commit(commitMessage, commitTimestamp)
         }
     },
     ASRIGHTSIBLING {
-        override fun insertSubtree(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertSubtreeAsRightSibling(jsonReader, JsonNodeTrx.Commit.NO)
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertString(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertString(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertStringValueAsRightSibling(jsonReader.nextString())
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertNumber(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertNumber(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertNumberValueAsRightSibling(JsonNumber.stringToNumber(jsonReader.nextString()))
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertNull(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertNull(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             jsonReader.nextNull()
             wtx.insertNullValueAsRightSibling()
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertBoolean(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertBooleanValueAsRightSibling(jsonReader.nextBoolean())
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertObjectRecord(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertObjectRecordAsRightSibling(jsonReader.nextName(), getObjectRecordValue(jsonReader))
-            wtx.commit(commitMessage, commitTimestamp)
         }
     },
     ASLEFTSIBLING {
-        override fun insertSubtree(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertSubtreeAsLeftSibling(jsonReader, JsonNodeTrx.Commit.NO)
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertString(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertString(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertStringValueAsLeftSibling(jsonReader.nextString())
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertNumber(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertNumber(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertNumberValueAsLeftSibling(JsonNumber.stringToNumber(jsonReader.nextString()))
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertNull(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertNull(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             jsonReader.nextNull()
             wtx.insertNullValueAsLeftSibling()
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertBoolean(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertBooleanValueAsLeftSibling(jsonReader.nextBoolean())
-            wtx.commit(commitMessage, commitTimestamp)
         }
 
-        override fun insertObjectRecord(
-            wtx: JsonNodeTrx,
-            jsonReader: JsonReader,
-            commitMessage: String?,
-            commitTimestamp: Instant?
-        ) {
+        override fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertObjectRecordAsLeftSibling(jsonReader.nextName(), getObjectRecordValue(jsonReader))
-            wtx.commit(commitMessage, commitTimestamp)
         }
     };
 
@@ -259,42 +151,17 @@ enum class JsonInsertionMode {
         return value
     }
 
-    abstract fun insertSubtree(
-        wtx: JsonNodeTrx,
-        jsonReader: JsonReader,
-        commitMessage: String?,
-        commitTimestamp: Instant?
-    )
+    abstract fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
-    abstract fun insertString(
-        wtx: JsonNodeTrx,
-        jsonReader: JsonReader,
-        commitMessage: String?,
-        commitTimestamp: Instant?
-    )
+    abstract fun insertString(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
-    abstract fun insertNumber(
-        wtx: JsonNodeTrx,
-        jsonReader: JsonReader,
-        commitMessage: String?,
-        commitTimestamp: Instant?
-    )
+    abstract fun insertNumber(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
-    abstract fun insertNull(wtx: JsonNodeTrx, jsonReader: JsonReader, commitMessage: String?, commitTimestamp: Instant?)
+    abstract fun insertNull(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
-    abstract fun insertBoolean(
-        wtx: JsonNodeTrx,
-        jsonReader: JsonReader,
-        commitMessage: String?,
-        commitTimestamp: Instant?
-    )
+    abstract fun insertBoolean(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
-    abstract fun insertObjectRecord(
-        wtx: JsonNodeTrx,
-        jsonReader: JsonReader,
-        commitMessage: String?,
-        commitTimestamp: Instant?
-    )
+    abstract fun insertObjectRecord(wtx: JsonNodeTrx, jsonReader: JsonReader)
 
     companion object {
         fun getInsertionModeByName(name: String) = valueOf(name.uppercase(Locale.getDefault()))
@@ -346,13 +213,8 @@ class JsonUpdate(location: Path) :
                             wtx.moveToFirstChild()
                         }
 
-                        val jsonReader = JsonShredder.createStringReader(resFileToStore)
-
-                        if (jsonReader.peek() != JsonToken.BEGIN_ARRAY && jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
-                            insertScalar(insertionModeByName, wtx, jsonReader, commitMessage, commitTimestamp)
-                        } else {
-                            insertionModeByName.insertSubtree(wtx, jsonReader, commitMessage, commitTimestamp)
-                        }
+                        insert(insertionModeByName, wtx, resFileToStore)
+                        wtx.commit(commitMessage, commitTimestamp)
 
                         revision = wtx.revisionNumber - 1
                         wtx.maxNodeKey
@@ -383,17 +245,47 @@ class JsonUpdate(location: Path) :
         }.coAwait()
     }
 
+    /**
+     * Inserts the one JSON document that [body] holds at the cursor, without a commit.
+     *
+     * @throws IllegalArgumentException (400) if the body is anything else than one JSON document (TXN-921)
+     */
+    private fun insert(insertionMode: JsonInsertionMode, wtx: JsonNodeTrx, body: String) {
+        try {
+            val jsonReader = JsonShredder.createStringReader(body)
+            when (jsonReader.peek()) {
+                JsonToken.BEGIN_ARRAY, JsonToken.BEGIN_OBJECT -> insertionMode.insertSubtree(wtx, jsonReader)
+                else -> {
+                    insertScalar(insertionMode, wtx, jsonReader)
+                    // Refuses what follows the scalar; the insert of a subtree does so itself.
+                    jsonReader.peek()
+                }
+            }
+        } catch (failure: Exception) {
+            // The store can fail with an IOException, too, so the text decides whose fault it is.
+            val syntaxError = syntaxErrorOf(body) ?: throw failure
+            throw IllegalArgumentException("The request body is not JSON: ${syntaxError.message}", failure)
+        }
+    }
+
+    private fun syntaxErrorOf(body: String): IOException? =
+        try {
+            val jsonReader = JsonShredder.createStringReader(body)
+            jsonReader.skipValue()
+            jsonReader.peek()
+            null
+        } catch (error: IOException) {
+            error
+        }
+
     /** Inserts a single scalar payload (string/number/boolean/null/object record) at the cursor. */
-    private fun insertScalar(
-        insertionMode: JsonInsertionMode, wtx: JsonNodeTrx, jsonReader: JsonReader,
-        commitMessage: String?, commitTimestamp: Instant?
-    ) {
+    private fun insertScalar(insertionMode: JsonInsertionMode, wtx: JsonNodeTrx, jsonReader: JsonReader) {
         when (jsonReader.peek()) {
-            JsonToken.STRING -> insertionMode.insertString(wtx, jsonReader, commitMessage, commitTimestamp)
-            JsonToken.NULL -> insertionMode.insertNull(wtx, jsonReader, commitMessage, commitTimestamp)
-            JsonToken.NUMBER -> insertionMode.insertNumber(wtx, jsonReader, commitMessage, commitTimestamp)
-            JsonToken.BOOLEAN -> insertionMode.insertBoolean(wtx, jsonReader, commitMessage, commitTimestamp)
-            JsonToken.NAME -> insertionMode.insertObjectRecord(wtx, jsonReader, commitMessage, commitTimestamp)
+            JsonToken.STRING -> insertionMode.insertString(wtx, jsonReader)
+            JsonToken.NULL -> insertionMode.insertNull(wtx, jsonReader)
+            JsonToken.NUMBER -> insertionMode.insertNumber(wtx, jsonReader)
+            JsonToken.BOOLEAN -> insertionMode.insertBoolean(wtx, jsonReader)
+            JsonToken.NAME -> insertionMode.insertObjectRecord(wtx, jsonReader)
             else -> throw IllegalStateException("Unsupported JSON token for scalar insertion: ${jsonReader.peek()}")
         }
     }

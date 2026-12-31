@@ -374,7 +374,7 @@ internal class RestOpenApiConformance {
                 410 to scenario { staleSnapshot { text, snapshot -> send("POST", RESOURCE, windowBody(text, snapshot), "text/plain") } },
                 412 to scenario { val stale = staleToken(); send("POST", RESOURCE, query(APPEND), "text/plain", stale) },
                 428 to scenario { requirePreconditions(); send("POST", RESOURCE, query(APPEND), "text/plain") },
-                500 to scenario { send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", TRUNCATED) },
+                500 to scenario { damageDatabase(); send("POST", "$RESOURCE?nodeId=1&insert=asFirstChild", "[2]") },
             ),
             "deleteResource" to mapOf(
                 204 to scenario { send("DELETE", RESOURCE) },

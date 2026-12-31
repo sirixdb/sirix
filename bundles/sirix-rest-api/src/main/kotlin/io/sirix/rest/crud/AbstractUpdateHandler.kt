@@ -23,7 +23,7 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        val body = textOf(ctx.body().buffer()!!)
+        val body = textOf(ctx.body().buffer() ?: throw IllegalArgumentException("The request has no body"))
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
