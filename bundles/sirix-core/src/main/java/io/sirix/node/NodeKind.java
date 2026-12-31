@@ -918,7 +918,7 @@ public enum NodeKind implements DeweyIdSerializer {
       long pathNodeKey = DeltaVarIntCodec.decodeDelta(source, recordID);
       int prevRev = DeltaVarIntCodec.decodeSigned(source);
       int lastModRev = DeltaVarIntCodec.decodeSigned(source);
-      Number value = deserializeNumber(source);
+      Number value = deserializeStoredNumber(source);
       return new ObjectNamedNumberNode(recordID, parentKey, rightSiblingKey, leftSiblingKey, nameKey, pathNodeKey,
           prevRev, lastModRev, 0L, value, resourceConfiguration.nodeHashFunction, deweyID);
     }
@@ -1324,7 +1324,7 @@ public enum NodeKind implements DeweyIdSerializer {
       // LAZY FIELDS (metadata + value)
       int prevRev = DeltaVarIntCodec.decodeSigned(source);
       int lastModRev = DeltaVarIntCodec.decodeSigned(source);
-      Number value = deserializeNumber(source);
+      Number value = deserializeStoredNumber(source);
       return new NumberNode(recordID, parentKey, prevRev, lastModRev, rightSiblingKey, leftSiblingKey, 0, value,
           resourceConfiguration.nodeHashFunction, deweyID);
     }
@@ -2769,7 +2769,8 @@ public enum NodeKind implements DeweyIdSerializer {
 
   /**
    * Deserializes a Number value from a BytesIn source. Supports Double, Float, Integer, Long,
-   * BigInteger, and BigDecimal.
+   * BigInteger, and BigDecimal. The length of the last two is not compared: a record in the memory of a page was
+   * checked when the page was decoded, and any other source goes through {@link #deserializeStoredNumber}.
    * 
    * <p>
    * Integers and Longs are decoded from zigzag + varint encoding for compact storage.
@@ -2796,6 +2797,25 @@ public enum NodeKind implements DeweyIdSerializer {
     };
   }
 
+  /**
+   * Deserializes a number from a record that no page decode has checked: its length is compared with the
+   * bytes that remain first (FMT-246).
+   *
+   * @param source the source to read from, which ends with the record
+   * @return the deserialized number
+   * @throws IllegalStateException if the number is longer than what remains
+   */
+  public static Number deserializeStoredNumber(final BytesIn<?> source) {
+    final long start = source.position();
+    final byte tag = source.readByte();
+    if (tag == NumberTypeTag.BIG_INTEGER || tag == NumberTypeTag.BIG_DECIMAL) {
+      final long length = source.readStopBit();
+      StoredLength.require(length, source.remaining(), "number");
+    }
+    source.position(start);
+    return deserializeNumber(source);
+  }
+
   private static void serializeBigInteger(final BytesOut<?> sink, final BigInteger bigInteger) {
     final byte[] bytes = bigInteger.toByteArray();
     sink.writeStopBit(bytes.length);
@@ -2803,15 +2823,9 @@ public enum NodeKind implements DeweyIdSerializer {
   }
 
   private static BigInteger deserializeBigInteger(final BytesIn<?> source) {
-    final byte[] bytes = new byte[bigIntegerLength(source)];
+    final byte[] bytes = new byte[(int) source.readStopBit()];
     source.read(bytes);
     return new BigInteger(bytes);
-  }
-
-  /** A method of its own keeps the decoder of a number small enough to be compiled into its callers. */
-  private static int bigIntegerLength(final BytesIn<?> source) {
-    final long length = source.readStopBit();
-    return StoredLength.require(length, source.remaining(), "number");
   }
 
   /**

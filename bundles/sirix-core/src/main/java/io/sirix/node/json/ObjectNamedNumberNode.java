@@ -1061,7 +1061,7 @@ public final class ObjectNamedNumberNode extends AbstractFlyweightNode
       return;
     }
     BytesIn<?> bytesIn = createBytesIn(valueOffset);
-    this.value = NodeKind.deserializeNumber(bytesIn);
+    this.value = NodeKind.deserializeStoredNumber(bytesIn);
     this.valueParsed = true;
   }
 
