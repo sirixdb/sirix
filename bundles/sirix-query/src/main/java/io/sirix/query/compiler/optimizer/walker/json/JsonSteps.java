@@ -8,6 +8,7 @@ import io.brackit.query.util.path.Path;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static java.util.Objects.requireNonNull;
@@ -118,32 +119,9 @@ public final class JsonSteps {
     return steps.build();
   }
 
-  @Override
-  public boolean equals(final @Nullable Object other) {
-    if (!(other instanceof JsonSteps that) || that.size() != size()) {
-      return false;
-    }
-    for (int step = 0; step < names.length; step++) {
-      final QNm name = names[step];
-      if (positions[step] != that.positions[step] || (name == null
-          ? that.names[step] != null
-          : !name.equals(that.names[step]))) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  @Override
-  public int hashCode() {
-    int hash = 1;
-    for (int step = 0; step < names.length; step++) {
-      final QNm name = names[step];
-      hash = 31 * hash + (name == null
-          ? positions[step]
-          : name.hashCode());
-    }
-    return hash;
+  /** @return whether {@code that} takes the same steps */
+  boolean isSameAs(final JsonSteps that) {
+    return Arrays.equals(names, that.names) && Arrays.equals(positions, that.positions);
   }
 
   /** Collects steps in the order in which they are taken. */

@@ -343,18 +343,23 @@ public final class IndexExpr implements Expr {
         upperBound, mode == SearchMode.GREATER_OR_EQUAL, upperMode == SearchMode.LOWER_OR_EQUAL, collector));
   }
 
-  private static LongArrayList keysOf(final Iterator<NodeReferences> references) {
-    final LongArrayList keys = new LongArrayList();
-    int lists = 0;
-    while (references.hasNext()) {
-      final NodeReferences list = references.next();
-      keys.ensureCapacity(keys.size() + (int) list.cardinality());
-      list.forEachNodeKey(keys::add);
-      lists++;
+  /** @return the node keys of all posting lists, ascending, as they are in each list */
+  static LongArrayList keysOf(final Iterator<NodeReferences> references) {
+    if (!references.hasNext()) {
+      return new LongArrayList(0);
     }
-    if (lists > 1) {
-      LongArrays.quickSort(keys.elements(), 0, keys.size());
+    final NodeReferences first = references.next();
+    final LongArrayList keys = new LongArrayList((int) first.cardinality());
+    first.forEachNodeKey(keys::add);
+    if (!references.hasNext()) {
+      return keys;
     }
+    do {
+      // The list grows by itself, by the half of it: to its exact size, it would be copied for each
+      // entry.
+      references.next().forEachNodeKey(keys::add);
+    } while (references.hasNext());
+    LongArrays.quickSort(keys.elements(), 0, keys.size());
     return keys;
   }
 

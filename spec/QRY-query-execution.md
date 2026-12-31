@@ -1020,7 +1020,7 @@ linear in the number of elements.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
-- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java)
+- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and *Repeated names* below. Both could be closed by leaving more queries to the scan: the
   first for every resource without DeweyIDs, the second for every path route.
@@ -1037,7 +1037,8 @@ of an array (`[]`) or one position of it. The variable of a `let` stands for its
 **Filters.** A CAS index serves `[?p op v]` and `[?p op v and p op w]`, where `p` is a chain of steps from
 `$$` that ends in a name, `v` and `w` are literals and `op` is `eq`, `lt`, `le`, `gt`, `ge` or its general
 form. With `and`, both sides MUST have the same `p`, the first a lower and the second an upper bound. Any
-other comparison, `ne` and `!=` with it, MUST be left to the scan. If `p` steps over all elements of an
+other comparison, `ne` and `!=` with it, MUST be left to the scan. So MUST an order comparison with a truth
+value: the scan of this version takes `true` as the lower one, XQuery `false`. If `p` steps over all elements of an
 array, one element can meet the first bound and another one the second; general comparisons with two
 bounds are then left to the scan.
 
@@ -1051,8 +1052,8 @@ answer with an item whose own test raises an error: it leaves the query to the s
 outside of its array MUST raise an error. If two items cause an error, either MAY be reported.
 
 **Null.** JSON null is lower than every other value (JSONiq 1.0, value comparisons), and no CAS index has it.
-An index of numbers records that it lacks a value, and its filters are left to the scan. For texts and truth
-values, a filter with an upper bound alone MUST be left to the scan unless the index has as many entries of
+An index of numbers records that it lacks a value, and its filters are left to the scan. For texts, a filter
+with an upper bound alone MUST be left to the scan unless the index has as many entries of
 the path class as the path summary counts nodes.
 
 **Order.** The items MUST come in document order if the resource stores DeweyIDs. If it does not, they
@@ -1141,7 +1142,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
 | QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
-| QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexRouteWorkBudgetTest` | partial |
+| QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java

@@ -1,6 +1,7 @@
 package io.sirix.query.compiler.optimizer.walker.json;
 
 import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.Bool;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.Bits;
@@ -64,13 +65,10 @@ public final class JsonCASStep extends AbstractJsonPathWalker {
           ? node
           : lookup(node, items, comparison, null);
     }
-    if (test.getChildCount() != 2) {
-      return node;
-    }
     final Comparison lower = comparisonOf(test.getChild(0));
     final Comparison upper = comparisonOf(test.getChild(1));
     if (lower == null || upper == null || !lower.isLowerBound() || !upper.isUpperBound()
-        || !lower.steps().equals(upper.steps()) || !areComparable(lower.literal().type(), upper.literal().type())
+        || !lower.steps().isSameAs(upper.steps()) || !areComparable(lower.literal().type(), upper.literal().type())
         || (lower.steps().selectsAllElements(0) && !(lower.isValue() && upper.isValue()))) {
       return node;
     }
@@ -133,7 +131,9 @@ public final class JsonCASStep extends AbstractJsonPathWalker {
       return null;
     }
     final SearchMode mode = modeOf(node.getChild(0).getType());
-    if (mode == null || node.getChild(1).getType() != XQ.DerefExpr) {
+    // The scan does not order truth values as the index does.
+    if (mode == null || (literal instanceof Bool && mode != SearchMode.EQUAL)
+        || node.getChild(1).getType() != XQ.DerefExpr) {
       return null;
     }
     final Source field = sourceOf(node.getChild(1));

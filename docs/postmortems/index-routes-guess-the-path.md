@@ -17,6 +17,12 @@
 - Fix: the path is read as a list of steps, or the rewrite is given up. Each step is one move to the parent. The
   bound of the item is a number of steps. Null is found by comparing the number of entries with the number of nodes
   that the path summary counts.
+- Truth values: the comparison of the query library takes `true` as the lower one, XQuery takes `false`, and so does
+  the index. A filter such as `[?$$.u lt true()]` gave no item without the index and the `false` ones with it. It is
+  left to the scan until the library is right; `eq` still uses the index. The random filters of the property test
+  compared numbers and texts only, so `IndexFormsTest` has truth values as well.
+- Growth: the first repair let the list of node keys grow to its exact size for each entry of the index, so a range
+  over many values copied the list once for each value. `IndexKeysTest` bounds the memory of such a lookup.
 - Regression test: `IndexAnswersPropertyTest` fails on its first document without the repair, and `IndexAnswersTest`
   has the cases above.
 - Work: `IndexRouteWorkBudgetTest` counts the moves of the cursor for 1,000 records. The repair moves it less often in

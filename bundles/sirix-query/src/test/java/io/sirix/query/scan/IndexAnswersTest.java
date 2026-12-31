@@ -4,12 +4,14 @@
 package io.sirix.query.scan;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.compiler.CompileChain;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -33,6 +35,7 @@ import java.util.Set;
 
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * QRY-940 by example: the answer of each index next to the one without it. {@code D} is the
@@ -105,6 +108,19 @@ final class IndexAnswersTest {
       CAS  | false | D[].a[?$$.c[].b > 1 and $$.c[].b < 3]
       CAS  | false | let $n := 'b' return D[].a[?$$.c.$n eq 1]
       CAS  | false | D[].a[?1 eq $$.c.b]
+      CAS  | true  | D[].a[?$$.c.b >= 1 and $$.c.b <= 1]
+      CAS  | true  | D[].a[?$$.c.b gt 1.5 and $$.c.b lt 9]
+      CAS  | true  | D[].a[?$$.c[].b gt 1 and $$.c[].b lt 3]
+      CAS  | true  | D[].a[?$$.c[0].b > 1 and $$.c[0].b < 3]
+      CAS  | false | D[].a[?$$.c[0].b > 1 and $$.c[1].b < 3]
+      CAS  | false | D[].a[?$$.c.b gt 1 and $$.c.x lt 9]
+      CAS  | false | D[].a[?$$.s gt 'a' and $$.s lt 5]
+      CAS  | false | D[].a[?$$.s gt true()]
+      CAS  | false | D[].a[?$$.s le true()]
+      CAS  | true  | D[].a[?$$.s eq true()]
+      PATH | true  | delete json D[1].t[0].t[0]
+      NAME | false | D[0].nowhere
+      PATH | true  | D[-9].a.nowhere
       PATH | true  | D[1].t[0].t[1]
       NAME | true  | D[1].t[0].t
       PATH | true  | let $a := D[].a return $a.e
@@ -163,6 +179,69 @@ final class IndexAnswersTest {
     }
   }
 
+  @ParameterizedTest(name = "{0}, DeweyIDs: {1}")
+  @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+      PATH | false | [].a.t                         | 5 [1] 6 | 5 [1] 6
+      NAME | false | [].a.t                         | 5 [1] 6 | 5 [1] 6
+      PATH | true  | [].k.n                         | 2 1     | 2 1
+      PATH | false | [].k.n                         | 2 1     | 1 2
+      CAS  | true  | [].k[?$$.s ge 'q'].n           | 2 1     | 2 1
+      CAS  | false | [].k[?$$.s ge 'q'].n           | 2 1     | 1 2
+      CAS  | false | [].f[?$$.s ge 'q'].n           | 7 8     | 7 8
+      """)
+  @DisplayName("one order for the answer, whatever the order of the entries in the index")
+  void theOrderOfTheEntriesIsNotSeen(final String index, final boolean deweyIDs, final String path, final String scan,
+      final String expected) {
+    try (var database = open(deweyIDs);
+        var session = database.beginResourceSession("r");
+        var writer = session.beginNodeTrx()) {
+      // A list has its own path class, and with it its own entry in a path index.
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""
+          [{"a":{"t":5}},{"a":{"t":[1]}},{"a":{"t":6}},{"k":{"n":1,"s":"q"}},{"f":{"n":7}},{"f":{"n":8,"s":"q"}}]"""),
+          JsonNodeTrx.Commit.NO);
+      session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(definitions(index), writer);
+      writer.commit();
+      // The first record holds the newest nodes, and the older one of the two records with "f" the newer
+      // text.
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"k\":{\"n\":2,\"s\":\"q\"}}"),
+          JsonNodeTrx.Commit.NO);
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      for (int record = 0; record < 5; record++) {
+        writer.moveToRightSibling();
+      }
+      writer.moveToFirstChild();
+      writer.insertObjectRecordAsLastChild("s", new StringValue("q"));
+      writer.commit();
+    }
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      final String query = "jn:doc('d','r')" + path;
+      assertEquals(index, QueryPlan.explain(query, store, context.getNodeStore()).indexType());
+      assertEquals(scan, answer(new CompileChain(), context, query), "the scan");
+      assertEquals(expected, answer(indexed, context, query), "the index");
+    }
+  }
+
+  @Test
+  @DisplayName("a missing database is the same error with and without the rewrite for an index")
+  void aMissingDatabase() {
+    create(false, "PATH");
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      final String query = "jn:doc('nowhere','r')[].a.b";
+      final var scan = assertThrows(QueryException.class, () -> answer(new CompileChain(), context, query));
+      final var index = assertThrows(QueryException.class, () -> answer(indexed, context, query));
+      assertEquals(scan.getCode(), index.getCode());
+      assertEquals(scan.getMessage(), index.getMessage());
+    }
+  }
+
   private static String answer(final CompileChain chain, final SirixQueryContext context, final String query) {
     final List<String> items = QryRows.unsortedTexts(new Query(chain, query).execute(context));
     return String.join(" ", items);
@@ -192,7 +271,8 @@ final class IndexAnswersTest {
           // Only the numbers: an index that lacks a value leaves its filters to the scan.
           Set.of(parse("/[]/a/c/b", PathParser.Type.JSON), parse("/[]/a/[]/c/b", PathParser.Type.JSON),
               parse("/[]/a/c/[]/b", PathParser.Type.JSON)),
-          0, IndexDef.DbType.JSON), IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 1, IndexDef.DbType.JSON));
+          0, IndexDef.DbType.JSON), IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 1, IndexDef.DbType.JSON),
+          IndexDefs.createCASIdxDef(false, Type.BOOL, Set.of(), 2, IndexDef.DbType.JSON));
       case "PATH" -> Set.of(IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON));
       default -> Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON));
     };
