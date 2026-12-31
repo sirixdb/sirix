@@ -28,6 +28,7 @@ import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -88,6 +89,30 @@ final class FlushSerializerFailureTest {
     writer.rollback();
     writer.close();
     assertNextWriterCommits(session);
+  }
+
+  /**
+   * TXN-504: a flush that takes long and goes on is waited for; only one without progress is given
+   * up.
+   */
+  @Test
+  void aSlowFlushIsWaitedFor() throws Exception {
+    final AtomicInteger slow = new AtomicInteger();
+    try (final var database = create(root.toRealPath().resolve("db"));
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      ObservedHandler.observe(session, () -> {
+        // Longer than a waiting writer sleeps before it looks at the progress.
+        if (slow.getAndIncrement() < 8) {
+          LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(700L));
+        }
+      });
+      try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+        insert(writer, VALUES);
+        writer.commit();
+      }
+      assertTrue(slow.get() >= 8);
+      assertValues(session, VALUES);
+    }
   }
 
   /** Every call returns, and the pages stay until the serializer has left them. */
