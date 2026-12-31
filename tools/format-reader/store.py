@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import mmap
 import os
 import struct
 
@@ -93,7 +94,8 @@ class Store:
         with open(os.path.join(directory, "ressetting.obj"), encoding="utf-8") as f:
             self.settings = json.load(f)
         with open(os.path.join(directory, "data", "sirix.data"), "rb") as f:
-            self.data = f.read()
+            # Mapped: the file may be larger than the memory. An empty file cannot be mapped.
+            self.data = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) if os.fstat(f.fileno()).st_size else b""
         with open(os.path.join(directory, "data", "sirix.revisions"), "rb") as f:
             self.revisions = f.read()
         self.pipeline = pipeline(self.settings["byteHandlers"], directory)

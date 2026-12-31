@@ -313,12 +313,12 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `StringRegion.TAG_KIND_NAME` | `json-without-extras` |
 | `StringRegion.TAG_KIND_PATH_NODE` | `json-temporal-aggregate` |
 | `StringRegion.TAG_ORPHAN_ELEMENTS` | `json-profile-optional-lanes` |
-| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-sibling-key-columns` |
-| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-key-columns` |
-| `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-key-columns` |
-| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-sibling-key-columns`, `xml-sibling-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-key-columns`, `xml-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-key-columns`, `xml-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-key-columns`, `xml-key-columns` |
 | `StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-key-columns`, `xml-key-columns` |
 | `TemporalTextCodec.FORM_DATE` | `json-profile-optional-lanes` |
 | `TemporalTextCodec.FORM_DATETIME` | `json-profile-optional-lanes` |
 | `ZeroRunByteCodec.FRAME_MARKER` | part of `body-codec:0`: the frame of the codec |

@@ -1,7 +1,7 @@
 ---
 section: Added
 ---
-- **Format corpus preparation.** A generator with a fixed seed and clock writes 68
+- **Format corpus preparation.** A generator with a fixed seed and clock writes 70
   small stores; `spec/FMT-corpus-inventory.md` owns their coverage and the remaining freeze blockers,
   and a test fails when the code gains a form that is not listed. When the blockers are resolved
   and the format is final,

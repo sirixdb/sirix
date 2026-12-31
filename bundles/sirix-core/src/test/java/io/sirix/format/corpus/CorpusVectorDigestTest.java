@@ -20,7 +20,7 @@ final class CorpusVectorDigestTest {
   void onlyTheVectorAnswerFileChangesFromTheReaderWithoutExplicitDefinitions() throws Exception {
     CorpusGenerator.generate(directory, member -> true);
     final List<String> changed = new ArrayList<>();
-    assertEquals(68, CorpusMembers.all().size());
+    assertEquals(70, CorpusMembers.all().size());
     for (final CorpusMember member : CorpusMembers.all()) {
       final Path home = directory.resolve(member.name());
       final Path answers = home.resolve(CorpusReader.ANSWERS);

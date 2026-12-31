@@ -103,7 +103,12 @@ final class CorpusMembers {
 
   private static CorpusMember xml(final String name, final UnaryOperator<ResourceConfiguration.Builder> settings,
       final XmlScript script) {
-    return new CorpusMember(name, CorpusProfile.DEFAULT, Set.of(), member -> {
+    return xml(name, CorpusProfile.DEFAULT, settings, script);
+  }
+
+  private static CorpusMember xml(final String name, final CorpusProfile profile,
+      final UnaryOperator<ResourceConfiguration.Builder> settings, final XmlScript script) {
+    return new CorpusMember(name, profile, Set.of(), member -> {
       try (XmlHistory history = new XmlHistory(member, settings.apply(CorpusHistory.settings(name)))) {
         script.run(history);
       }
@@ -725,6 +730,26 @@ final class CorpusMembers {
     history.append(objects).commit();
   }
 
+  /**
+   * The same shapes in XML: elements in elements, more empty elements in one than two pages hold, and
+   * elements with a changing number of children, few and then many.
+   */
+  private static void keyColumns(final XmlHistory history) {
+    // The parser takes 100 elements in each other. The root has no attribute, so that each parent is the
+    // record before.
+    history.load("<corpus>", List.of("<deep>".repeat(98) + "<deep/>" + "</deep>".repeat(98))).commit();
+    history.append("<flat>" + "<e/>".repeat(2_500) + "</flat>").commit();
+    final StringBuilder groups = new StringBuilder("<groups>");
+    for (int i = 0; i < 60; i++) {
+      final int children = i % 5 == 0
+          ? i + 1
+          : 9;
+      groups.append("<g>").append("<v/>".repeat(children)).append("</g>");
+    }
+    history.append(groups.append("</groups>").toString()).commit();
+    history.append("<groups>" + ("<g>" + "<v/>".repeat(300) + "</g>").repeat(10) + "</groups>").commit();
+  }
+
   /** Sixteen row groups that make a dictionary worthwhile, then more text than its budget admits. */
   private static JsonArray outgrownCodes() {
     final JsonArray records = new JsonArray(18_000);
@@ -813,6 +838,9 @@ final class CorpusMembers {
              .commit();
       changeXml(history);
     }));
+    members.add(xml("xml-key-columns", CorpusProfile.DEFAULT, settings -> settings, CorpusMembers::keyColumns));
+    members.add(xml("xml-sibling-key-columns", CorpusProfile.CHUNKED, settings -> settings,
+        CorpusMembers::keyColumns));
     members.add(xml("xml-reverted", settings -> settings, history -> {
       history.load(XML_ROOT, xmlRecords(20)).commit();
       history.remove(0).commit();
