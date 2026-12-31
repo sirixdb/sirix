@@ -3934,10 +3934,10 @@ class = "io.sirix.rest.crud.PathSummaryHandler"
 method = "read"
 descriptor = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Lio/vertx/core/buffer/Buffer;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [195, 211]
+indexes = [168, 184]
 description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
 kind = "equivalent"
-checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+checked_at = "59d13ff581a2fcde19880a80fa510f74a2ad555b"
 justification = """The removed call closes the resource session at the end of `session.use`. The block is the
 last expression of `database.use`, and closing the database closes every resource session still open
 on it (LocalDatabase.closeQuiescent) before the handler answers, on the normal exit and on every
@@ -3990,14 +3990,14 @@ the last step inside `session.use`, and closing the session closes every registe
 open, none, are the same."""
 
 [[mutant]]
-class = "io.sirix.rest.SirixVerticle$createRouter$2$49"
+class = "io.sirix.rest.SirixVerticle$createRouter$2$47"
 method = "invokeSuspend"
 descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [11]
 description = "removed call to kotlin/ResultKt::throwOnFailure"
 kind = "equivalent"
-checked_at = "497ac5cf09e880249f33125b12275186eb171594"
+checked_at = "59d13ff581a2fcde19880a80fa510f74a2ad555b"
 justification = """Compiler-generated: the check that resumes the route's authorization step with the exception of
 the call it waited for. The only exception Auth.handle lets out is a failure to load the token's
 authorizations, and the step then ends in the generic 500. Without the check the step goes on to
@@ -4005,22 +4005,6 @@ authorizations, and the step then ends in the generic 500. Without the check the
 check, and fails before it reads anything: the same generic 500. For a name that is also invalid it
 answers the 400 of that name first; REST-503 defines both refusals and no order between them. No
 request is let through and nothing about the resource is disclosed."""
-
-[[mutant]]
-class = "io.sirix.rest.SirixVerticle$createRouter$2$49"
-method = "invokeSuspend"
-descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
-indexes = [42]
-description = "replaced return value with null for io/sirix/rest/SirixVerticle$createRouter$2$49::invokeSuspend"
-kind = "equivalent"
-checked_at = "497ac5cf09e880249f33125b12275186eb171594"
-justification = """Compiler-generated: the source returns nothing here. The value tells the coroutine runtime that
-the authorization step waits. With null instead, the launching coroutine ends early, but the step
-itself is still resumed by the token check and then calls `next()` or fails the context exactly as
-before, so status, body and the order of authorization and read are the same; AuthNegativeTest passes
-through this return with accepted and refused tokens. The runtime only reports the second completion of
-the ended coroutine, after the response was decided."""
 
 [[mutant]]
 class = "io.sirix.rest.crud.PathSummaryHandler$handle$body$1"
