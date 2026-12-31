@@ -137,8 +137,8 @@ public final class FormatReservations {
 
   /**
    * Hash form of a page reference reserved for a 32-byte digest (FMT-225). The forms 1.0 reads are
-   * {@link SerializationType#HASH_FORM_NONE}, {@link SerializationType#HASH_FORM_CRC32C} for
-   * overflow references and {@link SerializationType#HASH_FORM_XXH3_64_OF_HEAD} for reference blocks.
+   * {@link SerializationType#HASH_FORM_NONE}, {@link SerializationType#HASH_FORM_CRC32C} for overflow
+   * references and {@link SerializationType#HASH_FORM_XXH3_64_OF_HEAD} for reference blocks.
    */
   public static final int RESERVED_HASH_FORM_DIGEST_256 = 2;
 

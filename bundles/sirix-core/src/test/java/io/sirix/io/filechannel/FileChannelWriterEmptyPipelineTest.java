@@ -73,13 +73,16 @@ final class FileChannelWriterEmptyPipelineTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void recordOverflowChecksumCoversProcessedBytesAfterSpillCopy(final boolean compress,
-      @TempDir final Path tempDir) throws IOException {
+  void recordOverflowChecksumCoversProcessedBytesAfterSpillCopy(final boolean compress, @TempDir final Path tempDir)
+      throws IOException {
     final ByteHandlerPipeline pipeline = compress
         ? new ByteHandlerPipeline(new DeflateCompressor())
         : new ByteHandlerPipeline();
     final ResourceConfiguration config = ResourceConfiguration.newBuilder("record-overflow")
-        .storageType(StorageType.FILE_CHANNEL).byteHandlerPipeline(pipeline).verifyChecksumsOnRead(true).build();
+                                                              .storageType(StorageType.FILE_CHANNEL)
+                                                              .byteHandlerPipeline(pipeline)
+                                                              .verifyChecksumsOnRead(true)
+                                                              .build();
     config.resourcePath = tempDir;
     final byte[] payload = patternedBytes(2049, 17);
     final PageReference direct = new PageReference();
@@ -87,8 +90,10 @@ final class FileChannelWriterEmptyPipelineTest {
     direct.requestOverflowChecksum();
     spilled.requestOverflowChecksum();
     final FileChannelStorage storage = createStorage(config);
-    try (Writer writer = storage.createWriter(); BytesOut<?> append = Bytes.elasticOffHeapByteBuffer();
-        BytesOut<?> spill = Bytes.elasticOffHeapByteBuffer(); OverflowPage page = new OverflowPage(payload)) {
+    try (Writer writer = storage.createWriter();
+        BytesOut<?> append = Bytes.elasticOffHeapByteBuffer();
+        BytesOut<?> spill = Bytes.elasticOffHeapByteBuffer();
+        OverflowPage page = new OverflowPage(payload)) {
       writer.write(config, direct, page, append);
       writer.writeSpilled(config, spilled, page, spill);
       writer.flushSpilledBufferedWrites(spill);

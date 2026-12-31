@@ -57,7 +57,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 
-/** Read checksums from committed record pages and damage the images before the ordinary file reader. */
+/**
+ * Read checksums from committed record pages and damage the images before the ordinary file reader.
+ */
 @Isolated
 @Verifies("FMT-249")
 final class OverflowChecksumConformanceTest {
@@ -84,14 +86,17 @@ final class OverflowChecksumConformanceTest {
   void everyChangedByteAndEveryBurstLengthIsRefusedBeforeDecoding() throws IOException {
     final Path database = createStore(VersioningType.SLIDING_SNAPSHOT);
     final Map<Long, StoredPage> images = images(database);
-    final List<PageReference> references = checkedReferences(database).stream()
-        .filter(reference -> images.get(reference.getKey()).image().length > 512)
-        .sorted(Comparator.comparingLong(PageReference::getKey)).toList();
+    final List<PageReference> references =
+        checkedReferences(database).stream()
+                                   .filter(reference -> images.get(reference.getKey()).image().length > 512)
+                                   .sorted(Comparator.comparingLong(PageReference::getKey))
+                                   .toList();
     assertTrue(references.size() >= 2);
     final ResourceConfiguration config = ParentPageStores.configuration(database);
     final Path file = directory.resolve("damage.data");
-    try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
-        StandardOpenOption.WRITE);
+    try (
+        FileChannel channel =
+            FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE);
         FileChannelReader reader = new FileChannelReader(channel, mock(FileChannel.class), new ByteHandlerPipeline(),
             SerializationType.DATA, new PagePersister(), Caffeine.newBuilder().build())) {
       final SplittableRandom random = new SplittableRandom(0x13471L);
@@ -120,7 +125,8 @@ final class OverflowChecksumConformanceTest {
               }
             }
             putFrame(channel, offset, damaged);
-            assertThrows(SirixCorruptionException.class, () -> reader.read(reference, config), "burst length " + length);
+            assertThrows(SirixCorruptionException.class, () -> reader.read(reference, config),
+                "burst length " + length);
           }
         }
         putFrame(channel, offset, Arrays.copyOf(image, image.length - 1));
@@ -145,8 +151,9 @@ final class OverflowChecksumConformanceTest {
     final PageReference reference = new PageReference().setKey(4096);
     reference.setOverflowHash(0);
     final Path file = directory.resolve("zero.data");
-    try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ,
-        StandardOpenOption.WRITE);
+    try (
+        FileChannel channel =
+            FileChannel.open(file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE);
         FileChannelReader reader = new FileChannelReader(channel, mock(FileChannel.class), new ByteHandlerPipeline(),
             SerializationType.DATA, new PagePersister(), Caffeine.newBuilder().build())) {
       putFrame(channel, reference.getKey(), image);
@@ -178,9 +185,12 @@ final class OverflowChecksumConformanceTest {
     }
     json.append(']');
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
-      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(StorageType.FILE_CHANNEL)
-          .versioningApproach(versioning).maxNumberOfRevisionsToRestore(3)
-          .byteHandlerPipeline(new ByteHandlerPipeline()).build());
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .versioningApproach(versioning)
+                                                   .maxNumberOfRevisionsToRestore(3)
+                                                   .byteHandlerPipeline(new ByteHandlerPipeline())
+                                                   .build());
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
           JsonNodeTrx trx = session.beginNodeTrx()) {
         trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.toString()), JsonNodeTrx.Commit.NO);

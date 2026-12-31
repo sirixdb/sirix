@@ -73,10 +73,10 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
 indexes = [8]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "9f6d51dc346e77de9b10186883ef678bd26ae86d"
+checked_at = "b7c03059d6d23e7b6e91ab87f5fd68f418e8157a"
 justification = """REST-310: positions is a private counter, initially zero, observed only
-through (positions++ & 1023) == 0. For every number n of calls, including signed-int
-wraparound, n and -n have low ten bits zero at exactly the same calls. Decrementing
+through (positions++ & 255) == 0. For every number n of calls, including signed-int
+wraparound, n and -n have low eight bits zero at exactly the same calls. Decrementing
 therefore checks cancellation at precisely the same positionings as incrementing.
 The observer still receives the same key, purpose and revision once per call. Both
 updates perform one integer arithmetic operation; no output, exception, allocation,
@@ -218,7 +218,6 @@ checked_at = "83f679f5fe1a136c6a7ef59e2f3fb9a0b6daba9c"
 justification = """TXN-613 CLI reporting: This internal CLI formatter receives only backup/restore summaries: each derived resourceName is Path.getFileName().toString() for an existing resource directory and cannot be null. Null names cannot be supplied through either public command. Removing this Kotlin platform-type assertion changes no output, error, allocation or iteration for command inputs. BackupTest.reportsEveryDerivedResource exercises quiet and verbose reporting of multiple derived resources. The complete hosted PIT report executed this exact mutant and reported SURVIVED."""
 
 # FMT-216 overflow frame decoders: diagnostic text of a refusal.
-
 [[mutant]]
 class = "io.sirix.page.ByteRunCodec"
 method = "decode"
@@ -328,7 +327,6 @@ path = "bundles/sirix-core/src/main/java/io/sirix/page/SirixLZ77NativeDecoder.ja
 sha256 = "25dd015d2325ec33c46128873c960d8fc57e400bca49613f8645bf90b2bb0c02"
 
 # SirixLZ77Codec Java fallback: loosened extension bounds that refuse the same frames later.
-
 [[mutant]]
 class = "io.sirix.page.SirixLZ77Codec"
 method = "decodeCoreSafe"
@@ -410,7 +408,6 @@ same IllegalStateException. Valid frames take identical steps. On a refused fram
 ceil(2 * outPos / 255) + 2 more extension bytes. Nothing is written while extension bytes are read, so the refused frame exposes no byte. Cost differs only on such corrupt frames, by the extra extension bytes read before the refusal. Maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # JavaLz4BlockDecoder: copy-strategy boundaries (decision 102's cost-only boundary class).
-
 [[mutant]]
 class = "io.sirix.io.bytepipe.JavaLz4BlockDecoder"
 method = "decodeHeap"
@@ -647,7 +644,6 @@ because storedLength - position is negative. Ordinary and projection reads there
 IllegalStateException before exposing data, with no decoded-payload reservation."""
 
 # Cost-only or practically unreachable boundaries approved by the maintainer.
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
 method = "ensureMutableSlotMemory"
@@ -882,7 +878,6 @@ above, maintainer decision A (key lz77-extension-bound-mutants, 2026-11-27)."""
 
 # PR #1562: Auth.handle's unused Route return, required so Kotlin 2.5.0 compiles
 # RoutingContext.currentRoute() as Route rather than Route?.
-
 [[mutant]]
 class = "io.sirix.rest.Auth"
 method = "handle"
@@ -1141,7 +1136,6 @@ The call is kept deliberately as a guard on a data-safety path for a later brack
 without marking the transaction rollback-only; a comment at the call site says so."""
 
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
-
 [[mutant]]
 class = "io.sirix.cache.CompactImagePool"
 method = "blockBytesFor"
@@ -2067,45 +2061,6 @@ BUILD FAILED in 3s'''
 path = "bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionColumnSegmentFoldScan.java"
 sha256 = "e6deb231352d45246c438c3715118a37612216c3b75bbd52479565d093ff2ab8"
 
-# REST-204: the writer scope of the REST update handlers, from the changed-line PIT report.
-[[mutant]]
-class = "io.sirix.rest.crud.json.JsonUpdate"
-method = "update$lambda$0"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/json/JsonUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [226, 242]
-description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
-kind = "equivalent"
-checked_at = "dbdd8e9c44ac052b59d7c79d85fc2f31d0775cb4"
-justification = """The removed call closes the write transaction at the end of `wtx.use`, on the normal
-and on the exceptional exit. The block sits inside `manager.use`, and closing the resource session
-rolls back and closes every transaction still open on it (AbstractResourceSession.closeQuiescent),
-before the handler answers. On the normal exit every insertion mode has committed, so the rollback
-discards nothing and the echo and the ETag read the committed revision through the session. On an
-exceptional exit (a refused precondition, a missing node, a malformed body) the original close and
-the session's rollback both discard the pending change and the same exception reaches the failure
-handler. No status, body, header, revision or persisted byte differs; only the moment the write
-permit is released moves from the end of the block to the end of the enclosing one, within the same
-request. The completed report measured SURVIVED over 35 tests."""
-
-[[mutant]]
-class = "io.sirix.rest.crud.xml.XmlUpdate"
-method = "update$lambda$0"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Lio/sirix/rest/crud/xml/XmlUpdate;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;Ljava/lang/String;)Lio/vertx/core/Future;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [202, 218]
-description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
-kind = "equivalent"
-checked_at = "dbdd8e9c44ac052b59d7c79d85fc2f31d0775cb4"
-justification = """The same writer scope as JsonUpdate, for XML: the removed call closes the write
-transaction at the end of `wtx.use`, and the enclosing `manager.use` closes the resource session,
-which rolls back and closes every transaction still open on it before the handler answers. Every
-XML insertion mode, replace included, has committed on the normal exit, so nothing is discarded; on
-an exceptional exit the pending change is discarded either way and the same exception reaches the
-failure handler. No status, body, header, revision or persisted byte differs; only the moment the
-write permit is released moves to the end of the enclosing block, within the same request. The
-completed report measured SURVIVED over 33 tests."""
-
 # REST-204/REST-212: the two node-key guards of WriteTarget.precondition, from the changed-line
 # PIT report of this change. Their boundary input is the document root, which every factory has
 # already turned into the resource target.
@@ -2579,7 +2534,6 @@ four bytes as the first word of the packed key tail, the mutant assembles the sa
 one through packedKeyByte; both return the same big-endian int."""
 
 # HOTLeafPage: masked immutability guards, SIMD path choice and heap estimate (pit-cost-boundaries-4).
-
 [[mutant]]
 class = "io.sirix.index.hot.page.HOTLeafBodyWriter"
 method = "requireAscendingWords"
@@ -4082,3 +4036,71 @@ writer stores one: every change adds at its start and takes the same away at its
 endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
 endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
 the mutant allocates one row that it does not read, once for the part."""
+
+# TXN-911: path-summary rename re-attribution, PIT on the changed methods of PathSummaryWriter.
+[[mutant]]
+class = "io.sirix.index.path.summary.PathSummaryWriter"
+method = "adaptPathForRenamedOrMovedNode"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [64]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
+justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
+-1 for no child or the key of a child path node from the child lookup, and only path nodes
+below the document root are children: the document root has key 0 and is nobody's child. The
+lookup therefore never returns 0, and both comparisons take the same branch for every input."""
+
+# REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "isReadAsXml"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [211]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call is the one the compiler emits where the function resumes after its only
+suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
+the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
+caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
+and the machinery resumes the caller with Result.success(object), which for the inline class Result is
+that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
+cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
+HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "requireReadable"
+descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [42]
+description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call closes the reader opened only to learn whether the revision can be read.
+Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
+session, and that closes every reader still open on it, before the handler answers and also when it
+throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
+the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
+differs; the reader is released at the end of the same request instead of a few calls earlier. The
+report of this commit measured SURVIVED over 4 tests."""
+
+# QRY-806: the bounded wait of a query's scope for its running reads.
+[[mutant]]
+class = "io.sirix.access.ReadTransactionScope"
+method = "awaitTasks"
+descriptor = "(J)Ljava/util/List;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
+justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
+remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
+monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
+since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
+tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
+state and what is closed are the same. The path is only reached while a read outlasts its bound."""

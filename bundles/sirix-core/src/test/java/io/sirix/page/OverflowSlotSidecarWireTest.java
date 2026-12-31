@@ -228,7 +228,9 @@ final class OverflowSlotSidecarWireTest {
   void frameNumbersHaveOneLittleEndianWidth(final int width) {
     final ResourceConfiguration config = config();
     final long smallest = 1L << ((width - 1) * 8);
-    final long largest = width == 8 ? Long.MAX_VALUE / 8 : (1L << (width * 8)) - 1;
+    final long largest = width == 8
+        ? Long.MAX_VALUE / 8
+        : (1L << (width * 8)) - 1;
     for (final long number : new long[] {smallest, largest}) {
       final int[] slots = {COMPLETE_BOOLEAN_SLOT, STRING_DESCRIPTOR_SLOT, NUMBER_DESCRIPTOR_SLOT};
       final long[] keys = {8, number * 8, 8};

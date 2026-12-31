@@ -1,7 +1,8 @@
 # Shell presentation contract
 
-The shell's Ember Night presentation is a terminal adapter. Queries, updates, transaction
-lifetimes and result values are unchanged. No new commands are introduced.
+The shell's Ember Night presentation is a terminal adapter. It preserves query result values
+and introduces no new commands. Read lifetimes follow
+[QRY-806](../spec/QRY-query-execution.md#qry-806--the-release-of-a-failed-query-waits-a-bounded-time).
 
 1. JLine highlights keywords, function calls (including jn/sdb/xn/sirix), variables,
    quoted strings, numbers, nested XQuery comments and delimiters while editing.
@@ -35,6 +36,20 @@ lifetimes and result values are unchanged. No new commands are introduced.
    under `-d`. Pipes have no timing footer. JVM `Error`s are not caught by the
    interactive query failure boundary.
    Tests: `ShellOutputTest` and `MainTest`.
+6. Standard output holds the results and the prompts and nothing else. The set-up notes of the
+   logging library do not appear, unless the user names a logging configuration or a status
+   listener. Test: `ShellCommandLineTest`, which starts the process.
+7. The bytes of a terminal result reach the terminal in blocks, never with one system call for each
+   byte. Test: `ShellCommandLineTest`.
+8. A database that another process owns is reported with that reason and the path of the database,
+   for JSON and XML. Test: `ShellCommandLineTest`.
+9. A parameter without its value, and an unknown parameter, end the command with a failure status and
+   an error that names the parameter. Test: `ShellCommandLineTest`.
+10. When a query has failed and one of its reads does not end, one line for each such read follows the
+    report of the failure on standard error, in the same colour: `Still running: ` and what it reads,
+    the revision and the resource (QRY-806). Tests: `ShellOutputTest`, `StalledTaskReleaseTest`.
+11. Query clock snapshots follow the [time-travel usage reference](../README.md#access-by-revision-number-or-timestamp).
+    Test: `ShellCommandLineTest`.
 
 Verification includes adversarial chunk boundaries, unterminated input, supplementary
 Unicode, huge strings/results, differential plain-byte comparisons and scoped PIT.

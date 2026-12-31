@@ -10,8 +10,8 @@ import io.sirix.node.BytesOut;
 import io.sirix.settings.Constants;
 
 /**
- * The frame numbers and checksums of the overflow pages a record page or a node-history page
- * names (FMT-249): one key width and one hash form shared by all references.
+ * The frame numbers and checksums of the overflow pages a record page or a node-history page names
+ * (FMT-249): one key width and one hash form shared by all references.
  */
 final class OverflowReferences {
 
@@ -50,8 +50,8 @@ final class OverflowReferences {
   }
 
   /** Check the reference section as a whole before decoding its fields. */
-  static void requireKeyBytes(final BytesIn<?> in, final int count, final int bytesPerReference,
-      final String pageKind, final long pageKey) {
+  static void requireKeyBytes(final BytesIn<?> in, final int count, final int bytesPerReference, final String pageKind,
+      final long pageKey) {
     if (in.remaining() < (long) count * bytesPerReference) {
       throw new SirixIOException(pageKind + " " + pageKey + " has truncated overflow page references");
     }
@@ -59,7 +59,9 @@ final class OverflowReferences {
 
   /** Write one already validated frame number, least significant byte first. */
   static void writeKey(final BytesOut<?> out, final int width, final long key) {
-    final long frame = key == Constants.NULL_ID_LONG ? 0 : key >>> ALIGNMENT_SHIFT;
+    final long frame = key == Constants.NULL_ID_LONG
+        ? 0
+        : key >>> ALIGNMENT_SHIFT;
     switch (width) {
       case 1 -> out.writeByte((byte) frame);
       case 2 -> out.writeShort((short) frame);

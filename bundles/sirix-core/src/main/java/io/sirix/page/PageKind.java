@@ -311,7 +311,8 @@ public enum PageKind {
           final int form = OverflowReferences.readForm(source);
           final int width = OverflowReferences.readKeyWidth(source, "record page", recordPageKey);
           final int hashBytes = OverflowReferences.hashBytes(form);
-          OverflowReferences.requireKeyBytes(source, overlongEntrySize, width + hashBytes, "record page", recordPageKey);
+          OverflowReferences.requireKeyBytes(source, overlongEntrySize, width + hashBytes, "record page",
+              recordPageKey);
           long keyBits = 0;
           for (int i = 0; i < overlongEntrySize; i++) {
             keyBits |= OverflowReferences.readKey(source, width, "record page", recordPageKey);
@@ -2154,7 +2155,9 @@ public enum PageKind {
       if (overlongEntriesSortedByKey.isEmpty()) {
         return;
       }
-      final int form = hasHash ? SerializationType.HASH_FORM_CRC32C : SerializationType.HASH_FORM_NONE;
+      final int form = hasHash
+          ? SerializationType.HASH_FORM_CRC32C
+          : SerializationType.HASH_FORM_NONE;
       sink.writeByte((byte) form);
       final int width = OverflowReferences.keyWidth(frameBits);
       sink.writeByte((byte) width);

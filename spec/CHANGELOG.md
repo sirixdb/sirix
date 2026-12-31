@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
+  overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
+  number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
 - Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
   at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
   the root element with it, stood below the node they should stand beside.
@@ -82,10 +85,21 @@
   the empty one (`0xFE`) and names with U+0000 (`0xFD`) among them. No other key changes its form.
 - Add [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). The dictionary entry of a removed name
   stays with a count of 0 while the next key is in use, so that a name behind it keeps its only key.
+- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
+  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
+  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+
+- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  A rename that gives descendants new path classes also moves their PATH and CAS postings.
+  No stored byte changes its form.
+
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
+  changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
+  `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
 
 - Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
   [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
@@ -183,6 +197,10 @@
   has to give, and the command that freezes the corpus and the job that keeps it unchanged. No stored
   byte changes its form.
 
+- Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
+  must not wait for each other either, a request whose client left before its worker started must not
+  start its computation, and a record read counts as 16 page loads after a close.
+
 - Add [CONV-310](CONV-conventions.md#conv-310--kernels-with-a-pinned-vector-width). A kernel written
   for a fixed vector width runs it only where the processor has that width. Elsewhere it takes a form
   that allocates nothing and returns the same result.
@@ -196,6 +214,28 @@
   and [FMT-308](FMT-disk-format.md#fmt-308--write-cost-of-the-global-value-dictionary) from
   `implemented`, which is no status, to `partial`. The requirements are unchanged.
 
+- Add [REST-224](REST-api.md#rest-224--value-and-extent-of-a-json-resource-read). A read of a JSON
+  resource answers one valid JSON value under every combination of its parameters, an empty or
+  cut-off object is `{}` and an array `[]` in the plain and the metadata form, and `maxLevel`,
+  `maxChildren` and `numberOfNodes` say exactly which nodes the answer holds. A limit applies at its
+  whole 64-bit value, and the layout of `prettyPrint` follows the depth of the document.
+  Drop the serializer notes from the gap of
+  [REST-101](REST-api.md#rest-101--one-rest-schema-baseline).
+- Amend [REST-101](REST-api.md#rest-101--one-rest-schema-baseline): the schema promises no more than the
+  server gives. The served routes equal the documented operations, every declared status has a live
+  request that is answered with it, and a request body schema names the members the operation reads.
+  Where no requirement decides a disagreement, the schema follows the server.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): every request that reaches a route
+  ends with a complete response, and `GET /user/authorize` outside the authorization-code flow is
+  refused with 400.
+- Amend [NATIVE-508](NATIVE-embedded-c-api.md#native-508--shipped-executables-contain-no-build-host-path):
+  the server writes nothing to standard output. `sirix-rest-api` is built and checked like `sirix-cli`.
+
+- Add [QRY-806](QRY-query-execution.md#qry-806--the-release-of-a-failed-query-waits-a-bounded-time) and
+  amend [QRY-802](QRY-query-execution.md#qry-802--a-failed-query-releases-the-read-transactions-it-opened): the release of a failed query, and a look-ahead axis that
+  closes before it, wait for the query's running reads no longer than a bound, two seconds in
+  `sirix-shell`. A read that outlasts it is named, keeps every transaction of the query open, and the
+  last one to end closes them. A shell that ends while one still runs does not close its stores.
 - Add [JAPI-305](JAPI-java-api.md#japi-305--stored-deweyids-follow-the-document): on a resource that
   stores DeweyIDs they are distinct, rise in document order and lie below their parent's, in every
   revision and after every edit. A move renumbers the moved subtree and nothing else, wherever it
@@ -528,6 +568,18 @@
   deregisters, so shutdown cannot commit an aborted transaction. A closed participant is no
   callback refusal on either exit; on commit it is reported where its pre-commit head is read.
 
+- Add [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an update publishes one revision that
+  records `commitMessage` and `commitTimestamp` in every insertion mode of both formats, and refuses
+  with 400 a timestamp it cannot record and an XML target that is an attribute or a namespace node.
+  Refusal timing for `PUT` and queries, including the resource-configuration exception, follows
+  [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update).
+- Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection) and
+  [REST-205](REST-api.md#rest-205--conditional-write-token-output): HEAD selects revisions exactly as the
+  matching GET does, including the range selectors, and carries no `ETag` where that GET carries none.
+  A revision outside the history, a descending range and a timestamp that cannot be parsed are a 400 on both.
+  HEAD also answers that GET's status and `Content-Type`: format, 404, 410, body and window parameters.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): a read of a revision retention
+  pruned is a 410 with or without a `snapshot`, on the history, diff and path-summary routes too.
 - Clarify [REST-203](REST-api.md#rest-203--serialization-revision-selection): a read of a resource is answered in
   the format it stores unless `Accept` names only the other one, so `Accept: */*` reads an XML resource as XML. Every
   request this changes failed with 500 before. XML `maxLevel` cuts every branch at the same depth.

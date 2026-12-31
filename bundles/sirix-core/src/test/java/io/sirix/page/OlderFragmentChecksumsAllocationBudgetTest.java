@@ -32,8 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * What the checksums of older fragments allocate: nothing to write, to step over and to compare
- * their number; one array for each page that is read and for each new version of a page. Also checks
- * the borrowed-buffer overflow checksum.
+ * their number; one array for each page that is read and for each new version of a page. Also
+ * checks the borrowed-buffer overflow checksum.
  */
 @Isolated
 @Verifies("FMT-249")

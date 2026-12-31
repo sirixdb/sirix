@@ -153,7 +153,8 @@ final class NodeHistoryImage {
     image.overflowCount = overflow.size();
     image.overflowSlots = overflow.keySet().stream().mapToInt(Integer::intValue).toArray();
     image.overflowKeys = overflow.values().stream().mapToLong(Long::longValue).toArray();
-    image.overflowWidth = Math.max(1, (bits(overflow.values().stream().mapToLong(key -> key / 8).max().orElse(0)) + 7) / 8);
+    image.overflowWidth =
+        Math.max(1, (bits(overflow.values().stream().mapToLong(key -> key / 8).max().orElse(0)) + 7) / 8);
     return image;
   }
 

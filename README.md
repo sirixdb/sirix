@@ -298,12 +298,18 @@ sirix-cli -l /tmp/mydb query  -r myresource -rev 1      # query a previous revis
 sirix-cli -l /tmp/mydb resource-history myresource
 ```
 
+For XML, `update -im replace` and `update` without an insertion mode replace the
+addressed node and commit the replacement. An explicit node id that does not exist
+is an error in either format.
+
 `sirix-shell` is a JSONiq/XQuery REPL over the same data (`jn:store(...)`, `jn:doc(...)` —
 multi-line queries, an empty line executes accumulated input, Control-D or Control-C exits).
 An empty submission keeps the session open. A runtime query failure reports an error,
 discards that query's pending updates and closes the read transactions that query opened,
 then returns to the prompt. Read transactions kept for later queries, and those of queries
-that succeeded, stay open.
+that succeeded, stay open. Reads still running after bounded cleanup are named and retain their
+transactions until they end. See [QRY-806](spec/QRY-query-execution.md#qry-806--the-release-of-a-failed-query-waits-a-bounded-time)
+for the wait bound, shutdown behavior and the `sdb:item-history` exception.
 Its terminal presentation adds syntax highlighting, formatted results and a revision
 indicator. See the [shell presentation reference](docs/shell-presentation.md) for colour
 controls, error reporting, plain-output compatibility and the supported revision/diff inference forms.
@@ -563,7 +569,8 @@ are converted as UTC, independently of the query's implicit timezone.
 
 The query context captures `current-dateTime()` on first use with the JVM's timezone
 offset at that instant. `current-date()`, `current-time()`, and `implicit-timezone()`
-derive from that same snapshot, which remains stable for the context's lifetime.
+derive from that same snapshot, which remains stable for the context's lifetime. In `sirix-shell`
+each query takes its own snapshot; it follows the system clock, including any clock adjustments.
 
 ### Temporal Axis Functions
 

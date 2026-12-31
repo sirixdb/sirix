@@ -162,9 +162,9 @@ public enum SerializationType {
   public static final int HASH_FORM_NONE = 0;
 
   /**
-   * Retired hash form of overflow references; strict readers refuse it (FMT-249).
-   * Form 2 is {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every form without a constant
-   * is unknown.
+   * Retired hash form of overflow references; strict readers refuse it (FMT-249). Form 2 is
+   * {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every form without a constant is
+   * unknown.
    */
   public static final int HASH_FORM_XXH3_64 = 1;
 

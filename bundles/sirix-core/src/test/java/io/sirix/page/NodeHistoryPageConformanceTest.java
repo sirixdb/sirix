@@ -353,14 +353,16 @@ final class NodeHistoryPageConformanceTest {
   @ValueSource(ints = {1, 2, 3, 4, 5, 6, 7, 8})
   void frameNumberWidthIsTheSmallestForEveryBoundary(final int width) {
     final long smallest = 1L << ((width - 1) * 8);
-    final long largest = width == 8 ? Long.MAX_VALUE / 8 : (1L << (width * 8)) - 1;
+    final long largest = width == 8
+        ? Long.MAX_VALUE / 8
+        : (1L << (width * 8)) - 1;
     for (final long number : new long[] {smallest, largest}) {
       final long key = number * 8;
       try (KeyValueLeafPage page = workingPage(UNSALTED, 1, 7)) {
         page.setPageReference(SLOTS + 5L, new PageReference().setKey(8));
         page.setPageReference(SLOTS + 900L, new PageReference().setKey(key));
-        final NodeHistoryImage expected = NodeHistoryImage.of(1, 7, 0, new Object[SLOTS],
-            new TreeMap<>(Map.of(5, 8L, 900, key)));
+        final NodeHistoryImage expected =
+            NodeHistoryImage.of(1, 7, 0, new Object[SLOTS], new TreeMap<>(Map.of(5, 8L, 900, key)));
         assertEquals(width, expected.overflowWidth);
         final byte[] image = write(UNSALTED, page);
         assertArrayEquals(expected.bytes(), image);

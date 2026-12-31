@@ -27,8 +27,8 @@ public interface BytesIn<T> {
 
   /**
    * Reads a little-endian unsigned integer stored in {@code width} bytes, from 1 to 8. The caller
-   * validates the width once for a lane. A full-width load may overlap the following field but
-   * only the requested bytes are consumed; at the end of the source use byte reads instead.
+   * validates the width once for a lane. A full-width load may overlap the following field but only
+   * the requested bytes are consumed; at the end of the source use byte reads instead.
    */
   default long readUnsignedLong(final int width) {
     long value = 0;

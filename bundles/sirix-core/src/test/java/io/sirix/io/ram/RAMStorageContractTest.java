@@ -120,15 +120,19 @@ final class RAMStorageContractTest {
 
   @Test
   void recordOverflowChecksumIsRetainedAndVerifiedThroughThePipeline() {
-    final ResourceConfiguration configuration = ResourceConfiguration.newBuilder("overflow")
-        .storageType(StorageType.IN_MEMORY).byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor()))
-        .verifyChecksumsOnRead(true).build();
+    final ResourceConfiguration configuration =
+        ResourceConfiguration.newBuilder("overflow")
+                             .storageType(StorageType.IN_MEMORY)
+                             .byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor()))
+                             .verifyChecksumsOnRead(true)
+                             .build();
     configuration.resourcePath = directory.resolve("overflow");
     final RAMStorage storage = new RAMStorage(configuration);
     final byte[] payload = {1, 2, 3, 5, 8};
     final PageReference reference = new PageReference();
     reference.requestOverflowChecksum();
-    try (Writer writer = storage.createWriter(); BytesOut<MemorySegment> bytes = Bytes.elasticHeapByteBuffer();
+    try (Writer writer = storage.createWriter();
+        BytesOut<MemorySegment> bytes = Bytes.elasticHeapByteBuffer();
         OverflowPage page = new OverflowPage(payload)) {
       writer.write(configuration, reference, page, bytes);
     }

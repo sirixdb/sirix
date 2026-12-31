@@ -1302,7 +1302,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   // compiler inlines on that path.
   @SuppressWarnings("java:S3776")
   private long bufferSerializedPage(final ResourceConfiguration resourceConfiguration, final Page page,
-      final BytesOut<?> bufferedBytes, final int pageAlignmentPadding, final boolean overflowChecksum) throws IOException {
+      final BytesOut<?> bufferedBytes, final int pageAlignmentPadding, final boolean overflowChecksum)
+      throws IOException {
     final var pipeline = resourceConfiguration.byteHandlePipeline;
     final boolean storageProfileEnabled = StorageProfile.isEnabled();
     byte[] serializedPageBytes = null;

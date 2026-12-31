@@ -16,6 +16,7 @@ In the order of their merges.
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
 | Joined format, as it went on | | `43d70d7c9` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Overflow references: CRC32C in four bytes, frame numbers of a shared width | FMT-249 | `82a9028b7` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
