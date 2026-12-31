@@ -23,8 +23,9 @@ import static org.mockito.Mockito.mock;
  * not made with them, so a commit without either allocates what it did before both.
  *
  * <p>
- * The storage base {@code 0e82d80411} takes 7,104 and 1,904 bytes. The log has 16 for the references to
- * the state that is not there yet. Made at once, the state takes 64 and 424 bytes more in every commit.
+ * The storage base {@code 0e82d80411} takes 7,104 and 1,904 bytes. The log has 16 for the
+ * references to the state that is not there yet. Made at once, the state takes 64 and 424 bytes
+ * more in every commit.
  */
 @Isolated
 final class WriterStateAllocationBudgetTest {

@@ -48,7 +48,10 @@ final class JsonHashingMutation {
   private final Long2IntOpenHashMap offsets = new Long2IntOpenHashMap(16);
   private final LongArrayList states = new LongArrayList(16 * WIDTH);
   private final LongArrayList ready = new LongArrayList(16);
-  /** Made by the first subtree: most transactions store none, and each commit makes a new one of these. */
+  /**
+   * Made by the first subtree: most transactions store none, and each commit makes a new one of
+   * these.
+   */
   private LongArrayList open = NOTHING_OPEN;
   private static final LongArrayList NOTHING_OPEN = LongArrayList.of();
 

@@ -27,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Between a truncation and its rollback a transaction stands on a revision that is gone. Nothing may
- * commit it there: neither its owner nor its timer (TXN-404, the outcomes of a truncation).
+ * Between a truncation and its rollback a transaction stands on a revision that is gone. Nothing
+ * may commit it there: neither its owner nor its timer (TXN-404, the outcomes of a truncation).
  */
 @Isolated
 @Timeout(120)
@@ -39,8 +39,8 @@ final class WriterAfterTruncationTest {
 
   static Stream<Arguments> stores() {
     return Stream.of(Flavor.values())
-                 .flatMap(flavor -> Stream.of(VersioningType.values())
-                                          .map(versioning -> Arguments.of(flavor, versioning)));
+                 .flatMap(
+                     flavor -> Stream.of(VersioningType.values()).map(versioning -> Arguments.of(flavor, versioning)));
   }
 
   @ParameterizedTest
@@ -71,7 +71,10 @@ final class WriterAfterTruncationTest {
     }
   }
 
-  /** Whoever takes back several commits one by one, as a coordinator does, needs no rollback in between. */
+  /**
+   * Whoever takes back several commits one by one, as a coordinator does, needs no rollback in
+   * between.
+   */
   @ParameterizedTest
   @EnumSource(Flavor.class)
   void anotherTruncationNeedsNoRollback(final Flavor flavor) throws Exception {

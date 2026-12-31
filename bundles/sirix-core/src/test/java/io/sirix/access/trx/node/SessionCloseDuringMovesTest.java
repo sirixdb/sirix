@@ -77,13 +77,15 @@ final class SessionCloseDuringMovesTest {
     }
   }
 
-  private static void moveUntilClosed(final NodeCursor cursor, final CountDownLatch moving, final AtomicBoolean closed) {
+  private static void moveUntilClosed(final NodeCursor cursor, final CountDownLatch moving,
+      final AtomicBoolean closed) {
     while (!closed.get()) {
       try {
         cursor.moveToDocumentRoot();
         cursor.moveToFirstChild();
       } catch (final RuntimeException | AssertionError refused) {
-        // The clause allows a move to fail. The owner tries again, so that a move runs at every step of the close.
+        // The clause allows a move to fail. The owner tries again, so that a move runs at every step of the
+        // close.
       }
       moving.countDown();
     }

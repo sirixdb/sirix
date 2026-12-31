@@ -524,7 +524,10 @@ public final class TransactionIntentLog implements AutoCloseable {
   private @Nullable ParkedSlots[] parkedLeaves = NO_PARKED_LEAVES;
   private static final @Nullable ParkedSlots[] NO_PARKED_LEAVES = new ParkedSlots[0];
 
-  /** The pinned slots whose leaf is out of memory now. Made with the first of them, as each commit makes a log. */
+  /**
+   * The pinned slots whose leaf is out of memory now. Made with the first of them, as each commit
+   * makes a log.
+   */
   private BitSet parkedSlots = NO_PARKED_SLOTS;
   private static final BitSet NO_PARKED_SLOTS = new BitSet(0);
   private int parkedCount;

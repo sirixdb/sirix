@@ -38,10 +38,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A close, a truncation and the background part of a commit of one transaction at the same time. The
- * close and the truncation take the lock of the transaction (TXN-506) and wait inside it for the
- * background part (TXN-707), which takes the commit lock. So they may end in any order, but each of
- * them ends, and what the resource holds afterwards is the history that the order leaves.
+ * A close, a truncation and the background part of a commit of one transaction at the same time.
+ * The close and the truncation take the lock of the transaction (TXN-506) and wait inside it for
+ * the background part (TXN-707), which takes the commit lock. So they may end in any order, but
+ * each of them ends, and what the resource holds afterwards is the history that the order leaves.
  */
 @Isolated
 @Timeout(value = 180, threadMode = ThreadMode.SEPARATE_THREAD)
@@ -63,9 +63,8 @@ final class CloseTruncateCommitInterlockTest {
     return Stream.of(Flavor.values())
                  .flatMap(flavor -> BackgroundCommitFixture.steps(flavor)
                                                            .stream()
-                                                           .flatMap(step -> Stream.of(true, false)
-                                                                                  .map(first -> Arguments.of(flavor,
-                                                                                      step, first))));
+                                                           .flatMap(step -> Stream.of(true,
+                                                               false).map(first -> Arguments.of(flavor, step, first))));
   }
 
   @ParameterizedTest(name = "{0}, background part at {1}, truncation first: {2}")
@@ -150,8 +149,8 @@ final class CloseTruncateCommitInterlockTest {
   void aCloseAtAnyMomentEndsAndLeavesOneHistory(final boolean timed) throws Exception {
     final Random random = new Random(0x5EED);
     for (int round = 0; round < 60; round++) {
-      try (var fixture =
-          new BackgroundCommitFixture(Flavor.JSON, VersioningType.SLIDING_SNAPSHOT, BackgroundCommitFixture.NODE_LIMIT)) {
+      try (var fixture = new BackgroundCommitFixture(Flavor.JSON, VersioningType.SLIDING_SNAPSHOT,
+          BackgroundCommitFixture.NODE_LIMIT)) {
         AbstractNodeTrxImpl.asyncCommitTestHook = null;
         fixture.wtx.close();
         final int number = round;
@@ -261,7 +260,9 @@ final class CloseTruncateCommitInterlockTest {
       thread.setDaemon(true);
     }
 
-    /** The two waits under test poll, so a thread that waits is seen in a timed wait again and again. */
+    /**
+     * The two waits under test poll, so a thread that waits is seen in a timed wait again and again.
+     */
     private void startAndAwaitItsWait() {
       thread.start();
       int waiting = 0;
