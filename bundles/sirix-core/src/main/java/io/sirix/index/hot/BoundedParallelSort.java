@@ -68,7 +68,9 @@ final class BoundedParallelSort {
     }
     final int[] starts = new int[parts + 1];
     starts[parts] = size;
-    for (int width = parts; width > 1; width >>= 1) {
+    // The first split is one element, which needs no pass.
+    starts[parts >> 1] = split(values, 0, size, order);
+    for (int width = parts >> 1; width > 1; width >>= 1) {
       final int parent = width;
       new BoundedParallelPass(parts / parent, range -> {
         final int first = range * parent;

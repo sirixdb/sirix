@@ -105,6 +105,24 @@ Each number is the smallest of the runs after a warm-up, all threads together, e
 - A reader opened with cold caches on `MEMORY_MAPPED` differs by 0.1 %; in the first count of the same code it was 5,094,012 → 5,093,364.
 - No time was measured.
 
+## The sort of an index that a commit builds in bulk
+
+Before is `IntArrays.parallelQuickSort`, after is `BoundedParallelSort`, both on the common pool with four processors. The comparisons are the
+mean of twenty random orders (three for 8,000,000), the bytes the smallest of sixty sorts, all threads together.
+
+| entries | comparisons | change | bytes allocated |
+|---|---|---|---|
+| 8,000 | 121,544 | 0 | 0 |
+| 12,288 | 195,319 | 0 | 120 → 0 |
+| 20,000 | 332,967 → 332,489 | −0.14 % | 224 → 200 |
+| 60,000 | 1,103,929 → 1,100,004 | −0.36 % | 968 → 704 |
+| 200,000 | 4,065,664 → 4,056,096 | −0.24 % | 2,752 → 976 |
+| 1,000,000 | 22,739,555 → 22,848,767 | +0.48 % | 15,288 → 976 |
+| 8,000,000 | 209,854,409 → 209,296,759 | −0.27 % | 122,904 → 976 |
+
+`BoundedParallelSortTest` holds the comparisons to those of one quicksort plus 1 %, for random, ascending, descending and three other orders.
+Up to 12,288 entries one thread sorts alone, where the base forks from 8,192 on.
+
 ## A bulk load larger than the heap
 
 A JSON array of 13,604,349 records (6,000 MiB) is loaded and committed: 5,704,646,656 bytes in the data file. The heap is 512 MiB, the frame budget of the

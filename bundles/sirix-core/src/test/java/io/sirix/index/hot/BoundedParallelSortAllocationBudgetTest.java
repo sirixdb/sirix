@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Verifies("TXN-707")
 final class BoundedParallelSortAllocationBudgetTest {
 
-  /** Three helpers sort in at most sixteen parts: five passes and the starts of the parts. */
+  /** Three helpers sort in at most sixteen parts: four passes and the starts of the parts. */
   private static final long SORT_BYTES = 1_024L;
 
   private static final Executor NO_HELPER = _ -> {
