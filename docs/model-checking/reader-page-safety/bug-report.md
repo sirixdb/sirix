@@ -106,7 +106,7 @@ has removed the old one.
 |---|---|
 | Code | `HOTMiniPageCache.invalidate` and `clear` remove a page outside the lock of its stripe; `discard` does it inside |
 | Model | `MiniPages`: `MC_hunt_mini_sweep` violates `NoOldEntry` |
-| Test | [HOTMiniPageSweepRaceTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/index/hot/cache/HOTMiniPageSweepRaceTest.java): fails at sweep 1; 3 of 100 recorded traces of the class show it too |
+| Test | [HOTMiniPageSweepRaceTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/index/hot/cache/HOTMiniPageSweepRaceTest.java): fails at sweep 1; 4 of 400 recorded traces of the class show it too |
 | Requirement | The promise of the class (`fenceEveryStripe`), which TXN-201 rests on after a truncation |
 | Harm | An old entry could be served for a revision number that is given out again. No documented use reaches it: a truncation requires that nobody reads the resource, a rollback discards places in the file that no reader knows, and a removed database's id is not used again |
 | On main | Yes |

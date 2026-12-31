@@ -66,22 +66,26 @@ Every run without an error covered all states within its bounds; the bounds are 
   stamps are enough on x86 and Arm is an assumption.
 - More threads, pages and operations than the bounds; two cache keys that share a load lock; the FIFO
   and the clock over many pages.
-- Traces: 77 % of the operations, see [trace-coverage.md](trace-coverage.md). The transfer of a frame
+- Traces: 74 % of the operations, see [trace-coverage.md](trace-coverage.md). The transfer of a frame
   beside an optimistic read, shutdown and a refused release are checked in the models only.
-- `Databases.shutdown` and the removal of a whole database while readers run; the close of a session
-  beside a writer; the close of a session has no progress property, because it waits for nobody.
-- `HOTMiniPageCache` and `HOTLookupCache`: read, not modelled.
-- The path by which F3 could write a wrong index entry to disk was read, not reproduced.
+- `DatabaseRemoval` takes the close of one session as one step; `SessionClose` has its steps. A copy of the
+  files of a removed database, opened later in the same process, is not modelled.
+- `WriterClose` has one writer, one other owner of frames and two frames. A writer whose changes run on
+  other threads (bulk import, asynchronous commit) is not modelled.
+- `HOTMiniPageCache`: promotion and the clock are in the model, its byte limits are not. `HOTLookupCache`:
+  one key and two slots.
+- The loss of index entries by a commit (F3) was shown with a pause in a copy of the class, not by the
+  race alone.
 - Commit and recovery: the target of another session.
 
 ## Decisions
 
 | Decision | Price of the other choice |
 |---|---|
-| The failing tests are enabled, so the build is red until the repairs | disabled tests keep it green, and the faults are easily forgotten |
+| The two tests of F4 and F5 are enabled, so the build of this branch is red until they are repaired; the branch with the repairs of F1 to F3 does not have them | disabled tests keep it green, and the faults are easily forgotten |
 | The hunt for a wrong answer after a session close runs 2,000 closes by default and more with `-Dsirix.sessionClose.rounds` | about 40 seconds in every build for a consequence of a fault that a faster test already shows |
 | The harness lives here, not among the tests | it would be compiled with them, but would have to run and be maintained in every build |
-| Write-ups in `docs/postmortems` and lessons come with the repairs | one now would describe a repair that nobody has chosen |
+| Write-ups in `docs/postmortems` and lessons come with the repairs, so F4 and F5 have none yet | one now would describe a repair that nobody has chosen |
 
 ## Run it
 

@@ -606,7 +606,7 @@ public final class ReaderPageSafetyTraces {
             }
           }
         });
-        final int delay = random.nextInt(60);
+        final int delay = random.nextInt(3_000);
         scripts.put("closer", log -> {
           pause(delay);
           log.record("close", 0, () -> {

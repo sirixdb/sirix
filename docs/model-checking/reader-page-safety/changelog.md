@@ -8,3 +8,8 @@
 | FragmentCombine | traces: none matched | the harness read through a transaction that already held the page, and the page has four fragments, not three: harness and configuration changed, not the model |
 | FrameSlots | traces | the harness took the whole budget for frames; an eighth of it belongs to aggregations |
 | PageGuards | counterexample of `NoFreeWhileHeld` | the read of the orphan mark became its own step; `Recheck` (the repair) and `OnlyUnguarded` (eviction) were added. The fault was then reproduced on the code |
+| SessionClose | the repair of F2 | the exchange (`Take`) and the look at the latch (`Look`) are switches; the two steps that ended in an exception are now part of the model (`MC_hunt_close_null`) and no longer an addition of the trace spec |
+| MiniPages | counterexample of `NoOldEntry` in the first version | not a fault of the model: F5. The removal under the stripe lock became the switch `LockedSweep` |
+| MiniPages | traces | a page counts its entries, so that the number at the end can be compared |
+| WriterClose | traces | a change is many writes in the code and may fail at any of them once the close has begun; the trace spec allows that |
+| SessionClose | traces: the close always came before the first move | the harness spreads the start of the close; the model did not change |

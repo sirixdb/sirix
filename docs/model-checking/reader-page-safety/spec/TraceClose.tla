@@ -4,7 +4,7 @@ P == Threads
 \* a move that overlaps the close may fail before it holds a guard; later it has to give the guard back
 GiveUp == pc["reader"] = "m_guard" /\ Event("reader").ret = 0 /\ pc["closer"] # "idle" /\ Go("reader", "stop")
           /\ UNCHANGED <<guard, gone, cur, gobj, nobj, latch, trxClosed, loc, moves, by, mapped, npe>>
-Moves == \/ Reader /\ pc["reader"] \notin {"idle", "m_guard"} \/ GiveUp
+Moves == \/ (Reader /\ pc["reader"] \notin {"idle", "m_guard"}) \/ GiveUp
          \/ MGuard /\ gobj'[nobj + 1].page = Event("reader").arg
 TraceNext == \/ Starts("reader", P) /\ MoveBegin
              \/ busy["reader"] /\ Moves /\ UNCHANGED timebox

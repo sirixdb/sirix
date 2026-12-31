@@ -1,17 +1,108 @@
 [
-  {"id": "F3", "title": "A HOT leaf is freed while a reader holds a guard on it", "verdict": "REPRODUCED",
-   "model": "PageGuards", "configurations": ["MC_hunt_guards_hot_evict", "MC_hunt_guards_hot_retire"],
-   "property": "NoFreeWhileHeld", "requirements": ["MEM-104", "TXN-201"],
-   "test": "io.sirix.index.hot.page.HOTLeafGuardRetireRaceTest", "wrongAnswer": true,
-   "dataLoss": "possible by code reading, not reproduced", "onMain": true},
-  {"id": "F2", "title": "Closing a session during a read loses or leaks guards", "verdict": "REPRODUCED",
-   "model": "SessionClose", "configurations": ["MC_hunt_close_steal", "MC_hunt_close_leak"],
-   "property": "BystanderKeepsItsPage, ClosedHoldsNothing",
-   "requirements": ["JAPI-103", "JAPI-104", "TXN-201", "MEM-104", "MEM-108", "MEM-201"],
-   "test": "io.sirix.access.trx.node.SessionCloseDuringReadTest", "wrongAnswer": true, "dataLoss": "none seen",
-   "onMain": true},
-  {"id": "F1", "title": "A cache sweep loses the frame of a page loaded beside it", "verdict": "REPRODUCED",
-   "model": "CacheSweep", "configurations": ["MC_hunt_cache_sweep"], "property": "NoLostPage",
-   "requirements": ["MEM-201", "MEM-108"], "test": "io.sirix.cache.ResourceSweepRacingLoadTest",
-   "wrongAnswer": false, "dataLoss": "none", "onMain": true}
+ {
+  "id": "F3",
+  "title": "A HOT leaf is freed while a reader holds a guard on it",
+  "verdict": "REPRODUCED",
+  "model": "PageGuards",
+  "configurations": [
+   "MC_hunt_guards_hot_evict",
+   "MC_hunt_guards_hot_retire"
+  ],
+  "property": "NoFreeWhileHeld",
+  "requirements": [
+   "MEM-104",
+   "TXN-201"
+  ],
+  "test": "io.sirix.index.hot.page.HOTLeafGuardRetireRaceTest",
+  "wrongAnswer": true,
+  "dataLoss": "a commit with SLIDING_SNAPSHOT can lose index entries; shown once with a pause in a copy of the class",
+  "onMain": true,
+  "status": "repaired",
+  "repairedBy": "75cff49718072a6e90d7859a403948a69d3c3c18"
+ },
+ {
+  "id": "F4",
+  "title": "A session closed beside its writer frees pages that the writer still writes",
+  "verdict": "REPRODUCED",
+  "model": "WriterClose",
+  "configurations": [
+   "MC_hunt_writer_foreign",
+   "MC_hunt_writer_neighbour"
+  ],
+  "property": "NoForeignWrite, NeighbourStoresItsOwn",
+  "requirements": [
+   "TXN-504",
+   "JAPI-104",
+   "TXN-505"
+  ],
+  "test": "io.sirix.access.trx.node.SessionCloseDuringWriteTest",
+  "wrongAnswer": true,
+  "dataLoss": "NEIGHBOUR_RESULT",
+  "onMain": true,
+  "status": "open"
+ },
+ {
+  "id": "F2",
+  "title": "Closing a session during a read loses or leaks guards",
+  "verdict": "REPRODUCED",
+  "model": "SessionClose",
+  "configurations": [
+   "MC_hunt_close_steal",
+   "MC_hunt_close_leak",
+   "MC_hunt_close_null"
+  ],
+  "property": "BystanderKeepsItsPage, ClosedHoldsNothing",
+  "requirements": [
+   "JAPI-103",
+   "JAPI-104",
+   "TXN-201",
+   "MEM-104",
+   "MEM-108",
+   "MEM-201"
+  ],
+  "test": "io.sirix.access.trx.node.SessionCloseDuringReadTest",
+  "wrongAnswer": true,
+  "dataLoss": "none seen",
+  "onMain": true,
+  "status": "repaired",
+  "repairedBy": "0298525488af0199aad76cd658304bcb21348b5e"
+ },
+ {
+  "id": "F1",
+  "title": "A cache sweep loses the frame of a page loaded beside it",
+  "verdict": "REPRODUCED",
+  "model": "CacheSweep",
+  "configurations": [
+   "MC_hunt_cache_sweep"
+  ],
+  "property": "NoLostPage",
+  "requirements": [
+   "MEM-201",
+   "MEM-108"
+  ],
+  "test": "io.sirix.cache.ResourceSweepRacingLoadTest",
+  "wrongAnswer": false,
+  "dataLoss": "none",
+  "onMain": true,
+  "status": "repaired",
+  "repairedBy": "a6c6acda0dc144969d5f2060482d99a53053a2c3"
+ },
+ {
+  "id": "F5",
+  "title": "A sweep of the mini pages leaves entries from before it",
+  "verdict": "REPRODUCED",
+  "model": "MiniPages",
+  "configurations": [
+   "MC_hunt_mini_sweep"
+  ],
+  "property": "NoOldEntry",
+  "requirements": [
+   "TXN-201"
+  ],
+  "test": "io.sirix.index.hot.cache.HOTMiniPageSweepRaceTest",
+  "wrongAnswer": false,
+  "dataLoss": "none",
+  "onMain": true,
+  "status": "open"
+ }
 ]
