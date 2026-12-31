@@ -1464,6 +1464,13 @@ the query module and `MainTest` ran once more; nothing failed.
 
 The numbers are those of the reports and have the tests that are skipped here in them (211 in the core, 50 in the query module).
 
+**With MEM-204 and the last repairs of the storage base**, at `8a39340d4`, all classes of both modules in 96 processes of 1.8 GB and four of 5 GB, beside the mutation run: 35,959 tests passed. Every class of the two
+modules has a result, but for two whose tests are commented out (`LockManagerTest`, `EncryptionMainTest`). Seven tests failed, in four classes, and none of them for the code:
+
+- `NativeImageDowncallConfigTest` (4) and `StoreHashKindOptionsConformanceTest` (1) read properties that only the build sets. They pass in Gradle.
+- `QueryTryProbeTest` (1) spins for 20 ms and expects 15 ms of processor time. It got 13.3 ms, for the machine had 14 runnable tasks on 4 processors. It passes alone, three times out of three, and in Gradle.
+- `LoadSourceAcquisitionTest` (1) fails if `DiffTest` runs before it in the same process, on `main` (`6257a6bfa6`) too. That is the fault of `jn:load` in [What the next session must know](#what-the-next-session-must-know).
+
 ## Mutation testing
 
 PIT over all classes that write the row form made about 2,425 mutants when they were built; all but 18 were found by a test. Those that changed
@@ -1634,12 +1641,10 @@ here, for the page cache of the platform is left as it is; the campaigns of Clic
   says `jn:BIJS0001`, and `getUpdateOperations` computes the diff from the two revisions, but its `value` is a string instead of a number. After a truncation the diff
   file keeps the old incarnation id, with an error in the log, and is not used any more. It was found on 31 December in the log of a history that passed,
   and left like the ones above. The repair is a reader of such numbers that does not depend on Gson, with its own write-up and test.
-- **`jn:load` that always refuses its third argument, on `main` as here:** if the class `JSONFun` of Brackit is loaded before Sirix registers its functions,
-  `jn:load('db','r','file')` ends with `err:XPTY0004 … (expected xs:boolean)` until the process ends. Brackit has a `jn:load` with three arguments too, and
-  the function that was registered first answers. A JSON text that Brackit's `JSONParser` refuses is enough, if it is parsed before the first `SirixCompileChain` is made;
-  a query cannot cause it. No data is touched. `LoadSourceAcquisitionTest` fails for this reason whenever `DiffTest` runs before it in the same process, on `main` too.
-  It was found on 31 December and left like the ones above. The repair is to replace the predefined function of the same name and number of arguments,
-  or to load `JSONFun` after `JNFun`, with its own write-up and test.
+- **`jn:load` that always refuses its third argument, on `main` as here:** known before this branch, see `docs/postmortems/store-refusal-ci-fixtures.md` and the suites above. If Brackit's
+  class `JSONFun` is loaded before Sirix registers its functions, `jn:load('db','r','file')` ends with `err:XPTY0004 … (expected xs:boolean)` until the process ends. It is not only a matter of tests:
+  a JSON text that Brackit's `JSONParser` refuses, before the first `SirixCompileChain` is made, is enough. A query cannot cause it, and no data is touched. The repair is to load
+  `JSONFun` before `JNFun` registers, or to replace the function of the same name and number of arguments, with its own write-up and test.
 - `RecordPagePrefetcher` can ask a transaction that its session has just closed. With assertions on, its thread ends
   with "Transaction is already closed!"; without them the page is only not fetched ahead. It is older than row pages.
 - `ShapeReader` accepts a link over 0 node keys, which FMT-261 excludes and no writer makes. The scans read such a
