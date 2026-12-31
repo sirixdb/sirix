@@ -2415,6 +2415,103 @@ chunkCount(length) - 1. bytes <= 2048 becomes bytes < 2048, which differs only f
 the value the original sets. lastChunk, every chunk that is read and every answer are the same; for
 this one length the mutant makes the division that the comparison saves."""
 
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [623]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: the read of totals in place puts the present values of a lane into the row only if the lane was
+asked. With | for & the condition holds for every lane, so the mutant also reads the base and the field of
+the missing values of a lane that was not asked and stores their difference in the row. Sums.addRow is the
+only reader of the row and adds the present values of a lane only if the same bit of asked is set, so that
+number is never read. Layout.check has checked the base before, and the length check holds the field inside
+the part, so neither read can fail. Answers and refusals are the same; for each lane that was not asked the
+mutant reads one number and one field more."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [711]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: as for the present values in the entry before, for the sum of a lane. The mutant reads the two
+bases and the field of a sum that was not asked and stores it in the row; Sums.addRow adds the sum of a lane
+only if the same bit of askedSums is set. The bases were checked by Layout.check and the field lies inside
+the part. Answers and refusals are the same; the mutant reads two numbers and one or two fields more for
+each sum that was not asked."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [773]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-601: a sum wider than 64 bits has its upper bits in a second field. width > 64 becomes width >= 64,
+which differs only for a sum column of exactly 64 bits. The mutant then adds fieldAt(position + 64, 0) to
+the upper half. A field of no bits is 0 wherever it lies up to the end of the chunk, and position + 64 is
+the end of the sum field, which the length check holds inside the part. The upper half, the answer and the
+refusals are the same; the mutant makes one call more for such a column."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "addSums"
+descriptor = "(ILio/sirix/index/aggregate/TemporalAggregateParts$Sums;JJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [133]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: an open part adds the sum of a lane only if it was asked and steps over the field otherwise.
+With | for & the test for a sum that was not asked never holds, so the mutant adds every sum, with the bases
+that the column last had. Sums.addWide adds two words and cannot fail, and the field lies in the row, which
+the part holds. Every read in which a sum was not asked ends with Sums.keep(asked, askedSums), because then
+asked & askedSums is not the set of all lanes, and keep sets those sums to 0 before the answer is made.
+Answers and refusals are the same; the mutant reads one or two fields more for each such sum."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "descend"
+descriptor = "(JLjava/util/List;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: a node begins with its identity and its two links. Where the three fit into 64 bits one load
+gives all of them, otherwise the identity is read alone and the link that is followed after it.
+headBits <= 64 becomes headBits < 64, which differs only for nodes of exactly 64 bits. The mutant then
+reads the identity as a field of identityBits bits and the link as a field of linkBits bits at the place
+where the joined word has them; field returns the same bits either way, and both fields lie in the node,
+which the part holds. Identity, link, the nodes that are visited and every answer are the same; for such
+nodes the mutant makes one load more for each node."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "vector"
+descriptor = "(JI)Lio/sirix/index/aggregate/TemporalAggregateParts$Vector;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [28]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: the start and the size of a vector lie next to each other in the node. Where both fit into
+64 bits one load gives them, otherwise the size is read first and the start after it.
+startWidth + sizeWidth <= 64 becomes < 64, which differs only where the two take exactly 64 bits. The
+mutant then reads the size as a field of sizeWidth bits behind the start and the start as a field of
+startWidth bits, the bits that the upper and the lower part of the joined word hold. Size, start, the
+check against the vector table and every answer are the same; for such a part the mutant makes one load
+more for each vector."""
+
 # VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
 [[mutant]]
 class = "io.sirix.axis.temporal.PastAxis"
