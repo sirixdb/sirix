@@ -1564,9 +1564,8 @@ If `revision=abc` is sent with valid VIEW authorization, an example REST-209 err
 
 Schema: [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml).
 The route inventory below is a baseline index, not an additional independent schema.
-[RestOpenApiConformance.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RestOpenApiConformance.kt)
-holds every operation's successful response and each documented failure status against a running
-server, response content type included.
+Live-server schema coverage, including the path-summary exceptions, is defined by
+[REST-101](#rest-101--one-rest-schema-baseline).
 
 | Method | Path | operationId |
 |---|---|---|
