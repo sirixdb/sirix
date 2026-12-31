@@ -412,8 +412,8 @@ final class FailedWriteConformanceTest {
 
   /**
    * Lets the maintenance finish the derived resource of a new store. Otherwise its worker starts on
-   * revision 1 in each open of a copy, and a case has a commit more or less, as the worker or the pause
-   * comes first.
+   * revision 1 in each open of a copy, and a case has a commit more or less, as the worker or the
+   * pause comes first.
    */
   private static void completeDerived(final FaultedShape shape, final Path database) {
     if (shape != FaultedShape.JSON_DERIVED) {
