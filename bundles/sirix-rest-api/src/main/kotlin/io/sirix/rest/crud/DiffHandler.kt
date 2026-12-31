@@ -47,11 +47,11 @@ private val logger =
     LogWrapper(LoggerFactory.getLogger(DiffHandler::class.java))
 
 /**
- * REST-208 and REST-312: `first-revision` and `second-revision`, both required, with
+ * REST-208: `first-revision` and `second-revision`, both required, with
  * `1 <= first-revision < second-revision`. A malformed or reversed pair is a client error; a reversed
  * one must not produce a diff in the wrong direction.
  */
-internal fun requireRevisionPair(ctx: RoutingContext): Pair<Int, Int> {
+private fun requireRevisionPair(ctx: RoutingContext): Pair<Int, Int> {
     val firstRevision = ctx.queryParam("first-revision").firstOrNull()
     val secondRevision = ctx.queryParam("second-revision").firstOrNull()
     require(firstRevision != null && secondRevision != null) {
@@ -65,11 +65,7 @@ internal fun requireRevisionPair(ctx: RoutingContext): Pair<Int, Int> {
     return first to second
 }
 
-class DiffHandler(
-    private val location: Path,
-    private val authz: AuthorizationProvider,
-    private val diffAccumulationMaxOperations: Long = 0
-) {
+class DiffHandler(private val location: Path, private val authz: AuthorizationProvider) {
 
     suspend fun handle(ctx: RoutingContext): Route {
         val databaseName = ctx.pathParam("database")
@@ -88,18 +84,6 @@ class DiffHandler(
         logger.debug("Open databases before: ${DatabasesInternals.getOpenDatabases()}")
 
         val observer = DiffReadObservers.lookup(ctx)
-        // REST-312: an unknown form is refused, never answered with the flat diff.
-        val format = ctx.queryParam("format").firstOrNull()
-        if (format != null) {
-            try {
-                require(format == "tree") { "format must be tree" }
-                DiffReadHandler(location, diffAccumulationMaxOperations)
-                    .handleTree(ctx, databaseName, resourceName, observer)
-            } finally {
-                observer?.requestFinished()
-            }
-            return ctx.currentRoute()!!
-        }
         val cancelled = DiffReadHandler.cancelledOnClose(ctx, observer)
         val work = DiffReadWork(cancelled::get, observer)
         try {

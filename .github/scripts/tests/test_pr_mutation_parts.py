@@ -65,11 +65,16 @@ class DivisionTest(unittest.TestCase):
         self.assertEqual([sorted(part) for part in parts],
                          [[CORE], [CORE], [CORE], ['sirix-mcp', QUERY]])
 
-    def test_the_tenth_part_is_the_last_and_the_parts_grow_instead(self):
-        self.assertEqual([len(self.divide({CORE: {'A': count}})[0]) for count in (4000, 4001)],
-                         [10, 10])
-        parts, size = self.divide({CORE: {'A': 12345}})
-        self.assertEqual((len(parts), size), (10, 1235))
+    def test_large_format_change_keeps_400_line_parts(self):
+        parts, size = self.divide({CORE: {'A': 16631}, QUERY: {'B': 251}})
+        self.assertEqual((len(parts), size), (43, 400))
+        self.assertTrue(all(len(flat(part)) <= 400 for part in parts))
+
+    def test_the_sixty_fourth_part_is_the_last_and_the_parts_grow_instead(self):
+        self.assertEqual([len(self.divide({CORE: {'A': count}})[0]) for count in (25600, 25601)],
+                         [64, 64])
+        parts, size = self.divide({CORE: {'A': 30001}})
+        self.assertEqual((len(parts), size), (64, 469))
 
     def test_every_part_names_every_source_of_its_module(self):
         parts, _ = mutation.divide(*selection({CORE: {'A': 1, 'B': 2, 'C': 0}}), size=1)

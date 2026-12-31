@@ -572,7 +572,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            DiffHandler(location, authz, diffAccumulationMaxOperations).handle(it)
+            DiffHandler(location, authz).handle(it)
         }
         // Always JSON, whatever the resource type and Accept (REST-501), so the route names no format.
         get("/:database/:resource/pathSummary").coroutineHandler {

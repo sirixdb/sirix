@@ -86,6 +86,8 @@
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
+  changes keep the full test baseline, with more parts and a larger PIT controller heap.
 
 - Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
   [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
@@ -190,10 +192,6 @@
   rebuilds and leaves out, and the commands `export` and `import`. JSON resources are covered; XML
   resources and the adjustment of tied timestamps stay open in FMT-402.
 
-- Add [REST-312](REST-api.md#rest-312--diff-tree-form-of-the-diff-route): `format=tree` on the diff
-  route answers the tree of the diff-annotated read in an envelope of its own, from the same
-  comparison and at the same cost. [REST-208](REST-api.md) covers the flat response only, and an
-  unknown `format` is refused.
 - Amend [REST-310](REST-api.md#rest-310--diff-concurrency-and-cancellation): the XML diff entry points
   must not wait for each other either, a request whose client left before its worker started must not
   start its computation, and a record read counts as 16 page loads after a close.

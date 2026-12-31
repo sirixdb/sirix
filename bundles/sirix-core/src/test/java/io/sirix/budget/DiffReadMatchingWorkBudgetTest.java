@@ -95,6 +95,7 @@ final class DiffReadMatchingWorkBudgetTest {
     final Map<Long, Long> steps = new HashMap<>();
     final var work = new DiffReadWork(() -> false, new DiffReadWork.Observer() {
       // Without @Override this class also compiles, and then fails, before the event exists (CONV-308).
+      @SuppressWarnings("java:S1161")
       public void matchingSteps(final long parent, final long count) {
         steps.merge(parent, count, Long::sum);
       }

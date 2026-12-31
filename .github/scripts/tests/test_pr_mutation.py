@@ -1114,7 +1114,7 @@ class LaneCommandTest(unittest.TestCase):
         for restrict in (True, False):
             with self.subTest(restrict=restrict), self.prepared(restrict=restrict) as (command, _, _):
                 self.assertIn('--no-daemon', command)
-                self.assertEqual(self.argument(command, '-Dorg.gradle.jvmargs='), '-Xmx3g')
+                self.assertEqual(self.argument(command, '-Dorg.gradle.jvmargs='), '-Xmx2g')
 
     def test_an_unrestricted_run_passes_no_changed_line_map(self):
         with self.prepared(restrict=False) as (command, result, directory):

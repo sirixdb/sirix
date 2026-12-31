@@ -4140,3 +4140,20 @@ justification = """FMT-601: beyond says by how many bytes a word of lengths woul
 becomes < 0, which differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals
 start, so the mutant loads the same word and shifts it by 0. The result is the same after one load
 in either form."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.ReadResponseKt"
+method = "requireReadable"
+descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [42]
+description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
+kind = "equivalent"
+checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
+justification = """The removed call closes the reader opened only to learn whether the revision can be read.
+Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
+session, and that closes every reader still open on it, before the handler answers and also when it
+throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
+the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
+differs; the reader is released at the end of the same request instead of a few calls earlier. The
+report of this commit measured SURVIVED over 4 tests."""

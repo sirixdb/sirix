@@ -361,6 +361,7 @@ final class ReadTransactionScopeTest {
     assertEquals(List.of(), scope.awaitTasks(HANG.toNanos()));
   }
 
+  @SuppressWarnings("java:S2093") // the finally block detaches a log appender, which is no resource
   @Test
   @Verifies("QRY-806")
   void aStalledLookAheadHoldsNeitherTheAxisNorTheReleaseBeyondTheBound() {
@@ -405,7 +406,8 @@ final class ReadTransactionScopeTest {
 
   @Test
   void aNegativeBoundIsRejected() {
-    assertThrows(IllegalArgumentException.class, () -> new ReadTransactionScope(Duration.ofNanos(-1)));
+    final Duration negative = Duration.ofNanos(-1);
+    assertThrows(IllegalArgumentException.class, () -> new ReadTransactionScope(negative));
   }
 
   /** A running task of {@code scope} that opens a reader once the test lets it. */

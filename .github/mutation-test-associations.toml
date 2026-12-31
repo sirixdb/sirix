@@ -179,7 +179,7 @@ tests = ["io.sirix.rest.CommitTimestampOutputTest"]
 # FMT-218 spans compact/enriched cache reads and publication across truncate/reissue.
 [[association]]
 class = "io.sirix.rest.crud.DiffHandler"
-tests = ["io.sirix.rest.crud.DiffCacheIdentityHttpTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.FlatDiffReplayTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest", "io.sirix.rest.crud.DiffTreeFormatTest"]
+tests = ["io.sirix.rest.crud.DiffCacheIdentityHttpTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.FlatDiffReplayTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest"]
 
 # CONV-301: distinguish document ownership work from XML name-dictionary initialization.
 [[association]]
@@ -247,7 +247,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ReadAuthenticationTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.DiffTreeFormatTest", "io.sirix.rest.UndecodableRequestTest", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.AuthNegativeTest"]
+tests = ["io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ReadAuthenticationTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.UndecodableRequestTest", "io.sirix.rest.crud.RestPathSummaryEntriesConformance", "io.sirix.rest.AuthNegativeTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -531,7 +531,7 @@ tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.Condition
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadTreeTest", "io.sirix.rest.crud.DiffReadHistoryTest", "io.sirix.rest.crud.DiffReadGroupingTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest", "io.sirix.rest.crud.DiffTreeFormatTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadTreeTest", "io.sirix.rest.crud.DiffReadHistoryTest", "io.sirix.rest.crud.DiffReadGroupingTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadObservers"
@@ -596,7 +596,7 @@ tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.se
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadSerializer"
-tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.CoreDiffReadTreeShapeTest", "io.sirix.service.json.serialize.DiffTreePropertyTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadPayloadTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.serialize.CoreDiffReadEdgeTest", "io.sirix.service.json.serialize.CoreDiffReadConformanceTest", "io.sirix.service.json.serialize.CoreDiffReadWorkTest", "io.sirix.service.json.serialize.CoreDiffReadCancellationTest", "io.sirix.budget.DiffReadFixedPositionRunWorkBudgetTest", "io.sirix.budget.DiffReadScopedWorkBudgetTest", "io.sirix.service.json.serialize.CoreDiffReadBoundaryTest", "io.sirix.service.json.serialize.CoreDiffReadTreeShapeTest", "io.sirix.service.json.serialize.DiffReadTreePropertyTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.DiffReadTree"
