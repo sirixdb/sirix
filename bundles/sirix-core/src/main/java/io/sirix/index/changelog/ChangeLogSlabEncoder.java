@@ -4,6 +4,7 @@ import io.sirix.index.changelog.ChangeLogSlab.Entry;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
 import io.sirix.page.pax.HeapBits;
 import io.sirix.page.pax.VarInt;
+import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.bytes.ByteArrays;
 import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenCustomHashMap;
@@ -13,7 +14,6 @@ import org.jspecify.annotations.Nullable;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -324,7 +324,7 @@ final class ChangeLogSlabEncoder {
     if (number < 0) {
       number = stringBytes.size();
       numbers.put(text, number);
-      stringBytes.add(text.getBytes(StandardCharsets.UTF_8));
+      stringBytes.add(Utf8.encode(text));
     }
     return number;
   }
