@@ -8,6 +8,7 @@ import io.brackit.query.jdm.Kind;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.api.WritePrecondition;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -29,6 +30,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -286,6 +288,29 @@ final class XmlDBNodeRootElementTest {
     assertEquals("<!--c--><r><a><s/></a><late/></r><?q y?>", serializedDocument());
     reopenStore();
     assertEquals("<!--c--><r><a><s/></a><late/></r><?q y?>", serializedDocument());
+  }
+
+  /**
+   * A call on the newest revision is no revert. A revert would refuse every later conditional write
+   * that is based on an older revision, although its target did not change (TXN-311).
+   */
+  @Test
+  void aCallOnTheNewestRevisionLeavesConditionsOnOlderRevisionsValid() {
+    update("xn:store('db','r',<r><a/><b/></r>)");
+    final int revisionRead = mostRecentRevision();
+    final XmlDBNode changed = store.lookup("db").getDocument("r").getFirstChild().getFirstChild();
+    final long unchangedKey = changed.getNextSibling().getNodeKey();
+    final XmlDBNode inserted = changed.append(Kind.ELEMENT, NAME, null);
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    final XmlResourceSession resource = session();
+    final WritePrecondition condition = WritePrecondition.subtreeUnchanged(
+        resource.getResourceConfig().getIncarnationId(), revisionRead, unchangedKey);
+    try (final XmlNodeTrx writer = resource.beginNodeTrx()) {
+      assertDoesNotThrow(() -> writer.checkPrecondition(condition));
+    }
+    assertEquals("<r><a><s/></a><b/></r>", document());
   }
 
   @ParameterizedTest
