@@ -503,26 +503,32 @@ final class XmlDiffScriptTest {
   }
 
   static Stream<Arguments> prefixRenames() {
-    return Stream.of(HashType.values()).flatMap(hashes -> Stream.of(false, true).flatMap(changed -> Stream.of(
-        Arguments.of(hashes, changed, "element", "<p:r xmlns:p='urn:x' xmlns:q='urn:x'/>",
-            "<q:r xmlns:p='urn:x' xmlns:q='urn:x'/>"),
-        Arguments.of(hashes, changed, "attribute", "<r xmlns:p='urn:x' xmlns:q='urn:x' p:a='v'/>",
-            "<r xmlns:p='urn:x' xmlns:q='urn:x' q:a='v'/>"),
-        Arguments.of(hashes, changed, "namespace", "<r xmlns:p='urn:x'/>", "<r xmlns:q='urn:x'/>"))));
+    return Stream.of(HashType.values())
+                 .flatMap(hashes -> Stream.of(false, true)
+                                          .flatMap(changed -> Stream.of(
+                                              Arguments.of(hashes, changed, "element",
+                                                  "<p:r xmlns:p='urn:x' xmlns:q='urn:x'/>",
+                                                  "<q:r xmlns:p='urn:x' xmlns:q='urn:x'/>"),
+                                              Arguments.of(hashes, changed, "attribute",
+                                                  "<r xmlns:p='urn:x' xmlns:q='urn:x' p:a='v'/>",
+                                                  "<r xmlns:p='urn:x' xmlns:q='urn:x' q:a='v'/>"),
+                                              Arguments.of(hashes, changed, "namespace", "<r xmlns:p='urn:x'/>",
+                                                  "<r xmlns:q='urn:x'/>"))));
   }
 
   @ParameterizedTest
   @MethodSource("prefixRenames")
   void prefixOnlyRenamesReplayTheLiteralDocument(final HashType hashes, final boolean changed, final String kind,
       final String before, final String after) {
-    final XmlResourceSession session = replay.create(
-        ResourceConfiguration.newBuilder(RESOURCE).hashType(hashes).build(), RESOURCE, before);
+    final XmlResourceSession session =
+        replay.create(ResourceConfiguration.newBuilder(RESOURCE).hashType(hashes).build(), RESOURCE, before);
     try (final XmlNodeTrx writer = session.beginNodeTrx()) {
       writer.moveToFirstChild();
       switch (kind) {
         case "attribute" -> assertTrue(writer.moveToAttribute(0));
         case "namespace" -> assertTrue(writer.moveToNamespace(0));
-        default -> { }
+        default -> {
+        }
       }
       if (changed) {
         final QNm oldName = writer.getName();
@@ -531,10 +537,16 @@ final class XmlDiffScriptTest {
       writer.commit();
     }
     assertEquals(XmlContent.of(before), XmlContent.of(session, 1));
-    assertEquals(XmlContent.of(changed ? after : before), XmlContent.of(session, 2));
+    assertEquals(XmlContent.of(changed
+        ? after
+        : before), XmlContent.of(session, 2));
     for (final boolean reverse : new boolean[] {false, true}) {
-      final int from = reverse ? 2 : 1;
-      final int to = reverse ? 1 : 2;
+      final int from = reverse
+          ? 2
+          : 1;
+      final int to = reverse
+          ? 1
+          : 2;
       final String script = replay.diff(RESOURCE, from, to);
       if (changed) {
         assertNotNull(script);

@@ -124,10 +124,10 @@ final class XmlDBNodeContentPlaceTest {
   }
 
   @ParameterizedTest
-  @CsvSource(delimiter = '|', value = {
-      "append|<r><anchor/><p> a </p></r>", "prepend|<r><p> a </p><anchor/></r>",
-      "insertBefore|<r><p> a </p><anchor/></r>", "insertAfter|<r><anchor/><p> a </p></r>",
-      "replaceWith|<r><p> a </p></r>"})
+  @CsvSource(delimiter = '|',
+      value = {"append|<r><anchor/><p> a </p></r>", "prepend|<r><p> a </p><anchor/></r>",
+          "insertBefore|<r><p> a </p><anchor/></r>", "insertAfter|<r><anchor/><p> a </p></r>",
+          "replaceWith|<r><p> a </p></r>"})
   void documentParserEditsRetainLiteralTextAfterReopening(final String action, final String expected) {
     final Path databasePath;
     try (final BasicXmlDBStore edits = BasicXmlDBStore.newBuilder().location(directory.resolve("edits")).build()) {

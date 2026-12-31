@@ -45,8 +45,7 @@ final class XmlNamespacePrefixDiffTest {
         writer.commit();
       }
     }
-    try (final var database = Databases.openXmlDatabase(path);
-        final var session = database.beginResourceSession("r")) {
+    try (final var database = Databases.openXmlDatabase(path); final var session = database.beginResourceSession("r")) {
       for (final boolean reverse : new boolean[] {false, true}) {
         final List<DiffType> events = new ArrayList<>();
         final DiffObserver observer = new DiffObserver() {
@@ -58,15 +57,25 @@ final class XmlNamespacePrefixDiffTest {
           }
 
           @Override
-          public void diffDone() { }
+          public void diffDone() {}
         };
-        DiffFactory.invokeFullXmlDiff(new DiffFactory.Builder<XmlNodeReadOnlyTrx, XmlNodeTrx>(session,
-            reverse ? 1 : 2, reverse ? 2 : 1, hashes == HashType.NONE ? DiffOptimized.NO : DiffOptimized.HASHED,
+        DiffFactory.invokeFullXmlDiff(new DiffFactory.Builder<XmlNodeReadOnlyTrx, XmlNodeTrx>(session, reverse
+            ? 1
+            : 2,
+            reverse
+                ? 2
+                : 1,
+            hashes == HashType.NONE
+                ? DiffOptimized.NO
+                : DiffOptimized.HASHED,
             Set.of(observer)));
         assertEquals(List.of(DiffType.UPDATED), events);
         events.clear();
         DiffFactory.invokeFullXmlDiff(new DiffFactory.Builder<XmlNodeReadOnlyTrx, XmlNodeTrx>(session, 3, 2,
-            hashes == HashType.NONE ? DiffOptimized.NO : DiffOptimized.HASHED, Set.of(observer)));
+            hashes == HashType.NONE
+                ? DiffOptimized.NO
+                : DiffOptimized.HASHED,
+            Set.of(observer)));
         assertTrue(events.stream().allMatch(type -> type == DiffType.SAME || type == DiffType.SAMEHASH));
       }
     }

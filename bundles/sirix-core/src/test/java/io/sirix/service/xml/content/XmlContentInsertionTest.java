@@ -35,13 +35,19 @@ final class XmlContentInsertionTest {
   @TempDir
   Path directory;
 
-  record Case(InsertPosition position, String left, String right, String content) {}
+  record Case(InsertPosition position, String left, String right, String content) {
+  }
 
   static Stream<Case> cases() {
-    return Stream.of(InsertPosition.AS_FIRST_CHILD, InsertPosition.AS_LEFT_SIBLING,
-        InsertPosition.AS_RIGHT_SIBLING).flatMap(position -> Stream.of("left", "<l/>").flatMap(left ->
-        Stream.of("right", "<z/>").flatMap(right -> Stream.of(" x<new/>", "<new><one/>x<two/></new>",
-            "<new><one/>x<two/>tail</new>", " x ").map(content -> new Case(position, left, right, content)))));
+    return Stream.of(InsertPosition.AS_FIRST_CHILD, InsertPosition.AS_LEFT_SIBLING, InsertPosition.AS_RIGHT_SIBLING)
+                 .flatMap(
+                     position -> Stream.of("left", "<l/>")
+                                       .flatMap(left -> Stream.of("right", "<z/>")
+                                                              .flatMap(right -> Stream.of(" x<new/>",
+                                                                  "<new><one/>x<two/></new>",
+                                                                  "<new><one/>x<two/>tail</new>", " x ")
+                                                                                      .map(content -> new Case(position,
+                                                                                          left, right, content)))));
   }
 
   @ParameterizedTest
@@ -78,8 +84,7 @@ final class XmlContentInsertionTest {
         }
       }
     }
-    try (final var database = Databases.openXmlDatabase(path);
-        final var session = database.beginResourceSession("r")) {
+    try (final var database = Databases.openXmlDatabase(path); final var session = database.beginResourceSession("r")) {
       assertEquals(XmlContent.of(before), XmlContent.of(session, 1));
       assertEquals(XmlContent.of(after), XmlContent.of(session, 2));
       if (anchor != -1) {
@@ -92,9 +97,8 @@ final class XmlContentInsertionTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"KEEP_OPEN,empty", "KEEP_OPEN,element", "KEEP_OPEN,end", "KEEP_OPEN,text",
-      "KEEP_OPEN_ASYNC_COMMIT,empty", "KEEP_OPEN_ASYNC_COMMIT,element",
-      "KEEP_OPEN_ASYNC_COMMIT,end", "KEEP_OPEN_ASYNC_COMMIT,text"})
+  @CsvSource({"KEEP_OPEN,empty", "KEEP_OPEN,element", "KEEP_OPEN,end", "KEEP_OPEN,text", "KEEP_OPEN_ASYNC_COMMIT,empty",
+      "KEEP_OPEN_ASYNC_COMMIT,element", "KEEP_OPEN_ASYNC_COMMIT,end", "KEEP_OPEN_ASYNC_COMMIT,text"})
   void onlyAFollowingTextHoldsBackAutomaticRevisions(final AfterCommitState state, final String target)
       throws Exception {
     final Path path = directory.resolve("cadence");
@@ -104,8 +108,9 @@ final class XmlContentInsertionTest {
       try (final var session = database.beginResourceSession("r")) {
         if (!target.equals("empty")) {
           try (final var writer = session.beginNodeTrx()) {
-            writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(
-                target.equals("text") ? "<r>right</r>" : "<r><old/></r>"));
+            writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(target.equals("text")
+                ? "<r>right</r>"
+                : "<r><old/></r>"));
           }
         }
         final int before = session.getMostRecentRevisionNumber();
@@ -119,7 +124,8 @@ final class XmlContentInsertionTest {
             writer.moveToFirstChild();
             writer.insertSubtreeAsRightSibling(XmlShredder.createStringReader(tree), XmlNodeTrx.Commit.No);
           } else {
-            writer.insertSubtreeAsFirstChild(target.equals("text") ? fragment("lead" + tree)
+            writer.insertSubtreeAsFirstChild(target.equals("text")
+                ? fragment("lead" + tree)
                 : XmlShredder.createStringReader(tree), XmlNodeTrx.Commit.No);
           }
           if (target.equals("text")) {
@@ -163,8 +169,7 @@ final class XmlContentInsertionTest {
   void aCrashAfterTheLeadingTextPublishesNoPartialInsertion() throws Exception {
     final Path path = directory.resolve("db");
     CountSubprocess.run(directory, Crash.class, List.of(), path.toString());
-    try (final var database = Databases.openXmlDatabase(path);
-        final var session = database.beginResourceSession("r")) {
+    try (final var database = Databases.openXmlDatabase(path); final var session = database.beginResourceSession("r")) {
       assertEquals(1, session.getMostRecentRevisionNumber());
       assertEquals(XmlContent.of("<r>right</r>"), XmlContent.of(session));
     }

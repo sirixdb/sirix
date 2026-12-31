@@ -39,12 +39,17 @@ final class XmlFragmentWhitespaceTest {
     FIRST, LEFT, RIGHT, REPLACE
   }
 
-  record Case(Edit edit, boolean element, boolean split, boolean filtered) {}
+  record Case(Edit edit, boolean element, boolean split, boolean filtered) {
+  }
 
   static Stream<Case> fragments() {
-    return Stream.of(Edit.values()).flatMap(edit -> Stream.of(false, true).flatMap(element ->
-        Stream.of(false, true).flatMap(split -> Stream.of(false, true)
-            .map(filtered -> new Case(edit, element, split, filtered)))));
+    return Stream.of(Edit.values())
+                 .flatMap(
+                     edit -> Stream.of(false, true)
+                                   .flatMap(element -> Stream.of(false, true)
+                                                             .flatMap(split -> Stream.of(false, true)
+                                                                                     .map(filtered -> new Case(edit,
+                                                                                         element, split, filtered)))));
   }
 
   static Stream<Case> documents() {
@@ -60,7 +65,12 @@ final class XmlFragmentWhitespaceTest {
       case LEFT, REPLACE -> "<r>left<anchor/>" + right + "</r>";
       case RIGHT -> "<r><anchor/>" + right + "</r>";
     };
-    final String content = (test.filtered ? "" : SPACE) + (test.element ? "<new/>" : "");
+    final String content = (test.filtered
+        ? ""
+        : SPACE)
+        + (test.element
+            ? "<new/>"
+            : "");
     final String after = switch (test.edit) {
       case FIRST -> "<r>" + content + right + "<anchor/></r>";
       case LEFT -> "<r>left" + content + "<anchor/>" + right + "</r>";
@@ -74,7 +84,9 @@ final class XmlFragmentWhitespaceTest {
   @MethodSource("fragments")
   void documentTargetsNeverStoreWhitespaceText(final Case test) throws Exception {
     final String before = "<!--anchor-->";
-    final String content = test.element ? "<new/>" : "";
+    final String content = test.element
+        ? "<new/>"
+        : "";
     final String after = switch (test.edit) {
       case FIRST, LEFT -> content + before;
       case RIGHT -> before + content;
@@ -180,6 +192,8 @@ final class XmlFragmentWhitespaceTest {
       events.add(factory.createEndDocument());
     }
     final XMLEventReader reader = XmlShredder.createQueueReader(events);
-    return test.filtered ? XmlShredder.dropWhitespaceOnlyText(reader) : reader;
+    return test.filtered
+        ? XmlShredder.dropWhitespaceOnlyText(reader)
+        : reader;
   }
 }

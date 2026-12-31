@@ -332,8 +332,8 @@ final class SubtreeImportPositionCountTest {
 
   /**
    * TXN-901 for an import from an event queue, the one reader that can start with a text. A text next
-   * to a preceding text joins it and is no new record. A following element separates the leading
-   * text from the old text behind the insertion, so both texts remain distinct records.
+   * to a preceding text joins it and is no new record. A following element separates the leading text
+   * from the old text behind the insertion, so both texts remain distinct records.
    */
   @ParameterizedTest(name = "{0} {1} {2}")
   @CsvSource(delimiter = '|',

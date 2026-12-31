@@ -65,6 +65,7 @@ final class XmlContentBoundaryWorkTest {
       }
     }
   }
+
   private static final class Reads implements AutoCloseable {
     private final Object cursor;
     private final Field writerField;
