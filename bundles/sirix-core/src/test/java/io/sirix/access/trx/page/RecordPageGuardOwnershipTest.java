@@ -172,15 +172,13 @@ final class RecordPageGuardOwnershipTest {
 
   @Test
   @Verifies("MEM-201")
-  @DisplayName("a changed page that is still guarded when its writer closes is freed at the last release")
+  @DisplayName("a changed page that is guarded when its writer closes is freed at the last release")
   void aChangedPageGuardedAtTheCloseIsFreedAtTheLastRelease() {
     final KeyValueLeafPage page;
-    try (JsonNodeTrx wtx = session.beginNodeTrx()) {
-      assertTrue(wtx.moveTo(ON_FIRST_PAGE));
-      wtx.setNumberValue(7);
-      page = changedFirstPage(wtx.getStorageEngineWriter());
+    try (StorageEngineWriter writer = session.beginStorageEngineWriter()) {
+      assertNotNull(writer.prepareRecordForModification(ON_FIRST_PAGE, IndexType.DOCUMENT, 0));
+      page = changedFirstPage(writer);
       assertTrue(page.tryAcquireGuard());
-      wtx.rollback();
     }
     assertFalse(page.isClosed(), "a guarded page is not freed");
     page.releaseGuard();
