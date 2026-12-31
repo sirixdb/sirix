@@ -197,7 +197,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private volatile boolean isClosed;
 
-  private @Nullable StorageEngineReader derivedIndexReader;
+  private volatile @Nullable StorageEngineReader derivedIndexReader;
 
   /**
    * One-shot latch making {@link #close()} run exactly once. {@link #isClosed} is only set at the END
@@ -506,16 +506,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (trxIntentLog != null || resourceSession == null) {
       return null;
     }
-    if (derivedIndexReader == null || derivedIndexReader.isClosed()) {
-      final StorageEngineReader opened = resourceSession.openDerivedIndexReader(this);
-      derivedIndexReader = opened;
-      VarHandle.fullFence(); // as holdPageGuard: publish, then look at the latch
-      if (closeInitiated != 0) {
-        opened.close();
-        throw new IllegalStateException("Transaction is already closed.");
-      }
+    final StorageEngineReader current = derivedIndexReader;
+    if (current != null && !current.isClosed()) {
+      return current;
     }
-    return derivedIndexReader;
+    final StorageEngineReader opened = resourceSession.openDerivedIndexReader(this);
+    derivedIndexReader = opened;
+    if (closeInitiated != 0) { // as holdPageGuard: publish, then look at the latch
+      if (opened != null) {
+        opened.close();
+      }
+      throw new IllegalStateException("Transaction is already closed.");
+    }
+    return opened;
   }
 
   void bindTransactionView(final StorageEngineWriter writer) {
@@ -3728,8 +3731,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return;
     }
     if (!isClosed) {
-      VarHandle.fullFence(); // pairs with holdPageGuard and getDerivedIndexReader
-      closeCurrentPageGuard();
+      // Unconditional, because a plain look at the field could come before the latch is set.
+      final PageGuard guard = (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
+      if (guard != null) {
+        closePageGuard(guard);
+      }
 
       // Deregister from epoch tracker (allow eviction of pages from this revision)
       if (resourceSession != null) {

@@ -31,6 +31,7 @@ import io.sirix.node.SegmentDictionaryDirectoryNode.SlotTable;
 import io.sirix.node.ValueDictionaryHeaderNode;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.ChunkedBodyConfig;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -231,6 +232,10 @@ final class SegmentDictionaryLaneEndToEndTest {
               assertTrue(wtx.moveToRightSibling(), "record " + (record + 1) + " follows");
             }
           }
+        }
+        // Resolving a page's dictionary ids takes a guard of its own (MEM-108: none may stay).
+        for (final KeyValueLeafPage page : Databases.getGlobalBufferManager().getRecordPageCache().asMap().values()) {
+          assertEquals(0, page.getGuardCount(), "page " + page.getPageKey() + " is guarded after every close");
         }
       }
     }
