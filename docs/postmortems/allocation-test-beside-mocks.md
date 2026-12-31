@@ -29,3 +29,7 @@
   the whole module in one process has both.
 - Regression test: the test is `ProjectionOrderLabelAllocationTest` now, with the same bounds, and runs in
   the clean JVM of `dictionaryReadViewAllocationTest`.
+- Follow-up: moving the test treated one victim. `ProjectionStructuralOrderAllocationTest` failed in the same way, with
+  four tests, as soon as the mutation lane put it behind `DeweyIdLengthLimitTest`; the core suite had put them into two
+  processes. The cause is gone now: `DeweyIdLengthLimitTest` counts the calls of the encoder with the method trace of the
+  JVM, which leaves no class rewritten. All 19 allocation tests that share a process pass behind it.
