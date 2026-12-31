@@ -997,7 +997,7 @@ public final class ProjectionBulkLoad {
   }
 
   /**
-   * Prove the load emitted a row for EVERY record, by counting the record-set arrays' children.
+   * Prove the load emitted a row for EVERY record, counting array children minus non-record elements.
    *
    * <p>
    * This is the invariant that makes per-notification record attribution safe to rely on. Attribution

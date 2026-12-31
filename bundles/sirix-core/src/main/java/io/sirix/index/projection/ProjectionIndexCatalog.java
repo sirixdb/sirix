@@ -573,7 +573,12 @@ public final class ProjectionIndexCatalog {
     return loadUncommitted(reader, def, true);
   }
 
-  /** Load an existing definition's rows, even if they do not completely cover the query source. */
+  /**
+   * Load an existing definition's rows, requiring complete source coverage when requested.
+   *
+   * @param requireCompleteSource false for definition inspection or reuse, which may accept valid
+   *        rows that do not cover the whole query source
+   */
   public static ProjectionIndexRegistry.@Nullable Handle loadUncommitted(final StorageEngineReader reader,
       final IndexDef def, final boolean requireCompleteSource) {
     try {
@@ -650,8 +655,10 @@ public final class ProjectionIndexCatalog {
    * Load (decode-cached) the projection payloads of {@code def} as valid at {@code revision}.
    * Two-tier: a cheap slot-0 metadata probe decides usability and yields the BUILD revision, which
    * keys the decoded leaves — so revisions that did not change the projection share one decoded copy.
-   * Fail-soft: unusable stores yield {@code null} and query callers fall back. Creation refuses to
-   * overwrite the populated tree; replacement requires drop + commit + a fresh tree id.
+   * Fail-soft: unusable stores yield {@code null}. This definition-level load accepts partial source
+   * coverage; query callers must establish complete coverage before using the rows as the source.
+   * Creation refuses to overwrite the populated tree; replacement requires drop + commit + a fresh
+   * tree id.
    */
   public static ProjectionIndexRegistry.@Nullable Handle load(final ResourceSession<?, ?> session, final int revision,
       final IndexDef def) {

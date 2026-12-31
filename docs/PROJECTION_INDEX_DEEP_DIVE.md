@@ -75,12 +75,8 @@ projection of selected fields from a JSON record set. You name a *root path*
 SirixDB extracts those fields into column-major storage and serves matching
 analytical queries from it — without touching the document tree.
 
-For a JSON array-element root, the rows are precisely its direct object
-elements in document order. Scalars, nulls and nested arrays have no row.
-Array-valued fields of those objects are still present fields, subject to the
-column's representability rules. If a matching array contains another kind of
-element, its object rows continue to be maintained. Queries requiring the
-complete source fall back to the document until a rebuild establishes coverage.
+Row membership, incomplete source coverage and the explicit rebuild procedure
+are described in [Array record membership](PROJECTION_INDEXES.md#array-record-membership).
 
 ```mermaid
 flowchart LR
@@ -532,10 +528,10 @@ Slot-0 states are deliberately distinct:
 | State | Representation | Meaning |
 |---|---|---|
 | Valid metadata | `PIXB` → current-version `PIXM`, stale bit clear | projection rows are valid; source-covering queries serve when coverage is complete |
-| Incomplete source coverage | `PIXB` → `PIXM` with bit 4 set | a matching JSON array had a non-object element; maintain its object rows but decline source-covering queries until rebuilt |
+| Incomplete source coverage | see [metadata flags](DISK_FORMAT.md#projection-indexes-segment--slot-layout) | see [Array record membership](PROJECTION_INDEXES.md#array-record-membership) for serving and recovery |
 | Stale marker | `PIXB` → tiny `PIXM` with `FLAG_STALE`, plus the writer's `StaleReason` in the reason bits (see `DISK_FORMAT.md`) | an explicitly abandoned virgin build; the physical tree is not repaired or reused. Remove the catalog definition, commit, and create again to allocate a fresh physical index id |
 | Truthful empty store | valid metadata, `leafCount = 0` | zero-record root; still valid |
-| Unsupported/corrupt layout | slot-0 bytes are not `PIXB`, or `PIXM` version ≠ 0 | decline; maintenance fails closed |
+| Unsupported/corrupt layout | slot-0 bytes are not `PIXB`, or the `PIXM` version is unsupported (see [wire versions](DISK_FORMAT.md#projection-indexes-segment--slot-layout)) | decline; maintenance fails closed |
 
 ### 5.4 The order/fence chunks — local routing units
 
@@ -1326,7 +1322,7 @@ noted)*
 
 | Term | Meaning |
 |---|---|
-| **Record / record key** | One JSON node (commonly an array item) or XML element matching the projection root; its record key is the document node key — a stable 64-bit identity allocated monotonically in time, **not** a document-order label. Rows stay in explicit document order; inversions use sparse order-exception bits and exact locators. |
+| **Record / record key** | A node selected by the projection root (JSON array-element roots follow the [membership rules](PROJECTION_INDEXES.md#array-record-membership)); its record key is the document node key — a stable 64-bit identity allocated monotonically in time, **not** a document-order label. Rows stay in explicit document order; inversions use sparse order-exception bits and exact locators. |
 | **Leaf (logical leaf) / row group** | Up to 1024 consecutive records' worth of columns — the unit of extraction, encoding, and maintenance. Not to be confused with a HOT leaf *page*. This document says *leaf*; the code says **row group** (`RowGroupDescriptor`, `ProjectionIndexRowGroupPage`, `rowGroupId`). Same thing. |
 | **Descriptor (`PIXD`)** | The ~100–200 byte summary of one row group, stored as the HOT slot value at `slotKind 0`: row count, column kinds, fences, and one entry (id, length, hash, stats) per segment. Zone map only — it names and vouches for segments, it does not hold their bytes. |
 | **Segment** | One column's `n` rows for a single row group (`n` = its row count, ≤ 1024) — *not* the whole column, which is sliced into ~one segment per row group. Forms: `KEYS` (the record-key "column"), `BODY(c)` (column `c`'s flags + presence + values), or `DICT(c)` (a string column's dictionary). Every segment gets **its own HOT slot** (1:1), inline in that slot's value when small, else in its own referenced page. |

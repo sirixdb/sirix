@@ -32,6 +32,22 @@ For the internals, see [`PROJECTION_INDEX_DEEP_DIVE.md`](PROJECTION_INDEX_DEEP_D
 [`PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md`](PROJECTION_INDEX_INCREMENTAL_MAINTENANCE.md)
 for exact row lookup and positional updates, and the storage-design notes in this directory.
 
+## Array record membership
+
+For a JSON array-element root such as `/[]`, each direct object element of a matching array
+contributes one row, in document order. Scalars, nulls and nested arrays contribute no row;
+array-valued fields within an object remain present fields subject to the column's
+representability rules. A root with no matching array can be created as an empty projection.
+The revision-by-revision maintenance requirement is
+[TXN-913](../spec/TXN-transactions-durability.md#txn-913--json-array-projection-membership-and-maintenance).
+
+A mixed array's object rows continue to be maintained, but queries requiring complete source
+coverage use the document. Removing the non-object elements does not automatically restore
+projection serving: coverage evidence is retained until an explicit rebuild. To rebuild after
+restoring an array of objects, call `jn:drop-projection-index`, commit the drop, then call
+`jn:create-projection-index` and commit again. Calling create on the existing definition reuses
+it rather than rebuilding it. Older revisions retain their own coverage state.
+
 ## Creating a projection
 
 Create one with JSONiq — the resource must be created with a path summary

@@ -1307,6 +1307,9 @@ queries decline the index and maintenance fails the owning transaction with a re
 format error. Drop and rebuild the projection index before using its sorted view with this code;
 there is no in-place conversion or dual-family reader.
 
+Readers predating the incomplete-source flag ignore bit 4 and may serve a mixed array from only
+its object rows. The unchanged metadata version does not make those readers safe for such indexes.
+
 Projection indexes built by this code cannot be opened by the previous release. It rejects metadata
 that names a value-summary capability on a dictionary string column, version-1 set-summary chunks,
 and version-6 sorted directory headers, as corrupt: queries decline the index and maintenance fails
