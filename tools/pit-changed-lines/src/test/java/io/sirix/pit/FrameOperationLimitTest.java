@@ -41,7 +41,7 @@ final class FrameOperationLimitTest {
       throws Exception {
     run(release, agent, "Large", largeClass(), "");
     assertEquals(status, status());
-    assertEquals("", record(), "nothing was recorded as uninstrumented");
+    assertEquals("", recorded(), "nothing was recorded as uninstrumented");
   }
 
   /**
@@ -58,8 +58,8 @@ final class FrameOperationLimitTest {
         "System.setErr(new java.io.PrintStream(java.io.OutputStream.nullOutputStream()));");
     assertEquals("NO_COVERAGE", status());
     assertFalse(Files.readString(directory.resolve("pit.log")).contains("while transforming"));
-    assertTrue(record().startsWith("limit.Long\torg.pitest.reloc.asm.MethodTooLargeException: "), record());
-    assertEquals(1, record().lines().count(), "one class");
+    assertTrue(recorded().startsWith("limit.Long\torg.pitest.reloc.asm.MethodTooLargeException: "), recorded());
+    assertEquals(1, recorded().lines().count(), "one class");
   }
 
   private void run(final String release, final boolean agent, final String name, final String source,
@@ -90,7 +90,7 @@ final class FrameOperationLimitTest {
     return ((Element) mutants.item(0)).getAttribute("status");
   }
 
-  private String record() throws Exception {
+  private String recorded() throws Exception {
     final Path file = directory.resolve("report/uninstrumented.tsv");
     return Files.exists(file)
         ? Files.readString(file)
