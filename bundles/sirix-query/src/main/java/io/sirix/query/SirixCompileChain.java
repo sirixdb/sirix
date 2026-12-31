@@ -6,6 +6,7 @@ import java.util.Objects;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
 import io.sirix.query.function.RetiredStoreFlag;
+import io.sirix.query.function.ServerFileAccess;
 import io.sirix.query.compiler.optimizer.mesh.Mesh;
 import io.sirix.query.compiler.translator.SirixPipelineStrategy;
 import io.sirix.query.compiler.translator.SirixBlockPipelineStrategy;
@@ -66,6 +67,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     SDBFun.register();
     XMLFun.register();
     JNFun.register();
+    ServerFileAccess.guard();
   }
 
   /** The XML node store. */

@@ -57,7 +57,7 @@ After freeze, endpoints, required inputs, response types and documented status s
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Deployment authentication mode remains configurable; NoneAuth is not a production identity provider. This requirement does not claim auth is enabled in every configuration.
 
-Protected requests MUST require authenticated authorization for the target database. VIEW MUST NOT permit node updates, create/drop, commit, index mutation or revert through either REST CRUD or an updating query. Authorization MUST be checked at mutation boundaries, including indirect collection/store/session operations, before effects. Explicitly public endpoints follow the schema security declarations.
+Protected requests MUST require authenticated authorization for the target database. VIEW MUST NOT permit node updates, create/drop, commit, index mutation or revert through either REST CRUD or an updating query. Authorization MUST be checked at mutation boundaries, including indirect collection/store/session operations, before effects; REST-226 says where and with which rights for a query. Explicitly public endpoints follow the schema security declarations.
 
 ### REST-202 — Path confinement
 
@@ -549,6 +549,51 @@ On a record page each record is a read of its own, addressed at that record, and
 CONF-112 refuses, or one path without the other, MUST be answered with 400 before the body is read and
 before anything is created or replaced. The document and its index MUST be in one revision, as
 REST-221 requires for name indexes. The OpenAPI description MUST stop calling the parameters JSON only.
+
+### REST-226 — A query's rights are decided where the engine writes
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [QueryRights.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryRights.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java):`Policy`; [ServerFileAccess.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileAccess.java)
+- **Verified by:** [QueryRightsHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRightsHttpTest.kt); [QueryRightsAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsAllocationBudgetTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java); [ServerFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ServerFileAccessTest.java)
+- **Evidence class:** code+test (partial: one recorded residual, see the note)
+- **Gap/note:** Before this requirement a query's rights were checked by the functions and store calls that knew they write, each by a call of its own, and an updating query needed the server-wide `modify` role whatever it wrote. **Residual, shared with REST-212:** what a function of the same query committed before a later step is refused stays committed. **Choices a maintainer could take differently.** (1) A caller with a right on one database only may run an updating query, and is refused where it writes elsewhere; asking for the server-wide role instead would refuse a query that `POST /{database}/{resource}` accepts from the same caller. (2) No role permits a server file, so an administrator is refused too: roles name databases, and `jn:load` and `xn:load` already refuse a path. A role for server files would restore `io:write` for administrators at the price of a right that covers the data files of every database. (3) Reading a server file is refused with writing one, because a data file of a database the caller may not view is a server file; permitting reads would need a rule about which paths are harmless.
+
+The REST server MUST decide what a query may change where the engine takes the change: before a
+write transaction, an index writer or a storage writer is admitted, and before a database or a
+resource is created, replaced or removed. The decision MUST NOT depend on which function or
+expression caused the change, so that a function added later is covered without being named.
+
+The right a change needs, server-wide or for the database it touches:
+
+| Change | Right |
+|---|---|
+| a writer on a resource that existed before the request, and access to an open one | MODIFY |
+| the creation of a database or of a resource | CREATE |
+| a writer on, or the removal of, a database or resource this same request created | CREATE |
+| the replacement of a resource | CREATE, MODIFY and DELETE |
+| the removal of a resource or a database | DELETE |
+
+"Created by this request" is decided by the persisted id of the resource or database, not by its
+name: a resource that somebody else put under the same name in between is not the request's own.
+A database whose path is not below the server's data directory needs the server-wide right.
+The engine's own maintenance of derived index resources (CONF-109) is not judged; the write to the
+source resource that causes it is.
+
+A refused change MUST answer 403, and MUST leave every database, resource, revision, index
+definition and open transaction as it was. The check of the right comes before the refusals of
+REST-212, REST-219 and REST-404. A query that contains an updating expression MUST be refused with
+403 before it is evaluated when the caller holds none of CREATE, MODIFY and DELETE, neither
+server-wide nor for any database.
+
+A query MUST NOT open a file or URL of the server for reading or writing, whatever the caller's
+roles: no role is a right to one, and the data files of the databases are such files. The functions
+of the namespace `io`, `bit:mkdir`, `bit:load` and `xn:serialize` with a file argument MUST answer
+403 before they touch the file system. Embedded callers and the command line are not affected.
+
+A query that only reads MUST NOT pay for this: opening its databases, resources and read
+transactions performs no role check, no file access and no allocation for the decision.
 
 ### REST-301 — Diff-annotated read: request and envelope
 
@@ -1710,6 +1755,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-223 | See [REST-223 verification](#rest-223--commit-metadata-of-an-update). | partial |
 | REST-224 | See [REST-224 verification](#rest-224--value-and-extent-of-a-json-resource-read). | partial |
 | REST-225 | See [REST-225 verification](#rest-225--valid-time-parameters-when-creating-an-xml-resource). | proposed |
+| REST-226 | See [REST-226 verification](#rest-226--a-querys-rights-are-decided-where-the-engine-writes). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |

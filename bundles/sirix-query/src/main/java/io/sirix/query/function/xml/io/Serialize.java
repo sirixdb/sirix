@@ -34,6 +34,7 @@ import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.SequenceType;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.io.IOUtils;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.query.SirixStringSerializer;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.sdb.SDBFun;
@@ -81,6 +82,7 @@ public final class Serialize extends AbstractFunction {
     if (file == null) {
       buf = IOUtils.createBuffer();
     } else {
+      ResourceAccessScope.checkServerFile();
       try {
         buf = new PrintStream(new FileOutputStream(file));
       } catch (final FileNotFoundException e) {

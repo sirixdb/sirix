@@ -1259,6 +1259,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public void makeDir(final String path) {
+    ResourceAccessScope.checkServerFile();
     try {
       Files.createDirectory(Paths.get(path));
     } catch (final IOException e) {
