@@ -43,15 +43,6 @@ class PermissionCheckingQuery {
         this.authz = authz
     }
 
-    constructor(query: String, keycloak: OAuth2Auth, user: User, authz: AuthorizationProvider) {
-        val chain = CompileChain()
-        this.module = chain.compile(query)
-        this.compileChain = chain
-        this.keycloak = keycloak
-        this.user = user
-        this.authz = authz
-    }
-
     constructor(chain: CompileChain, query: String, keycloak: OAuth2Auth, user: User, authz: AuthorizationProvider) {
         this.module = chain.compile(query)
         this.compileChain = chain
@@ -75,9 +66,11 @@ class PermissionCheckingQuery {
             // REST-226: which right an update needs is decided where the engine takes it, for the
             // database it changes. A caller who may change nothing anywhere is refused before the
             // query is evaluated.
-            runBlocking { authz.getAuthorizations(user).coAwait() }
-            if (!QueryRights.mayChangeAnything(user)) {
-                throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
+            runBlocking {
+                authz.getAuthorizations(user).coAwait()
+                if (!QueryRights.mayChangeAnything(user)) {
+                    throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
+                }
             }
             // REST-219: every page re-evaluates the query, so a windowed updating query would apply
             // and commit its updates once per page. Refuse it before evaluation and before any effect.

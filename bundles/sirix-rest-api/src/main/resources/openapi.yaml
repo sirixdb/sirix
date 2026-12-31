@@ -50,9 +50,12 @@ info:
     updating query of a caller who holds none of the three rights anywhere is
     refused before evaluation. A query that only reads needs `view` alone.
 
-    A query sent to the server opens no file, directory or URL there. The
-    functions of the namespace `io`, `bit:mkdir`, `bit:load` and `xn:serialize`
-    with a file argument return 403 for every caller.
+    A query sent to the server opens no file, directory or URL there, whatever
+    the caller's roles, and answers 403 instead. That covers the functions of the
+    namespace `io`, `bit:mkdir`, `bit:load`, `jn:load` with two arguments,
+    `xn:serialize` with a file argument, a module import that names a location,
+    `bit:parse` of a document with a document type declaration, and a database
+    name that leads out of the data directory.
 
     Resource PUT, multipart `POST /{database}` and the query functions
     `jn:store`, `jn:load`, `xn:store` and `xn:load` require `create` permission.

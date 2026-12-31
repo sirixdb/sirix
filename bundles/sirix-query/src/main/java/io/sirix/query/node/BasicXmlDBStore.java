@@ -45,6 +45,7 @@ import java.util.concurrent.Future;
 import java.util.function.Predicate;
 
 import static java.util.Objects.requireNonNull;
+import static io.sirix.query.StoreDatabasePaths.directoryOf;
 import static io.sirix.query.StoreDatabasePaths.resolveForCreate;
 
 /**
@@ -385,7 +386,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
   @Override
   public XmlDBCollection create(final String name) {
-    final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
+    final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(directoryOf(location, name)));
     try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
         final var created = createNew(name, dbConf, new CreationRollback(name))) {
       final XmlDBCollection collection =
@@ -431,7 +432,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
     final XmlResourceOptions settings = resourceOptions.with(options);
     final String commitMessage = options.commitMessage();
     final Instant commitTimestamp = options.commitTimestamp();
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -474,7 +475,7 @@ public final class BasicXmlDBStore implements XmlDBStore {
     if (parsers == null) {
       return null;
     }
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -526,11 +527,11 @@ public final class BasicXmlDBStore implements XmlDBStore {
 
   @Override
   public Path databaseDirectory(final String name) {
-    return resolveForCreate(location.resolve(name));
+    return resolveForCreate(directoryOf(location, name));
   }
 
   private Path databasePath(final String name) {
-    final Path dbPath = location.resolve(name);
+    final Path dbPath = directoryOf(location, name);
     ResourceAccessScope.checkDatabase(dbPath, false);
     try {
       return Files.exists(dbPath)

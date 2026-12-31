@@ -19,7 +19,9 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.mockito.Mockito
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.HexFormat
 
 /**
  * REST-226: a change that asks for no right of its own, as a function added later may forget to, is
@@ -44,6 +46,13 @@ class QueryWriteBoundaryTest {
     }
 
     private fun remove(path: Path, resource: String) = Databases.openJsonDatabase(path).use { it.removeResource(resource) }
+
+    /** The files below [path] with their contents, without the lock file, which names its last owner. */
+    private fun files(path: Path): Map<String, String> = Files.walk(path).use { found ->
+        found.filter { Files.isRegularFile(it) && it.fileName.toString() != ".lock" }.toList().associate { file ->
+            file.toString() to HexFormat.of().formatHex(Files.readAllBytes(file))
+        }
+    }
 
     /** Runs [block] as one query of a caller with [roles]. */
     private fun query(vararg roles: String, ifMatch: String? = null, addressed: JsonResourceSession? = null, block: () -> Unit) {
@@ -96,6 +105,32 @@ class QueryWriteBoundaryTest {
         }
     }
 
+    /** The right to create is no right to remove, for a caller who has created nothing as well. */
+    @Test
+    fun aCallerWhoMayOnlyCreateRemovesNothingOfOthers() {
+        database(foreign)
+        val before = files(foreign)
+        query("create") {
+            refused(403) { remove(foreign, "r") }
+            refused(403) { Databases.removeDatabase(foreign) }
+        }
+        assertEquals(before, files(foreign))
+    }
+
+    /** Nothing in an empty database asks for the right, so its own removal has to. */
+    @Test
+    fun anEmptyDatabaseOfOthersIsNotRemovedWithTheCreateRight() {
+        assertTrue(Databases.createJsonDatabase(DatabaseConfiguration(foreign)))
+        query("create") {
+            refused(403) { Databases.removeDatabase(foreign) }
+            database(directory.resolve("own"))
+            refused(403) { Databases.removeDatabase(foreign) }
+        }
+        assertTrue(Databases.existsDatabase(foreign))
+        query("delete") { Databases.removeDatabase(foreign) }
+        assertFalse(Databases.existsDatabase(foreign))
+    }
+
     /** REST-212: a conditional query changes its addressed resource alone, whatever rights its caller has. */
     @Test
     @Verifies("REST-212")
@@ -104,7 +139,9 @@ class QueryWriteBoundaryTest {
         Databases.openJsonDatabase(foreign).use { database ->
             database.beginResourceSession("r").use { session ->
                 query("create", "modify", "delete", ifMatch = "*", addressed = session) {
+                    val before = files(foreign)
                     refused(409) { database.createResource(ResourceConfiguration.newBuilder("new").build()) }
+                    assertEquals(before, files(foreign), "a refused creation leaves every file as it was")
                     refused(409) { database(directory.resolve("new")) }
                     refused(409) { Databases.removeDatabase(foreign) }
                 }

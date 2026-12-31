@@ -1418,3 +1418,18 @@ tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
 [[association]]
 class = "io.sirix.query.function.xml.io.Serialize"
 tests = ["io.sirix.query.function.ServerFileAccessTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.query.function.EvalQuery"
+tests = ["io.sirix.query.function.ServerFileAccessTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.query.function.ServerFileModuleResolver"
+tests = ["io.sirix.query.function.ServerFileAccessTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.query.StoreDatabasePaths"
+tests = ["io.sirix.query.function.ServerFileAccessTest"]

@@ -1,9 +1,13 @@
 package io.sirix.rest.crud
 
+import com.sun.net.httpserver.HttpServer
 import io.brackit.query.QueryContext
 import io.brackit.query.atomic.QNm
 import io.brackit.query.atomic.Str
+import io.brackit.query.compiler.Bits
 import io.brackit.query.function.AbstractFunction
+import io.brackit.query.function.io.IOFun
+import io.brackit.query.function.json.Load
 import io.brackit.query.jdm.Sequence
 import io.brackit.query.jdm.Signature
 import io.brackit.query.jdm.type.AtomicType
@@ -37,9 +41,13 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.Executable
 import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * REST-226 over live requests: a query's rights are decided where the engine takes the change.
@@ -59,9 +67,11 @@ class QueryRightsHttpTest {
     private inner class Server(val client: WebClient, val port: Int, val identity: OfflineIdentityProvider) {
         val administrator = identity.accessToken(OfflineIdentityProvider.ALL_ROLES)
 
-        suspend fun send(method: HttpMethod, uri: String, token: String, type: String?, body: String): HttpResponse<Buffer> {
+        suspend fun send(method: HttpMethod, uri: String, token: String, type: String?, body: String,
+                         format: String? = null): HttpResponse<Buffer> {
             val request = client.request(method, port, "127.0.0.1", uri).putHeader("Authorization", "Bearer $token")
             if (type != null) request.putHeader("Content-Type", type)
+            if (format != null) request.putHeader("Accept", format)
             return if (body.isEmpty()) request.send().coAwait() else request.sendBuffer(Buffer.buffer(body)).coAwait()
         }
 
@@ -257,6 +267,98 @@ class QueryRightsHttpTest {
         }
     }
 
+    /** Counts who connects to it; nothing of the server has a reason to. */
+    private class Listener : AutoCloseable {
+        private val connections = AtomicInteger()
+        private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
+            createContext("/") { exchange ->
+                connections.incrementAndGet()
+                exchange.sendResponseHeaders(404, -1)
+                exchange.close()
+            }
+            start()
+        }
+        val address = "http://${server.address.hostString}:${server.address.port}/m"
+        val seen: Int get() = connections.get()
+
+        override fun close() = server.stop(0)
+    }
+
+    /** The answers of every route that takes a query, for both kinds of result. */
+    private suspend fun Server.answers(token: String, query: String): List<Pair<String, HttpResponse<Buffer>>> {
+        val inPath = URLEncoder.encode(query, Charsets.UTF_8).replace("+", "%20")
+        val inBody = JsonObject().put("query", query).encode()
+        val places = listOf("/" to "application/json", "/" to "application/xml", "/$JSON/r" to "application/json",
+            "/$XML/r" to "application/xml")
+        return places.flatMap { (uri, format) ->
+            listOf(
+                "GET $uri as $format" to send(HttpMethod.GET, "$uri?query=$inPath", token, null, "", format),
+                "POST $uri as $format" to send(HttpMethod.POST, uri, token, null, inBody, format)
+            )
+        }
+    }
+
+    /**
+     * No role is a right to a file of the server, the data files of the databases included. The calls are
+     * generated from the table the queries are compiled against, so an overload cannot be forgotten.
+     */
+    @Test
+    fun aQueryOpensNoFileOfTheServer() = live {
+        val named = Files.writeString(directory.resolve("named"), "<secret/>")
+        Listener().use { listener ->
+            val calls = listOf(named.toString(), listener.address).flatMap { name ->
+                callsNaming(name) + "xn:serialize(<a/>,false(),'$name')"
+            }
+            refusedEverywhere(calls + calls.map { "bit:eval(\"$it\")" } + calls.map { "for \$i in 1 to 2 return $it" })
+            assertEquals(0, listener.seen)
+        }
+        assertEquals("<secret/>", Files.readString(named))
+        assertEquals(200, query("view", "xn:serialize(<a/>,false(),())").statusCode())
+    }
+
+    /** What a query can open without calling a function that opens files. */
+    @Test
+    fun aQueryOpensNothingTheServerWouldReadForIt() = live {
+        Listener().use { listener ->
+            val import = "import module namespace m = 'urn:m' at '${listener.address}'; 1"
+            val declaring = "bit:parse('<!DOCTYPE a SYSTEM \"${listener.address}\"><a/>')"
+            refusedEverywhere(listOf(
+                import, "bit:eval(\"$import\")", "sdb:explain(\"$import\")", declaring,
+                "bit:eval(\"${declaring.replace("\"", "\"\"")}\")", "bit:eval(\"jn:exists-database('/${listener.address}')\")"
+            ))
+            query("view", "bit:eval(\"jn:exists-database('${listener.address}')\")")
+            assertEquals(0, listener.seen)
+        }
+        assertEquals(200, query("view", "count(bit:parse('<a/>'))").statusCode())
+        assertEquals("""{"rest":[2]}""", query("view", "bit:eval(\"jn:doc('$JSON','r')[1].a + 0\")").bodyAsString())
+    }
+
+    /** A name that leads out of the data directory names a directory of the server and no database. */
+    @Test
+    fun aQueryOpensNoDatabaseOutsideTheDataDirectory() = live {
+        val outside = directory.resolve("outside")
+        Databases.createJsonDatabase(DatabaseConfiguration(outside))
+        Databases.openJsonDatabase(outside).use { it.createResource(ResourceConfiguration.newBuilder("r").build()) }
+        val relative = storage.relativize(outside).toString()
+        refusedEverywhere(listOf(outside.toString(), relative, "$JSON/../$relative").flatMap { name ->
+            listOf("jn:doc('$name','r')", "jn:exists-database('$name')", "xn:doc('$name','r')", "doc('$name')",
+                "jn:json-doc('$name')", "jn:store('$name','n','[1]')", "xn:store('$name','n',<n/>)", "bit:drop('$name')")
+        })
+        assertTrue(Databases.existsDatabase(outside))
+        Databases.openJsonDatabase(outside).use { assertFalse(it.existsResource("n")) }
+    }
+
+    private suspend fun Server.refusedEverywhere(queries: List<String>) {
+        val before = stored()
+        for (roles in listOf("view", OfflineIdentityProvider.ALL_ROLES)) {
+            val token = identity.accessToken(roles)
+            for (query in queries) for ((route, answer) in answers(token, query)) {
+                assertEquals(403, answer.statusCode(), "$roles: $route: $query: ${answer.bodyAsString()}")
+            }
+        }
+        assertEquals(before, stored())
+    }
+
     /** The engine writes the derived companion of a valid-time resource itself, for whoever reads or writes the source. */
     @Test
     fun theEnginesOwnMaintenanceNeedsNoRightOfTheCaller() = live {
@@ -349,6 +451,18 @@ class QueryRightsHttpTest {
             Route(HttpMethod.GET, "/?query=bit:drop('$XML')"),
             Route(HttpMethod.POST, "/$JSON/r", null, """{"query":"jn:drop-resource('j','r')"}""")
         )
+
+        /** One call for every overload of the functions that open what their arguments name. */
+        private fun callsNaming(name: String): List<String> = Functions().predefinedFunctions.entries.flatMap { (function, overloads) ->
+            overloads.map { it.signature.params }.filter { parameters ->
+                function.namespaceURI == IOFun.IO_NSURI ||
+                    function.namespaceURI == Bits.BIT_NSURI && function.localName in setOf("load", "mkdir") ||
+                    function == Load.DEFAULT_NAME && parameters.size == 2
+            }.map { parameters ->
+                val arguments = parameters.joinToString(",") { if (it.itemType == AtomicType.BOOL) "false()" else "'$name'" }
+                "${function.prefix}:${function.localName}($arguments)"
+            }
+        }.also { assertTrue(it.size >= 10, it.toString()) }
 
         private fun json(storage: Path, database: String = JSON, use: (Database<JsonResourceSession>) -> Unit) =
             Databases.openJsonDatabase(storage.resolve(database)).use(use)

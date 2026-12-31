@@ -7,20 +7,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryContext;
+import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.compiler.Bits;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.function.io.IOFun;
+import io.brackit.query.function.json.Load;
 import io.brackit.query.jdm.Function;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
+import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.SequenceType;
+import io.brackit.query.module.Functions;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.ResourceAccessScope;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
+import io.sirix.query.StoreDatabasePaths;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
@@ -33,6 +39,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.StringJoiner;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -88,6 +97,138 @@ final class ServerFileAccessTest {
     return false;
   }
 
+  /**
+   * A call for every overload of the functions that open what their arguments name, all naming
+   * {@code file}: with the prefix, and without one, which finds a function of these namespaces too.
+   */
+  private static Set<String> callsNaming(final Path file) throws ClassNotFoundException {
+    Class.forName(SirixCompileChain.class.getName());
+    final Set<String> calls = new TreeSet<>();
+    new Functions().getPredefinedFunctions().forEach((name, overloads) -> {
+      final boolean opens = IOFun.IO_NSURI.equals(name.getNamespaceURI())
+          || Set.of("load", "mkdir").contains(name.getLocalName()) && Bits.BIT_NSURI.equals(name.getNamespaceURI());
+      for (final Function function : overloads) {
+        final int arity = function.getSignature().getParams().length;
+        // Sirix's own jn:load takes three arguments or more and reads content only on the server.
+        if (opens || name.equals(Load.DEFAULT_NAME) && arity == 2) {
+          final StringJoiner arguments = new StringJoiner(",", name.getLocalName() + "(", ")");
+          for (final SequenceType parameter : function.getSignature().getParams()) {
+            arguments.add(parameter.getItemType() == AtomicType.BOOL
+                ? "false()"
+                : "'" + file + "'");
+          }
+          calls.add(name.getPrefix() + ":" + arguments);
+          if (!IOFun.IO_NSURI.equals(name.getNamespaceURI()) && arity < 3) {
+            calls.add(arguments.toString());
+          }
+        }
+      }
+    });
+    return calls;
+  }
+
+  private void assertRefused(final String query) {
+    final Throwable failure =
+        assertThrows(RuntimeException.class, () -> ResourceAccessScope.where(new NoFiles()).run(() -> run(query)));
+    assertTrue(refused(failure), () -> query + ": " + failure);
+  }
+
+  @Test
+  void everyFunctionThatOpensAFileAsksThePolicyFirst() throws ClassNotFoundException {
+    final Path target = directory.resolve("target");
+    final Set<String> calls = callsNaming(target);
+    assertTrue(calls.size() >= 12, calls::toString);
+    calls.add("xn:serialize(<a/>,false(),'%s')".formatted(target));
+    for (final String call : calls) {
+      assertRefused(call);
+      assertRefused("bit:eval(\"%s\")".formatted(call));
+      assertFalse(Files.exists(target), call);
+    }
+    ResourceAccessScope.where(new NoFiles()).run(() -> assertEquals("<a/>", run("xn:serialize(<a/>,false(),())")));
+  }
+
+  private String importing(final Path module) {
+    return "import module namespace m = 'urn:m' at '%s'; m:answer()".formatted(module);
+  }
+
+  /** An import opens its location while the query is compiled, before any function runs. */
+  @Test
+  void anImportAsksThePolicyBeforeItOpensItsLocation() throws IOException {
+    final Path module = Files.writeString(directory.resolve("module.xq"),
+        "module namespace m = 'urn:m'; declare function m:answer() { 42 };");
+    assertRefused(importing(module));
+    assertRefused("bit:eval(\"%s\")".formatted(importing(module)));
+    assertRefused("sdb:explain(\"%s\")".formatted(importing(module)));
+    assertRefused(importing(directory.resolve("missing.xq")));
+
+    assertEquals("42", run(importing(module)));
+    assertEquals("42", run("bit:eval(\"%s\")".formatted(importing(module))));
+  }
+
+  /** The parser opens what a document type declaration names, so the declaration is what decides. */
+  @Test
+  void aParsedDocumentThatDeclaresItsTypeAsksThePolicy() throws IOException {
+    final Path subset = Files.writeString(directory.resolve("subset.dtd"), "<!ATTLIST a from CDATA 'subset'>");
+    final String declaring = "bit:parse('<!DOCTYPE a SYSTEM \"%s\"><a/>')".formatted(subset.toUri());
+    assertRefused(declaring);
+    assertRefused("bit:eval(\"%s\")".formatted(declaring.replace("\"", "\"\"")));
+    assertRefused("bit:parse('<!DOCTYPE a><a/>')");
+    ResourceAccessScope.where(new NoFiles()).run(() -> {
+      assertEquals("<a>b</a>", run("bit:parse('<a>b</a>')"));
+      assertEquals("", run("bit:parse(())"));
+    });
+
+    assertEquals("<a from=\"subset\"/>", run(declaring));
+  }
+
+  /** An evaluated query reads the stores of the query that evaluates it, and nothing else by name. */
+  @Test
+  void anEvaluatedQueryReadsTheStoresOfItsCaller() throws IOException {
+    final Path document = Files.writeString(directory.resolve("document.json"), "[1]");
+    run("jn:store('db','r','[42]')");
+    for (final String name : List.of(document.toString(), document.toUri().toString())) {
+      final String lookup = "jn:exists-database('%s')".formatted(name);
+      assertEquals("false", run("bit:eval(\"%s\")".formatted(lookup)), name);
+    }
+    ResourceAccessScope.where(new NoFiles()).run(() -> assertEquals("42", run("bit:eval(\"jn:doc('db','r')[0]\")")));
+    final Throwable failure = assertThrows(QueryException.class, () -> run("bit:eval(())"));
+    assertFalse(refused(failure));
+  }
+
+  /**
+   * A name that leads out of the store is a directory of the server, whichever store function gets
+   * it.
+   */
+  @Test
+  void aDatabaseNameThatLeadsOutOfTheStoreAsksThePolicy() {
+    final Path outside = directory.resolve("outside");
+    for (final String name : List.of(outside.toString(), "../outside", "db/../../outside", "db/../other")) {
+      for (final String query : List.of("jn:doc('%s','r')", "jn:exists-database('%s')", "jn:store('%s','r','[1]')",
+          "xn:doc('%s','r')", "xn:store('%s','r',<a/>)", "bit:create('%s')", "bit:drop('%s')", "doc('%s')")) {
+        assertRefused(query.formatted(name));
+        assertFalse(Files.exists(outside), query);
+      }
+    }
+    ResourceAccessScope.where(new NoFiles()).run(() -> {
+      run("jn:store('tenant..a/db','r','[1]')");
+      assertEquals("1", run("jn:doc('tenant..a/db','r')[0]"));
+      assertEquals("1", run("jn:doc('%s','r')[0]".formatted(directory.resolve("data/tenant..a/db"))));
+    });
+
+    run("jn:store('%s','r','[1]')".formatted(outside));
+    assertEquals("1", run("jn:doc('../outside','r')[0]"));
+  }
+
+  /** Only what the name adds decides: where the operator put the store is not the query's doing. */
+  @Test
+  void aStoreBelowAParentDirectoryKeepsItsNames() {
+    final Path location = directory.resolve("elsewhere/../data");
+    ResourceAccessScope.where(new NoFiles()).run(() -> {
+      assertEquals(location.resolve("a..b"), StoreDatabasePaths.directoryOf(location, "a..b"));
+      assertThrows(Refused.class, () -> StoreDatabasePaths.directoryOf(location, "db/.."));
+    });
+  }
+
   @Test
   void anEmbeddedCallerOpensFilesAsBefore() throws IOException {
     final Path target = directory.resolve("target");
@@ -129,6 +270,23 @@ final class ServerFileAccessTest {
         }
       }
     });
+  }
+
+  /** A guarded parser still parses; only the declaration makes it ask, and only under a policy. */
+  @Test
+  void aGuardedParserAsksForADeclarationOnly() {
+    final QNm parse = new QNm(Bits.BIT_NSURI, Bits.BIT_PREFIX, "parse");
+    final Map<QNm, Function[]> functions = new HashMap<>();
+    functions.put(parse, new Function[] {answering(parse, 1)});
+    ServerFileAccess.guard(functions);
+    final Function guarded = functions.get(parse)[0];
+    final Sequence[] plain = {new Str("<a/>")};
+    final Sequence[] declaring = {new Str("<!DOCTYPE a><a/>")};
+    ResourceAccessScope.where(new NoFiles()).run(() -> {
+      assertEquals(new Int32(1), guarded.execute(null, null, plain));
+      assertThrows(Refused.class, () -> guarded.execute(null, null, declaring));
+    });
+    assertEquals(new Int32(1), guarded.execute(null, null, declaring));
   }
 
   private static Function answering(final QNm name, final int arity) {

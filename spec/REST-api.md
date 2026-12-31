@@ -555,10 +555,10 @@ REST-221 requires for name indexes. The OpenAPI description MUST stop calling th
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [QueryRights.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryRights.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java):`Policy`; [ServerFileAccess.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileAccess.java)
-- **Verified by:** [QueryRightsHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRightsHttpTest.kt); [QueryRightsAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsAllocationBudgetTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java); [ServerFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ServerFileAccessTest.java)
+- **Code:** [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [QueryRights.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryRights.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java):`Policy`; [ServerFileAccess.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileAccess.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [ServerFileModuleResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileModuleResolver.java); [StoreDatabasePaths.java](../bundles/sirix-query/src/main/java/io/sirix/query/StoreDatabasePaths.java):`directoryOf`
+- **Verified by:** [QueryRightsHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRightsHttpTest.kt); [QueryRightsAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsAllocationBudgetTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java); [ServerFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ServerFileAccessTest.java); [QueryLibraryFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/QueryLibraryFileAccessTest.java)
 - **Evidence class:** code+test (partial: one recorded residual, see the note)
-- **Gap/note:** Before this requirement a query's rights were checked by the functions and store calls that knew they write, each by a call of its own, and an updating query needed the server-wide `modify` role whatever it wrote. **Residual, shared with REST-212:** what a function of the same query committed before a later step is refused stays committed. **Choices a maintainer could take differently.** (1) A caller with a right on one database only may run an updating query, and is refused where it writes elsewhere; asking for the server-wide role instead would refuse a query that `POST /{database}/{resource}` accepts from the same caller. (2) No role permits a server file, so an administrator is refused too: roles name databases, and `jn:load` and `xn:load` already refuse a path. A role for server files would restore `io:write` for administrators at the price of a right that covers the data files of every database. (3) Reading a server file is refused with writing one, because a data file of a database the caller may not view is a server file; permitting reads would need a rule about which paths are harmless.
+- **Gap/note:** Before this requirement a query's rights were checked by the functions and store calls that knew they write, each by a call of its own, and an updating query needed the server-wide `modify` role whatever it wrote. **Residual, shared with REST-212:** what a function of the same query committed before a later step is refused stays committed. **Choices a maintainer could take differently.** (1) A caller with a right on one database only may run an updating query, and is refused where it writes elsewhere; asking for the server-wide role instead would refuse a query that `POST /{database}/{resource}` accepts from the same caller. (2) No role permits a server file, so an administrator is refused too: roles name databases, and `jn:load` and `xn:load` already refuse a path. A role for server files would restore the file functions for administrators at the price of a right that covers the data files of every database. (3) Reading a server file is refused with writing one, because a data file of a database the caller may not view is a server file; permitting reads would need a rule about which paths are harmless.
 
 The REST server MUST decide what a query may change where the engine takes the change: before a
 write transaction, an index writer or a storage writer is admitted, and before a database or a
@@ -577,7 +577,8 @@ The right a change needs, server-wide or for the database it touches:
 
 "Created by this request" is decided by the persisted id of the resource or database, not by its
 name: a resource that somebody else put under the same name in between is not the request's own.
-A database whose path is not below the server's data directory needs the server-wide right.
+A database that a symbolic link in the data directory leads to has no name of its own for a role and
+needs the server-wide right.
 The engine's own maintenance of derived index resources (CONF-109) is not judged; the write to the
 source resource that causes it is.
 
@@ -587,13 +588,29 @@ REST-212, REST-219 and REST-404. A query that contains an updating expression MU
 403 before it is evaluated when the caller holds none of CREATE, MODIFY and DELETE, neither
 server-wide nor for any database.
 
-A query MUST NOT open a file or URL of the server for reading or writing, whatever the caller's
-roles: no role is a right to one, and the data files of the databases are such files. The functions
-of the namespace `io`, `bit:mkdir`, `bit:load` and `xn:serialize` with a file argument MUST answer
-403 before they touch the file system. Embedded callers and the command line are not affected.
+A query MUST NOT open a file, a directory or a URL of the server, whatever the caller's roles: no
+role is a right to one, and the data files of the databases are such files. The answer MUST be 403
+before anything is opened, created or connected to. That covers
+
+- the functions of the namespace `io`, `bit:mkdir`, `bit:load`, the query library's own two-argument
+  `jn:load`, and `xn:serialize` with a file argument, by any prefix or none;
+- a module import that names a location, which is opened while the query is compiled;
+- `bit:parse` of a document with a document type declaration, because the parser opens what such a
+  declaration names;
+- a database name that is absolute or contains a parent directory and does not stay below the data
+  directory, for reading as for writing. A database an operator put into the data directory by a
+  symbolic link has a name like any other;
+- all of these inside `bit:eval` and `sdb:explain`. `bit:eval` MUST read the stores of the query that
+  calls it and no others.
+
+These are named one by one, because a file that is opened never reaches the engine. A test MUST
+therefore fail when the query library gains a class that can open a file, a connection or a process
+and nobody has decided what asks the policy before a query reaches it. Embedded callers and the
+command line are not affected.
 
 A query that only reads MUST NOT pay for this: opening its databases, resources and read
-transactions performs no role check, no file access and no allocation for the decision.
+transactions performs no role check and no file access for the decision, and allocates nothing for it
+beyond comparing the name of a database with the data directory.
 
 ### REST-301 — Diff-annotated read: request and envelope
 

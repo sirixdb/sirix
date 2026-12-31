@@ -17,24 +17,30 @@ import io.sirix.query.json.JsonDBStore;
 import io.sirix.query.node.XmlDBStore;
 
 /**
- * The {@code sdb:explain} function — compiles a query through the full optimizer
- * pipeline and returns the query plan as a JSON string.
+ * The {@code sdb:explain} function — compiles a query through the full optimizer pipeline and
+ * returns the query plan as a JSON string.
  *
- * <p>Supported signatures:
+ * <p>
+ * Supported signatures:
  * <ul>
- *   <li>{@code sdb:explain($query as xs:string) as xs:string}</li>
- *   <li>{@code sdb:explain($query as xs:string, $verbose as xs:boolean?) as xs:string}</li>
+ * <li>{@code sdb:explain($query as xs:string) as xs:string}</li>
+ * <li>{@code sdb:explain($query as xs:string, $verbose as xs:boolean?) as xs:string}</li>
  * </ul>
  *
- * <p>The function compiles the inner query through all 10 optimizer stages
- * (JQGM rewrites, cost-based analysis, join reordering, mesh selection,
- * index decomposition, cost-driven routing, vectorized detection/routing,
- * and index matching) but does <b>not execute it</b>.</p>
+ * <p>
+ * The function compiles the inner query through all 10 optimizer stages (JQGM rewrites, cost-based
+ * analysis, join reordering, mesh selection, index decomposition, cost-driven routing, vectorized
+ * detection/routing, and index matching) but does <b>not execute it</b>.
+ * </p>
  *
- * <p>When {@code $verbose} is true, the output includes both the parsed AST
- * (before optimization) and the optimized AST (after optimization).</p>
+ * <p>
+ * When {@code $verbose} is true, the output includes both the parsed AST (before optimization) and
+ * the optimized AST (after optimization).
+ * </p>
  *
- * <p>Example:
+ * <p>
+ * Example:
+ * 
  * <pre>{@code
  * sdb:explain('for $x in jn:doc("db","res")[][] where $x.price > 50 return $x')
  * }</pre>
@@ -47,7 +53,7 @@ public final class Explain extends AbstractFunction {
   /**
    * Constructor.
    *
-   * @param name      the function name
+   * @param name the function name
    * @param signature the function signature
    */
   public Explain(final QNm name, final Signature signature) {
@@ -83,8 +89,7 @@ public final class Explain extends AbstractFunction {
       jsonStore = sqc.getJsonItemStore();
       xmlStore = sqc.getNodeStore();
     } else {
-      throw new QueryException(
-          new QNm("sdb:explain requires a SirixQueryContext"));
+      throw new QueryException(new QNm("sdb:explain requires a SirixQueryContext"));
     }
 
     // Compile the inner query through the full optimizer pipeline.
@@ -94,17 +99,15 @@ public final class Explain extends AbstractFunction {
     try {
       chain.compile(queryString);
     } catch (final Exception e) {
-      throw new QueryException(
-          new QNm("Failed to compile query for EXPLAIN: " + e.getMessage()), e);
+      // The cause stays attached: a refusal by the request's policy must reach the caller as one.
+      throw new QueryException(e, new QNm("Failed to compile query for EXPLAIN: " + e.getMessage()));
     }
 
     final String json;
     if (showCandidates) {
-      json = QueryPlanSerializer.serializeWithCandidates(
-          chain.getOptimizedAST(), chain.getMesh());
+      json = QueryPlanSerializer.serializeWithCandidates(chain.getOptimizedAST(), chain.getMesh());
     } else if (verbose) {
-      json = QueryPlanSerializer.serializeBoth(
-          chain.getParsedAST(), chain.getOptimizedAST());
+      json = QueryPlanSerializer.serializeBoth(chain.getParsedAST(), chain.getOptimizedAST());
     } else {
       json = QueryPlanSerializer.serialize(chain.getOptimizedAST());
     }
