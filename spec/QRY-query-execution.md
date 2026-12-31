@@ -1067,6 +1067,22 @@ the members in front of each result, which is the work of the scan. JSONiq has n
 the indexed node and the first position that has to be checked, plus the moves that a position or the
 search for a repeated name needs.
 
+### QRY-941 — An index does not change an update
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java):`isUpdatedPlace`; [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
+- **Verified by:** [IndexUpdatesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexUpdatesPropertyTest.java); [IndexUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexUpdatesTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+`insert json`, `append json`, `delete json`, `replace json value of` and `rename json` MUST have the same effect with
+an index of any kind as without one, and MUST be refused in the same cases with the same error code.
+
+The target of `delete`, `replace` and `rename` is a place: a record and a member, or an array and a position. If the
+target ends in such a step, the optimizer MUST NOT replace the target as a whole, neither by a lookup nor by the empty
+sequence. It MAY look up the record or the array. The target of `insert` and `append` is a value, and a lookup MAY
+give it.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -1126,6 +1142,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
 | QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexRouteWorkBudgetTest` | partial |
+| QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

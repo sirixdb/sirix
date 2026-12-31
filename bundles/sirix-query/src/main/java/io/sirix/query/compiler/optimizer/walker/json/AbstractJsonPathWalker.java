@@ -59,9 +59,21 @@ abstract class AbstractJsonPathWalker extends Walker {
     return false;
   }
 
+  /**
+   * Whether an update changes what {@code node} selects (QRY-941). Its last step is then no value but
+   * a place: the compiler takes the record or array and the member or position out of the expression.
+   */
+  private static boolean isUpdatedPlace(final AST node) {
+    final AST parent = node.getParent();
+    return parent != null && node.getChildIndex() == 0 && switch (parent.getType()) {
+      case XQ.DeleteJsonExpr, XQ.RenameJsonExpr, XQ.ReplaceJsonExpr -> true;
+      default -> false;
+    };
+  }
+
   /** Replaces the path expression {@code node} by a lookup of its steps, or returns it unchanged. */
   final AST rewritePath(final AST node) {
-    if (CostProperties.isIndexGateClosed(node) || isBelowIndex(node)) {
+    if (isUpdatedPlace(node) || CostProperties.isIndexGateClosed(node) || isBelowIndex(node)) {
       return node;
     }
     final Source source = sourceOf(node);

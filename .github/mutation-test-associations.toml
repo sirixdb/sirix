@@ -970,7 +970,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.AbstractJsonPathWalker"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.scan.IndexUpdatesTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASSourceStep"

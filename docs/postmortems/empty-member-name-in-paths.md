@@ -18,13 +18,14 @@
 
 ## Seen on the way, for ordinary names too
 
-An index changed the answer or the outcome in these cases. Each document is an array of records `D`. The first three
-are repaired with [QRY-940](index-routes-guess-the-path.md).
+An index changed the answer or the outcome in these cases. Each document is an array of records `D`. They are
+repaired: the first three with [QRY-940](index-routes-guess-the-path.md), the last with
+[QRY-941](index-and-update-targets.md).
 
 - A CAS index and a predicate over two or more names behind a named object: `D[].a[?$$.c.b eq 1]` with an index on
-  `/[]/a/c/b` gives the object `c` in place of `a`, and `D[].a[?$$.c.b eq 1].e` gives nothing. The climb from the
-  indexed value in `IndexExpr` ends one object too low, because a named object is one node in place of two.
-- A PATH index over all paths: `D[1].t[0].t[1]` gives nothing, and `D[1].t[0].t` the outer array `t`.
-- A NAME index over all names: the same two queries end with a `NullPointerException` in `IndexExpr`.
-- With all index kinds, `rename json D[1].x as 'y'` ends with `XUTY0008`, and an insert into `D[3].a` with
+  `/[]/a/c/b` gave the object `c` in place of `a`, and `D[].a[?$$.c.b eq 1].e` gave nothing. The climb from the
+  indexed value in `IndexExpr` ended one object too low, because a named object is one node in place of two.
+- A PATH index over all paths: `D[1].t[0].t[1]` gave nothing, and `D[1].t[0].t` the outer array `t`.
+- A NAME index over all names: the same two queries ended with a `NullPointerException` in `IndexExpr`.
+- With all index kinds, `rename json D[1].x as 'y'` ended with `XUTY0008`, and an insert into `D[3].a` with
   `XUTY0005`.

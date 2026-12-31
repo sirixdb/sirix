@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-941](QRY-query-execution.md#qry-941--an-index-does-not-change-an-update). An update of a JSON document has
+  the same effect, or is refused with the same error, whether the document has an index or not.
 - Add [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A CAS, PATH or NAME index
   gives the items that the same path or filter gives without it. The served forms, null, errors, the order of the
   answer and the permitted work are stated.
