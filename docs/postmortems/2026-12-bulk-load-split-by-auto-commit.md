@@ -13,7 +13,12 @@
   documentation recommends, which writes pages and publishes nothing.
 - Regression test: `ParallelBulkImportAutoCommitTest`, both loaders, node limit and timer, each mode: the load is
   published whole or not at all.
-- Siblings: the sequential loader had no stale writer but published partial documents in the same way. After a failure of either
+- Siblings: the sequential loader failed at its first automatic commit too (`NullPointerException`). The revision it left showed an
+  empty document: a container gets the links to its children when it is closed. After a failure of either
   loader the transaction accepted a commit of the part that was loaded; it is now
   rollback-only, as after a failed subtree insertion.
+- The first repair was not complete. It held the revisions of `KEEP_OPEN_ASYNC_COMMIT` back and put nothing in their place, so the load
+  stayed in memory: with a frame budget of 1 GiB it ended with an `OutOfMemoryError` after 360 MiB of input. The load
+  now writes its pages to the disk whenever the log reaches its limit (`BulkLoadMemoryBoundTest`), and a killed loader leaves the
+  revision before the load (`BulkLoadCrashTest`).
 - Lesson: see [LESSONS.md](../LESSONS.md): an operation that keeps a writer across many mutations declares its scope.

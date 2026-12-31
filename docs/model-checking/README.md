@@ -163,7 +163,8 @@ given-up hardening violates `GivenUpStaysAway`, and letting the close free the p
 - **An early page waits in memory while the predecessor is hardened** (finding 8). The price is that memory, for as long as
   the sync runs. The other way, to wait for the sync, would make the writer stand still.
 - **A bulk load does not commit in between** (finding 7), also with `KEEP_OPEN_ASYNC_COMMIT`. The price: a load is one revision, and
-  its uncommitted pages stay until the end. The other way is to refuse the combination.
+  a crash loses it whole. Its pages go to the disk on the way, in storage epochs. The other way, durable parts, would publish
+  documents whose open containers have no links to their children.
 - **A failed bulk load or `revertTo` leaves a writer that can only be rolled back.** The other way, to undo the half step in
   memory, needs a copy of the state before every such call.
 - **Recovery forces the records once more** (finding 4), only if the frontier is unsettled. The other way is to

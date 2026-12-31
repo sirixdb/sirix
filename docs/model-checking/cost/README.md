@@ -58,6 +58,33 @@ writer and of the derived maintenance. Each number is the smallest of five runs.
   from 1,268,184 to 1,287,768 in five runs of the base and from 1,273,936 to 1,287,520 in five runs of the branch.
 - No time was measured.
 
+## A bulk load larger than the heap
+
+A JSON array of 13,604,349 records (6,000 MiB) is loaded and committed: 5,704,646,656 bytes in the data file. The heap is 512 MiB, the frame budget of the
+allocator 1 GiB. Before is the storage base `0e82d8041`. "Heap" is the largest use after a collection. No run used direct buffers; the pages are in
+the frames.
+
+| loader, storage | state, automatic commit | heap MiB | frames MiB | resident MiB | bytes written |
+|---|---|---|---|---|---|
+| parallel, FILE_CHANNEL | `KEEP_OPEN`, none | 60 → 61 | 836 → 834 | 1,102 → 1,126 | 16,979,771,390 → 16,979,771,313 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN`, 5 s | 60 → 61 | 836 → 834 | 1,125 → 1,159 | 16,979,862,482 → 16,979,781,403 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN`, 500,000 nodes | fails → 62 | 836 | 1,150 | 16,979,771,390 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN_ASYNC_FLUSH`, 500,000 nodes | 45 → 47 | 73 → 69 | 452 → 423 | 11,403,251,343 → 11,403,250,968 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN_ASYNC_COMMIT`, none | out of frames → 55 | 835 | 1,078 | 11,402,151,043 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN_ASYNC_COMMIT`, 500,000 nodes | fails → 55 | 835 | 1,089 | 11,402,151,042 |
+| sequential, FILE_CHANNEL | `KEEP_OPEN`, none | 58 → 60 | 772 → 771 | 1,179 → 1,233 | 17,095,649,148 |
+| sequential, FILE_CHANNEL | `KEEP_OPEN`, 5 s | not run → 61 | 772 | 1,209 | 17,095,658,695 |
+| sequential, FILE_CHANNEL | `KEEP_OPEN_ASYNC_COMMIT`, 500,000 nodes | fails → 53 | 772 | 1,145 | 11,402,151,511 |
+| parallel, MEMORY_MAPPED | `KEEP_OPEN`, none | 60 → 61 | 836 | 1,107 → 1,119 | 11,275,068,182 |
+
+- "Fails" is the first automatic commit of the base: a `NullPointerException` after 36 MiB (sequential) or 76 MiB (parallel) of
+  input, which leaves a revision with an empty document. With the timer, the automatic commit of the base fails with an
+  `IndexOutOfBoundsException` and the load goes on.
+- For `KEEP_OPEN_ASYNC_COMMIT` at 300 MiB, where the base still completes, the bytes written are 579,677,141 → 579,748,740
+  (+0.012 %): the base held every page until the end, and now a page that a later part of the load changes is written twice.
+- Wherever both sides complete, their data files have the same size.
+- Each row is one run.
+
 A truncation and a recovery do cost more: a truncation sets a marker and, if the two beacons differ, writes and forces one of
 them; a recovery with an unsettled frontier writes at most 16 records and forces them once.
 

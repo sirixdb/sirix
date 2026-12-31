@@ -13,6 +13,9 @@ backgrounded serialization) is future work.
 
 XML publication scopes defer revision-producing thresholds; their contract is owned by
 [`XmlNodeTrx.beginAtomicOperation()`](../bundles/sirix-core/src/main/java/io/sirix/api/xml/XmlNodeTrx.java).
+A bulk load defers them as well ([TXN-309](../spec/TXN-transactions-durability.md#txn-309--compound-mutation-boundary)): it
+is one revision, and a crash inside it loses the load. While the scope is open, `KEEP_OPEN_ASYNC_COMMIT` writes its
+pages as `KEEP_OPEN_ASYNC_FLUSH` does, so that its memory stays bounded.
 Query application semantics are documented in [Query Updates](../README.md#query-updates).
 
 Micro-benchmark context (100k inserts, threshold 8k, this repo's bench
