@@ -137,7 +137,8 @@ public class GlobalBufferManagerIntegrationTest {
 
         assertTrue(databaseId >= 0, "Page transaction should have valid database ID");
 
-        // Verify IDs match configuration. The cache identity is an unsigned draw, so its long may be negative.
+        // Verify IDs match configuration. The cache identity is an unsigned draw, so its long may be
+        // negative.
         assertEquals(session.getResourceConfig().getDatabaseId(), databaseId,
             "Transaction database ID should match resource config");
         assertEquals(session.getResourceConfig().getCacheIdentity(), resourceId,
