@@ -79,6 +79,22 @@ final class ImportConformanceTest {
     }
   }
 
+  /** JAPI-310: both input forms name the durable revision and keep prior revisions readable. */
+  @Test
+  void aFileImportAnswersWithItsStoredRevision() throws IOException {
+    final FMSEImport importer = new FMSEImport();
+    final Path database = directory.resolve("database");
+    importer.shredder(write("stored.xml", "<l>first</l>"), database);
+    try (final var opened = Databases.openXmlDatabase(database);
+        final var session = opened.beginResourceSession(RESOURCE)) {
+      assertEquals(2, importer.importNewVersion(session, write("second.xml", "<l>second</l>"), null));
+      assertEquals(3, importer.importNewVersion(session, write("third.xml", "<l>third</l>"), null));
+      assertEquals("<l>first</l>", serialize(session, 1));
+      assertEquals("<l>second</l>", serialize(session, 2));
+      assertEquals("<l>third</l>", serialize(session, 3));
+    }
+  }
+
   @Test
   void anXmlImportThatFailsSaysSoAndCommitsNothing() throws IOException {
     final Path database = directory.resolve("database");

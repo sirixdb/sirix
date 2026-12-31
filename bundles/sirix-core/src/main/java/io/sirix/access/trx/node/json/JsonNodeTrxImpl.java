@@ -3272,7 +3272,7 @@ final class JsonNodeTrxImpl extends
       } else if (currentNode instanceof ArrayNode arrayNode) {
         pathNodeKey = arrayNode.getPathNodeKey();
       } else if (currentNode.getKind() == NodeKind.STRING_VALUE || currentNode.getKind() == NodeKind.NUMBER_VALUE
-          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE || currentNode.getKind() == NodeKind.NULL_VALUE) {
+          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE) {
         final long nodeKey = currentNode.getNodeKey();
         moveToParent();
         // The path an insertion and a removal use: a value below the document root has path 0.

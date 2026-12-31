@@ -2,6 +2,7 @@ package io.sirix.service.json;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.DatabasesInternals;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
@@ -228,7 +229,9 @@ final class JsonNewVersionFailureTest {
       checkNothingIsLeftBehind(session);
     }
     // TXN-307 cleanup must release database ownership as well as return the stored revision.
-    Databases.reinitializeBufferManagerForTesting(0L, 0L);
+    final Path owned = directory.toRealPath();
+    assertTrue(DatabasesInternals.getOpenDatabases().keySet().stream().noneMatch(open -> open.startsWith(owned)),
+        "the target and every staged database must release their handles");
   }
 
   /** The document is stored, and then the two revisions cannot be read for the answer. */

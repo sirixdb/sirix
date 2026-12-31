@@ -179,7 +179,6 @@ public final class TreeMatcher {
   private void matchDocumentRoots() {
     collectChildren(oldTree, 0, oldChildren);
     collectChildren(newTree, 0, newChildren);
-    collectOpen();
     matchOnlyOnes();
   }
 

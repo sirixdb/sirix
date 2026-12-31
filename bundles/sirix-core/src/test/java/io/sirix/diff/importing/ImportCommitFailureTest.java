@@ -3,6 +3,7 @@ package io.sirix.diff.importing;
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.DatabasesInternals;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlResourceSession;
@@ -151,7 +152,9 @@ final class ImportCommitFailureTest {
       assertEquals(2, session.getMostRecentRevisionNumber());
     });
     // TXN-307 cleanup must release database ownership as well as return the stored revision.
-    Databases.reinitializeBufferManagerForTesting(0L, 0L);
+    final Path owned = directory.toRealPath();
+    assertTrue(DatabasesInternals.getOpenDatabases().keySet().stream().noneMatch(open -> open.startsWith(owned)),
+        "the target and every staged database must release their handles");
   }
 
   /** The importers that open the database themselves. */

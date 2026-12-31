@@ -423,6 +423,13 @@ final class TreeMatcherTest {
     assertNotEquals("one", two.text("more"));
   }
 
+  /** JAPI-309 rule 3: a rename in a matched parent precedes a small copy elsewhere. */
+  @Test
+  void aRenamedChildStaysInItsParentBeforeSmallCopiesAreMatched() {
+    final Matching matching = match("<l><u><a>x</a></u><v/></l>", "<l><u><b>x</b></u><v><a>x</a></v></l>");
+    assertEquals(matching.storedAbove("x", 1), matching.above("x", 1));
+  }
+
   /** An id that repeats identifies nothing, one that is there once on each side does. */
   @Test
   void onlyAnIdThatOccursOnceDecides() {

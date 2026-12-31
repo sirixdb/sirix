@@ -159,6 +159,19 @@ final class SimilarPairsPropertyTest {
     assertEquals(List.of(new Pair(189, 0)), find(stored, List.of("duty fee court zebra"), Set.of(), 50));
   }
 
+  /** JAPI-309: actual equal shares use document order even with a common-word proposal. */
+  @Example
+  void equalSimilarityUsesDocumentOrderWhenOnlyOneCommonWordProposes() throws IOException {
+    // Both eligible texts have Dice similarity 2/3 to "court duty". Only "court" proposes,
+    // since both words occur in more than 64 texts, and court occurs in fewer of them.
+    final List<String> stored = new ArrayList<>(List.of("court duty court duty", "court"));
+    stored.addAll(Collections.nCopies(65, "court duty"));
+    stored.addAll(Collections.nCopies(2, "duty"));
+    final Set<Pair> forbidden =
+        IntStream.range(2, stored.size()).mapToObj(index -> new Pair(index, 0)).collect(Collectors.toSet());
+    assertEquals(List.of(new Pair(0, 0)), find(stored, List.of("court duty"), forbidden, 50));
+  }
+
   /** Equal ones are paired in document order, and better ones that come late are not missed. */
   @Example
   void amongEqualOnesTheOrderOfTheDocumentDecides() throws IOException {

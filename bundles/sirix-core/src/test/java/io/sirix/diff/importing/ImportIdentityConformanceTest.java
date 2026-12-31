@@ -146,6 +146,21 @@ final class ImportIdentityConformanceTest {
         : "[[" + String.join(",", first) + "],[" + String.join(",", second) + "]]";
   }
 
+  /** JAPI-309/310: moving a separator element must retain both neighbouring texts. */
+  @Test
+  void movingAnElementBetweenTextsDoesNotJoinTheirHistories() {
+    final Identity identity =
+        load(Format.XML, VersioningType.SLIDING_SNAPSHOT, "<l><u>alpha<b>the court has a duty</b>beta</u><v/></l>",
+            "<l><v><b>the court has a duty</b></v><u>alpha<z/>beta</u></l>");
+    assertSame(identity, "alpha", "alpha");
+    assertSame(identity, "beta", "beta");
+    final Place before = requireNonNull(identity.before().get("the court has a duty"));
+    final Place after = requireNonNull(identity.after().get("the court has a duty"));
+    assertEquals(before.key(), after.key());
+    assertEquals(before.parent(), after.parent());
+    assertNotEquals(before.section(), after.section());
+  }
+
   /** The attributes of an element belong to its content, however long they are beside its text. */
   @Test
   void elementsWithLongAttributesDoNotChangePlacesWithTheElementsInThem() {
