@@ -2400,6 +2400,21 @@ bit, which makes that difference negative and lowest, a signed minimum, negative
 refuses every such head with an IllegalStateException as well, before a head exists; only the message
 text differs, which no contract specifies. It reads at most 91 rows more for a value that is refused."""
 
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "locate"
+descriptor = "([BJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [164]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ac08d79be8861300ed0ace2bcd8be6053e43cfce"
+justification = """FMT-604: the last chunk of a part of at most 2,048 bytes is chunk 0, and for a longer one it is
+chunkCount(length) - 1. bytes <= 2048 becomes bytes < 2048, which differs only for a part of exactly
+2,048 bytes. The mutant then computes chunkCount(2048) - 1 = max(1, (2048 - 8 + 2039) / 2040) - 1 = 0,
+the value the original sets. lastChunk, every chunk that is read and every answer are the same; for
+this one length the mutant makes the division that the comparison saves."""
+
 # VER-208: the two axes end with `return endOfData();`, the contract of AbstractComputingIterator.
 [[mutant]]
 class = "io.sirix.axis.temporal.PastAxis"
