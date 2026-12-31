@@ -46,48 +46,52 @@ its repair, and `MC_repaired*` are the present code, with every repair.
 
 | Configuration | Verdict | States generated | Distinct | Depth |
 |---|---|---|---|---|
-| `commit/MC_hunt_failed_force` | HistoryKept violated | 2,139,102 | 505,138 | 53 |
-| `commit/MC_hunt_truncate_kill` | FoundIsReadable violated | 67,403 | 22,823 | 28 |
-| `commit/MC_hunt_truncate` | FrontierSafe violated | 23,246 | 7,753 | 21 |
-| `commit/MC_repaired_failed_force` | no violation | 2,086,132 | 498,617 | 74 |
-| `commit/MC_repaired_wide` | no violation | 340,030,666 | 27,498,343 | 93 |
-| `commit/MC_repaired` | no violation | 6,015,934 | 1,376,343 | 75 |
-| `commit/MC_wide` | no violation | 1,573,992 | 342,169 | 73 |
 | `commit/MC` | no violation | 173,793 | 64,285 | 68 |
-| `flush/MC` | no violation | 148 | 113 | 27 |
-| `flush/MC_live_serializer_dies` | Ends violated | 33 | 33 | 8 |
-| `flush/MC_repaired` | no violation | 435 | 318 | 23 |
-| `flush/MC_repaired_stands` | no violation | 2,003 | 1,227 | 27 |
-| `flush/MC_repaired_stands_goes_on` | no violation | 2,003 | 1,227 | 27 |
-| `flush/MC_serializer_dies_safety` | no violation | 485 | 381 | 31 |
+| `commit/MC_hunt_failed_force` | HistoryKept violated | 2,137,087 | 504,785 | 53 |
+| `commit/MC_hunt_truncate` | FrontierSafe violated | 23,609 | 7,840 | 21 |
+| `commit/MC_hunt_truncate_kill` | FoundIsReadable violated | 68,222 | 23,385 | 28 |
+| `commit/MC_repaired` | no violation | 6,458,466 | 1,601,083 | 76 |
+| `commit/MC_repaired_failed_force` | no violation | 1,973,690 | 575,086 | 77 |
+| `commit/MC_repaired_wide` | no violation | 444,342,944 | 31,943,076 | 101 |
+| `commit/MC_wide` | no violation | 1,573,992 | 342,169 | 73 |
+| `flush/MC` | no violation | 154 | 116 | 27 |
+| `flush/MC_live_serializer_dies` | Ends violated | 33 | 33 | 27 |
+| `flush/MC_repaired` | no violation | 457 | 329 | 23 |
+| `flush/MC_repaired_stands` | no violation | 2,141 | 1,282 | 27 |
+| `flush/MC_repaired_stands_goes_on` | no violation | 2,141 | 1,282 | 27 |
+| `flush/MC_serializer_dies_safety` | no violation | 503 | 390 | 31 |
 | `pipeline/MC` | no violation | 175 | 113 | 38 |
+| `pipeline/MC_hunt_early_pages` | NoPageOver violated | 43 | 34 | 8 |
 | `pipeline/MC_hunt_kept_handle` | RowsKept violated | 86 | 58 | 25 |
-| `pipeline/MC_hunt_start_fails` | HardenedOnce violated | 46 | 33 | 9 |
+| `pipeline/MC_hunt_start_fails` | HardenedOnce violated | 41 | 30 | 9 |
 | `pipeline/MC_hunt_start_fails_harm` | KnownStaysKnown violated | 131 | 83 | 14 |
 | `pipeline/MC_hunt_start_fails_head` | HeadMonotonic violated | 302 | 179 | 38 |
-| `pipeline/MC_live_start_fails` | Ends violated | 123 | 86 | 15 |
-| `pipeline/MC_live_worker_dies` | Ends violated | 126 | 83 | 9 |
+| `pipeline/MC_live_start_fails` | Ends violated | 123 | 86 | 40 |
+| `pipeline/MC_live_worker_dies` | Ends violated | 126 | 83 | 38 |
 | `pipeline/MC_live_worker_dies_other_work` | no violation | 249 | 157 | 40 |
-| `pipeline/MC_repaired` | no violation | 427 | 268 | 40 |
-| `pipeline/MC_repaired_lost_inside` | no violation | 6,397 | 3,412 | 47 |
-| `pipeline/MC_repaired_lost_inside_goes_on` | no violation | 6,397 | 3,412 | 47 |
-| `pipeline/MC_repaired_waits` | no violation | 1,077 | 578 | 42 |
-| `pipeline/MC_repaired_waits_other_work` | no violation | 2,535 | 1,263 | 44 |
-| `publication/MC_live` | no violation | 24,855 | 10,806 | 28 |
+| `pipeline/MC_repaired` | no violation | 445 | 268 | 40 |
+| `pipeline/MC_repaired_lost_inside` | no violation | 6,511 | 3,412 | 47 |
+| `pipeline/MC_repaired_lost_inside_goes_on` | no violation | 6,511 | 3,412 | 47 |
+| `pipeline/MC_repaired_waits` | no violation | 1,090 | 578 | 42 |
+| `pipeline/MC_repaired_waits_other_work` | no violation | 2,569 | 1,263 | 44 |
 | `publication/MC` | no violation | 5,139,477 | 1,543,560 | 36 |
-| `truncate/MC_hunt_caches` | CachesAreCurrent violated | 17,394 | 7,023 | 10 |
-| `truncate/MC_hunt_kept` | KeptIsReadable violated | 85,971 | 32,411 | 13 |
-| `truncate/MC_hunt_reissued` | AnswerIsRight violated | 15,996 | 6,563 | 11 |
-| `truncate/MC_hunt_revert` | RevertCopies violated | 23,948 | 9,629 | 14 |
-| `truncate/MC_hunt_same_writer` | Continues violated | 344 | 194 | 7 |
-| `truncate/MC_hunt_stored` | CommitBuilds violated | 16,737 | 6,950 | 13 |
-| `truncate/MC_repaired` | no violation | 1,135,359 | 358,371 | 35 |
-| `truncate/MC` | no violation | 327,041 | 76,556 | 28 |
+| `publication/MC_live` | no violation | 24,855 | 10,806 | 28 |
+| `truncate/MC` | no violation | 1,476,629 | 302,166 | 30 |
+| `truncate/MC_hunt_caches` | CachesAreCurrent violated | 55,388 | 21,633 | 10 |
+| `truncate/MC_hunt_fence_off` | AnswerIsRight violated | 226,306 | 79,978 | 13 |
+| `truncate/MC_hunt_kept` | KeptIsReadable violated | 444,855 | 151,285 | 13 |
+| `truncate/MC_hunt_keys_off` | CachesAreCurrent violated | 63,309 | 28,033 | 11 |
+| `truncate/MC_hunt_reissued` | AnswerIsRight violated | 68,740 | 26,286 | 10 |
+| `truncate/MC_hunt_revert` | RevertCopies violated | 70,709 | 25,553 | 15 |
+| `truncate/MC_hunt_same_writer` | Continues violated | 349 | 221 | 7 |
+| `truncate/MC_hunt_stored` | CommitBuilds violated | 43,315 | 16,699 | 13 |
+| `truncate/MC_repaired` | no violation | 30,475,310 | 7,064,264 | 39 |
+| `truncate/MC_repaired_progress` | no violation | 376,177 | 141,256 | 30 |
 
 Every run without "violated" searched all states within its bounds. A violated run stops at the first
 counterexample. The bounds are in the configurations: at most three revisions, five attempts, three crashes, one
-failed operation, two truncations, two readers and two processes.
-`commit/MC_repaired_wide` took 40 minutes with four workers and a heap of 7 GB; the script runs it only with `WIDE=1`.
+failed operation, two truncations (one in `truncate/MC_repaired`), two readers and two processes.
+`commit/MC_repaired_wide` took 65 minutes with two workers and a heap of 4 GB; the script runs it only with `WIDE=1`.
 
 The properties and their requirements are named in the last section of each model. Progress ("nothing waits
 for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
