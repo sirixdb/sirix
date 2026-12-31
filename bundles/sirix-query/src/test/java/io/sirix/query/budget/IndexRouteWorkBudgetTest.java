@@ -163,6 +163,7 @@ final class IndexRouteWorkBudgetTest {
     assertEquals(Integer.toString(RECORDS + 1), work.answer);
     final long moves = work.calls(IndexRouteWorkBudgetTest::isMove);
     assertTrue(moves <= RECORDS + 1, () -> moves + " moves");
+    assertFalse(work.isFirstClosed, "the items of the answer read with the cursor of the lookup");
   }
 
   @Test

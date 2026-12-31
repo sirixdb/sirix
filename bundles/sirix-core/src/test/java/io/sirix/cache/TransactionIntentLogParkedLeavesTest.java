@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -128,6 +129,27 @@ final class TransactionIntentLogParkedLeavesTest {
     assertFalse(log.isParkedHOTLeaf(current));
     assertFalse(log.isParkedHOTLeaf(new PageReference()), "a reference that names no entry");
     assertSame(second, leafOf(current));
+  }
+
+  @Test
+  @DisplayName("a leaf that was merged away leads to the leaf that took its entries, written out or not")
+  void aMergedLeafLeadsToAWrittenOutOne() {
+    log.setLeafStore(store());
+    final HOTLeafPage first = leaf(0);
+    final HOTLeafPage second = leaf(1);
+    final PageReference merged = put(first, first);
+    final PageReference remaining = put(second, second);
+    log.parkHOTLeaves();
+    leafOf(merged);
+    leafOf(remaining);
+    final PageReference copyInAnOlderNode = new PageReference(merged);
+    log.releaseOrphanedHOTLeaves(TransactionIntentLog.indexScope(IndexType.PATH, 0), remaining, List.of(merged),
+        TransactionIntentLog.RELEASE_SITE_UNKNOWN);
+    log.parkHOTLeaves();
+    assertTrue(log.isParkedHOTLeaf(remaining));
+
+    assertArrayEquals(key(1), leafOf(copyInAnOlderNode).getKey(0));
+    assertSame(leafOf(remaining), leafOf(copyInAnOlderNode));
   }
 
   @Test

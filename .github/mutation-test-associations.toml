@@ -1825,4 +1825,4 @@ tests = ["io.sirix.query.scan.IndexFormsTest", "io.sirix.query.scan.IndexAnswers
 # TXN-710: a removal, and the index leaves it changes.
 [[association]]
 class = "io.sirix.index.hot.HOTCommitNormalizer"
-tests = ["io.sirix.access.trx.node.ParkedIndexLeavesTest", "io.sirix.access.trx.node.RemovalMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest"]
+tests = ["io.sirix.index.hot.HOTCommitNormalizerTest", "io.sirix.access.trx.node.ParkedIndexLeavesTest", "io.sirix.access.trx.node.RemovalMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest"]
