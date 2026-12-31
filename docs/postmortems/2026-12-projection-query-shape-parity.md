@@ -8,6 +8,16 @@
 - Regression test: `ProjectionIndexCatalogServingTest.nonArrayAggregateUsesDocumentSemantics` and `unrepresentablePredicatePreservesDocumentError`, through document, automatic and explicit-executor execution. Both reproduce before the repair.
 - Lesson: check both source membership and field-value error semantics at optimized route admission; a projection decline must reach an evaluator that preserves the document outcome. See [lesson fragment](../lessons.d/projection-query-shape-parity.md), collected into [LESSONS.md](../LESSONS.md).
 
+## Mixed-array oracle correction
+
+The mixed-array parity regression used `createWithJsonStore` for its expected results,
+which automatically selected vectorized execution. Dropped scalar rows or leaked nested
+fields could therefore agree on both sides. Both the initial covered-row expectation and
+each historical result or error now come from `createWithJsonStoreWithoutAutoWiring`,
+while the compared queries retain their explicit executors. The existing TXN-914 fixture
+checks emitted values and errors against document execution across the edit boundary,
+independently of the descriptor row-count assertion.
+
 ## Focused verification
 
 The two new regressions failed before the repair (exit 1): automatic routing returned `88`

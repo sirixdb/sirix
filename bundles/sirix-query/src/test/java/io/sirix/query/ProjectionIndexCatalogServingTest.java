@@ -3573,11 +3573,12 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
         final BasicJsonDBStore store =
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
-        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+        final SirixCompileChain generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
       final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
       try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("mixed.jn")) {
         final int firstRevision = session.getMostRecentRevisionNumber();
-        final String plain = evaluateQuery(chain, ctx, covered);
+        final String plain = evaluateQuery(generic, ctx, covered);
         final SirixVectorizedExecutor firstExecutor = new SirixVectorizedExecutor(session, firstRevision, 2);
         SequentialPipelineStrategy.setVectorizedExecutor(firstExecutor);
         try {
@@ -3609,7 +3610,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
           String expected = null;
           QueryException failure = null;
           try {
-            expected = evaluateQuery(chain, ctx, historical);
+            expected = evaluateQuery(generic, ctx, historical);
           } catch (final QueryException e) {
             failure = e;
           }
