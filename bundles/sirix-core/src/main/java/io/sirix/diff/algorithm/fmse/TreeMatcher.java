@@ -8,24 +8,9 @@ import java.util.Arrays;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Decides which stored node a new node is (JAPI-309). The steps go from strong to weak evidence,
- * and no step takes back what a stronger one decided:
- *
- * <ol>
- * <li>the roots, elements with the same unique id attribute, and the outermost element, object or
- * array;</li>
- * <li>equal subtrees that occur once in each document, the largest ones first (the hashes of XyDiff
- * and the top-down phase of GumTree);</li>
- * <li>children of matched parents: members of a JSON object by their names, whatever they were
- * matched with before, then equal ones beside a matched neighbour, then similar ones;</li>
- * <li>equal subtrees that repeat, below matched parents first, and similar texts anywhere;</li>
- * <li>children of matched parents again: less similar ones, a changed name, the only child of its
- * name on both sides, and last the position between two matched neighbours;</li>
- * <li>small equal subtrees that are left, anywhere;</li>
- * <li>parents that share most of their matched content (the bottom-up phase of GumTree, the
- * criterion for inner nodes of Chawathe et al.), and once more the children of matched
- * parents.</li>
- * </ol>
+ * Decides which stored node a new node is under the identity and evidence-order rules of
+ * {@code spec: JAPI-309}. Content evidence precedes name and position fallbacks; JSON member
+ * ownership can override an earlier partner found elsewhere.
  */
 public final class TreeMatcher {
 
@@ -33,8 +18,8 @@ public final class TreeMatcher {
   static final int UNMATCHED = TreeSnapshot.NONE;
 
   /**
-   * Two nodes and ten letters, for example: less than that repeats by chance and is matched in its
-   * context only.
+   * Two nodes and ten letters, for example: smaller subtrees repeat easily, so sibling context is
+   * considered before global unique equality for them.
    */
   private static final int SIGNIFICANT = 12;
 
@@ -450,7 +435,8 @@ public final class TreeMatcher {
    * Matches the children of matched parents, from the root to the leaves, so that a pair found here
    * is looked into as well.
    *
-   * @param weakEvidence whether to go on to the name and the position
+   * @param weakEvidence whether to lower the similarity threshold and match renamed children
+   * @param lastResort whether to use the remaining unique names and positions
    */
   private void matchChildren(final boolean weakEvidence, final boolean lastResort) {
     for (int node = 0; node < newTree.size(); node++) {

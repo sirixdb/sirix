@@ -4241,12 +4241,12 @@ revisions 5 → 6: book[0].price changed 12 → 19.99, and a "discount" field wa
 A third operation imports an \emph{external} document \emph{as} a diff. The \textbf{FMES} service
 (\code{FMSEImport} and \code{JsonFMSEImport}, \pp{io/sirix/diff/service/}) implements the Fast-Match\,/\,Edit-Script
 tree-correction algorithm of Chawathe, Rajaraman, Garcia-Molina and Widom~\cite{chawathe}. Its job is to fold a
-new version of a document into the store as a \emph{structural delta} that keeps the identity, the
-stable node keys, of everything that did not change, instead of re-shredding the document and losing
-that identity. The pipeline has three steps. First the new document is shredded into a throwaway
+new version of a document into the store as a \emph{structural delta}, preserving node identity under
+\href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
+The pipeline has three steps. First the new document is shredded into a throwaway
 resource (the import service's \code{shredder}), so both versions are now SirixDB trees with cursors. Second, a
 \emph{matching} is computed between the stored (old) tree and the new one. Third, the algorithm walks
-the new tree and applies a minimal edit script \textbf{in place against the stored tree} through an
+the new tree and applies an edit script \textbf{in place against the stored tree} through an
 ordinary write transaction, then commits, so the import lands as one new revision that \code{jn:diff}
 can later reproduce.
 
@@ -8411,16 +8411,8 @@ diff(old, new):
      matched child pair  → diff(child_old, child_new)         // recurse only where hashes differ
 \end{diagramS}
 
-\dcap{Import matching (\texttt{TreeMatcher}), from strong to weak evidence}
-\begin{diagramS}
-match the roots, unique ids, the outermost element, object or array
-match equal subtrees that occur once in each tree, the largest first
-for each matched parent, from the root:            // members of a JSON object by name
-   match equal children beside a kept one, then similar ones
-match repeated equal subtrees, then similar texts anywhere
-for each matched parent again: less similar children, changed names, the place between kept ones
-match open parents by the share of their matched content, then their children once more
-\end{diagramS}
+Import matching is described in \S\ref{sec:diff}; its evidence order is owned by
+\href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
 
 \dcap{Access-path cost (\texttt{JsonCostModel})}
 \begin{diagramS}
