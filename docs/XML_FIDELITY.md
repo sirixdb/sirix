@@ -97,7 +97,13 @@ Every way in and out follows the same rule. *Kept* means every character of the 
 | Half of a surrogate pair, which is no character | refused | refused |
 | XML declaration, document type declaration | not kept | not kept |
 
-Which way uses which loader is said under [Ways in](#ways-in). `XmlSerializer`, `XmlDBSerializer`,
+The library loader is `XmlShredder`. It serves reader-based subtree insertions and replacements,
+`FMSEImport` and `xn:import`, REST create, update and upload routes, the MCP create tool and the
+command-line client. The query loader is `XmlDocumentParser`; it serves `xn:load`,
+`xn:replace-resource-from` and the shell's `-f`. Program-supplied Brackit `DocumentParser` instances
+also retain whitespace when passed through `SubtreeBuilder.build`, including parser-based node edits.
+
+`XmlSerializer`, `XmlDBSerializer`,
 `SAXSerializer`, `StAXSerializer`, query results as text and REST answers write everything that is
 stored, comments and processing instructions outside the root included, and write a character that
 a parser would change as a reference. Pretty printing adds white space only where an element has no
@@ -145,11 +151,8 @@ that can be reached from a Java program. *Kept* means the item comes back with e
 
 ### Ways in
 
-- **Library loader:** `XmlShredder`. It serves `insertSubtreeAsFirstChild`, `…LeftSibling`,
-  `…RightSibling` and `replaceNode(XMLEventReader)`, `FMSEImport` and `xn:import`, the REST create,
-  update and upload routes, the MCP create tool and the command-line client.
-- **Query loader:** Brackit's `DocumentParser`. It serves `xn:load`, `xn:replace-resource-from` and
-  the document of the shell's `-f`.
+At the measured revision the library paths used `XmlShredder`, and the query paths used Brackit's
+`DocumentParser`. The current loader mapping is under [What is kept now](#what-is-kept-now).
 
 | Item | Library loader | Query loader |
 |---|---|---|

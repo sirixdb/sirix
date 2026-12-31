@@ -153,8 +153,8 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   }
 
   /**
-   * Stores all parser items in source order, retaining the whitespace of a Brackit document parser.
-   * A following text is protected until completion; other destinations retain automatic commits.
+   * Stores all parser items in source order, retaining the whitespace of a Brackit document parser. A
+   * following text is protected until completion; other destinations retain automatic commits.
    * Boundary cleanup runs even if parsing fails, and query-deferred normalization stays deferred.
    *
    * @param parser the content source

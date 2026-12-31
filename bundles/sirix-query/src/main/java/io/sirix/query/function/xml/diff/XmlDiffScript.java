@@ -326,8 +326,8 @@ final class XmlDiffScript implements DiffObserver {
   /** Writes the new name and the new value of a node, of which both transactions stand on. */
   private void writeNameAndValue(final long key) {
     final QNm name = newRtx.getName();
-    if (name != null && (!name.equals(oldRtx.getName())
-        || !Objects.equals(name.getPrefix(), oldRtx.getName().getPrefix()))) {
+    if (name != null
+        && (!name.equals(oldRtx.getName()) || !Objects.equals(name.getPrefix(), oldRtx.getName().getPrefix()))) {
       operations.add("  rename node " + select(key) + " as " + nameExpression(name));
     }
     if (newRtx.isValueNode() && !Objects.equals(oldRtx.getValue(), newRtx.getValue())) {

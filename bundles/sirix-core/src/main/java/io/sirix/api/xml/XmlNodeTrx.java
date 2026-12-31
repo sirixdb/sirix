@@ -142,7 +142,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as first child of the current node. The copy equals its source node by
-   * node, including all white space; nothing is trimmed as it is by an import.
+   * node, including all white space.
    * <p>
    * A source that stands on the document node of an empty document copies nothing: no node is
    * inserted and no error is raised. The cursor then stands on the current node's existing first
@@ -161,7 +161,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as left sibling of the current node. The copy equals its source node by
-   * node, including all white space; nothing is trimmed as it is by an import.
+   * node, including all white space.
    * <p>
    * A source that stands on the document node of an empty document copies nothing: no node is
    * inserted and no error is raised. The cursor then stands on the current node's existing left
@@ -180,7 +180,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   /**
    * Copy subtree from another {@code database/resource/revision} (the subtree rooted at the provided
    * transaction) and insert as right sibling of the current node. The copy equals its source node by
-   * node, including all white space; nothing is trimmed as it is by an import.
+   * node, including all white space.
    * <p>
    * A source that stands on the document node of an empty document copies nothing: no node is
    * inserted and no error is raised. The cursor then stands on the current node's existing right
