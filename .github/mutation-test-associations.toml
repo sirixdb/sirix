@@ -329,7 +329,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.Directory
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-tests = ["io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest"]
+tests = ["io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.access.trx.node.SessionCloseDuringReadTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
@@ -349,7 +349,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest"]
 
 [[association]]
 class = "io.sirix.cache.BufferManagerImpl"
-tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest"]
+tests = ["io.sirix.page.StoredOverflowPagesTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.cache.BackupPressureHandlerTest", "io.sirix.cache.FrameStarvationTest", "io.sirix.cache.BufferManagerImplPressureTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.cache.BufferManagerImplSharedBudgetTest", "io.sirix.cache.PriorityEvictionTest", "io.sirix.cache.UnifiedFrameBudgetTest", "io.sirix.cache.MemoryConfigurationTest", "io.sirix.cache.ResourceSweepRacingLoadTest"]
 
 # MEM step 1: the spec-derived tests of the frame transfer, release protocol, re-charge, capacity
 # and slot relief (spec/MEM-memory-pool.md) do not carry the allocator's name.
@@ -412,7 +412,7 @@ tests = ["io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirector
 
 [[association]]
 class = "io.sirix.index.hot.page.HOTLeafPage"
-tests = ["io.sirix.index.hot.page.HOTNavigationPropertyTest", "io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.page.HOTLeafCopyKeyTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest"]
+tests = ["io.sirix.index.hot.page.HOTNavigationPropertyTest", "io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.page.HOTLeafCopyKeyTest", "io.sirix.index.hot.HOTLeafPageSplitTest", "io.sirix.index.hot.HOTLeafPageSplitFaithfulTest", "io.sirix.index.hot.page.HOTLeafPageKeyWordTest", "io.sirix.index.hot.page.HOTLeafPageCowTest", "io.sirix.index.hot.page.HOTLeafPageStampTest", "io.sirix.index.hot.page.HOTLeafPageFrameOwnershipTest", "io.sirix.index.hot.page.HOTLeafPagePrefixShrinkCapacityTest", "io.sirix.page.HOTLeafBodyEncodingTest", "io.sirix.page.HOTLeafDirectoryEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.page.HOTLeafKeyContractTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.page.HOTLeafPageImmutableImageTest", "io.sirix.index.hot.page.HOTLeafPagePackedKeyBitsTest", "io.sirix.index.hot.page.HOTLeafPagePutRangeTest", "io.sirix.index.hot.page.HOTLeafPageRoutingIndexWorkTest", "io.sirix.index.hot.page.HOTLeafPageShortSuffixSearchTest", "io.sirix.index.hot.page.HOTLeafPageFrameClassTest", "io.sirix.cache.FrameSlotAllocatorFrameTransferTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.index.hot.page.HOTLeafGuardRetireRaceTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -670,7 +670,7 @@ tests = ["io.sirix.access.trx.node.json.JsonStructuralHashInvariantTest", "io.si
 
 [[association]]
 class = "io.sirix.access.trx.node.AbstractNodeReadOnlyTrx"
-tests = ["io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.WriteCursorOnFullPageTest"]
+tests = ["io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.access.ReadTransactionScopeTest", "io.sirix.access.trx.node.WriteCursorOnFullPageTest", "io.sirix.access.trx.node.SessionCloseDuringReadTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.DescendantCountDiagnostics"
