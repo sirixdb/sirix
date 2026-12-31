@@ -5174,7 +5174,20 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * Last reference this page was cached under, {@code null} after its mapping was removed, and
    * {@link #NEVER_CACHED} before the first admission. Volatile: written by the caching thread, read
    * by the transaction tearing down its page containers, with no lock between them.
+   *
+   * <p>
+   * Writers are the cache alone: the admission, inside the per-key compute that publishes the mapping,
+   * and the detachments that forget the key. Readers hold no lock. What they get is the reference
+   * and nothing behind it that changes: they compare it by identity, or hand it to the
+   * cache's map as a key, which reads the five numbers of its identity. Those were written before the
+   * reference became a key and stay as they are while it is one, and this field is written after
+   * that, so the volatile read that brings the reference brings them too. No reader follows the
+   * reference to its page, its fragments or its log entry.
    */
+  // Sonar S3077 asks for more than a volatile reference when the object behind it is shared and
+  // changes. Here only the reference is published; see above. An atomic holder would be one more
+  // object for every leaf.
+  @SuppressWarnings("java:S3077")
   private volatile PageReference lastCacheKey = NEVER_CACHED;
 
   @Override

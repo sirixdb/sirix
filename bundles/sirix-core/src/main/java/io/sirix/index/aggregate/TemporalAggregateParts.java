@@ -2739,8 +2739,8 @@ public final class TemporalAggregateParts {
     /** The row of totals of one part, between reading it and adding it. */
     private final long[] row = new long[1 + 3 * lanes];
     /**
-     * Where the search for an extremum stands in each vector of a lane, and the value it read there. Kept
-     * between reads, so that the search allocates nothing and reads each value once.
+     * Where the search for an extremum stands in each vector of a lane, and the value it read there.
+     * Kept between reads, so that the search allocates nothing and reads each value once.
      */
     private int[] positions = NO_POSITIONS;
     private long[] candidates = NO_VALUES;
@@ -2896,7 +2896,8 @@ public final class TemporalAggregateParts {
   /**
    * The lowest or the highest value that is still present in the vectors of one lane.
    *
-   * @param positions scratch of at least as many places as there are vectors: where the search stands in each
+   * @param positions scratch of at least as many places as there are vectors: where the search stands
+   *        in each
    * @param values scratch of the same length: the value read at that place, so that a packed value is
    *        decoded once a round and not once to find the candidate and once more to compare with it
    */
