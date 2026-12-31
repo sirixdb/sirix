@@ -9,15 +9,18 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.io.fault.ForceFaults;
+import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -28,7 +31,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -78,13 +83,9 @@ final class RevisionRecordsAfterFailedForceTest {
     FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
-      revisions = session.getResourceConfig().resourcePath.resolve(ResourcePaths.DATA.getPath())
-                                                          .resolve(IOStorage.REVISIONS_FILENAME);
+      revisions = revisionsFile(session);
       final NodeTrx writer = session.beginNodeTrx();
-      for (int revision = session.getMostRecentRevisionNumber() + 1; revision < FIRST_OF_NEXT_PAGE; revision++) {
-        FaultedStore.insert(writer, revision);
-        writer.commit();
-      }
+      commitUpTo(FIRST_OF_NEXT_PAGE - 1, session, writer);
       FaultedStore.insert(writer, FIRST_OF_NEXT_PAGE);
       faults.arm(1, Loss.KEPT);
       assertThrows(CommitOutcomeUnknownException.class, writer::commit);
@@ -96,8 +97,96 @@ final class RevisionRecordsAfterFailedForceTest {
       }
     }
 
-    final long page = IOStorage.revisionsFileOffset(FIRST_OF_NEXT_PAGE - 1) / ForceFaults.PAGE_BYTES;
-    assertTrue(faults.isInDoubt(revisions, page), "the device lacks records");
+    assertTrue(isTheFirstPageOfRecordsInDoubt(revisions), "the device lacks records");
+    assertEveryRevisionSurvives(store, commitsAfter);
+  }
+
+  /**
+   * The close of the storage forces what no commit has forced yet. It reports nothing when that
+   * fails, so nobody but the next writer can write those records again.
+   */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, IOStorage.REVISION_RECORD_TAIL_LOG_CAPACITY + 1})
+  @Verifies("TXN-705")
+  void recordsOfAForceThatFailedAtTheCloseSurviveTheirEviction(final int commitsAfter) throws IOException {
+    int inDoubt = 0;
+    boolean fired = true;
+    for (int barrier = 1; fired; barrier++) {
+      final Path store = workRoot.resolve("db" + barrier);
+      final Path revisions;
+      FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        revisions = revisionsFile(session);
+        try (final NodeTrx writer = session.beginNodeTrx()) {
+          commitUpTo(FIRST_OF_NEXT_PAGE - 1, session, writer);
+        }
+        faults.arm(barrier, Loss.KEPT);
+      }
+      fired = faults.fired();
+      if (isTheFirstPageOfRecordsInDoubt(revisions)) {
+        inDoubt++;
+      }
+      assertEveryRevisionSurvives(store, commitsAfter);
+    }
+    assertTrue(inDoubt > 0, "no force of the close left records in doubt");
+  }
+
+  /**
+   * As long as the database stays open, recovery could not force what it writes: a writer is refused
+   * and writes nothing, readers go on.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void untilTheReopenAWriterIsRefusedAndReadersGoOn() throws IOException {
+    final Path store = workRoot.resolve("db");
+    FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
+    final String content;
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON)) {
+      final Path revisions;
+      try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        revisions = revisionsFile(session);
+        try (final NodeTrx writer = session.beginNodeTrx()) {
+          commitUpTo(3, session, writer);
+        }
+        content = FaultedStore.content(session, 3);
+        faults.arm(1, Loss.KEPT);
+      }
+      assertTrue(faults.fired(), "the close forced nothing");
+      final Path data = revisions.resolveSibling(IOStorage.FILENAME);
+      final byte[] dataBefore = Files.readAllBytes(data);
+      final byte[] revisionsBefore = Files.readAllBytes(revisions);
+      try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+        final SirixIOException refused = assertThrows(SirixIOException.class, session::beginNodeTrx);
+
+        assertInstanceOf(InjectedBarrierFailure.class, refused.getCause());
+        assertTrue(refused.getMessage().contains("reopen the database"), refused::getMessage);
+        assertEquals(content, FaultedStore.content(session, 3));
+      }
+      assertArrayEquals(dataBefore, Files.readAllBytes(data));
+      assertArrayEquals(revisionsBefore, Files.readAllBytes(revisions));
+    }
+    assertEveryRevisionSurvives(store, 1);
+  }
+
+  private boolean isTheFirstPageOfRecordsInDoubt(final Path revisions) {
+    return faults.isInDoubt(revisions, IOStorage.revisionsFileOffset(FIRST_OF_NEXT_PAGE - 1) / ForceFaults.PAGE_BYTES);
+  }
+
+  private static Path revisionsFile(final ResourceSession<?, ?> session) {
+    return session.getResourceConfig().resourcePath.resolve(ResourcePaths.DATA.getPath())
+                                                   .resolve(IOStorage.REVISIONS_FILENAME);
+  }
+
+  private static void commitUpTo(final int last, final ResourceSession<?, ?> session, final NodeTrx writer) {
+    for (int revision = session.getMostRecentRevisionNumber() + 1; revision <= last; revision++) {
+      FaultedStore.insert(writer, revision);
+      writer.commit();
+    }
+  }
+
+  /** Opens the store, commits on, and takes the power away. */
+  private void assertEveryRevisionSurvives(final Path store, final int commitsAfter) throws IOException {
     faults.arm(0, Loss.KEPT);
     final List<String> contents = new ArrayList<>();
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);

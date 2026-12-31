@@ -20,5 +20,12 @@
   once with them lost, and then the power.
 - Siblings: the superblock of the revisions file is covered by the same force and is written again with the
   records. The pages of a revision need nothing: a beacon is written only after their force
-  succeeded. If the marker is lost, the power failed and the cache with it, so what is read is what is stored.
+  succeeded.
+- Found later, the same loss without a commit: closing the storage forces what no commit has forced. If
+  that force failed, the close logged a warning and left no marker, so the next writer ran no recovery, and
+  17 commits and a power failure later revision 113 could not be read. The repair had assumed that a missing
+  marker means that the power had failed and the cache was gone. The close now leaves the marker
+  (`RecoveryMarker`). `RevisionRecordsAfterFailedForceTest.recordsOfAForceThatFailedAtTheCloseSurviveTheirEviction`
+  failed before. Until the database is reopened a writer is now refused at its admission; before, it was
+  admitted and its first commit ended with an unknown outcome. It was found by a test for a surviving mutant that failed every force of a young resource in turn.
 - Lesson: see [LESSONS.md](../LESSONS.md): after a failed force, "it reads as intact" proves nothing.

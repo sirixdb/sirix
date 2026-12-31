@@ -53,6 +53,7 @@ import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.DurabilityFence;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
+import io.sirix.io.RecoveryMarker;
 import io.sirix.io.RevisionIndex;
 import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.StorageType;
@@ -239,10 +240,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   private final RecoveryIdentity recoveryIdentity;
 
-  /** The recovery marker of a resource, below the resource's directory. */
-  private static final Path COMMIT_MARKER =
-      ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath().resolve(".commit");
-
   /**
    * The directory whose {@link DurabilityFence} fences this resource: {@code null} until the fence is
    * first asked for, and always for {@code IN_MEMORY}, which has no durability to lose. The fence is
@@ -256,11 +253,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   public static void forgetCommitRecovery(final Path resource) {
     // One marker per resource: deletion must not scan unrelated recovery owners.
-    RECOVERY_REQUIRED.remove(commitFile(resource));
-  }
-
-  private static Path commitFile(final Path resource) {
-    return resource.resolve(COMMIT_MARKER);
+    RECOVERY_REQUIRED.remove(RecoveryMarker.of(resource));
   }
 
   // Volatile publishes the callback; test callbacks synchronize their own captured state.
@@ -1253,6 +1246,14 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     if (!recoveryIdentity.equals(RECOVERY_REQUIRED.get(marker)) && Files.notExists(marker)) {
       return committedPage;
     }
+    // Recovery has to force both files, and a failed force is not issued again before the reopen.
+    final DurabilityFence fence = requireNonNull(durabilityFence(), "a persistent resource has a fence");
+    final Throwable failedBarrier = fence.failedBarrier();
+    if (failedBarrier != null) {
+      throw new SirixIOException("Resource " + resourceConfig.resourcePath + " needs recovery, but its files could "
+          + "not be made durable. The operation was refused and wrote nothing; close and reopen the database to "
+          + "continue", failedBarrier);
+    }
     String stage = "marker establishment";
     try {
       requireCommitRecovery();
@@ -1722,7 +1723,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     Path marker = commitFile;
     if (marker == null) {
       // Two threads may both build it: the paths are immutable and equal.
-      marker = commitFile(resourceConfig.resourcePath);
+      marker = RecoveryMarker.of(resourceConfig.resourcePath);
       commitFile = marker;
     }
     return marker;

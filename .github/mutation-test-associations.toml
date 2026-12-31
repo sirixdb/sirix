@@ -85,7 +85,7 @@ tests = ["io.sirix.access.trx.TransactionImplTest", "io.sirix.access.trx.Transac
 # FMT-106/TXN-604: crash images of one commit attempt replayed into the next one.
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelWriter"
-tests = ["io.sirix.io.LazyRevisionRecordRecoveryTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.InterruptedFirstCommitRecoveryTest", "io.sirix.access.trx.node.RevisionRecordsAfterFailedForceTest", "io.sirix.crash.InterruptedTruncationFrontierTest", "io.sirix.crash.ReissuedRecordPowerLossTest", "io.sirix.io.RevisionMetadataAfterTruncationTest", "io.sirix.access.trx.node.FailedTruncationConformanceTest", "io.sirix.crash.TwoCrashRecoveryTest", "io.sirix.format.OverflowChecksumConformanceTest", "io.sirix.io.filechannel.FileChannelWriterEmptyPipelineTest"]
+tests = ["io.sirix.io.filechannel.RecoveredRevisionRecordsTest", "io.sirix.io.LazyRevisionRecordRecoveryTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.InterruptedFirstCommitRecoveryTest", "io.sirix.access.trx.node.RevisionRecordsAfterFailedForceTest", "io.sirix.crash.InterruptedTruncationFrontierTest", "io.sirix.crash.ReissuedRecordPowerLossTest", "io.sirix.io.RevisionMetadataAfterTruncationTest", "io.sirix.access.trx.node.FailedTruncationConformanceTest", "io.sirix.crash.TwoCrashRecoveryTest", "io.sirix.format.OverflowChecksumConformanceTest", "io.sirix.io.filechannel.FileChannelWriterEmptyPipelineTest"]
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelReader"
@@ -412,7 +412,7 @@ tests = ["io.sirix.format.FormatVersionBaselineTest", "io.sirix.access.FormatRep
 
 [[association]]
 class = "io.sirix.io.filechannel.FileChannelStorage"
-tests = ["io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
+tests = ["io.sirix.io.filechannel.RecoveredRevisionRecordsTest", "io.sirix.access.trx.node.RevisionRecordsAfterFailedForceTest", "io.sirix.io.CompactRevisionIndexTest", "io.sirix.io.filechannel.RevisionRootWindowTest", "io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryEntryDurabilityTest"]
 
 [[association]]
 class = "io.sirix.io.memorymapped.MMStorage"
@@ -1706,3 +1706,7 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
 tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+
+[[association]]
+class = "io.sirix.io.RecoveryMarker"
+tests = ["io.sirix.io.filechannel.RecoveredRevisionRecordsTest", "io.sirix.access.trx.node.RevisionRecordsAfterFailedForceTest"]
