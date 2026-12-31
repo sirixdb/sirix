@@ -8,6 +8,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -64,6 +65,24 @@ final class WriterAfterRevertTest {
       assertTrue(writer.getMutationSequence() > mutations, "what was derived from the old state is stale");
       assertTrue(writer.getStructuralMutationSequence() > structure, "so is what was derived from its order");
       writer.rollback();
+    });
+  }
+
+  /** Every revert gives up the pages and channels it replaces, also those of an earlier revert. */
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
+  @Verifies("TXN-403")
+  void aSecondRevertAndTheRollbackCloseWhatTheFirstOpened(final Flavor flavor) throws IOException {
+    withWriter(flavor, AfterCommitState.KEEP_OPEN, (_, writer) -> {
+      writer.revertTo(1);
+      final StorageEngineWriter first = writer.getStorageEngineWriter();
+
+      writer.revertTo(2);
+      final StorageEngineWriter second = writer.getStorageEngineWriter();
+      assertTrue(first.isClosed(), "the second revert left the pages of the first open");
+
+      writer.rollback();
+      assertTrue(second.isClosed(), "the rollback left the pages of the revert open");
     });
   }
 

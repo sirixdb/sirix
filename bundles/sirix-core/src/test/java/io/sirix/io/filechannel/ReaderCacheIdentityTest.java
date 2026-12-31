@@ -3,6 +3,7 @@
  */
 package io.sirix.io.filechannel;
 
+import io.sirix.access.DatabaseConfiguration.DatabasePaths;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
@@ -10,6 +11,8 @@ import io.sirix.api.ResourceSession;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.StorageType;
+import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.bytepipe.Encryptor;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.page.PageReference;
@@ -36,10 +39,18 @@ final class ReaderCacheIdentityTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"FILE_CHANNEL, false", "FILE_CHANNEL, true", "MEMORY_MAPPED, false", "MEMORY_MAPPED, true"})
-  void aBoundReaderNamesTheHistoryItIsBoundTo(final StorageType type, final boolean ofAWriter) throws Exception {
+  @CsvSource({"FILE_CHANNEL, false, false", "FILE_CHANNEL, true, false", "MEMORY_MAPPED, false, false",
+      "MEMORY_MAPPED, true, false", "FILE_CHANNEL, false, true", "FILE_CHANNEL, true, true"})
+  void aBoundReaderNamesTheHistoryItIsBoundTo(final StorageType type, final boolean ofAWriter, final boolean encrypted)
+      throws Exception {
     final Path store = root.toRealPath().resolve("db");
-    FaultedStore.create(store, Flavor.JSON, type);
+    final ResourceConfiguration.Builder resource =
+        ResourceConfiguration.newBuilder(FaultedStore.RESOURCE).storageType(type);
+    if (encrypted) {
+      resource.byteHandlerPipeline(new ByteHandlerPipeline(
+          new Encryptor(store.resolve(DatabasePaths.DATA.getFile()).resolve(FaultedStore.RESOURCE))));
+    }
+    FaultedStore.create(store, Flavor.JSON, resource);
     try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
       final ResourceConfiguration configuration = session.getResourceConfig();
