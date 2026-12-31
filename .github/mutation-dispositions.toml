@@ -3381,6 +3381,20 @@ No sum changes and the hash is the same. It differs only at a single boundary in
 constant-time step."""
 
 [[mutant]]
+class = "io.sirix.io.SegmentXxh3"
+method = "hash"
+descriptor = "(Ljava/nio/ByteBuffer;II)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [81]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "06f9257e6957061c4c75cb56835d0c592ab2d05c"
+justification = """The loop over a byte buffer has the arithmetic of the loop over a memory segment. When the stripes fill the
+last block the mutant enters the loop once more with done equal to stripes. The number of stripes of that block is
+0, so the inner loop reads nothing, and the sums are scrambled only for 16 stripes. No sum changes and the hash is
+the same. It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
 class = "io.sirix.page.NodeHistoryJoiner"
 method = "isAlike"
 descriptor = "(Lio/sirix/page/NodeHistoryJoiner$Revisions;Lio/sirix/page/NodeHistoryJoiner$Revisions;)Z"
@@ -4014,3 +4028,36 @@ answer is the same. The writer makes no part that takes this line: its base is i
 coordinate that is not before the base. Only bytes that no writer made reach it, and for them the mutant
 costs the copy of a chunk and nothing in the answer. The line above it, for a coordinate before the base,
 is the one that stored parts take; TemporalAggregatePointWorkBudgetTest pins that it copies nothing."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "extreme"
+descriptor = "(Ljava/util/List;JZ[I[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [185]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "06f9257e6957061c4c75cb56835d0c592ab2d05c"
+justification = """The mutant also takes a place that is the size of its vector, which only the search for the minimum reaches,
+by stepping up from the last value. It then compares the value the scratch holds for that vector with the
+candidate. That value is the last value of the vector, which was the candidate of the round that stepped past it.
+A vector holds each value once, ascending: the stored ones are the keys of a sorted map, and the ones made from
+candidates or from the changes of a commit join equal neighbours of values that are in order (the candidates are
+refused when they are not). So every vector that stepped got a greater value, every other one had a greater value already,
+and each later candidate is greater than each earlier one. The comparison is therefore false, no frequency is read
+behind the vector and no place moves. A vector is never empty, so the place 0 of a new search is inside it. The
+cost is one comparison of two longs more for each vector that is used up, in each round."""
+
+[[mutant]]
+class = "io.sirix.page.pax.PreparedLongReader"
+method = "bindHistory"
+descriptor = "(ILio/sirix/axis/temporal/RevertLineage;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [38]
+description = "replaced boolean return with false for io/sirix/page/pax/PreparedLongReader::bindHistory"
+kind = "equivalent"
+checked_at = "06f9257e6957061c4c75cb56835d0c592ab2d05c"
+justification = """This return follows the line that marks the key as one without a stored history. The only caller, bindPage,
+does one thing when the answer is false: it marks the same key with the same value. Nothing else reads the
+answer, so the key is marked once or twice with one value, and every read of the page finds the same state. The
+cost is one more store into an array, once for each such key of a page that is bound."""
