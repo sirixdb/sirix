@@ -403,13 +403,16 @@ final class FailedTruncationConformanceTest {
   /**
    * Clauses 2 and 3 for the files: a truncation that is in doubt, or that could not remove
    * everything, leaves the recovery marker; the next writer that is admitted then removes what an
-   * undisturbed truncation does. An undisturbed one leaves nothing to do.
+   * undisturbed truncation does. An undisturbed one leaves nothing to do. All cases truncate copies
+   * of one store: the length of a compressed page depends on the time of its commit, so the files of
+   * two stores with the same content can differ in length.
    */
   @TestFactory
   List<DynamicTest> theNextAdmittedWriterFindsWhatATruncationLeft() throws IOException {
-    final long[] undisturbed = filesAfterTheNextAdmission(UNDISTURBED, null);
+    final Path source = committed();
+    final long[] undisturbed = filesAfterTheNextAdmission(source, UNDISTURBED, null);
     final FaultyFileSystem files = new FaultyFileSystem();
-    final Path store = committed(files);
+    final Path store = copy(source, files);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
         final NodeTrx wtx = session.beginNodeTrx()) {
@@ -420,13 +423,14 @@ final class FailedTruncationConformanceTest {
     final List<DynamicTest> cases = new ArrayList<>();
     for (int operation = 1; operation <= operations.size(); operation++) {
       final Attempt attempt = new Attempt(operation, operations.get(operation - 1), Fault.REFUSED);
-      cases.add(DynamicTest.dynamicTest(attempt.name(), () -> filesAfterTheNextAdmission(attempt, undisturbed)));
+      cases.add(
+          DynamicTest.dynamicTest(attempt.name(), () -> filesAfterTheNextAdmission(source, attempt, undisturbed)));
     }
     return cases;
   }
 
-  private Path committed(final FaultyFileSystem files) throws IOException {
-    final Path store = files.path(Files.createTempDirectory(workRoot, "db-").resolve("db"));
+  private Path committed() throws IOException {
+    final Path store = Files.createTempDirectory(workRoot, "db-").resolve("db");
     FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
@@ -439,18 +443,28 @@ final class FailedTruncationConformanceTest {
     return store;
   }
 
+  /** A copy of the closed {@code store} whose file operations go through {@code files}. */
+  private Path copy(final Path store, final FaultyFileSystem files) throws IOException {
+    final Path copy = Files.createTempDirectory(workRoot, "copy-").resolve("db");
+    try (final Stream<Path> tree = Files.walk(store)) {
+      for (final Path file : tree.toList()) {
+        Files.copy(file, copy.resolve(store.relativize(file).toString()));
+      }
+    }
+    return files.path(copy);
+  }
+
   /** The lengths of the data file and the revisions file once a writer has been admitted. */
-  private long[] filesAfterTheNextAdmission(final Attempt attempt, final long @Nullable [] undisturbed)
-      throws IOException {
+  private long[] filesAfterTheNextAdmission(final Path source, final Attempt attempt,
+      final long @Nullable [] undisturbed) throws IOException {
     final FaultyFileSystem files = new FaultyFileSystem();
-    final Path store = committed(files);
-    final Path marker;
+    final Path store = copy(source, files);
     final boolean inDoubt;
     final int kept;
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
         final NodeTrx wtx = session.beginNodeTrx()) {
-      marker = ((InternalResourceSession<?, ?>) session).getCommitFile();
+      final Path marker = ((InternalResourceSession<?, ?>) session).getCommitFile();
       assertFalse(Files.exists(marker));
       files.arm(attempt.operation(), attempt.fault());
       boolean failed = false;
