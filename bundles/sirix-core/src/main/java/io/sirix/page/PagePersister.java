@@ -137,6 +137,23 @@ public final class PagePersister {
     return kind.probeRegionTableOffset(source, out, bitmapOut);
   }
 
+  /** Whether a read of these regions needs {@link #readSlotKinds} first. */
+  public static boolean needsSlotKinds(final int regionKindMask) {
+    return SlotKindsScratch.isNeededFor(regionKindMask);
+  }
+
+  /**
+   * Take the kinds of a record page's values from the front of its image, for the next page this
+   * thread reads by {@link #deserializeRegionTableAt}.
+   *
+   * @param image positioned at the page's first byte; it may end anywhere behind the page header
+   */
+  public void readSlotKinds(final BytesIn<?> image) {
+    final SlotKindsScratch slotKinds = SlotKindsScratch.get();
+    slotKinds.clear();
+    PageKind.getKind(image.readByte()).readSlotKinds(image, slotKinds);
+  }
+
   /** See {@link PageKind#deserializeRegionTableAt}. */
   public RegionsOnlyPage deserializeRegionTableAt(final ResourceConfiguration resourceConfiguration,
       final BytesIn<?> source, final long pageKey, final int revision, final int populatedCount,

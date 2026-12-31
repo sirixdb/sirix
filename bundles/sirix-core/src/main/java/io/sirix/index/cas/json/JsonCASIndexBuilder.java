@@ -99,8 +99,8 @@ final class JsonCASIndexBuilder extends AbstractJsonNodeVisitor implements Index
   }
 
   @Override
-  public void finishIndexBuild() {
-    indexBuilderDelegate.finish();
+  public void finishIndexBuild(final Runnable flushIfDue) {
+    indexBuilderDelegate.finish(flushIfDue);
   }
 
   private long getPathClassRecord(final ImmutableNode node) {

@@ -145,6 +145,9 @@ public final class CheapFirstConjunctStage implements Stage {
     if (node.getType() == XQ.AndExpr && node.getChildCount() == 2) {
       flatten(node.getChild(0), terms);
       flatten(node.getChild(1), terms);
+    } else if (node.getType() == XQ.ParenthesizedExpr && node.getChildCount() == 1
+        && node.getChild(0).getType() == XQ.AndExpr) {
+      flatten(node.getChild(0), terms); // parentheses do not change what a conjunction means
     } else {
       terms.add(node);
     }

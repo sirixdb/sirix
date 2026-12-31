@@ -125,6 +125,10 @@ public enum PageKind {
     /** Page-envelope flag: an overflow reference has a projection-visible logical slot sidecar. */
     private static final byte FLAG_OVERFLOW_SLOT_SIDECAR = 0x02;
 
+    /** Fixed bytes of a chunked body before its chunk table, and bytes of one entry of that table. */
+    private static final int META_FRAME_HEAD_BYTES = 2 * Integer.BYTES + Byte.BYTES + Long.BYTES + Byte.BYTES;
+    private static final int CHUNK_TABLE_ENTRY_BYTES = 2 * Short.BYTES + 2 * Integer.BYTES + Byte.BYTES + Long.BYTES;
+
     /** Every envelope bit this record-page reader understands. */
     private static final byte ALLOWED_FLAGS =
         ChunkedBodyConfig.FLAG_CHUNKED_BODY | FLAG_OVERFLOW_SLOT_SIDECAR | OlderFragmentChecksums.FLAG;
@@ -227,6 +231,55 @@ public enum PageKind {
       return source.position() + compressedLen;
     }
 
+    /**
+     * Take the slot directory of a body whose first byte is the next one of {@code source}: it is the
+     * front of a monolith's only frame ({@code codec} 0 or more) and of a chunked body's META frame.
+     */
+    private static void readSlotKinds(final SlotKindsScratch slotKinds, final BytesIn<?> source, final int bodyBytes,
+        final int codec, final int populatedCount) {
+      if (codec >= 0) {
+        slotKinds.read(source, bodyBytes, codec, populatedCount);
+        return;
+      }
+      slotKinds.clear();
+      if (source.remaining() < META_FRAME_HEAD_BYTES) {
+        return;
+      }
+      source.readInt(); // decoded length
+      final int metaBytes = source.readInt();
+      final int metaCodec = source.readByte();
+      source.readLong(); // checksum
+      final int chunkTableBytes = (source.readByte() & 0xFF) * CHUNK_TABLE_ENTRY_BYTES;
+      if (chunkTableBytes < source.remaining()) {
+        source.skip(chunkTableBytes);
+        slotKinds.read(source, metaBytes, metaCodec, populatedCount);
+      }
+    }
+
+    @Override
+    public void readSlotKinds(final BytesIn<?> source, final SlotKindsScratch slotKinds) {
+      final byte flags = readVersionAndFlagsAllowing(source, ALLOWED_FLAGS);
+      OlderFragmentChecksums.skip(source, flags);
+      final long recordPageKey = Utils.getVarLong(source);
+      source.readInt(); // revision
+      source.readByte(); // index type
+      source.skip(PageLayout.DISK_HEADER_BITMAP_SIZE);
+      final int populatedCount = source.readInt();
+      source.readInt(); // onDiskHeapSize
+      if (source.readByte() != 0) {
+        readStructuralFlags(source, recordPageKey);
+      }
+      source.readInt(); // templatePoolBytes
+      final boolean chunkedBody = (flags & ChunkedBodyConfig.FLAG_CHUNKED_BODY) != 0;
+      if (chunkedBody) {
+        Utils.getVarLong(source); // FSST symbol table
+      }
+      final int bodyBytes = source.readInt();
+      readSlotKinds(slotKinds, source, bodyBytes, chunkedBody
+          ? -1
+          : source.readByte(), populatedCount);
+    }
+
     @Override
     public RegionsOnlyPage deserializeRegionTableAt(final ResourceConfiguration resourceConfig, final BytesIn<?> source,
         final long pageKey, final int revision, final int populatedCount, final long fsstSymbolTableId,
@@ -234,6 +287,9 @@ public enum PageKind {
         final boolean hasCompleteColumnCoverage) {
       final RegionTable regionTable = RegionTable.readStoppingWhenSatisfied(source, regionKindMask, regionDeferMask);
       try {
+        if (SlotKindsScratch.isNeededFor(regionKindMask)) {
+          SlotKindsScratch.get().noteIn(regionTable);
+        }
         return new RegionsOnlyPage(pageKey, revision, populatedCount, fsstSymbolTableId, regionTable, slotBitmap,
             hasCompleteColumnCoverage);
       } catch (final RuntimeException | Error failure) {
@@ -280,6 +336,7 @@ public enum PageKind {
       source.readInt(); // templatePoolBytes
       long fsstSymbolTableId = KeyValueLeafPage.NO_FSST_SYMBOL_TABLE_ID;
       final int bodyBytes;
+      int bodyCodec = -1;
       if (chunkedBody) {
         // Prefix-hoisted dictionary id (D7): a chunked page carries no tail marker, so this read is
         // the only place the id appears — and the one that makes a bounded read of an FSST resource
@@ -288,16 +345,26 @@ public enum PageKind {
         bodyBytes = source.readInt(); // bodyTotalLen: META frame + chunk table + every payload
       } else {
         bodyBytes = source.readInt(); // compressedLen
-        source.readByte(); // body codec
+        bodyCodec = source.readByte();
       }
       if (bodyBytes < 0 || bodyBytes > source.remaining()) {
         throw new SirixIOException("implausible body length " + bodyBytes + " on page " + recordPageKey);
       }
-      source.skip(bodyBytes);
+      final long bodyStart = source.position();
+      final SlotKindsScratch slotKinds = SlotKindsScratch.isNeededFor(regionKindMask)
+          ? SlotKindsScratch.get()
+          : null;
+      if (slotKinds != null) {
+        readSlotKinds(slotKinds, source, bodyBytes, bodyCodec, populatedCount);
+      }
+      source.skip(bodyStart + bodyBytes - source.position());
 
       final long beforeRegions = source.position();
       final RegionTable regionTable = RegionTable.read(source, regionKindMask, regionDeferMask);
       try {
+        if (slotKinds != null) {
+          slotKinds.noteIn(regionTable);
+        }
         // Tail: overlong-entry references, then — on a monolith page only — the FSST symbol-table
         // reference. A string predicate encodes its literal against that table so it can compare the
         // dictionary's STORED bytes; the overlong section has to be stepped over to reach it.
@@ -9621,6 +9688,16 @@ public enum PageKind {
    */
   public long probeRegionTableOffset(final BytesIn<?> source, final long[] out, final long @Nullable [] bitmapOut) {
     throw new UnsupportedOperationException("no region table on " + this);
+  }
+
+  /**
+   * Take the kinds of a record page's values from the front of its image, which may end anywhere
+   * behind the page header (QRY-208).
+   *
+   * @param source positioned at the page envelope (kind byte already consumed)
+   */
+  void readSlotKinds(final BytesIn<?> source, final SlotKindsScratch slotKinds) {
+    throw new UnsupportedOperationException("no slot directory on " + this);
   }
 
   /**

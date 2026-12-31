@@ -2,6 +2,7 @@ package io.sirix.index.name;
 
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.visitor.VisitResultType;
+import io.sirix.index.IndexBuildFinalizer;
 import io.sirix.index.hot.HOTBulkIndexLoader;
 import io.sirix.index.hot.HOTIndexWriter;
 import io.brackit.query.atomic.QNm;
@@ -23,7 +24,7 @@ public final class NameIndexBuilder {
   /**
    * Bulk loader for the HOT index, non-{@code null} exactly when this builder starts against an empty
    * index tree — the normal "create an index over an already-shredded revision" case. Every entry is
-   * collected and the trie is materialised once in {@link #finish()}.
+   * collected and the trie is materialised once in {@link #finish}.
    */
   private final @Nullable HOTBulkIndexLoader<QNm> bulkLoader;
 
@@ -87,10 +88,12 @@ public final class NameIndexBuilder {
   /**
    * Materialise everything the traversal collected. Must be called exactly once, after the document
    * traversal that feeds {@link #build} has finished; a no-op unless this builder is bulk-loading.
+   *
+   * @param flushIfDue asked after each complete part of the index, see {@link IndexBuildFinalizer}
    */
-  public void finish() {
+  public void finish(final Runnable flushIfDue) {
     if (bulkLoader != null) {
-      bulkLoader.flush();
+      bulkLoader.flush(flushIfDue);
     }
   }
 }

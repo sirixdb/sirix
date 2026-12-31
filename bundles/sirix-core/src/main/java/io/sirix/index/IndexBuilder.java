@@ -1,5 +1,7 @@
 package io.sirix.index;
 
+import io.sirix.access.trx.node.InternalNodeTrx;
+import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.NonStructuralWrapperAxis;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -17,6 +19,9 @@ import java.util.Set;
  */
 public final class IndexBuilder {
 
+  private static final Runnable NO_FLUSH = () -> {
+  };
+
   /**
    * Build the index.
    *
@@ -32,6 +37,7 @@ public final class IndexBuilder {
     final long nodeKey = rtx.getNodeKey();
     rtx.moveToDocumentRoot();
 
+    final Runnable flushIfDue = flushOf(rtx);
     var axis = new NonStructuralWrapperAxis(new DescendantAxis(rtx));
     while (axis.hasNext()) {
       axis.nextLong();
@@ -39,8 +45,9 @@ public final class IndexBuilder {
       for (final XmlNodeVisitor builder : builders) {
         rtx.acceptVisitor(builder);
       }
+      flushIfDue.run();
     }
-    finish(builders);
+    finish(builders, flushIfDue);
     rtx.moveTo(nodeKey);
   }
 
@@ -59,15 +66,27 @@ public final class IndexBuilder {
     final long nodeKey = rtx.getNodeKey();
     rtx.moveToDocumentRoot();
 
+    final Runnable flushIfDue = flushOf(rtx);
     final var axis = new DescendantAxis(rtx);
     while (axis.hasNext()) {
       axis.nextLong();
       for (final JsonNodeVisitor builder : builders) {
         rtx.acceptVisitor(builder);
       }
+      flushIfDue.run();
     }
-    finish(builders);
+    finish(builders, flushIfDue);
     rtx.moveTo(nodeKey);
+  }
+
+  /**
+   * What the build asks so that its pages stay within the bound of the transaction (TXN-711). A
+   * builder that writes during the traversal changes pages for each node it visits.
+   */
+  private static Runnable flushOf(final NodeReadOnlyTrx rtx) {
+    return rtx instanceof final InternalNodeTrx<?> wtx
+        ? wtx::flushChangedPagesInOperationIfDue
+        : NO_FLUSH;
   }
 
   /**
@@ -76,10 +95,10 @@ public final class IndexBuilder {
    *
    * @param builders the index builders that took part in the traversal
    */
-  private static void finish(final Set<?> builders) {
+  private static void finish(final Set<?> builders, final Runnable flushIfDue) {
     for (final Object builder : builders) {
       if (builder instanceof IndexBuildFinalizer finalizer) {
-        finalizer.finishIndexBuild();
+        finalizer.finishIndexBuild(flushIfDue);
       }
     }
   }

@@ -305,6 +305,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `RegionTable.KIND_STRING` | `json-temporal-aggregate` |
 | `RegionTable.KIND_STRING_DICT_SKETCH` | `json-temporal-aggregate` |
 | `SirixLZ77Codec.FRAME_MARKER` | part of `body-codec:3`: the frame of the codec |
+| `SlotKindsScratch.CODEC_LZ77` | part of `body-codec:3`: the reader of the front of such a body |
 | `StringDictSketch.VERSION` | `json-temporal-aggregate` |
 | `StringRegion.ENC_DICT_BITPACKED_ZM` | `json-profile-chunked` |
 | `StringRegion.ENC_DICT_BITPACKED_ZM_ELEMENTS` | `json-profile-plain-columns` |

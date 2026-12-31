@@ -2484,7 +2484,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       // usable on a resident page. Falling through instead reads the committed image, which has
       // the columns.
       if (regions != null && !regions.isEmpty() && satisfies(regions, regionKindMask)) {
-        final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), regions);
+        final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), regions, regionKindMask);
         if (served != null) {
           return served;
         }
@@ -2513,7 +2513,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         cached.ensureRegionsFor(regionKindMask);
         final RegionTable derived = cached.getRegionTable();
         if (derived != null && !derived.isEmpty() && satisfies(derived, regionKindMask)) {
-          final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), derived);
+          final RegionsOnlyPage served =
+              serveFromCached(cached, indexLogKey.getRecordPageKey(), derived, regionKindMask);
           if (served != null) {
             return served;
           }
@@ -2552,7 +2553,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * already fresh and never null, which is why it is passed through without another defensive clone.
    */
   private static @Nullable RegionsOnlyPage serveFromCached(final KeyValueLeafPage cached, final long recordPageKey,
-      final RegionTable regions) {
+      final RegionTable regions, final int regionKindMask) {
     // Overflow values are absent from PAX. Returning the resident table would either miss a value
     // that matches the predicate or resurrect an older inline value during fragment merging.
     if (!cached.getReferencesMap().isEmpty()) {
@@ -2570,9 +2571,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       final int revision = cached.getRevision();
       final int populatedCount = cached.getCachedPopulatedCount();
       final long fsstSymbolTableId = cached.getFsstSymbolTableId();
+      final boolean valueKindsRead = cached.readValueKinds(regions, regionKindMask);
       VarHandle.fullFence();
       if (cached.isClosed()) {
         return null; // mid-close: the snapshot may be of recycled memory — the fallback serves
+      }
+      if (valueKindsRead) {
+        KeyValueLeafPage.noteValueKinds(regions);
       }
       final RegionsOnlyPage served =
           new RegionsOnlyPage(recordPageKey, revision, populatedCount, fsstSymbolTableId, regions, slotBitmap, true);

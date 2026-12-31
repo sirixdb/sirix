@@ -1821,6 +1821,32 @@ Measured with `sirix.allocator.maxSize` of 64 MiB, one removal of the root, in M
 
 **Choice.** Changed index leaves go to the spill file, where one place for each leaf is written again and again, so that the file has at most 64 KiB for each changed leaf. The other way writes them into the data file ahead of the commit. It saves the copy, and it leaves an image that nobody reads in the store for each time a leaf changes after that; an index over texts without an order changes each leaf many times during one removal.
 
+### TXN-711 — Creating an index needs bounded memory
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [IndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexBuilder.java):`build`; [HOTBulkBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTBulkBuilder.java):`build`; [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`spliceBulkBuiltRoot`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`flushChangedPagesInOperationIfDue`
+- **Verified by:** [IndexCreationMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/IndexCreationMemoryBoundTest.java) (clauses 1 to 4); [RemovalPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/RemovalPowerLossTest.java):`aPowerLossDuringTheCreationOfIndexesLosesNothing` (clause 5); [ParkedIndexLeafFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ParkedIndexLeafFailureTest.java) (a failed write); [ParallelBulkPrimitiveIndexEquivalenceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/ParallelBulkPrimitiveIndexEquivalenceTest.java) (the indexes of a parallel import)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The keys and node keys that the walk over the document collects stay on the heap until the index is built, about the size of the index. The memory pool holds none of them. A transaction with KEEP_OPEN_ASYNC_COMMIT writes no page before a commit, here as during an import or a removal, and keeps every leaf.
+
+Creating a PATH, CAS or NAME index over a revision that exists, for JSON and for XML, or a valid-time index MUST end with a memory pool that does not grow with the document, on the storage types that can write pages before a commit. TXN-710 holds for the leaves of such an index as it does for changed ones.
+
+1. **While the leaves are built.** At any moment the transaction holds in memory at most the index leaves that start a flush and those of the nodes that are not complete: at most 32 for each level of the index. A valid-time index grows with each record that the walk finds; it asks for a flush before each node of the document, as a removal does.
+2. **Below the bound** creating an index writes nothing before the commit.
+3. **The same store.** The index has the same pages, and the commit stores the same number of bytes, as if no leaf had left the memory. The same holds for several indexes created by one call.
+4. **The transaction goes on.** The cursor stands where it stood. A change after the creation, in the same transaction, finds the index; a rollback takes it away.
+5. **A crash** at any moment before the commit is durable leaves the revision before whole and without the index, and it can be created again.
+
+Measured with `sirix.allocator.maxSize` of 64 MiB, in MiB of the pool that were in use at most:
+
+| Creation | Before | Now |
+|---|---|---:|
+| JSON or XML, 200,000 records, CAS | pool exhausted | 52 |
+| JSON or XML, 300,000 records, PATH, CAS and NAME | not run | 52 |
+| JSON, 60,000 records, valid time | pool exhausted | 37 |
+
 ### TXN-801 — Pre-commit hooks
 
 - **Level:** MUST
@@ -2733,6 +2759,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-708 | See [requirement mapping](#txn-708--a-background-flush-depends-on-no-serializer-thread). | partial |
 | TXN-709 | [ImportMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ImportMemoryBoundTest.java) | partial |
 | TXN-710 | See [requirement mapping](#txn-710--a-removal-needs-bounded-memory). | partial |
+| TXN-711 | See [requirement mapping](#txn-711--creating-an-index-needs-bounded-memory). | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |

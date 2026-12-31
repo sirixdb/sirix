@@ -37,6 +37,7 @@ import io.sirix.query.function.sdb.trx.Commit;
 import io.brackit.query.function.ConstructorFunction;
 import io.brackit.query.jdm.Type;
 import io.sirix.query.compiler.expression.MaterializeExpr;
+import io.sirix.query.compiler.expression.TextComparisonExpr;
 import io.sirix.query.compiler.optimizer.LetMaterializationStage;
 import io.sirix.query.compiler.expression.SirixReplaceValue;
 import io.sirix.query.compiler.expression.GuardedConjunctExpr;
@@ -238,6 +239,17 @@ public class SirixTranslator extends TopDownTranslator {
                 (QNm[]) node.getProperty(CheapFirstConjunctStage.CAPTURED),
                 (QNm[]) node.getProperty(CheapFirstConjunctStage.DEFAULTS), table,
                 Boolean.TRUE.equals(node.getProperty(CheapFirstConjunctStage.NATIVE_STORE))));
+  }
+
+  /** {@code ne} and {@code !=} raise the type error of the other operators (QRY-208). */
+  @Override
+  protected Expr comparisonExpr(final AST node) throws QueryException {
+    final int operator = node.getChild(0).getType();
+    if (operator != XQ.ValueCompNE && operator != XQ.GeneralCompNE) {
+      return super.comparisonExpr(node);
+    }
+    return new TextComparisonExpr(expr(node.getChild(1), true), expr(node.getChild(2), true),
+        operator == XQ.GeneralCompNE);
   }
 
   @Override

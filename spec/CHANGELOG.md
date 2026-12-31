@@ -23,6 +23,12 @@
   outcome, the writer refuses further writes, and its close works.
 - Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
   background flush ends with every page written whatever becomes of the threads that encode pages for it.
+- Add [QRY-208](QRY-query-execution.md#qry-208--the-vectorized-route-decides-where-as-the-interpreter-does). The
+  vectorized route decides every condition of a `where` clause as the interpreter does, for null, numbers, texts,
+  arrays and objects, or hands the query over before it has given a result. A text is not comparable with a number
+  or a boolean by `ne` either.
+- Add [QRY-209](QRY-query-execution.md#qry-209--the-pages-a-scan-leaves-out-belong-to-one-revision). The pages that
+  a scan remembers for the next one are used for the same revision only.
 - Add [TXN-710](TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory). Removing a subtree needs a
   memory pool that does not grow with the subtree, also when the document has indexes, and a crash in the middle
   leaves the revision before whole. TXN-709 no longer names the removal as open.
@@ -39,6 +45,8 @@
   item in any order of evaluation, a sequence gives its items on every pass, and every array element has a path.
 - Add [CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path). A member with the empty name
   has a form in a JSON path, `.""` in front of another step and nothing at the end, so an index can be made for it.
+- Add [TXN-711](TXN-transactions-durability.md#txn-711--creating-an-index-needs-bounded-memory). Creating an index
+  needs a memory pool that does not grow with the document, and stores what it stored before.
 - Add [TXN-709](TXN-transactions-durability.md#txn-709--an-import-needs-bounded-memory). An import needs a memory
   pool that does not grow with the document, also while it stores counts and hashes behind the shredder.
 - Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and

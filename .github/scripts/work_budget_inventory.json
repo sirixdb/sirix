@@ -87,6 +87,7 @@
     "io.sirix.index.projection.ProjectionUnchangedRowWorkBudgetTest",
     "io.sirix.index.projection.RecordKeySetPredicateTest",
     "io.sirix.page.NodeHistoryJoinWorkBudgetTest",
+    "io.sirix.page.ValueKindsAllocationBudgetTest",
     "io.sirix.service.json.serialize.DiffReadIntegralNumberAllocationBudgetTest",
     "io.sirix.service.json.serialize.DiffReadWireAllocationBudgetTest",
     "io.sirix.service.json.serialize.JsonContainerAllocationBudgetTest",
@@ -123,7 +124,8 @@
     "io.sirix.query.compiler.translator.BucketedSideReuseInterleavingTest",
     "io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest",
     "io.sirix.query.function.jn.temporal.ValidTimeContainerMoveQueryTest",
-    "io.sirix.query.json.IndexedArrayPositionTest"
+    "io.sirix.query.json.IndexedArrayPositionTest",
+    "io.sirix.query.scan.WhereConditionWorkBudgetTest"
   ],
   "sirix-mcp": [
     "io.sirix.mcp.BoundedDiffWorkBudgetTest",

@@ -17,6 +17,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -25,6 +26,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -83,6 +85,37 @@ final class VectorizedAnswersAfterTruncateTest {
     }
   }
 
+  /**
+   * {@code spec: QRY-209} clause 1: a caller can give two commits one time, so the number and the
+   * time do not tell a revision of the new resource from one of the old.
+   */
+  @Test
+  @Verifies("QRY-209")
+  void aResourceMadeAgainIsScannedByItsOwnPages() throws Exception {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve(DB)));
+    final String count = "count(for $r in jn:doc('truncated','rows')[] where $r.amount gt 500 return $r)";
+    for (final boolean firstHalf : new boolean[] {true, false}) {
+      try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory.resolve(DB))) {
+        if (database.existsResource(RESOURCE)) {
+          database.removeResource(RESOURCE);
+        }
+        database.createResource(
+            ResourceConfiguration.newBuilder(RESOURCE).buildPathSummary(false).customCommitTimestamps(true).build());
+        try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+            JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertArrayAsFirstChild();
+          insertRows(writer, firstHalf);
+          writer.commit("the same time", Instant.parse("2026-01-01T00:00:00Z"));
+        }
+      }
+      try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+          var context = SirixQueryContext.createWithJsonStore(store);
+          var chain = SirixCompileChain.createWithJsonStore(store)) {
+        assertEquals(count(firstHalf), run(chain, context, count));
+      }
+    }
+  }
+
   /** The chain keeps readers of the revision it answered for; they must be closed first (TXN-404). */
   private static void truncateToFirst(final JsonResourceSession session, final JsonNodeTrx writer) {
     try {
@@ -125,6 +158,11 @@ final class VectorizedAnswersAfterTruncateTest {
   }
 
   private static void commitRows(final JsonNodeTrx writer, final boolean firstHalf) {
+    insertRows(writer, firstHalf);
+    writer.commit();
+  }
+
+  private static void insertRows(final JsonNodeTrx writer, final boolean firstHalf) {
     final StringBuilder rows = new StringBuilder("[");
     for (int record = 0; record < RECORDS; record++) {
       rows.append(record == 0
@@ -141,7 +179,6 @@ final class VectorizedAnswersAfterTruncateTest {
     writer.remove();
     writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(rows.append(']').toString()),
         JsonNodeTrx.Commit.NO);
-    writer.commit();
   }
 
   private static String run(final SirixCompileChain chain, final SirixQueryContext context, final String query) {

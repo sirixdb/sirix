@@ -35,8 +35,16 @@ abstract class AbstractJsonPathWalker extends Walker {
 
   private final JsonDBStore jsonDBStore;
 
+  /** A document with fewer nodes keeps its scan. */
+  private final int minimumNodes;
+
   AbstractJsonPathWalker(final JsonDBStore jsonDBStore) {
+    this(jsonDBStore, MIN_NODE_NUMBER);
+  }
+
+  AbstractJsonPathWalker(final JsonDBStore jsonDBStore, final int minimumNodes) {
     this.jsonDBStore = jsonDBStore;
+    this.minimumNodes = minimumNodes;
   }
 
   /** The steps of an expression and the document or the context item they start from. */
@@ -114,7 +122,7 @@ abstract class AbstractJsonPathWalker extends Walker {
     final JsonResourceSession session = jsonCollection.getDatabase().beginResourceSession(revisionData.resourceName());
     final int revision = revisionData.probeRevision(jsonDBStore.implicitRevisions(), session);
     try (final var rtx = session.beginNodeReadOnlyTrx(revision)) {
-      if (DocumentNodeCount.estimate(rtx) < MIN_NODE_NUMBER) {
+      if (DocumentNodeCount.estimate(rtx) < minimumNodes) {
         return node;
       }
     }

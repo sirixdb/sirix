@@ -61,7 +61,25 @@ final class QryRows {
     }
   }
 
-  private static List<String> rows(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
+  /**
+   * The answers of the ordinary compile chain to several queries, one after the other on a store that
+   * stays open, as a server keeps it: what one query remembers is there for the next one. An updating
+   * query applies its changes and commits them.
+   */
+  static List<List<String>> wiredOnOneStore(final QryFixture fixture, final List<String> queries) throws Exception {
+    final List<List<String>> answers = new ArrayList<>(queries.size());
+    try (BasicJsonDBStore store = fixture.newStore();
+        SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+      for (final String query : queries) {
+        answers.add(rows(chain, ctx, query));
+      }
+    }
+    return answers;
+  }
+
+  /** The answer of {@code chain}, or the code of its error. */
+  static List<String> rows(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
     SequentialPipelineStrategy.setVectorizedExecutor(null);
     try {
       return texts(new Query(chain, query).evaluate(ctx));

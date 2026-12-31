@@ -30,6 +30,9 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -38,6 +41,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * A resource whose first revision holds one large subtree between two small neighbours, and the
@@ -133,11 +137,32 @@ public final class RemovalStore implements AutoCloseable {
   }
 
   private static Set<IndexDef> definitions(final IndexDef.DbType type) {
+    return definitions(type, List.of(IndexType.CAS, IndexType.PATH, IndexType.NAME));
+  }
+
+  private static Set<IndexDef> definitions(final IndexDef.DbType type, final List<IndexType> indexes) {
     final Set<IndexDef> definitions = new LinkedHashSet<>();
-    definitions.add(IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, type));
-    definitions.add(IndexDefs.createPathIdxDef(Set.of(), 0, type));
-    definitions.add(IndexDefs.createNameIdxDef(0, type));
+    for (final IndexType index : indexes) {
+      definitions.add(switch (index) {
+        case CAS -> IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 0, type);
+        case PATH -> IndexDefs.createPathIdxDef(Set.of(), 0, type);
+        case NAME -> IndexDefs.createNameIdxDef(0, type);
+        default -> throw new IllegalArgumentException("Not created here: " + index);
+      });
+    }
     return definitions;
+  }
+
+  /** Creates indexes over everything the transaction holds, in this order, without a commit. */
+  public void createIndexes(final NodeTrx trx, final List<IndexType> indexes) {
+    if (trx instanceof final XmlNodeTrx wtx) {
+      ((XmlResourceSession) session).getWtxIndexController(wtx.getRevisionNumber())
+                                    .createIndexes(definitions(IndexDef.DbType.XML, indexes), wtx);
+    } else {
+      final JsonNodeTrx wtx = (JsonNodeTrx) trx;
+      ((JsonResourceSession) session).getWtxIndexController(wtx.getRevisionNumber())
+                                     .createIndexes(definitions(IndexDef.DbType.JSON, indexes), wtx);
+    }
   }
 
   private static String json(final int records) {
@@ -248,6 +273,26 @@ public final class RemovalStore implements AutoCloseable {
       }
     }
     return indexed;
+  }
+
+  /**
+   * The bytes of the data file up to the last one that is not zero: the file grows in large steps.
+   */
+  public static long usedBytes(final Path path) {
+    try (final Stream<Path> files = Files.walk(path)) {
+      long used = 0;
+      for (final Path file : files.filter(file -> file.getFileName().toString().equals("sirix.data")).toList()) {
+        final byte[] bytes = Files.readAllBytes(file);
+        int length = bytes.length;
+        while (length > 0 && bytes[length - 1] == 0) {
+          length--;
+        }
+        used += length;
+      }
+      return used;
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
   }
 
   /** The entries that one kind of index gave. */

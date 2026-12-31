@@ -963,13 +963,13 @@ public final class ParallelBulkJsonImporter {
     // Materialise the PATH/CAS/NAME indexes: every chunk's tuples are drained, so one flush per
     // family builds each trie in a single pass, before the caller's commit persists it.
     for (final PathIndexBuilder pathIndexBuilder : pathIndexBuilders) {
-      pathIndexBuilder.finish();
+      pathIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
     for (final CASIndexBuilder casIndexBuilder : casIndexBuilders) {
-      casIndexBuilder.finish();
+      casIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
     for (final NameIndexBuilder nameIndexBuilder : nameIndexBuilders) {
-      nameIndexBuilder.finish();
+      nameIndexBuilder.finish(wtx::flushChangedPagesInOperationIfDue);
     }
 
     // Root array + document fixups, once, with GLOBAL counts.

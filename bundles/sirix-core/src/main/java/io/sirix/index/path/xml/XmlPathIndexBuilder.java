@@ -39,7 +39,7 @@ public final class XmlPathIndexBuilder extends AbstractXmlNodeVisitor implements
 
 
   @Override
-  public void finishIndexBuild() {
-    mPathIndexBuilder.finish();
+  public void finishIndexBuild(final Runnable flushIfDue) {
+    mPathIndexBuilder.finish(flushIfDue);
   }
 }

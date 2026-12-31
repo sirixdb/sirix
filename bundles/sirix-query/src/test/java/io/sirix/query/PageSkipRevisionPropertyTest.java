@@ -57,7 +57,7 @@ final class PageSkipRevisionPropertyTest {
     assertHistory(true, List.of(new Step(Change.APPEND, 70)));
   }
 
-  /** The bitmap that is kept belongs to the revision scanned last, here revision 1 and then 2. */
+  /** Revision 1 is scanned first and has its own pages; revision 2 has the field on one more. */
   @Example
   void aScanOfALaterRevisionLeavesThePagesOfThatRevision() throws IOException {
     final Path directory = Files.createTempDirectory("page-skip");
@@ -157,7 +157,8 @@ final class PageSkipRevisionPropertyTest {
     try (final var database = Databases.openJsonDatabase(path);
         final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
       return PageSkipRegistry.lookup(session.getResourceConfig().getResource().toString())
-                             .pagesForOrNull(field.hashCode());
+                             .pagesOf(field.hashCode(), session.getMostRecentRevisionNumber(),
+                                 session.getResourceConfig().getIncarnationId());
     }
   }
 

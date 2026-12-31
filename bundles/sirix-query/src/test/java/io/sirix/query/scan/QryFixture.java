@@ -24,6 +24,8 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.settings.VersioningType;
 
+import org.jspecify.annotations.Nullable;
+
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
@@ -54,6 +56,8 @@ public final class QryFixture {
   private final VersioningType versioning;
   private final StorageType storage;
   private final boolean pathSummary;
+  /** Whether resources have statistics for each path, or {@code null} for the store's default. */
+  private final @Nullable Boolean pathStatistics;
 
   public QryFixture(final Path dir, final String db) {
     this(dir, db, VersioningType.FULL, null, true);
@@ -65,11 +69,21 @@ public final class QryFixture {
    */
   public QryFixture(final Path dir, final String db, final VersioningType versioning, final StorageType storage,
       final boolean pathSummary) {
+    this(dir, db, versioning, storage, pathSummary, null);
+  }
+
+  /**
+   * @param pathStatistics whether resources are stored with statistics, or {@code null} for the
+   *        default
+   */
+  public QryFixture(final Path dir, final String db, final VersioningType versioning, final StorageType storage,
+      final boolean pathSummary, final @Nullable Boolean pathStatistics) {
     this.dir = Objects.requireNonNull(dir);
     this.db = Objects.requireNonNull(db);
     this.versioning = Objects.requireNonNull(versioning);
     this.storage = storage;
     this.pathSummary = pathSummary;
+    this.pathStatistics = pathStatistics;
   }
 
   public String db() {
@@ -94,6 +108,9 @@ public final class QryFixture {
   BasicJsonDBStore newStore() {
     final BasicJsonDBStore.Builder builder =
         BasicJsonDBStore.newBuilder().location(dir).buildPathSummary(pathSummary).versioningType(versioning);
+    if (pathStatistics != null) {
+      builder.buildPathStatistics(pathStatistics);
+    }
     if (storage != null) {
       builder.storageType(storage);
     }

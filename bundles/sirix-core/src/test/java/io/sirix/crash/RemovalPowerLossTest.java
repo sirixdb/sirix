@@ -16,6 +16,7 @@ import io.sirix.crash.PowerLossRecorder.Milestone;
 import io.sirix.crash.PowerLossRecorder.Op;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
 import io.sirix.crash.PowerLossSimulationTest.CrashCandidate;
+import io.sirix.index.IndexType;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -35,16 +36,17 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-710 with TXN-302: the power fails while a large subtree is removed or while the removal is
- * committed. The files then open at the revision before, whole, or at the one of the removal once
- * its commit may have reached them, and the next writer can remove the subtree. What a crash leaves
- * of a spill file means nothing.
+ * TXN-710 and TXN-711 with TXN-302: the power fails while a large subtree is removed, or while
+ * indexes are created, or while either is committed. The files then open at the revision before,
+ * whole, or at the one of the change once its commit may have reached them, and the next writer can
+ * make the change. What a crash leaves of a spill file means nothing.
  *
  * <p>
  * Instants are sampled; {@code -Dsirix.crash.run=true} takes every one.
@@ -86,9 +88,31 @@ final class RemovalPowerLossTest {
   @Verifies("TXN-710")
   @Verifies("TXN-302")
   @DisplayName("a power loss in the middle of a removal leaves the revision before whole")
+  void aPowerLossDuringARemovalLosesNothing(final Kind kind, final AfterCommitState mode) throws IOException {
+    losesNothing(kind, mode, kind.indexes()
+        ? INDEXED_RECORDS
+        : RECORDS, (store, wtx) -> store.change(wtx, Change.REMOVE));
+  }
+
+  static Stream<Arguments> creations() {
+    return removals().filter(arguments -> !((Kind) arguments.get()[0]).indexes());
+  }
+
+  @ParameterizedTest(name = "{0} {1}")
+  @MethodSource("creations")
+  @Verifies("TXN-711")
+  @Verifies("TXN-302")
+  @DisplayName("a power loss while indexes are created leaves the revision before whole and without them")
+  void aPowerLossDuringTheCreationOfIndexesLosesNothing(final Kind kind, final AfterCommitState mode)
+      throws IOException {
+    losesNothing(kind, mode, RECORDS,
+        (store, wtx) -> store.createIndexes(wtx, List.of(IndexType.CAS, IndexType.PATH, IndexType.NAME)));
+  }
+
   // Sonar S2093: the recorder has to stay installed until the store is closed.
   @SuppressWarnings("java:S2093")
-  void aPowerLossDuringARemovalLosesNothing(final Kind kind, final AfterCommitState mode) throws IOException {
+  private void losesNothing(final Kind kind, final AfterCommitState mode, final int records,
+      final BiConsumer<RemovalStore, NodeTrx> change) throws IOException {
     StorageEpochTestSupport.setPlainTransactionBound(16);
     final Path recorded = directory.resolve("recorded");
     final PowerLossRecorder recorder = new PowerLossRecorder();
@@ -96,16 +120,14 @@ final class RemovalPowerLossTest {
     final Content after;
     PowerLossRecordingStorage.install(recorded, recorder);
     try {
-      RemovalStore.create(recorded, kind, kind.indexes()
-          ? INDEXED_RECORDS
-          : RECORDS);
+      RemovalStore.create(recorded, kind, records);
       recorder.mark("import", 1);
       try (final RemovalStore store = RemovalStore.open(recorded, kind); final NodeTrx wtx = store.begin(mode)) {
         before = store.content(1);
-        store.change(wtx, Change.REMOVE);
-        assertTrue(StorageEpochTestSupport.rotatedEpochs(wtx) > 0, "pages left the memory during the removal");
+        change.accept(store, wtx);
+        assertTrue(StorageEpochTestSupport.rotatedEpochs(wtx) > 0, "pages left the memory during the change");
         wtx.commit();
-        recorder.mark("removal", 2);
+        recorder.mark("change", 2);
         after = store.content(2);
       }
     } finally {
@@ -118,7 +140,7 @@ final class RemovalPowerLossTest {
     final Set<Integer> found = new HashSet<>();
     for (final long instant : instants(milestones.getFirst().lastSeqInclusive() + 1, ops.size(), random)) {
       for (final CrashCandidate crash : crashes(ops, instant, random)) {
-        found.add(verify(recorded, kind, ops, milestones, crash, before, after));
+        found.add(verify(recorded, kind, ops, milestones, crash, before, after, change));
       }
     }
     assertEquals(Set.of(1, 2), found, "crashes on both sides of the commit");
@@ -161,7 +183,8 @@ final class RemovalPowerLossTest {
   }
 
   private int verify(final Path recorded, final Kind kind, final List<Op> ops, final List<Milestone> milestones,
-      final CrashCandidate crash, final Content before, final Content after) throws IOException {
+      final CrashCandidate crash, final Content before, final Content after,
+      final BiConsumer<RemovalStore, NodeTrx> change) throws IOException {
     final int least = PowerLossSimulationTest.effectiveAckedMilestone(milestones, ops, crash).acknowledgedRevision();
     final Path state = directory.resolve("state");
     PowerLossSimulationTest.writeStateDir(recorded, state, bytes(ops, TargetFile.DATA, crash),
@@ -174,11 +197,11 @@ final class RemovalPowerLossTest {
       assertEquals(before, store.content(1), "the revision before");
       if (newest == 1) {
         try (final NodeTrx wtx = store.begin(AfterCommitState.KEEP_OPEN)) {
-          store.change(wtx, Change.REMOVE);
+          change.accept(store, wtx);
           wtx.commit();
         }
       }
-      assertEquals(after, store.content(2), "the revision of the removal");
+      assertEquals(after, store.content(2), "the revision of the change");
       return newest;
     } catch (final RuntimeException | AssertionError failure) {
       throw new AssertionError(kind + ", power loss at " + crash.label() + " of " + ops.size(), failure);
