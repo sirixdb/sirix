@@ -107,6 +107,34 @@ Each resource timeline, including imported history, MUST have strictly increasin
 
 History MUST be returned newest-first over its requested revision range and preserve committed author, message and effective commit timestamp. For an imported revision whose timestamp was adjusted under FMT-402, history/metadata querying MUST also expose the original source timestamp distinctly from the effective timestamp. Original metadata MUST survive persistence, backup/restore and cold reopen. Timestamp-only history MUST use effective timestamps, expose them as epoch microseconds in the unit of VER-201 through an accessor whose name states that unit (`getHistoryTimestampsMicros`), and preserve the timeline positions of pruned revisions. The previous millisecond accessor name MUST NOT remain, so every caller fails to compile rather than silently reinterpreting the unit. Full metadata/content access to a pruned revision MUST fail explicitly instead of manufacturing a revision root.
 
+### VER-209 — Commit metadata belongs to its own revision
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`assignCommitMetadata`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java)
+- **Verified by:** [CommitMetadataConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CommitMetadataConformanceTest.java) (JSON and XML, every versioning type, cold reopen, automatic commits, revert, truncate, a failed attempt, bytes per commit); [CommitMetadataPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CommitMetadataPropertyTest.java) (random commits, reverts, truncates, users and reopens against a list as the model); [CommitMessageFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/CommitMessageFunctionTest.java); [ToolHandlersIntegrationTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ToolHandlersIntegrationTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The clause on automatic commits states what the engine did before: it labels them `autoCommit`. Stores written before this requirement keep the copied messages they hold; no reader can tell a copied message from a repeated one.
+
+The commit message, the author and the commit timestamp of a revision MUST describe the commit that
+published it, and MUST NOT be taken from the revision its content started from. That holds for a
+revision on top of the head, for one that publishes a revert, and for the first one after a truncate.
+
+- A commit without a message MUST have none: every interface reports it as absent, or in the form
+  that interface uses for an absent message. An empty message is a message and stays distinct from
+  none in the Java API.
+- The author MUST be the user of the session that committed.
+- An automatic commit MUST carry the message `autoCommit`, and a later explicit commit of the same
+  transaction MUST NOT inherit it.
+- A commit attempt that failed before publication MUST NOT leave its message to the retry.
+- A revision without a message MUST NOT store another revision's message: such a commit writes the
+  same number of bytes whatever message its predecessor has.
+
+The last-revert revision of FMT-209 is state of the resource and not metadata of one commit, so later
+revisions carry it forward. A revision committed before this requirement was implemented keeps the
+message it stored, because no commit overwrites data.
+
 ### VER-206 — Last-modified revision stamping
 
 - **Level:** MUST
@@ -143,34 +171,6 @@ For a page-bound record, updating either revision field without changing its enc
 MUST reuse its existing page-heap space. [LeafRevisionRepresentationTest](../bundles/sirix-core/src/test/java/io/sirix/node/LeafRevisionRepresentationTest.java) checks this work
 budget for boolean, null and namespace records with and without Dewey IDs, alongside exact
 values through widening, shrinking and materialization.
-
-### VER-209 — Commit metadata belongs to its own revision
-
-- **Level:** MUST
-- **Status:** partial
-- **Since:** 1.0
-- **Code:** [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`assignCommitMetadata`; [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java)
-- **Verified by:** [CommitMetadataConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CommitMetadataConformanceTest.java) (JSON and XML, every versioning type, cold reopen, automatic commits, revert, truncate, a failed attempt, bytes per commit); [CommitMetadataPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/CommitMetadataPropertyTest.java) (random commits, reverts, truncates, users and reopens against a list as the model); [CommitMessageFunctionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/CommitMessageFunctionTest.java); [ToolHandlersIntegrationTest.java](../bundles/sirix-mcp/src/test/java/io/sirix/mcp/ToolHandlersIntegrationTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt)
-- **Evidence class:** code+test (local execution)
-- **Gap/note:** The clause on automatic commits states what the engine did before: it labels them `autoCommit`. Stores written before this requirement keep the copied messages they hold; no reader can tell a copied message from a repeated one.
-
-The commit message, the author and the commit timestamp of a revision MUST describe the commit that
-published it, and MUST NOT be taken from the revision its content started from. That holds for a
-revision on top of the head, for one that publishes a revert, and for the first one after a truncate.
-
-- A commit without a message MUST have none: every interface reports it as absent, or in the form
-  that interface uses for an absent message. An empty message is a message and stays distinct from
-  none in the Java API.
-- The author MUST be the user of the session that committed.
-- An automatic commit MUST carry the message `autoCommit`, and a later explicit commit of the same
-  transaction MUST NOT inherit it.
-- A commit attempt that failed before publication MUST NOT leave its message to the retry.
-- A revision without a message MUST NOT store another revision's message: such a commit writes the
-  same number of bytes whatever message its predecessor has.
-
-The last-revert revision of FMT-209 is state of the resource and not metadata of one commit, so later
-revisions carry it forward. A revision committed before this requirement was implemented keeps the
-message it stored, because no commit overwrites data.
 
 ### VER-301 — Versioning-strategy equivalence
 
@@ -465,8 +465,8 @@ without a VALIDTIME index MUST NOT do more work per node than before.
 | VER-203 | See [VER-203 verification and gaps](#ver-203--ceiling-bounded-point-in-time-lookup) above. | partial |
 | VER-204 | [RevisionIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexTest.java) **Planned:** StrictTimestampLookupConformance: constant/regressing live clocks; imported equal/decreasing/increasing sequences and cascades; exact/between-timestamp floor lookup for adjusted times, separate original metadata queries, search threshold/tail/cold-rebuild and both overloads; independent strict-sequence oracle with the stated four-revision example. | designed |
 | VER-205 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`restoresJsonAndXmlAndPreservesHistoryAfterColdReopen` **Planned:** HistoryMetadataConformance: range/limit/invalid bounds, author/message escaping, microsecond-separated timestamps and tombstones; adjusted imports expose original and effective timestamps separately after cold reopen and backup/restore; timestamp-only history matches effective full-history values. | partial |
-| VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-209 | See [VER-209 verification](#ver-209--commit-metadata-belongs-to-its-own-revision). | partial |
+| VER-206 | See [VER-206 verification](#ver-206--last-modified-revision-stamping). | partial |
 | VER-301 | See [VER-301 verification and gaps](#ver-301--versioning-strategy-equivalence) above. | partial |
 | VER-302 | See [VER-302 verification](#ver-302--restore-window-is-not-retention) above. | partial |
 | VER-303 | [SparseRevisionHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/SparseRevisionHistoryTest.java); [RevisionRecordDurabilityFrontierTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionRecordDurabilityFrontierTest.java) | partial |

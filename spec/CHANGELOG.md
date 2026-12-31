@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
+  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
+  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+
+- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  A rename that gives descendants new path classes also moves their PATH and CAS postings.
+  No stored byte changes its form.
 - Add [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision).
   The message, author and timestamp of a revision describe the commit that published it. A commit
   without a message has none, also after a revert, a truncate, an automatic commit or a failed
@@ -30,13 +37,6 @@
   [REST-209](REST-api.md#rest-209--error-status-and-safe-response) answers such a refusal with 400.
   [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) refers to it for the place of a
   copied element. No stored byte changes.
-- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
-  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
-  expressions even when numeric path class keys remain stable. No stored byte changes its form.
-
-- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
-  A rename that gives descendants new path classes also moves their PATH and CAS postings.
-  No stored byte changes its form.
 - Add [JAPI-318](JAPI-java-api.md#japi-318--a-load-keeps-the-content-of-an-xml-document) and
   [JAPI-319](JAPI-java-api.md#japi-319--writing-out-an-xml-document-keeps-its-content), and amend
   [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). A load stores every text with
