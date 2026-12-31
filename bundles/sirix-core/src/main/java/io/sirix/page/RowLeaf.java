@@ -135,22 +135,6 @@ final class RowLeaf {
     return rows != null && rest == null;
   }
 
-  /** The records of the page, removed markers and those that are only in an overflow page included. */
-  int size(final long pageKey, final Map<Long, PageReference> references) {
-    final RowPage open = rows(pageKey);
-    int count = open.coveredSlots();
-    if (rest != null) {
-      count += rest.populatedSlotCount();
-    }
-    for (final long key : references.keySet()) {
-      final int slot = StorageEngineReader.recordPageOffset(key);
-      if (!open.covers(slot) && (rest == null || !rest.hasSlot(slot))) {
-        count++;
-      }
-    }
-    return count;
-  }
-
   void close() {
     final RowPage open = rows;
     if (open != null) {

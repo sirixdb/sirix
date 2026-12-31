@@ -5014,3 +5014,49 @@ writer stores one: every change adds at its start and takes the same away at its
 endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
 endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
 the mutant allocates one row that it does not read, once for the part."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "buildRegionTable"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/access/ResourceConfiguration;I[I[S[ILio/sirix/page/pax/RegionTable;Lio/sirix/page/row/RowSizeBound;)Lio/sirix/page/pax/RegionTable;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [1419]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "cb653997fb407a1db42f6961c984de2725ccd8ac"
+justification = """FMT-265: count > 0 becomes >= 0, which differs for a page without a number of its own column alone, and only where it
+has another region. RowSizeBound.addNumbers then clears its table once, takes no number and adds no column, so the
+bound, the choice and the image are the same. It is one constant step for that one input."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "writeSlottedPage"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Lio/sirix/node/BytesOut;Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/pax/RegionTable;ZLio/sirix/page/RowFormChoice;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [309]
+description = "replaced boolean return with false for io/sirix/page/PageKind$1::writeSlottedPage"
+kind = "equivalent"
+checked_at = "cb653997fb407a1db42f6961c984de2725ccd8ac"
+justification = """The mutant returns false where the method returns the constant false: the same program."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "writeSlottedPage"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Lio/sirix/node/BytesOut;Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/pax/RegionTable;ZLio/sirix/page/RowFormChoice;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [822]
+description = "replaced boolean return with false for io/sirix/page/PageKind$1::writeSlottedPage"
+kind = "equivalent"
+checked_at = "cb653997fb407a1db42f6961c984de2725ccd8ac"
+justification = """The mutant returns false where the method returns the constant false: the same program."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "writeSlottedPage"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Lio/sirix/node/BytesOut;Lio/sirix/page/KeyValueLeafPage;Ljava/lang/foreign/MemorySegment;Lio/sirix/page/pax/RegionTable;ZLio/sirix/page/RowFormChoice;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [865]
+description = "replaced boolean return with true for io/sirix/page/PageKind$1::writeSlottedPage"
+kind = "equivalent"
+checked_at = "cb653997fb407a1db42f6961c984de2725ccd8ac"
+justification = """The mutant returns true where the method returns the constant true: the same program."""

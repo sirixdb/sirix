@@ -137,6 +137,31 @@ final class PageSectionDiagCountersTest {
     assertRegionTableAccounting(before, after, 1);
   }
 
+  /** The sections are the whole image behind the kind, the version and the key, revision and index of the page. */
+  @Test
+  @DisplayName("the sections of a page add up to its image")
+  void theSectionsOfAPageAddUpToItsImage() {
+    final ResourceConfiguration config = newConfig();
+    final KeyValueLeafPage page = newPage(config, 0);
+    for (int slot = 0; slot < 40; slot++) {
+      writeNumber(page, slot, 100, 1_000L * slot);
+    }
+    final long[] before = PageSectionDiag.sectionBytes();
+    final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+    PageKind.KEYVALUELEAFPAGE.serializePage(config, sink, page, SerializationType.DATA);
+    final long[] sections = PageSectionDiag.sectionBytes();
+    page.close();
+    long sum = 0;
+    for (int section = 0; section < sections.length; section++) {
+      sections[section] -= before[section];
+      assertTrue(sections[section] >= 0, "section " + section + ": " + sections[section]);
+      sum += sections[section];
+    }
+    final int front = 1 + 2 + 1 + Integer.BYTES + 1;
+    assertEquals(sink.writePosition() - front, sum);
+    assertEquals(PageLayout.DISK_HEADER_BITMAP_SIZE, sections[0]);
+  }
+
   @Test
   @DisplayName("a document page is a full encode on the write path")
   void documentPageIsCountedAsOneFullEncode() {

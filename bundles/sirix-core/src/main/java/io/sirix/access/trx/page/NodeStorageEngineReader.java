@@ -2802,10 +2802,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             takeChecksums(fragmentRefs, fragment.olderFragmentChecksums());
           }
         }
-        if (i == 0) {
-          requireRequestedColumns(indexLogKey, fragments[0]);
-        }
       }
+      requireRequestedColumns(indexLogKey, fragments[0]);
       return fragments;
     } catch (final RuntimeException | Error failure) {
       try {

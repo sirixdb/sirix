@@ -143,6 +143,34 @@ final class NodeHistoryJoinedListsConformanceTest {
     return working;
   }
 
+  /** The entries of a run come in the place of whatever the slots had, also in overflow pages. Other slots keep theirs. */
+  @Test
+  void anEntryThatIsTakenHasNoOverflowPage() {
+    final Object[] entries = new Object[SLOTS];
+    for (int slot = 200; slot < 210; slot++) {
+      entries[slot] = new int[] {1, 5};
+    }
+    final KeyValueLeafPage page = read(UNSALTED, written(entries));
+    final KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, page.getRevision());
+    try {
+      final long first = PAGE_KEY * SLOTS;
+      for (final int slot : new int[] {8, 199, 200, 209, 210}) {
+        working.setPageReference(first + slot, new PageReference().setKey(4_096L + slot));
+      }
+      working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+      for (final int slot : new int[] {200, 209}) {
+        assertNull(working.getPageReference(first + slot), "slot " + slot);
+        assertArrayEquals(new int[] {1, 5}, inSlot(working, slot));
+      }
+      for (final int slot : new int[] {8, 199, 210}) {
+        assertEquals(4_096L + slot, working.getPageReference(first + slot).getKey());
+      }
+    } finally {
+      page.close();
+      working.close();
+    }
+  }
+
   private record Case(String what, int[] own) {
   }
 

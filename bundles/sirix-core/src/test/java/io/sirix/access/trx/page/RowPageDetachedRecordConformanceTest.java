@@ -11,6 +11,7 @@ import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.FlyweightNode;
@@ -158,5 +159,33 @@ final class RowPageDetachedRecordConformanceTest {
       }
     };
     assertEquals(write(versioning, false, removal), write(versioning, true, removal));
+  }
+
+  /** Who has a page can read its records with a reader that has read none yet. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theFirstRecordOfAReaderIsOneOfAPageThatItIsGiven(final VersioningType versioning) {
+    final Path file = directory.resolve("first");
+    Databases.createJsonDatabase(new DatabaseConfiguration(file));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(file)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
+      try (final JsonResourceSession session = database.beginResourceSession("r")) {
+        try (final ForcedForms _ = ForcedForms.rows(); final JsonNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":[1]},{\"a\":[2]}]"));
+        }
+        Databases.clearGlobalCaches();
+        try (final NodeStorageEngineReader reader = (NodeStorageEngineReader) session.beginStorageEngineReader()) {
+          final KeyValueLeafPage page = reader.acquireDocumentPage(0);
+          assertNotNull(page);
+          assertTrue(page.holdsRowsAlone());
+          for (long nodeKey = 0; nodeKey < 8; nodeKey++) {
+            final DataRecord dataRecord = reader.getValue(page, nodeKey);
+            assertNotNull(dataRecord);
+            assertEquals(nodeKey, dataRecord.getNodeKey());
+          }
+          assertTrue(PageGuard.release(page));
+        }
+      }
+    }
   }
 }

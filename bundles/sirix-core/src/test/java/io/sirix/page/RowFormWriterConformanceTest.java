@@ -20,6 +20,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -165,6 +166,48 @@ final class RowFormWriterConformanceTest {
     }
   }
 
+  /** An Integer or a Long, each with few different values, but far from those of the other type. */
+  private static byte[] numberOfEitherType(final int number) {
+    return RowRecordFixture.number(2 + number % 2, number % 2 * (1L << 61) + number % 7);
+  }
+
+  /**
+   * The numbers of a path are a column for each type, and the least size of the row form is that of these columns. As one
+   * column each number would need 62 bits, more than the slotted form has.
+   */
+  @Test
+  void theNumbersOfAPathAreAColumnForEachType() {
+    listen();
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_000; slot += 2) {
+      final long key = (PAGE << 10) + slot;
+      records.add(new RowRecordFixture(slot, 24, new long[] {1, key + 2, slot == 0
+          ? -1
+          : key - 2, key + 1, key + 1}, 1, 1, 0, 0, -1, 1, null));
+      records.add(new RowRecordFixture(slot + 1, NUMBER, new long[] {key, -1, -1, -1, -1}, 0, 0, 7, 7, -1, 1,
+          numberOfEitherType(slot / 2)));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(PAGE, 1, records)) {
+      page.setDocumentPageForms(forms(page, new ShapeAppender(ShapeTable.EMPTY), false));
+      write(RowPageFixture.CONFIG, page, false);
+      assertTrue(rows, declined);
+    }
+  }
+
+  @Test
+  void aPageCanHaveANumberInEverySlot() {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int slot = 0; slot < 1_024; slot++) {
+      records.add(new RowRecordFixture(slot, NUMBER, new long[] {(PAGE << 10) - 1, -1, -1, -1, -1}, 0, 0, 7, 7, -1, 1,
+          numberOfEitherType(slot)));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(PAGE, 1, records);
+        final KeyValueLeafPage same = RowPageFixture.page(PAGE, 1, records)) {
+      page.setDocumentPageForms(forms(page, new ShapeAppender(ShapeTable.EMPTY), false));
+      assertTrue(write(RowPageFixture.CONFIG, page, false).length <= slotted(same).length);
+    }
+  }
+
   private static byte[] slotted(final KeyValueLeafPage page) {
     PageKind.resetStickyCodecElectionForCurrentThread();
     return write(RowPageFixture.CONFIG, page, false);
@@ -212,6 +255,28 @@ final class RowFormWriterConformanceTest {
           }
         }
       }
+    }
+  }
+
+  /** The kind of a page in the file is no other way to write a page. */
+  @Test
+  void theKindOfARowPageWritesADocumentPage() {
+    try (final KeyValueLeafPage page = values(TEXT, false)) {
+      page.setDocumentPageForms(forms(page, new ShapeAppender(ShapeTable.EMPTY), true));
+      final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+      PageKind.ROW_PAGE.serializePage(SALTED, sink, page, SerializationType.DATA);
+      assertArrayEquals(rowImage(page, saltOf(page)), sink.toByteArray());
+    }
+  }
+
+  /** The counters that a page keeps beside its header are those of the header. A page that is not sure of them is not stored. */
+  @Test
+  void aPageWhoseCountersDifferFromItsHeaderIsNotWritten() {
+    try (final KeyValueLeafPage page = values(TEXT, true)) {
+      final MemorySegment header = page.getSlottedPage();
+      PageLayout.setHeapUsed(header, PageLayout.getHeapUsed(header) + 1);
+      assertThrows(AssertionError.class, () -> write(RowPageFixture.CONFIG, page, false));
+      PageLayout.setHeapUsed(header, PageLayout.getHeapUsed(header) - 1);
     }
   }
 
@@ -273,6 +338,7 @@ final class RowFormWriterConformanceTest {
       if (rows) {
         assertEquals(before, liveFrames(), "frames of regions that no page has");
       }
+      assertEquals(!rows, page.getRegionTable() != null, "the regions of the slotted form are for who reads the page next");
       page.close();
       if (round == 1) {
         first = liveFrames();

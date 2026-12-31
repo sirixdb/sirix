@@ -5643,10 +5643,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
    * @return primitive int array of populated slot indices in ascending order
    */
   public int[] populatedSlots() {
-    final RowLeaf leaf = rowLeaf;
-    if (leaf != null && holdsRowsAlone()) {
-      return slotsOf(leaf.rows(recordPageKey));
-    }
     // First pass: count populated slots using SIMD
     int count = populatedSlotCount();
 
@@ -5665,17 +5661,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         final int bit = Long.numberOfTrailingZeros(remaining);
         result[idx++] = baseSlot + bit;
         remaining &= remaining - 1; // Clear lowest set bit
-      }
-    }
-    return result;
-  }
-
-  private static int[] slotsOf(final RowPage rows) {
-    final int[] result = new int[rows.coveredSlots()];
-    int count = 0;
-    for (int slot = 0; count < result.length; slot++) {
-      if (rows.covers(slot)) {
-        result[count++] = slot;
       }
     }
     return result;
@@ -6133,8 +6118,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     final OverflowSlotSidecar sidecar = overflowSlotSidecar;
-    if (sidecar != null && sidecar.has(slotNumber)
-        && (slottedForm() == null || !PageLayout.isSlotPopulated(slottedPage, slotNumber))) {
+    // A slot has its record in the heap or beside it, never both.
+    if (sidecar != null && sidecar.has(slotNumber)) {
       final int oldTotalLength = sidecar.imageLength(slotNumber);
       if (oldTotalLength < PageLayout.DEWEY_ID_TRAILER_SIZE) {
         throw new IllegalStateException("Truncated side-slot Dewey trailer for slot " + slotNumber);
@@ -6410,9 +6395,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   @Override
   public int size() {
-    if (slottedPage == null && rowLeaf != null) {
-      return rowLeaf.size(recordPageKey, references);
-    }
     int count = getNumberOfNonNullEntries();
     if (references.isEmpty()) {
       return count;

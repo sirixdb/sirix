@@ -532,4 +532,18 @@ final class DocumentPageLookupTest {
       assertTrue(records > 0);
     }
   }
+
+  /** The first node of a document has the key 0. */
+  @Verifies("JAPI-119")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void theFirstPageIsLookedUpByItsFirstKey(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeStorageEngineReader reader = store.engineReader()) {
+      final KeyValueLeafPage page = reader.acquireDocumentPage(0);
+      assertNotNull(page);
+      assertEquals(0, page.getPageKey());
+      assertTrue(PageGuard.release(page));
+    }
+  }
 }

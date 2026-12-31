@@ -818,13 +818,14 @@ final class RowLeafConformanceTest {
         final long before = page.getActualMemorySize();
         final long made = RowLeaf.expandedPages();
         page.size();
+        page.populatedSlots();
         page.isReadable();
         assertEquals(made, RowLeaf.expandedPages());
         final MemorySegment frame = page.getSlottedPage();
         assertEquals(made + 1, RowLeaf.expandedPages());
         assertEquals(before + frame.byteSize(), page.getActualMemorySize());
         assertEquals(frame.address(), page.getSlottedPage().address());
-        page.populatedSlots();
+        assertArrayEquals(slotted.populatedSlots(), page.populatedSlots());
         assertEquals(made + 1, RowLeaf.expandedPages());
       } finally {
         page.close();

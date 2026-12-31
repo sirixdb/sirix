@@ -17,6 +17,7 @@ import io.sirix.cache.EmptyCache;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.exception.SirixCorruptionException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.format.ParentPageStores;
 import io.sirix.format.ParentPageStores.Transactions;
 import io.sirix.format.StoreFrames;
@@ -44,6 +45,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
@@ -163,6 +165,31 @@ final class OlderFragmentChecksumsColumnReadTest {
       frames.restore();
     }
     read(path, head, columnsAlone);
+  }
+
+  /** A chain that begins with another page than the one that is asked for has the columns of other records. */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void columnsOfAnotherPageAreRefused(final VersioningType versioning) {
+    final Path path = directory.resolve("store");
+    final int objects = 20 * OBJECTS;
+    try (final ForcedForms _ = FragmentForms.SLOTTED.force()) {
+      ParentPageStores.create(path, versioning, 4, objects, true);
+      ParentPageStores.run(path, objects, 7, Transactions.ONE_PER_COMMIT, 0, 0);
+    }
+    final PageReference head = longestChain(path, 4);
+    read(path, head, reader -> {
+      final PageReference next = reader.getLeafPageReference(1, 0, IndexType.DOCUMENT);
+      next.setKey(head.getKey());
+      next.copyHashFrom(head);
+      next.setPageFragments(new ArrayList<>(head.getPageFragments()));
+      final IndexLogKey nextPage = new IndexLogKey(IndexType.DOCUMENT, 1, 0, reader.getRevisionNumber());
+      final SirixIOException refusal =
+          assertThrows(SirixIOException.class, () -> reader.getRecordPageFragmentRegions(nextPage, STRINGS));
+      assertTrue(refusal.getMessage().contains("Expected record page 1 "), refusal.getMessage());
+      assertTrue(refusal.getMessage().contains("found record page 0 "), refusal.getMessage());
+      return 0;
+    });
   }
 
   /**

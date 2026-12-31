@@ -2,6 +2,7 @@ package io.sirix.page;
 
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
 import io.sirix.node.json.BooleanNode;
 import io.sirix.settings.Constants;
 import net.openhft.hashing.LongHashFunction;
@@ -50,6 +51,57 @@ class KeyValueLeafPageTest {
     if (arena != null) {
       arena.close();
       arena = null;
+    }
+  }
+
+  /** What a page says of its slots and their bytes, and that a page which is gone says there are none. */
+  @Test
+  void whatAPageSaysOfItsSlots() {
+    keyValueLeafPage.setSlot(new byte[] {1, 2, 3, 4}, 1);
+    keyValueLeafPage.setSlot(new byte[] {(byte) NodeKind.DELETE.getId(), 0}, 70);
+    final MemorySegment frame = keyValueLeafPage.slots();
+    assertNotNull(frame);
+    assertArrayEquals(new int[] {1, 70}, keyValueLeafPage.populatedSlots());
+    assertEquals(2, keyValueLeafPage.size());
+    assertFalse(keyValueLeafPage.isRemovedMarker(0));
+    assertFalse(keyValueLeafPage.isRemovedMarker(1));
+    assertTrue(keyValueLeafPage.isRemovedMarker(70));
+    assertFalse(keyValueLeafPage.hasOverflowForm(0, NodeKind.OBJECT_NAMED_STRING.getId()), "a slot without a record");
+    assertTrue(keyValueLeafPage.getUsedSlotsSize() >= 6);
+    assertEquals(PageLayout.getHeapUsed(frame), keyValueLeafPage.getUsedSlotsSize());
+    assertEquals(PageLayout.HEAP_START + PageLayout.getHeapEnd(frame), keyValueLeafPage.getSlotMemoryByteSize());
+
+    final long[] marks = new long[Constants.NDP_NODE_COUNT / Long.SIZE];
+    assertFalse(keyValueLeafPage.hasPreservationSlots());
+    assertArrayEquals(marks, keyValueLeafPage.getPreservationBitmap());
+    keyValueLeafPage.markSlotForPreservation(67);
+    marks[1] = 1L << 3;
+    assertTrue(keyValueLeafPage.hasPreservationSlots());
+    assertArrayEquals(marks, keyValueLeafPage.getPreservationBitmap());
+
+    keyValueLeafPage.close();
+    assertNull(keyValueLeafPage.slots());
+    assertNull(keyValueLeafPage.getPreservationBitmap());
+    assertFalse(keyValueLeafPage.hasPreservationSlots());
+    assertEquals(0, keyValueLeafPage.getUsedSlotsSize());
+    assertEquals(0, keyValueLeafPage.getSlotMemoryByteSize());
+  }
+
+  /** A slot that is to be taken over from the page before keeps the record that it has got since. */
+  @Test
+  void aSlotWithARecordIsNotTakenOver() {
+    final ResourceConfiguration configuration = new ResourceConfiguration.Builder("testResource").build();
+    try (KeyValueLeafPage before =
+        new KeyValueLeafPage(1L, IndexType.DOCUMENT, configuration, 1, arena.allocate(SIXTYFOUR_KB), null)) {
+      before.setSlot(new byte[] {1, 1, 1, 1}, 4);
+      before.setSlot(new byte[] {2, 2, 2, 2}, 5);
+      keyValueLeafPage.setCompletePageRef(before);
+      keyValueLeafPage.setSlot(new byte[] {3, 3, 3, 3}, 4);
+      keyValueLeafPage.markSlotForPreservation(4);
+      keyValueLeafPage.markSlotForPreservation(5);
+      keyValueLeafPage.addReferences(configuration);
+      assertArrayEquals(new byte[] {3, 3, 3, 3}, keyValueLeafPage.getSlotAsByteArray(4));
+      assertArrayEquals(new byte[] {2, 2, 2, 2}, keyValueLeafPage.getSlotAsByteArray(5));
     }
   }
 
