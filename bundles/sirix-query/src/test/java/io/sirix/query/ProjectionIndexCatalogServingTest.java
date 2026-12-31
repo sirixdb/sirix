@@ -3638,8 +3638,8 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   @Test
   @Verifies("TXN-914")
   void unrepresentablePredicatePreservesDocumentError() throws IOException {
-    verifyUnsupportedShape("[{\"Aa\":[]},{\"Aa\":2}]",
-        "count(for $r in $d[] where $r.Aa = 1 return $r)", "ERROR:err:FOTY0012");
+    verifyUnsupportedShape("[{\"Aa\":[]},{\"Aa\":2}]", "count(for $r in $d[] where $r.Aa = 1 return $r)",
+        "ERROR:err:FOTY0012");
   }
 
   private void verifyUnsupportedShape(final String json, final String expression, final String expected)
@@ -3647,8 +3647,9 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
     query("jn:store('json-path1','shape.jn','[]')");
     query("let $d := jn:doc('json-path1','shape.jn') "
         + "let $i := jn:create-projection-index($d,'/[]',('/[]/Aa'),('long')) return sdb:commit($d)");
-    try (final BasicJsonDBStore store =
-        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
+    try (
+        final BasicJsonDBStore store =
+            BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
         final SirixCompileChain generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
@@ -3657,7 +3658,8 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
         session.getNodeTrx().ifPresent(writer -> writer.close());
         JsonNewVersion.store(session, json);
         final int revision = session.getMostRecentRevisionNumber();
-        final String expressionQuery = "let $d := jn:doc('json-path1','shape.jn'," + revision + ") return " + expression;
+        final String expressionQuery =
+            "let $d := jn:doc('json-path1','shape.jn'," + revision + ") return " + expression;
         Assertions.assertEquals(expected, queryOutcome(generic, ctx, expressionQuery));
         Assertions.assertEquals(expected, queryOutcome(chain, ctx, expressionQuery), "automatic routing");
         final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, revision, 2);
