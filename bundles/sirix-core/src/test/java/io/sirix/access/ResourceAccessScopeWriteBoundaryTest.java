@@ -115,12 +115,14 @@ final class ResourceAccessScopeWriteBoundaryTest {
     final RecordingPolicy policy = new RecordingPolicy() {
       @Override
       public void checkDatabase(final Path database, final boolean write) {
-        if (write) throw new Refusal("database write");
+        if (write)
+          throw new Refusal("database write");
       }
 
       @Override
       public void checkResource(final Path database, final String resource, final boolean write) {
-        if (write) throw new Refusal("resource write");
+        if (write)
+          throw new Refusal("resource write");
       }
 
       @Override
@@ -145,7 +147,8 @@ final class ResourceAccessScopeWriteBoundaryTest {
           assertThrows(Refusal.class, ResourceAccessScope::checkServerFile);
           assertThrows(Refusal.class,
               () -> Databases.createJsonDatabase(new DatabaseConfiguration(staged.resolve("other"))));
-          try (final var db = Databases.openJsonDatabase(target); final var session = db.beginResourceSession(RESOURCE)) {
+          try (final var db = Databases.openJsonDatabase(target);
+              final var session = db.beginResourceSession(RESOURCE)) {
             assertThrows(Refusal.class, () -> session.beginNodeTrx());
           }
         });

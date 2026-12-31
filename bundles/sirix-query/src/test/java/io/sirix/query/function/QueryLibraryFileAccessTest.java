@@ -58,10 +58,13 @@ final class QueryLibraryFileAccessTest {
   private static final class NoFiles implements ResourceAccessScope.Policy {
     @Override
     public void checkDatabase(final Path database, final boolean write) {}
+
     @Override
     public void checkResource(final Path database, final String resource, final boolean write) {}
+
     @Override
     public void checkWrite() {}
+
     @Override
     public void checkServerFile() {
       throw new IllegalStateException("Server files refused");
@@ -72,8 +75,10 @@ final class QueryLibraryFileAccessTest {
     Class.forName(SirixCompileChain.class.getName());
     final Path source = Path.of(Query.class.getProtectionDomain().getCodeSource().getLocation().toURI());
     try (final JarFile library = new JarFile(source.toFile())) {
-      for (final String name : library.stream().map(entry -> entry.getName())
-          .filter(name -> name.startsWith("io/brackit/query/") && name.endsWith(".class")).toList()) {
+      for (final String name : library.stream()
+                                      .map(entry -> entry.getName())
+                                      .filter(name -> name.startsWith("io/brackit/query/") && name.endsWith(".class"))
+                                      .toList()) {
         Class.forName(name.substring(0, name.length() - 6).replace('/', '.'));
       }
     }
@@ -92,7 +97,8 @@ final class QueryLibraryFileAccessTest {
     return "'" + name.replace("'", "''") + "'";
   }
 
-  private record Call(String identity, String query) {}
+  private record Call(String identity, String query) {
+  }
 
   private static List<Call> calls(final String name) {
     final List<Call> calls = new ArrayList<>();
@@ -103,8 +109,9 @@ final class QueryLibraryFileAccessTest {
         for (int i = 0; i < arguments.length; i++) {
           arguments[i] = argument(parameters[i], name);
         }
-        calls.add(new Call(function.getNamespaceURI() + "#" + function.getLocalName(), "declare namespace sweep='" + function.getNamespaceURI() + "'; sweep:"
-            + function.getLocalName() + "(" + String.join(",", arguments) + ")"));
+        calls.add(new Call(function.getNamespaceURI() + "#" + function.getLocalName(),
+            "declare namespace sweep='" + function.getNamespaceURI() + "'; sweep:" + function.getLocalName() + "("
+                + String.join(",", arguments) + ")"));
       }
     });
     return calls;
@@ -117,10 +124,11 @@ final class QueryLibraryFileAccessTest {
 
   private String execute(final String query) {
     SirixFiles.recursiveRemove(directory.resolve("data"));
-    try (final var nodes = contentOnly(XmlDBStore.class,
-        BasicXmlDBStore.newBuilder().location(directory.resolve("data")).build());
-        final var items = contentOnly(JsonDBStore.class,
-            BasicJsonDBStore.newBuilder().location(directory.resolve("data")).build());
+    try (
+        final var nodes =
+            contentOnly(XmlDBStore.class, BasicXmlDBStore.newBuilder().location(directory.resolve("data")).build());
+        final var items =
+            contentOnly(JsonDBStore.class, BasicJsonDBStore.newBuilder().location(directory.resolve("data")).build());
         final var context = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(nodes, items,
             SirixQueryContext.CommitStrategy.AUTO);
         final var chain = SirixCompileChain.createWithNodeAndJsonStore(nodes, items)) {
@@ -131,7 +139,8 @@ final class QueryLibraryFileAccessTest {
             final var serializer = new StringSerializer(new PrintWriter(output))) {
           for (int i = 0; i < 128; i++) {
             final Item item = iterator.next();
-            if (item == null) break;
+            if (item == null)
+              break;
             serializer.serialize(item);
           }
         }
@@ -148,7 +157,8 @@ final class QueryLibraryFileAccessTest {
       for (final Path path : entries.toList()) {
         final List<Byte> bytes = new ArrayList<>();
         if (Files.isRegularFile(path)) {
-          for (final byte value : Files.readAllBytes(path)) bytes.add(value);
+          for (final byte value : Files.readAllBytes(path))
+            bytes.add(value);
         }
         result.put(root.relativize(path).toString(), bytes);
       }
@@ -166,7 +176,9 @@ final class QueryLibraryFileAccessTest {
       connections.incrementAndGet();
       final byte[] response = ("<a>" + MARKER + "</a>").getBytes();
       exchange.sendResponseHeaders(200, response.length);
-      try (final var output = exchange.getResponseBody()) { output.write(response); }
+      try (final var output = exchange.getResponseBody()) {
+        output.write(response);
+      }
       exchange.close();
     });
     listener.start();
@@ -178,8 +190,8 @@ final class QueryLibraryFileAccessTest {
       final Path folder = Files.createDirectory(fixtures.resolve("folder"));
       Files.writeString(folder.resolve(MARKER), MARKER);
       final String content = "<a>" + MARKER + "</a>";
-      final List<String> names = List.of(marker.toString(), marker.toUri().toString(), json.toString(), folder.toString(),
-          missing.toString(), "http://127.0.0.1:" + listener.getAddress().getPort() + "/");
+      final List<String> names = List.of(marker.toString(), marker.toUri().toString(), json.toString(),
+          folder.toString(), missing.toString(), "http://127.0.0.1:" + listener.getAddress().getPort() + "/");
       final Set<String> detected = new HashSet<>();
       boolean read = false;
       boolean written = false;
@@ -203,15 +215,16 @@ final class QueryLibraryFileAccessTest {
           final int positiveConnections = connections.get();
           final String positive = execute(query);
           if (positive.contains(MARKER) || !before.equals(snapshot(fixtures))
-              || connections.get() > positiveConnections) detected.add(call.identity());
+              || connections.get() > positiveConnections)
+            detected.add(call.identity());
           read |= positive.contains(MARKER);
           written |= !before.equals(snapshot(fixtures));
           count++;
         }
       }
       for (final String known : List.of(IOFun.IO_NSURI + "#read", IOFun.IO_NSURI + "#write",
-          IOFun.IO_NSURI + "#writeline", IOFun.IO_NSURI + "#ls", Bits.BIT_NSURI + "#mkdir",
-          Bits.BIT_NSURI + "#load", JSONFun.JSON_NSURI + "#load", XMLFun.XML_NSURI + "#serialize")) {
+          IOFun.IO_NSURI + "#writeline", IOFun.IO_NSURI + "#ls", Bits.BIT_NSURI + "#mkdir", Bits.BIT_NSURI + "#load",
+          JSONFun.JSON_NSURI + "#load", XMLFun.XML_NSURI + "#serialize")) {
         assertTrue(detected.contains(known), "unbound sweep detects " + known);
       }
       assertTrue(count > 100);
