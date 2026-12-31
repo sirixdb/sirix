@@ -1483,7 +1483,7 @@ public final class ProjectionIndexBuilder {
               inOrderLane.containerKey = -1;
             }
           }
-        } else if (!arrayElementRoot) {
+        } else {
           extractRow(rtx, matchKey);
         }
         rtx.moveTo(matchKey);

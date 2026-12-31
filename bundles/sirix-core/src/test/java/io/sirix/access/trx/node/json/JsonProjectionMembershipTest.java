@@ -306,10 +306,22 @@ class JsonProjectionMembershipTest {
             assertTrue(writer.moveToFirstChild());
             final long row = writer.getNodeKey();
             if (!initiallyPresent) {
+              // First edit seeds the listener before the path class for tags exists.
+              assertTrue(writer.moveTo(object));
+              assertTrue(moveToMember(writer, "other"));
+              writer.insertNumberValueAsFirstChild(9);
+              assertTrue(writer.moveTo(row));
               writer.insertObjectRecordAsFirstChild("tags", new ArrayValue());
+              final long tags = writer.getNodeKey();
+              writer.commit();
+              final var empty = singlePage(session, 2, definition);
+              assertEquals(1L, empty.presenceColumnBits(1)[0] & 1L);
+              assertTrue(empty.columnUnrepresentable(1));
+              assertEquals(0, empty.stringSetCountColumn(2)[0]);
+              assertTrue(writer.moveTo(tags));
               writer.insertStringValueAsFirstChild("before");
               writer.commit();
-              checkNamedArrayColumns(session, 2, definition, "before");
+              checkNamedArrayColumns(session, 3, definition, "before");
             }
             assertTrue(writer.moveTo(row));
             assertTrue(moveToMember(writer, "tags"));
@@ -341,6 +353,39 @@ class JsonProjectionMembershipTest {
         });
       }
     }
+  }
+
+  @Test
+  void newFieldPathAfterUnrelatedEdit() throws Exception {
+    withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+      final var definition = IndexDefs.createProjectionIdxDef(parse("/records/[]", PathParser.Type.JSON),
+          List.of(parse("/records/[]/value", PathParser.Type.JSON), parse("/records/[]/late", PathParser.Type.JSON)),
+          List.of(Type.LON, Type.LON), 0, IndexDef.DbType.JSON);
+      try (final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"records\":[{\"value\":7}],\"other\":[]}"),
+            JsonNodeTrx.Commit.NO);
+        final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+        controller.createIndexes(Set.of(definition), writer);
+        writer.commit();
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        final long object = writer.getNodeKey();
+        assertTrue(moveToMember(writer, "other"));
+        writer.insertNumberValueAsFirstChild(9);
+        assertTrue(writer.moveTo(object));
+        assertTrue(moveToMember(writer, "records"));
+        assertTrue(writer.moveToFirstChild());
+        writer.insertObjectRecordAsFirstChild("late", new NumberValue(42));
+        writer.commit();
+      }
+      final var before = singlePage(session, 1, definition);
+      assertEquals(0L, before.presenceColumnBits(1)[0] & 1L);
+      final var after = singlePage(session, 2, definition);
+      assertEquals(1, after.getRowCount());
+      assertEquals(7, after.numericColumn(0)[0]);
+      assertEquals(1L, after.presenceColumnBits(1)[0] & 1L);
+      assertEquals(42, after.numericColumn(1)[0]);
+    });
   }
 
   private static void checkNamedArrayColumns(final JsonResourceSession session, final int revision,
