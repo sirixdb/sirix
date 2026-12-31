@@ -238,3 +238,14 @@ class DeweyPage:
         self.max_key = c.i64()
         self.level = c.u8()
         c.finish("the Dewey page")
+
+
+class ValuePage:
+    """FMT-274: a dictionary number -> its trie, each with the largest key and the height."""
+
+    def __init__(self, page: Page):
+        require(page.kind == VALUE, "a value page of another kind")
+        c = page.cursor
+        self.refs = bitmap_container(c)
+        self.tries = {s: (c.uvarint(), c.u8()) for s in self.refs}
+        c.finish("the value page")

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import struct
+import sys
+import zlib
 from decimal import Decimal
 
 from leaf import (ARRAY, ATTRIBUTE, BOOLEAN_VALUE, COMMENT, ELEMENT, FIELDS, INSTRUCTION, JSON_DOCUMENT, NAMED_ARRAY,
@@ -10,8 +12,13 @@ from leaf import (ARRAY, ATTRIBUTE, BOOLEAN_VALUE, COMMENT, ELEMENT, FIELDS, INS
                   NUMBER_VALUE, OBJECT, STRING_VALUE, TEXT, XML_DOCUMENT, record_fields, Record)
 from wire import Cursor, require
 
+# A number may have more digits than Python turns into text by default.
+sys.set_int_max_str_digits(0)
 DELETED = 5
 OUTSIDE_NUMBER = 0x7F
+# The dictionaries of names. JSON has one.
+OBJECT_NAMES = ATTRIBUTE_NAMES = 0
+ELEMENT_NAMES, NAMESPACE_NAMES, INSTRUCTION_NAMES = 1, 2, 3
 
 
 def double_text(x: float, digits: str | None = None) -> str:
@@ -70,6 +77,13 @@ def json_string(s: str) -> str:
     return '"' + "".join(_JSON.get(ch) or (f"\\u{ord(ch):04x}" if ord(ch) < 32 else ch) for ch in s) + '"'
 
 
+def _one(c: Cursor) -> bytes:
+    """The bytes of the next varint."""
+    start = c.i
+    c.uvarint()
+    return c.b[start:c.i]
+
+
 class Document:
     """The records of one revision with the names they use."""
 
@@ -88,11 +102,11 @@ class Document:
         return record
 
     def _from_outside(self, key: int, place: tuple) -> Record:
-        """A record whose whole image lies on an overflow page: [kind:u8] and the fields one after the other."""
+        """A record on an overflow page: its kind and its fields one after the other, without a table."""
         raw = self.outside(place)
         record = Record(key, raw[0])
         record.raw = raw
-        require(record.kind in (STRING_VALUE, TEXT, COMMENT, ATTRIBUTE, INSTRUCTION, NUMBER_VALUE),
+        require(record.kind in FIELDS and "value" in FIELDS[record.kind],
                 f"a record of kind {record.kind} on an overflow page")
         c = Cursor(raw, 1)
         for name in FIELDS[record.kind]:
@@ -104,26 +118,36 @@ class Document:
                 record.fields[name] = record_fields(record.kind, key, name, raw[start:c.i])
         return record
 
+    def _value(self, key: int) -> bytes:
+        """The stored value of a node. A named node with a value elsewhere keeps the byte 2 or 0x7f in its place."""
+        record = self.node(key)
+        raw = record.fields["value"]
+        if record.kind in (NAMED_STRING, NAMED_NUMBER) and record.raw is None:
+            if raw[0] == (2 if record.kind == NAMED_STRING else OUTSIDE_NUMBER):
+                require(raw in (b"\2\0", b"\x7f"), "bytes in the place of a value that lies elsewhere")
+                place = self.nodes[key][1]
+                require(place is not None, "a value outside of its page without a reference")
+                other = self._from_outside(key, place)
+                require(all(other.fields[f] == record.fields[f] for f in FIELDS[record.kind] if f != "value"),
+                        "the two copies of a record with its value outside differ")
+                return other.fields["value"]
+        return raw
+
     def content(self, key: int) -> bytes:
         """The text of a string, a text, a comment, an attribute or an instruction."""
         record = self.node(key)
-        _, place, leaf = self.nodes[key]
+        leaf = self.nodes[key][2]
         if record.elided is not None:
             raw, packed = record.elided[1]
         else:
-            c = Cursor(record.fields["value"])
-            form, length = c.u8(), c.svarint()
-            require(form in (0, 1, 2), f"text form {form}")
-            if form == 2:
-                require(length == 0, "a text outside of its page that has a length")
-                c.finish("a text outside of its page")
-                require(place is not None, "a text outside of its page without a reference")
-                c = Cursor(self.outside(place))
-                raw, packed = c.take(c.left()), False
-            else:
-                raw, packed = c.take(length), form == 1
+            c = Cursor(self._value(key))
+            form = c.u8()
+            require(form in (0, 1), f"text form {form}")
+            raw, packed = c.take(c.svarint()), form == 1
             c.finish("a text")
-        if packed:
+        if packed and record.kind in (TEXT, COMMENT, ATTRIBUTE, INSTRUCTION):
+            raw = zlib.decompress(raw)  # The same byte 1 says FSST in JSON and zlib in XML.
+        elif packed:
             raw = self.symbols(leaf).unpack(raw)
         return raw
 
@@ -138,11 +162,7 @@ class Document:
         record = self.node(key)
         if record.elided is not None:
             return str(record.elided[1])
-        raw = record.fields["value"]
-        if raw[0] == OUTSIDE_NUMBER:
-            require(len(raw) == 1, "a number outside of its page with bytes")
-            raw = self.outside(self.nodes[key][1])
-        return number_text(raw)
+        return number_text(self._value(key))
 
     def boolean(self, key: int) -> str:
         record = self.node(key)
@@ -173,7 +193,7 @@ class Document:
             kind = node.kind
             require((kind >= NAMED_BOOLEAN) == named, f"node {key} of kind {kind} in this place")
             if named:
-                out.append(json_string(self.names[0][node.fields["name"]]) + ":")
+                out.append(json_string(self.names[OBJECT_NAMES][node.fields["name"]]) + ":")
             if kind in (OBJECT, NAMED_OBJECT, ARRAY, NAMED_ARRAY):
                 is_object = kind in (OBJECT, NAMED_OBJECT)
                 out.append("{" if is_object else "[")
@@ -207,7 +227,7 @@ class Document:
     def lists(self, key: int) -> tuple:
         """The attributes and the namespaces of an element: two counts, each with its keys behind it."""
         c = Cursor(self.node(key).fields["lists"])
-        out = tuple([key + c.svarint() for _ in range(c.svarint())] for _ in range(2))
+        out = tuple([record_fields(ELEMENT, key, "first", _one(c)) for _ in range(c.svarint())] for _ in range(2))
         c.finish("the attributes and namespaces of an element")
         return out
 
@@ -224,19 +244,19 @@ class Document:
             if node.fields.get("right") is not None:
                 work.append(node.fields["right"])
             if node.kind == ELEMENT:
-                name = self._name(node, 0)
+                name = self._name(node, ELEMENT_NAMES)
                 attributes, namespaces = self.lists(key)
                 out.append("<" + name)
                 for n in namespaces:
                     space = self.node(n)
                     require(space.kind == NAMESPACE, "a namespace of another kind")
                     prefix = space.fields["prefix"]
-                    out.append(" xmlns" + (":" + self.names[1][prefix] if prefix != -1 else ""))
-                    out.append(f'="{self._escape(self.names[1][space.fields["uri"]], True)}"')
+                    out.append(" xmlns" + (":" + self.names[NAMESPACE_NAMES][prefix] if prefix != -1 else ""))
+                    out.append(f'="{self._escape(self.names[NAMESPACE_NAMES][space.fields["uri"]], True)}"')
                 for a in attributes:
                     attribute = self.node(a)
                     require(attribute.kind == ATTRIBUTE, "an attribute of another kind")
-                    out.append(f' {self._name(attribute, 2)}="{self._escape(self.content(a).decode(), True)}"')
+                    out.append(f' {self._name(attribute, ATTRIBUTE_NAMES)}="{self._escape(self.content(a).decode(), True)}"')
                 if node.fields["first"] is None:
                     out.append("/>")
                 else:
@@ -248,5 +268,5 @@ class Document:
                 out.append(f"<!--{self.content(key).decode()}-->")
             else:
                 require(node.kind == INSTRUCTION, f"node {key} of kind {node.kind} in an XML document")
-                out.append(f"<?{self._name(node, 3)} {self.content(key).decode()}?>")
+                out.append(f"<?{self._name(node, INSTRUCTION_NAMES)} {self.content(key).decode()}?>")
         return "".join(out)

@@ -14,18 +14,43 @@ DOCUMENT_INDEX, PATH_SUMMARY_INDEX, NAME_INDEX, DEWEY_INDEX, VECTOR_INDEX, VALUE
 
 
 def overflow_payload(image: bytes) -> bytes:
-    """FMT-216: [length:i32][bytes], or with flag 1 [length:i32][codec:u8][stored length:i32][bytes]."""
+    """FMT-216."""
     page = Page(image)
     require(page.kind == pages.OVERFLOW, "an overflow reference that names another page")
     c = page.cursor
     n = c.i32()
     if page.flags & 0x01:
-        codec = c.u8()
-        out = decode(codec, c.take(c.i32()), n)
+        stored = c.i32()
+        out = decode(c.u8(), c.take(stored), n)
     else:
         out = c.take(n)
     c.finish("an overflow page")
     return out
+
+
+class Symbols:
+    """A string table (kind 36): [length:i32][number of symbols:u8][their lengths:u8][their bytes]."""
+
+    def __init__(self, raw: bytes):
+        c = Cursor(raw)
+        require(c.u8() == 36, "a string table of another kind")
+        require(c.i32() == c.left(), "a string table of another length")
+        lengths = c.take(c.u8())
+        require(all(1 <= n <= 8 for n in lengths), "a symbol that is not 1 to 8 bytes long")
+        self.symbols = [c.take(n) for n in lengths]
+        c.finish("a string table")
+
+    def unpack(self, raw: bytes) -> bytes:
+        c, out = Cursor(raw), bytearray()
+        require(c.u8() == 1, "a packed string without its mark")
+        while c.left():
+            code = c.u8()
+            if code == 255:
+                out += c.take(1)
+            else:
+                require(code < len(self.symbols), "a code without a symbol")
+                out += self.symbols[code]
+        return bytes(out)
 
 
 class Resource:
@@ -34,6 +59,7 @@ class Resource:
         self.cache = {}
         self.reached = {}
         self.roots = {}
+        self.tables = {}
 
     def page(self, reference: Reference) -> Page:
         return self._page(reference.key, reference.hash)
@@ -132,6 +158,8 @@ class Resource:
         if not hasattr(page, "names"):
             page.names = pages.NamePage(page)
         for number, ref in page.names.refs.items():
+            if number >= len(page.names.levels):
+                continue  # The root of a NAME index: its slot is the number of dictionaries plus its own number.
             found = out[number] = {}
             for key, (record, place, _) in self.records(ref, page.names.levels[number], NAME_INDEX).items():
                 raw = record.raw if place is None else self.outside(place)
@@ -149,5 +177,17 @@ class Resource:
         document = Document(nodes, self.names(root), self.outside, self.symbols)
         return document.json() if nodes[0][0].kind == JSON_DOCUMENT else document.xml()
 
-    def symbols(self, leaf: Leaf):
-        raise FormatError("a string that FSST made")
+    def symbols(self, leaf: Leaf) -> Symbols:
+        """The string table a record page names: a record of the first dictionary of the value page."""
+        require(leaf.symbols is not None, "a packed string on a page without a string table")
+        if leaf.symbols not in self.tables:
+            newest = self.root(self.store.count - 1)
+            page = pages.ValuePage(Page(self.page(newest.refs[pages.VALUE_SLOT]).image))
+            _, level = page.tries[0]
+            key = leaf.symbols
+            for k, ref in self.trie(page.refs[0], level, VALUE_INDEX):
+                if k == key >> 10:
+                    record, place, _ = self.record_page(k, ref, VALUE_INDEX)[key]
+                    self.tables[key] = Symbols(record.raw if place is None else self.outside(place))
+            require(key in self.tables, f"string table {key} is not there")
+        return self.tables[leaf.symbols]

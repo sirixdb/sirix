@@ -8,7 +8,8 @@ from codecs_page import LZ77, decode
 from wire import Cursor, bits_lsb, require
 
 NUMBER, STRING, NAME_KEY, BOOLEAN, SKETCH, BOUNDS, ORDINAL, DOUBLE = 0, 1, 4, 5, 8, 9, 10, 11
-PLAIN, TEMPORAL, GLOBAL = "plain", "temporal", "global"
+# From this width on a lane holds the values themselves in 64 bits, not their distance from the smallest.
+WHOLE_WIDTH = 63
 
 
 def region_table(c: Cursor) -> dict:
@@ -88,7 +89,11 @@ def numbers(raw: bytes, bounds: bytes | None) -> Column:
     if encoding in (6, 7):
         require(encoding == 6 or bounds is not None, "a number column without its bounds")
         for tag, count, low, high in _short_bounds(c) if encoding == 6 else _bounds(bounds):
-            column.add(tag, [low + v for v in _packed(c, count, (high - low).bit_length())])
+            width = (high - low).bit_length()
+            if width >= WHOLE_WIDTH:
+                column.add(tag, [c.i64() for _ in range(count)])
+            else:
+                column.add(tag, [low + v for v in _packed(c, count, width)])
     elif encoding in (2, 3, 4, 5):
         count, low, high = c.i32(), c.i64(), c.i64()
         base, width = (c.i64(), c.u8()) if encoding < 4 else (0, 0)
