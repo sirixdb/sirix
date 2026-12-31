@@ -21,7 +21,7 @@ public final class LaneAgent {
       throws ClassNotFoundException, IOException {
     FrameOperationLimit.raise(instrumentation);
     if (arguments != null && !arguments.isEmpty()) {
-      UninstrumentedClasses.record(instrumentation, Path.of(arguments));
+      UninstrumentedClasses.recordIn(instrumentation, Path.of(arguments));
     }
     StreamingCompletionAgent.install(instrumentation);
   }

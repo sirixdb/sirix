@@ -12,6 +12,8 @@ import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -26,28 +28,23 @@ public final class UninstrumentedClasses {
   private static final String TRANSFORMER = "org.pitest.coverage.CoverageTransformer";
   private static final int CLASS_NAME_SLOT = 2;
 
-  private static volatile @Nullable Path file;
+  private static final AtomicReference<Path> FILE = new AtomicReference<>();
 
   private UninstrumentedClasses() {}
 
   /** Creates the file, so that a process that could not write it does not start. */
-  static void record(final Instrumentation instrumentation, final Path target)
+  static void recordIn(final Instrumentation instrumentation, final Path target)
       throws ClassNotFoundException, IOException {
-    final Path parent = target.toAbsolutePath().getParent();
-    if (parent != null) {
-      Files.createDirectories(parent);
-    }
+    Files.createDirectories(
+        Objects.requireNonNull(target.toAbsolutePath().getParent(), "the record must be in a directory"));
     Files.writeString(target, "", StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-    file = target;
+    FILE.set(target);
     LoadTimeChange.apply(instrumentation, TRANSFORMER, UninstrumentedClasses::withRecordedFailures);
   }
 
   /** Called from PIT's changed coverage agent, which then fails as it would have without the call. */
   public static void failed(final String className, final Throwable failure) {
-    final Path target = file;
-    if (target == null) {
-      return;
-    }
+    final Path target = Objects.requireNonNull(FILE.get(), "set before PIT's coverage agent is changed");
     final String line = className.replace('/', '.') + '\t' + failure.toString().replaceAll("\\s+", " ") + '\n';
     try {
       Files.writeString(target, line, StandardOpenOption.APPEND);

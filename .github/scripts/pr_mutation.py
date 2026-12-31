@@ -124,6 +124,7 @@ GENERATED_SHAPES = ('K1_NULL_CHECK_INTRINSIC', 'K2_STATE_MACHINE_ENTRY', 'K3_SUS
 # and discarded every finished mutant. The STREAM listener flushes each analysed class as it
 # arrives; the reporter falls back to it and tolerates a record torn by the kill (CONV-202).
 STREAM_FILE = 'mutations-stream.xml'
+REPORT_FILE = 'report/mutations.xml'  # PIT's own report, in a module's output directory
 # The classes PIT could not instrument, as the lane's agent recorded them beside PIT's report.
 UNINSTRUMENTED_FILE = 'uninstrumented.tsv'
 DAEMON_JVM_ARGS = '-Xmx2g'
@@ -2064,7 +2065,7 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
         return {**result, 'error': 'Unknown module; refusing to execute PIT'}
     directory = output / module
     directory.mkdir(parents=True, exist_ok=True)
-    report = directory / 'report/mutations.xml'
+    report = directory / REPORT_FILE
     stream = directory / 'report' / STREAM_FILE
     uninstrumented = directory / 'report' / UNINSTRUMENTED_FILE
     census = directory / CENSUS_FILE
@@ -2117,28 +2118,38 @@ def pit_completed_without_mutants(log):
     return statistics == [0] or not statistics and prescan and skipped
 
 
-def attach_evidence(result, directory, index, restrict, module_root):
-    """Read what one PIT run left in `directory` into its result: statuses, censuses, completion."""
-    executed = result['executed']
+def attach_statuses(result, directory, index, restrict, module_root):
+    """Read the statuses of the classes PIT instrumented; true when an intact report holds no mutant.
+
+    Without the agent's record nothing tells which statuses are measurements, so none is taken
+    (CONV-205).
+    """
     unmeasured = dict(recorded_instrumentation(result))
     try:
         current = uninstrumented_classes(directory, module_root, index)
-    except (OSError, ValueError, UnicodeError) as error:
+    except (OSError, ValueError) as error:
         message = f'Instrumentation record unavailable or invalid: {reason(error)}'
         result.setdefault('completion_rejections', {})['instrumentation_record'] = message
         if result['state'] == 'complete':
             result.update(state='not measured', error=message)
-        if (executed is True or (directory / 'report/mutations.xml').exists()
+        if (result['executed'] is True or (directory / REPORT_FILE).exists()
                 or (directory / 'report' / STREAM_FILE).exists()):
             result.update(build_report([], index, allow_empty=True))
         empty_report = False
     else:
         current.update(unmeasured)
         unmeasured = current
-        empty_report = attach_report(result, directory / 'report/mutations.xml', index,
+        empty_report = attach_report(result, directory / REPORT_FILE, index,
                                      directory / 'report' / STREAM_FILE, unmeasured)
     if unmeasured:
         refuse_uninstrumented(result, unmeasured, restrict)
+    return empty_report
+
+
+def attach_evidence(result, directory, index, restrict, module_root):
+    """Read what one PIT run left in `directory` into its result: statuses, censuses, completion."""
+    executed = result['executed']
+    empty_report = attach_statuses(result, directory, index, restrict, module_root)
     if restrict:
         attach_census(result, directory / CENSUS_FILE, index)
     attach_generated(result, directory / GENERATED_CENSUS_FILE)

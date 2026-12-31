@@ -2,6 +2,7 @@
 
 PIT's statuses describe test coverage only after the lane agent records instrumentation success.
 """
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -222,6 +223,39 @@ class UninstrumentedClassInPartsTest(unittest.TestCase):
         self.assertEqual((code, module['state']), (1, 'not measured'))
         self.assertEqual(module['total'], 0)
         self.assertIn('instrumentation_record', module['completion_rejections'])
+
+    def test_a_part_whose_recorded_failures_are_damaged_is_unusable(self):
+        # The part said what it could not measure; a judge that cannot read that must not guess.
+        good = {'reason': CAUSE, 'changed_lines': [10]}
+        damaged = [('uninstrumented', value) for value in (
+            ['a.Foo'], {'a Foo': good}, {'a.Foo': CAUSE}, {'a.Foo': {**good, 'reason': ''}},
+            {'a.Foo': {'reason': CAUSE}}, {'a.Foo': {**good, 'changed_lines': [0]}},
+            {'a.Foo': {**good, 'changed_lines': '10'}})]
+        damaged += [('completion_rejections', value) for value in (['uninstrumented'], {'uninstrumented': 1})]
+        for field, value in damaged:
+            with self.subTest(field=field, value=value), checkout() as work:
+                work.mutants = [('KILLED', 10, 'Foo', 1), ('KILLED', 21, 'Other', 3)]
+                work.analyse(CHANGED)
+                path = work.evidence / 'pr-mutation-part-1/results.json'
+                results = json.loads(path.read_text())
+                results['modules'][0][field] = value
+                path.write_text(json.dumps(results))
+                code, results, _ = work.judge(CHANGED)
+                self.assertEqual((code, results['modules'][0]['state']), (1, 'error'))
+                self.assertIn('the evidence of the part is unusable', results['modules'][0]['error'])
+                self.assertIn('invalid recorded', results['modules'][0]['error'])
+
+
+# @Verifies("CONV-203")
+class UninstrumentedClassOfflineTest(unittest.TestCase):
+
+    def test_a_run_without_a_record_gives_the_local_check_no_status(self):
+        with lane() as work:
+            work.run([mutant('KILLED', 11)], record=None)
+            report = work.output / 'sirix-core/report/mutations.xml'
+            evidence, = mutation.load_evidence([report], [], {('a', 'Foo.java'): {11}})
+        self.assertEqual(evidence.records, [])
+        self.assertIn('instrumentation_record', evidence.completion.rejections)
 
 
 if __name__ == '__main__':
