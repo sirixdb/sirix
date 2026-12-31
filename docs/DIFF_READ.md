@@ -56,8 +56,8 @@ crossover changes that default. The body must be identical across sources:
 operation labels and intermediate values do not define endpoint entries.
 The computed path uses immutable page/fragment identity or conservative slot
 comparison where sufficient, not equal ROLLING hashes alone. No per-request
-computation lock serializes independent diffs. Closing a connection cancels
-its own worker and releases its readers without publishing a diff cache or
+computation lock serializes independent diffs. Closing a connection, also
+before its worker starts, cancels its own worker and releases its readers without publishing a diff cache or
 rewriting a sidecar. Ordinary GET without `diffAgainst` and the existing
 flat `/diff` remain available.
 
