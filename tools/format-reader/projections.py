@@ -19,6 +19,7 @@ SUMMARIES = 1 << 44
 BLOOM_TAILS = SUMMARIES + BLOOM_BLOCKS
 FLAGS = 1 << 45
 SORTED = 1 << 46
+PROOFS = SORTED + (4 << 32)
 TAILS = SORTED + FLAGS
 ORDER = 1 << 50
 
@@ -346,3 +347,196 @@ class Projection:
                     c.i64()
         c.finish("the rows of an open tail")
         return n
+
+    def derived(self):
+        """Reads every slot that is neither metadata nor a row group. Returns how many there are of each family."""
+        seen = {}
+        self.families = {}
+        for slot in self.slots:
+            family = self.family(slot)
+            if family:
+                read = getattr(self, "_" + family)
+                self.families.setdefault(family, {})[slot] = read(slot)
+                seen[family] = seen.get(family, 0) + 1
+        return seen
+
+    def family(self, slot: int) -> str | None:
+        if slot < 0:
+            return "locator"
+        if 16 <= slot < 1 << 16:
+            return "bloom_manifest"
+        if slot < FENCES:
+            require(slot == 0 or slot >= 1 << 16, f"unknown slot {slot}")
+            return None
+        for start, name in ((ORDER, "order"), (TAILS, None), (SORTED + (6 << 32), "separator"),
+                            (SORTED + (5 << 32), "extrema"), (PROOFS, "proof"), (SORTED + (3 << 32), "bounds"),
+                            (SORTED + (2 << 32), "group_summary"), (SORTED + (1 << 32), "directory"),
+                            (SORTED, "sorted_leaf"), (FLAGS, "flag_summary"), (BLOOM_TAILS, "bloom_tail"),
+                            (SUMMARIES, "value_summary"), (BLOOM_BLOCKS, "bloom_block"), (FENCES, "fence")):
+            if slot >= start:
+                return name
+        return None
+
+    def _locator(self, slot: int):
+        c = Cursor(self.slots[slot][0])
+        require(c.u8() == 0, "a locator of another version")
+        out = c.i32()
+        c.finish("a locator")
+        return out
+
+    def _order(self, slot: int):
+        value = self.slots[slot][0]
+        require(value[0] == 1 and len(value) <= 1 + (1 << 14), "an order label without its mark")
+        return value[1:]
+
+    def _bloom_manifest(self, slot: int):
+        c = Cursor(self.blob(slot))
+        require(c.u32() == 0x464D4250 and c.u8() == 1, "no manifest of Bloom filters")
+        out = c.i32(), c.i32(), c.i32(), c.i32()
+        c.finish("a manifest of Bloom filters")
+        require(out[2] == 256 and out[3] == (out[1] + 255) // 256, "a manifest with another number of chunks")
+        return out
+
+    def _bloom_block(self, slot: int):
+        c = Cursor(self.blob(slot))
+        require(c.u32() == 0x50424C4D and c.u8() == 0 and c.i32() == 256, "no block of Bloom filters")
+        ends = [c.i32() for _ in range(257)]
+        raw = c.take(c.left())
+        require(ends[0] == 0 and ends == sorted(ends) and ends[-1] == len(raw), "a block of another length")
+        return [Segment(raw[a:b], 0, STRING_DICT, 0, STRING_BLOOM) for a, b in zip(ends, ends[1:]) if b > a]
+
+    def _bloom_tail(self, slot: int):
+        return Segment(self.blob(slot), 0, STRING_DICT, 0, STRING_BLOOM)
+
+    def _value_summary(self, slot: int):
+        c = Cursor(self.blob(slot))
+        require(c.u32() == 0x43534950, "no summary of values")
+        missing = c.u8()
+        require(missing <= 1, "a summary of another version")
+        out = []
+        for _ in range(c.u16()):
+            size = c.u16()
+            out.append((None if size == 0xFFFF else c.take(size), c.i64()))
+        c.finish("a summary of values")
+        require(any(v is None for v, _ in out) == bool(missing), "a summary whose version says something else")
+        return out
+
+    def _flag_summary(self, slot: int):
+        c = Cursor(self.blob(slot))
+        if slot == FLAGS + (1 << 20):
+            require(c.u32() == 0x53464950 and c.u8() == 1, "no head of the flag summaries")
+            out = c.u8(), c.u8(), c.u8(), c.i32(), c.i32(), c.i32()
+            c.finish("the head of the flag summaries")
+            require(out[0] == len(self.columns) and out[1:3] == (32, 0), "flag summaries of other columns")
+            return out
+        raw = c.take(c.left())
+        require(len(raw) % (len(self.columns) + 1) == 0, "a flag summary of another length")
+        return raw
+
+    def _proof(self, slot: int):
+        c = Cursor(self.blob(slot))
+        require(c.u32() == 0x31504E50 and c.i32() == 6, "no numeric proof")
+        if slot == PROOFS + (1 << 32) - 1:
+            require(c.i32() == len(self.columns), "proofs of other columns")
+            c.finish("the head of the numeric proofs")
+            return None
+        column, chunk = c.i32(), c.i32()
+        require(slot == PROOFS + (column << 18) + chunk, "a proof in the place of another")
+        proven = c.u64()
+        out = []
+        for i in range(64):
+            entry = c.u64(), c.i64(), c.i64(), c.i32(), c.i32()
+            require(proven >> i & 1 or entry == (0, 0, 0, 0, 0), "an entry that is not proven and not zero")
+            if proven >> i & 1:
+                out.append((chunk * 64 + i + 1, column, entry))
+        c.finish("a numeric proof")
+        return out
+
+    def _fence(self, slot: int):
+        c = Cursor(self.blob(slot))
+        if slot == FENCES + (1 << 20):
+            require(c.u32() == 0x4F464950 and c.u8() == 1 and c.take(3) == bytes(3), "no head of the fences")
+            out = [c.i32() for _ in range(6)], [c.i32() for _ in range(25)]
+            c.finish("the head of the fences")
+            return out
+        out = []
+        while c.left():
+            first, last, following, before, owner = c.i64(), c.i64(), c.i32(), c.i32(), c.i32()
+            skip = [c.i32() for _ in range(25)]
+            upper, free = c.i64(), c.i32()
+            require(c.i32() == 0, "spare bytes of a fence that are not zero")
+            out.append((first, last, following, before, owner, skip, upper, free, [c.i32() for _ in range(25)]))
+        require(len(out) <= 32, "a chunk of more than 32 fences")
+        return out
+
+    def _sorted_leaf(self, slot: int):
+        return sorted_rows(self.blob(slot))
+
+    _group_summary = _separator = _sorted_leaf
+
+    def _directory(self, slot: int):
+        c = Cursor(self.blob(slot))
+        if slot != SORTED + (1 << 32):
+            return sorted_rows(self.blob(slot))
+        require(c.u32() == 0x31445350 and c.u8() == 6, "no head of a sorted view")
+        out = c.u8(), c.i32(), c.i32(), c.i32(), c.i32(), c.i64(), c.i64(), c.take(c.u8())
+        c.finish("the head of a sorted view")
+        return out
+
+    def _bounds(self, slot: int):
+        c = Cursor(self.blob(slot))
+        require(c.u32() == 0x31425350 and c.u8() == 2 and c.u8() == 4 and c.u16() == 0, "no bounds of a sorted view")
+        flags = c.u64()
+        require(flags >> 32 == 0 and flags >> 16 & ~flags & 0xFFFF == 0, "flags of the bounds")
+        out = flags, [(c.i64(), c.i64()) for _ in range(16)]
+        c.finish("the bounds of a sorted view")
+        return out
+
+    def _extrema(self, slot: int):
+        if slot != SORTED + (5 << 32):
+            return sorted_rows(self.blob(slot))
+        c = Cursor(self.blob(slot))
+        require(c.u32() == 0x414D5347, "no head of the group extrema")
+        out = c.i32(), c.i32(), c.i32(), c.i64()
+        c.finish("the head of the group extrema")
+        return out
+
+
+def sorted_rows(raw: bytes) -> list:
+    """PSL1: (key, payload) of a chunk of a sorted view, of a directory node or of a summary."""
+    c = Cursor(raw)
+    require(c.u32() == 0x314C5350, "no sorted rows")
+    scheme, n = c.u8(), c.u16()
+    require(1 <= n <= 256, "a chunk of too many rows")
+    if scheme == 1:
+        prefix = c.take(c.u16())
+        ends = [c.i32() for _ in range(n + 1)]
+        require(ends[0] == c.i and ends[-1] == len(raw), "sorted rows of another length")
+        out = []
+        for end in ends[1:]:
+            size, payload = c.u16(), c.u16()
+            out.append((prefix + c.take(size), c.take(payload)))
+            require(c.i == end, "a sorted row of another length")
+    else:
+        require(scheme == 2, f"unknown sorted rows {scheme}")
+        entries, words, value_width, record_width = c.u16(), c.u8(), c.u8(), c.u8()
+        require(words <= 4 and value_width <= 8 and record_width <= 8, "the head of sorted columns")
+        low, high, record = c.i64(), c.i64(), c.u64()
+        columns = [(c.u8(), c.u64()) for _ in range(words)]
+        ends = [c.u16() for _ in range(entries + 1)]
+        raw_entries = c.take(ends[-1])
+        names = [raw_entries[a:b] for a, b in zip(ends, ends[1:])]
+        ids = list(c.take(n)) if entries > 1 else [0] * n
+
+        def lane(width):
+            return [int.from_bytes(c.take(width), "little") for _ in range(n)]
+
+        values, records = [low + v for v in lane(value_width)], [record + v for v in lane(record_width)]
+        payloads = [[(base + v) & (1 << 64) - 1 for v in lane(width)] for width, base in columns]
+        require((min(values), max(values)) == (low, high), "other extremes than a sorted chunk says")
+        out = [(names[i] + b"\1" + (v + (1 << 63)).to_bytes(8, "big") + r.to_bytes(8, "big"),
+                b"".join(p[k].to_bytes(8, "little") for p in payloads))
+               for k, (i, v, r) in enumerate(zip(ids, values, records))]
+        c.finish("sorted columns")
+    require(all(a[0] < b[0] for a, b in zip(out, out[1:])), "sorted rows out of order")
+    return out
