@@ -308,8 +308,16 @@ public enum PageKind {
               + overlongEntries.cardinality() + ", count=" + overlongEntrySize);
         }
         if (overlongEntrySize > 0) {
-          source.skip((long) overlongEntrySize
-              * (Long.BYTES + OverflowReferences.hashBytes(OverflowReferences.readForm(source))));
+          final int form = OverflowReferences.readForm(source);
+          final int width = OverflowReferences.readKeyWidth(source, "record page", recordPageKey);
+          final int hashBytes = OverflowReferences.hashBytes(form);
+          OverflowReferences.requireKeyBytes(source, overlongEntrySize, width + hashBytes, "record page", recordPageKey);
+          long keyBits = 0;
+          for (int i = 0; i < overlongEntrySize; i++) {
+            keyBits |= OverflowReferences.readKey(source, width, "record page", recordPageKey);
+            source.skip(hashBytes);
+          }
+          OverflowReferences.checkKeyWidth(width, keyBits, "record page", recordPageKey);
         }
         final int sideSlotCount = hasOverflowSlotSidecar
             ? skipOverflowSlotSidecar(source, recordPageKey, overlongEntries, slotBitmap)
@@ -1522,18 +1530,32 @@ public enum PageKind {
           throw new SirixIOException("overlong-entry bitmap/count mismatch on page " + recordPageKey + ": bitmap="
               + overlongEntriesBitmap.cardinality() + ", count=" + overlongEntrySize);
         }
+        final int overflowHashForm;
+        final int overflowKeyWidth;
+        if (overlongEntrySize > 0) {
+          overflowHashForm = OverflowReferences.readForm(source);
+          overflowKeyWidth = OverflowReferences.readKeyWidth(source, "record page", recordPageKey);
+          OverflowReferences.requireKeyBytes(source, overlongEntrySize,
+              overflowKeyWidth + OverflowReferences.hashBytes(overflowHashForm), "record page", recordPageKey);
+        } else {
+          overflowHashForm = SerializationType.HASH_FORM_NONE;
+          overflowKeyWidth = 0;
+        }
         final Map<Long, PageReference> references = new LinkedHashMap<>(overlongEntrySize);
-        final int overflowHashForm = overlongEntrySize == 0
-            ? SerializationType.HASH_FORM_NONE
-            : OverflowReferences.readForm(source);
+        long overflowKeyBits = 0;
         var setBit = -1;
         for (int index = 0; index < overlongEntrySize; index++) {
           setBit = overlongEntriesBitmap.nextSetBit(setBit + 1);
           final long key = (recordPageKey << Constants.NDP_NODE_COUNT_EXPONENT) + setBit;
           final PageReference reference = new PageReference();
-          reference.setKey(source.readLong());
+          final long overflowKey = OverflowReferences.readKey(source, overflowKeyWidth, "record page", recordPageKey);
+          overflowKeyBits |= overflowKey;
+          reference.setKey(overflowKey);
           OverflowReferences.readHash(source, overflowHashForm, reference);
           references.put(key, reference);
+        }
+        if (overlongEntrySize > 0) {
+          OverflowReferences.checkKeyWidth(overflowKeyWidth, overflowKeyBits, "record page", recordPageKey);
         }
 
         // Create the page before decoding the optional sidecar so its packed native storage owns
@@ -2118,19 +2140,26 @@ public enum PageKind {
       var overlongEntriesBitmap = new BitSet(Constants.NDP_NODE_COUNT);
       final var overlongEntriesSortedByKey = references.entrySet().stream().sorted(Map.Entry.comparingByKey()).toList();
 
+      long frameBits = 0;
+      boolean hasHash = false;
       for (final Map.Entry<Long, PageReference> entry : overlongEntriesSortedByKey) {
         final var pageOffset = StorageEngineReader.recordPageOffset(entry.getKey());
         overlongEntriesBitmap.set(pageOffset);
+        final PageReference reference = entry.getValue();
+        frameBits |= OverflowReferences.frameNumber(reference.getKey());
+        hasHash |= reference.hasHash();
       }
       SerializationType.serializeBitSet(sink, overlongEntriesBitmap);
       sink.writeInt(overlongEntriesSortedByKey.size());
       if (overlongEntriesSortedByKey.isEmpty()) {
         return;
       }
-      final int form = OverflowReferences.form(references.values());
+      final int form = hasHash ? SerializationType.HASH_FORM_XXH3_64 : SerializationType.HASH_FORM_NONE;
       sink.writeByte((byte) form);
+      final int width = OverflowReferences.keyWidth(frameBits);
+      sink.writeByte((byte) width);
       for (final var entry : overlongEntriesSortedByKey) {
-        sink.writeLong(entry.getValue().getKey());
+        OverflowReferences.writeKey(sink, width, entry.getValue().getKey());
         OverflowReferences.writeHash(sink, form, entry.getValue());
       }
     }

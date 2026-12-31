@@ -240,6 +240,24 @@ final class RAMStorageContractTest {
   }
 
   @Test
+  void pageKeysAreAlignedAndUnalignedAliasesAreRefused() {
+    final ResourceConfiguration configuration = configuration("aligned", UUID.randomUUID());
+    final RAMStorage storage = new RAMStorage(configuration);
+    try (Writer writer = storage.createWriter(); BytesOut<MemorySegment> bytes = Bytes.elasticHeapByteBuffer()) {
+      final PageReference first = new PageReference();
+      final PageReference second = new PageReference();
+      writer.write(configuration, first, revisionRoot(123L), bytes);
+      writer.write(configuration, second, revisionRoot(456L), bytes);
+      assertEquals(0, first.getKey() % Writer.PAGE_FRAGMENT_BYTE_ALIGN);
+      assertEquals(first.getKey() + Writer.PAGE_FRAGMENT_BYTE_ALIGN, second.getKey());
+      assertEquals(123L, ((RevisionRootPage) writer.read(first, configuration)).getRevisionTimestampMicros());
+      assertEquals(456L, ((RevisionRootPage) writer.read(second, configuration)).getRevisionTimestampMicros());
+      final PageReference alias = new PageReference().setKey(first.getKey() + 1);
+      assertThrows(SirixIOException.class, () -> writer.read(alias, configuration));
+    }
+  }
+
+  @Test
   void unknownKeysFailInsteadOfReturningNothing() {
     final RAMStorage storage = new RAMStorage(configuration("unknown", UUID.randomUUID()));
     try (Reader reader = storage.createReader()) {

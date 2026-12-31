@@ -31,7 +31,7 @@ tests = ["io.sirix.access.trx.node.json.UnstorableNumberTest"]
 
 [[association]]
 class = "io.sirix.io.ram.RAMStorage"
-tests = ["io.sirix.io.ram.RAMStorageTruncateToTest"]
+tests = ["io.sirix.io.ram.RAMStorageTruncateToTest", "io.sirix.io.ram.RAMStorageContractTest"]
 
 # TXN-310/311 span writer construction, commit attempts, persisted history and reopen.
 [[association]]
@@ -1464,11 +1464,15 @@ tests = ["io.sirix.format.ReferenceCountConformanceTest"]
 
 [[association]]
 class = "io.sirix.node.ByteArrayBytesIn"
-tests = ["io.sirix.page.MetadataPageLengthsConformanceTest"]
+tests = ["io.sirix.page.MetadataPageLengthsConformanceTest", "io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest"]
 
 [[association]]
 class = "io.sirix.node.MemorySegmentBytesIn"
-tests = ["io.sirix.page.MetadataPageLengthsConformanceTest"]
+tests = ["io.sirix.page.MetadataPageLengthsConformanceTest", "io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest"]
+
+[[association]]
+class = "io.sirix.node.BytesIn"
+tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest"]
 
 [[association]]
 class = "io.sirix.page.NodeHistoryEncoder"
@@ -1476,7 +1480,7 @@ tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.format.OlderF
 
 [[association]]
 class = "io.sirix.page.OverflowReferences"
-tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest"]
+tests = ["io.sirix.page.NodeHistoryPageConformanceTest", "io.sirix.page.NodeHistoryPageRefusalConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest"]
 
 
 # VER-402, CONF-112, QRY-910: the XML valid-time suites are named after the requirements, not the classes.

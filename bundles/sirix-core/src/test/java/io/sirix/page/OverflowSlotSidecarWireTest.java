@@ -175,6 +175,94 @@ final class OverflowSlotSidecarWireTest {
     }
   }
 
+  @ParameterizedTest(name = "chunked={0}")
+  @ValueSource(booleans = {false, true})
+  @Verifies("FMT-249")
+  void malformedFrameNumbersAreRefusedInFullAndColumnReaders(final boolean chunked) {
+    final ResourceConfiguration config = config();
+    final SidecarFixture fixture = fixture(config);
+    final byte[] wire;
+    try {
+      wire = serialize(config, fixture.page(), chunked);
+    } finally {
+      fixture.page().close();
+    }
+    final int widthOffset = locateSidecar(wire).hashForm() + 1;
+    for (final int badWidth : new int[] {0, 9, 255}) {
+      final byte[] damaged = wire.clone();
+      damaged[widthOffset] = (byte) badWidth;
+      assertThrows(SirixIOException.class, () -> deserialize(config, damaged));
+      assertThrows(SirixIOException.class, () -> deserializeRegionsOnly(config, damaged));
+    }
+    final byte[] truncated = Arrays.copyOf(wire, widthOffset + 2);
+    assertThrows(SirixIOException.class, () -> deserialize(config, truncated));
+    assertThrows(SirixIOException.class, () -> deserializeRegionsOnly(config, truncated));
+    final byte[] zero = wire.clone();
+    Arrays.fill(zero, widthOffset + 1, widthOffset + 3, (byte) 0);
+    assertThrows(SirixIOException.class, () -> deserialize(config, zero));
+    assertThrows(SirixIOException.class, () -> deserializeRegionsOnly(config, zero));
+    final byte[] overwide = new byte[wire.length + 3];
+    System.arraycopy(wire, 0, overwide, 0, widthOffset);
+    overwide[widthOffset] = 3;
+    int from = widthOffset + 1;
+    int to = from;
+    for (int i = 0; i < 3; i++) {
+      System.arraycopy(wire, from, overwide, to, 2);
+      from += 2;
+      to += 3;
+      System.arraycopy(wire, from, overwide, to, Long.BYTES);
+      from += Long.BYTES;
+      to += Long.BYTES;
+    }
+    System.arraycopy(wire, from, overwide, to, wire.length - from);
+    assertThrows(SirixIOException.class, () -> deserialize(config, overwide));
+    assertThrows(SirixIOException.class, () -> deserializeRegionsOnly(config, overwide));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 4, 5, 6, 7, 8})
+  @Verifies("FMT-249")
+  void frameNumbersHaveOneLittleEndianWidth(final int width) {
+    final ResourceConfiguration config = config();
+    final long smallest = 1L << ((width - 1) * 8);
+    final long largest = width == 8 ? Long.MAX_VALUE / 8 : (1L << (width * 8)) - 1;
+    for (final long number : new long[] {smallest, largest}) {
+      final int[] slots = {COMPLETE_BOOLEAN_SLOT, STRING_DESCRIPTOR_SLOT, NUMBER_DESCRIPTOR_SLOT};
+      final long[] keys = {8, number * 8, 8};
+      final SidecarFixture fixture = fixture(config);
+      final byte[] wire;
+      try (KeyValueLeafPage page = fixture.page()) {
+        for (int i = 0; i < slots.length; i++) {
+          page.getPageReference(nodeKey(slots[i])).setKey(keys[i]);
+        }
+        wire = serialize(config, page, false);
+      }
+      final BytesIn<?> source = Bytes.wrapForRead(wire);
+      source.readByte();
+      final long regionOffset = PageKind.KEYVALUELEAFPAGE.probeRegionTableOffset(source, new long[6], null);
+      source.position(regionOffset);
+      try (RegionTable ignored = RegionTable.read(source, RegionTable.ALL_KINDS, 0)) {
+        assertEquals(3, SerializationType.deserializeBitSet(source).cardinality());
+        assertEquals(3, source.readInt());
+        assertEquals(1, source.readByte());
+        assertEquals(width, source.readByte());
+        for (int i = 0; i < keys.length; i++) {
+          for (int b = 0; b < width; b++) {
+            assertEquals((byte) ((keys[i] / 8) >>> (b * 8)), source.readByte());
+          }
+          assertEquals(referenceHash(slots[i]), Long.reverseBytes(source.readLong()));
+        }
+      }
+      try (KeyValueLeafPage read = deserialize(config, wire);
+          RegionsOnlyPage columns = deserializeRegionsOnly(config, wire)) {
+        for (int i = 0; i < slots.length; i++) {
+          assertEquals(keys[i], read.getPageReference(nodeKey(slots[i])).getKey());
+          assertTrue(columns.definesSlot(slots[i]));
+        }
+      }
+    }
+  }
+
   private static Stream<Arguments> malformedSidecars() {
     return Arrays.stream(Corruption.values())
                  .flatMap(corruption -> Stream.of(Arguments.of(corruption, false), Arguments.of(corruption, true)));
@@ -286,7 +374,11 @@ final class OverflowSlotSidecarWireTest {
       assertEquals(referenceCount, references.cardinality());
       final int hashFormOffset = Math.toIntExact(source.position());
       assertEquals(SerializationType.HASH_FORM_XXH3_64, source.readByte());
-      source.skip((long) referenceCount * (Long.BYTES + Long.BYTES));
+      assertEquals(2, source.readByte(), "all frame numbers fit in two bytes");
+      for (final int slot : new int[] {COMPLETE_BOOLEAN_SLOT, STRING_DESCRIPTOR_SLOT, NUMBER_DESCRIPTOR_SLOT}) {
+        assertEquals(referenceKey(slot) / 8, source.readShort() & 0xFFFF);
+        assertEquals(referenceHash(slot), Long.reverseBytes(source.readLong()));
+      }
 
       final BitSet sideSlots = SerializationType.deserializeBitSet(source);
       assertEquals(3, sideSlots.cardinality());
@@ -308,7 +400,7 @@ final class OverflowSlotSidecarWireTest {
   }
 
   private static long referenceKey(final int slot) {
-    return 10_000L + slot;
+    return 16_384L + 8L * slot;
   }
 
   private static long referenceHash(final int slot) {

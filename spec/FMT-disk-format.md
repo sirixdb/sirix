@@ -1775,7 +1775,7 @@ fields below in this order and ends after the last one.
 | starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
 | long ends | lane, L+1 values, width bits(B) | only with flag `0x02`: value 0 is 0, value i the number of bytes of the long lists 1 to i |
 | long bytes | B | only with flag `0x02`: each long list as a *packed history* |
-| overflow count, hash form, slots, keys, hashes | varint, byte, 2 each, 8 each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form of FMT-249; the slots in ascending order; the keys of their overflow pages in the same order; with hash form 1 their checksums in the same order. Such a slot has no entry in the runs |
+| overflow count, hash form, key width, slots, frame numbers, hashes | varint, byte, byte, 2 each, width each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form and frame-number width of FMT-249; the slots in ascending order; the frame numbers of their overflow pages in the same order; with hash form 1 their checksums in the same order. Such a slot has no entry in the runs |
 
 *Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
 first revision, and then blocks for the gaps in front of the further revisions, each gap a revision
@@ -1866,7 +1866,7 @@ field it describes, and it MUST NOT return an empty or shortened history for a r
    number of revisions is a varint of minimal length and at least 11, and no more than its bytes can
    hold: 1 plus 683 for each byte behind the number and the first revision, because the shortest
    block that covers 64 groups has three bytes.
-8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs.
+8. Overflow slots ascend strictly, are below 1,024 and have no entry in the runs. Their frame numbers and the shared width satisfy FMT-249.
 
 The revisions inside a long list are decoded by the lookup that asks for the list. That lookup MUST
 refuse a list whose bytes do not follow the rules of a packed history, do not end with its last block,
@@ -2156,10 +2156,17 @@ that page: it belongs to the time at which the page was the head. Every reader M
 c = 0 and a list that ends behind the image. A page can be decoded without its reference, because c is
 stored.
 
-*Overflow pages.* A record page with at least one overflow reference stores one byte behind their count:
-the *hash form*, 0 = no reference has a hash, 1 = XXH3-64. With form 1 the eight bytes of the hash, most
-significant byte first, follow each key. A node-history page stores the same byte behind its overflow
-count and the hashes behind the keys (FMT-241). A reader MUST refuse every other form and name the
+*Overflow pages.* A record page with at least one overflow reference stores two bytes behind their count:
+the *hash form*, 0 = no reference has a hash, 1 = XXH3-64, and the shared *key width* from 1 to 8.
+The key is the file offset divided by the eight-byte page-frame alignment, stored in exactly that
+width, least significant byte first. The writer MUST choose the smallest width that can hold the
+largest frame number of the page, including when there is just one reference. Every frame number
+MUST be positive and at most (2^63 - 1) / 8 (rounded down), so multiplying by eight cannot overflow
+the signed offset. A reader MUST refuse widths outside 1 to 8, nonminimal widths, zero or overflowing
+frame numbers, truncated fields and, when following a reference, a key outside the data file.
+With form 1 the eight bytes of the hash, most significant byte first, follow each frame number.
+A node-history page stores the same two bytes behind its overflow count, then the slots, frame
+numbers and hashes in separate lanes (FMT-241). A reader MUST refuse every other form and name the
 reservation for 2 (FMT-225). A page without overflow references has none of these bytes. A writer MUST
 NOT store a page of which only some overflow references have a hash.
 
