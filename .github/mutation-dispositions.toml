@@ -1281,7 +1281,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [133]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "cd059c26e15d69f36d65a0d1c57eec788792ba1f"
 justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
 bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
 Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
@@ -1305,7 +1305,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [138]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "cd059c26e15d69f36d65a0d1c57eec788792ba1f"
 justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
 the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
 own brackets end in finally blocks. The argument is that of the document counts: every operation
@@ -2048,3 +2048,20 @@ orphaned and closes it. The containers of the local cache come from the log and 
 open page that arrives here is guarded by somebody else and already orphaned: retire() sets a mark that is
 set and declines to free. The last release frees the page with or without the call, which
 RecordPageGuardOwnershipTest checks. The call stays for a log whose own teardown failed before the mark."""
+
+# TXN-506: the limited wait for the lock of a write transaction.
+[[mutant]]
+class = "io.sirix.access.trx.node.TransactionExecutionLock"
+method = "await"
+descriptor = "(JZ)Lio/sirix/access/trx/node/TransactionExecutionLock$Admission;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [99]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "cd059c26e15d69f36d65a0d1c57eec788792ba1f"
+justification = """The wait ends when no time is left; the mutant ends it only when less than none is left. The two
+differ if the clock shows exactly zero nanoseconds. Then LockSupport.parkNanos(0) returns at once, the
+thread looks at the lock one more time, and the next reading of the clock is later. The thread gets the
+lock if it became free in between, as it would have with a clock that is a nanosecond late. The contract
+gives a longest time to wait and no exact one, so no result, error or state that a caller can rely on
+differs, and the extra look costs one read."""

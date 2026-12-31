@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -65,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -313,21 +315,24 @@ public final class SessionCloseDuringLongChangeTest {
 
   /** Clause 3: a connection that stalls in the middle of a document holds up no close. */
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void aCloseDoesNotWaitForInputThatStalls(final boolean subtree) throws Exception {
+  @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+  void aCloseDoesNotWaitForInputThatStalls(final boolean subtree, final boolean atOnce) throws Exception {
     final JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
     closeTimeout(session, LONG);
     final JsonNodeTrx writer = session.beginNodeTrx();
     final CompletableFuture<Void> close = new CompletableFuture<>();
     final AtomicBoolean closedWhileStalled = new AtomicBoolean();
     final AtomicBoolean ownCloseRefused = new AtomicBoolean();
-    final Reader input = new PausingReader(document(Format.JSON), () -> {
-      ownCloseRefused.set(assertThrows(IllegalStateException.class, session::close) != null);
-      startClose(session, close);
-      close.orTimeout(60, TimeUnit.SECONDS).join();
-      closedWhileStalled.set(writer.isClosed());
-    }, () -> {
-    });
+    final String document = document(Format.JSON);
+    final Reader input = new PausingReader(document, atOnce
+        ? 0
+        : document.length() / 2, () -> {
+          ownCloseRefused.set(assertThrows(IllegalStateException.class, session::close) != null);
+          startClose(session, close);
+          close.orTimeout(60, TimeUnit.SECONDS).join();
+          closedWhileStalled.set(writer.isClosed());
+        }, () -> {
+        });
     assertThrows(IllegalStateException.class, () -> loadWaiting(subtree, writer, input));
     assertTrue(ownCloseRefused.get(), "the input cannot close the load that reads it");
     assertTrue(closedWhileStalled.get());
@@ -375,6 +380,48 @@ public final class SessionCloseDuringLongChangeTest {
       writer.insertSubtreeAsFirstChild(json, JsonNodeTrx.Commit.NO);
     } else {
       new JsonShredder.Builder(writer, json, InsertPosition.AS_FIRST_CHILD).build().call();
+    }
+  }
+
+  /** Clause 6: a database handle that cannot close its writer closes nothing else either. */
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aHandleThatIsNotClosedKeepsAllItsSessions(final Format format) {
+    final Database<?> handle = format == Format.JSON
+        ? json
+        : xml;
+    final List<ResourceSession<?, ?>> idle = new ArrayList<>();
+    for (int i = 0; i < 16; i++) {
+      idle.add(handle.beginResourceSession(JsonTestHelper.RESOURCE));
+    }
+    try (NodeTrx writer = open(format).beginNodeTrx()) {
+      writer.runLocked(() -> assertThrows(IllegalStateException.class, handle::close));
+      assertTrue(handle.isOpen());
+      for (final ResourceSession<?, ?> session : idle) {
+        assertFalse(session.isClosed());
+      }
+      change(writer);
+      writer.commit();
+    }
+    handle.close();
+    assertTrue(idle.getFirst().isClosed());
+  }
+
+  /**
+   * A bulk load builds a document of its own: it adds nothing to one that has content, and holds
+   * nothing then.
+   */
+  @Test
+  void aBulkLoadRefusesADocumentWithContentAndLeavesTheWriterFree() throws Exception {
+    try (JsonResourceSession session = json.beginResourceSession(resourceFor(Load.BULK));
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertArrayAsFirstChild();
+      writer.commit();
+      final long nodes = writer.getMaxNodeKey();
+      assertThrows(IllegalStateException.class,
+          () -> BulkJsonTreeAssembler.assemble(writer, new StringReader("[1,2]")));
+      assertEquals(nodes, writer.getMaxNodeKey());
+      ((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock.assertCanClose();
     }
   }
 
@@ -452,15 +499,15 @@ public final class SessionCloseDuringLongChangeTest {
         final JsonIndexController indexes =
             ((JsonResourceSession) session).getWtxIndexController(writer.getRevisionNumber());
         assertTakesItsTurn(writer, () -> indexes.createProjectionIndexAtLoadStart(projection, json, 1));
-        assertTakesItsTurn(writer, () -> indexes.createIndexes(Set.of(name), json));
-        assertTakesItsTurn(writer, () -> indexes.dropIndexes(Set.of(name), json));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.createIndexes(Set.of(name), json)));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.dropIndexes(Set.of(name), json)));
       } else {
         final XmlNodeTrx xml = (XmlNodeTrx) writer;
         final XmlIndexController indexes =
             ((XmlResourceSession) session).getWtxIndexController(writer.getRevisionNumber());
         assertTakesItsTurn(writer, () -> indexes.createProjectionIndexAtLoadStart(projection, xml, 1));
-        assertTakesItsTurn(writer, () -> indexes.createIndexes(Set.of(name), xml));
-        assertTakesItsTurn(writer, () -> indexes.dropIndexes(Set.of(name), xml));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.createIndexes(Set.of(name), xml)));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.dropIndexes(Set.of(name), xml)));
       }
       writer.rollback();
     }
@@ -694,9 +741,13 @@ public final class SessionCloseDuringLongChangeTest {
     private boolean paused;
 
     PausingReader(final String text, final Runnable inTheMiddle, final Runnable atTheEnd) {
+      this(text, text.length() / 2, inTheMiddle, atTheEnd);
+    }
+
+    PausingReader(final String text, final int middle, final Runnable inTheMiddle, final Runnable atTheEnd) {
       this.text = new StringReader(text);
       this.length = text.length();
-      this.middle = length / 2;
+      this.middle = middle;
       this.inTheMiddle = inTheMiddle;
       this.atTheEnd = atTheEnd;
     }
