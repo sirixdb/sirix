@@ -198,3 +198,43 @@ def allocator(c: Cursor) -> dict:
         last = index
         out[index] = c.i64()
     return out
+
+
+def _counted(c: Cursor, read) -> list:
+    n = c.i32()
+    require(0 <= n <= c.left(), "a list of a wrong length")
+    return [read() for _ in range(n)]
+
+
+class PathSummaryPage:
+    """Index number -> the trie of its path nodes."""
+
+    def __init__(self, page: Page):
+        c = page.cursor
+        self.refs = container(c)
+        self.max_keys = _counted(c, c.i64)
+        self.levels = _counted(c, c.u8)
+        require(len(self.levels) == len(self.max_keys), "path summaries with other levels")
+        c.finish("the path summary")
+
+
+class NamePage:
+    """Dictionary number -> the trie of its names. The blob of each dictionary is a Roaring64Bitmap."""
+
+    def __init__(self, page: Page):
+        c = page.cursor
+        self.refs = container(c)
+        self.max_keys = _counted(c, c.i64)
+        self.allocated = allocator(c)
+        self.levels = _counted(c, c.u8)
+        self.live = _counted(c, lambda: c.take(c.i32()))
+        c.finish("the name page")
+
+
+class DeweyPage:
+    def __init__(self, page: Page):
+        c = page.cursor
+        self.refs = container(c)
+        self.max_key = c.i64()
+        self.level = c.u8()
+        c.finish("the Dewey page")

@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import os
 import struct
-import zlib
 
+from pipeline import pipeline
 from wire import Cursor, FormatError, require
 from xxh3 import crc32c, xxh3_64
 
@@ -65,14 +65,14 @@ def uber(payload: bytes) -> tuple:
     return count, words
 
 
-def beacon(slot: bytes) -> tuple:
+def beacon(slot: bytes, undo) -> tuple:
     """(revision count, feature words, length of the payload) of one root copy."""
     require(len(slot) == SLOT, "a root copy outside of the file")
     size = struct.unpack_from("<i", slot)[0]
     require(0 < size <= RING - 12, "a root copy whose length does not fit its slot")
     payload = slot[4:4 + size]
     require(int.from_bytes(slot[4 + size:12 + size], "big") == xxh3_64(payload), "a damaged root copy")
-    return *uber(payload), size
+    return *uber(undo(payload)), size
 
 
 def revision_record(raw: bytes) -> tuple:
@@ -96,6 +96,7 @@ class Store:
             self.data = f.read()
         with open(os.path.join(directory, "data", "sirix.revisions"), "rb") as f:
             self.revisions = f.read()
+        self.pipeline = pipeline(self.settings["byteHandlers"], directory)
         uuid = self.settings["resourceUuid"]
         superblock(self.data, 0, uuid)
         superblock(self.revisions, 1, uuid)
@@ -104,7 +105,7 @@ class Store:
         self.beacons = []
         for at in (4096, 8192):
             try:
-                self.beacons.append(beacon(self.data[at:at + SLOT]))
+                self.beacons.append(beacon(self.data[at:at + SLOT], self.unwrap))
             except FormatError as e:
                 self.beacons.append(None)
                 self.notes.append(f"root copy at {at}: {e}")
@@ -155,12 +156,8 @@ class Store:
         return self.unwrap(raw)
 
     def unwrap(self, raw: bytes) -> bytes:
-        for handler in reversed(self.settings["byteHandlers"]):
-            name = handler if isinstance(handler, str) else str(handler)
-            if "eflate" in name:
-                raw = zlib.decompress(raw)
-            else:
-                raise FormatError(f"byte handler {name} is not known here")
+        for undo in self.pipeline:
+            raw = undo(raw)
         return raw
 
     def frames(self):
