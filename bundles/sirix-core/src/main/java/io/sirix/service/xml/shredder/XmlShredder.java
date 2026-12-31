@@ -31,10 +31,12 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.node.NodeKind;
 import io.sirix.node.xml.ElementNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
+import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
@@ -216,6 +218,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    */
   private void insertNewContent() {
     try {
+      final boolean documentTarget = insert == InsertPosition.AS_FIRST_CHILD
+          ? wtx.getKind() == NodeKind.XML_DOCUMENT
+          : wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty();
       boolean wholeDocument = false;
       boolean finished = false;
       int level = 0;
@@ -249,9 +254,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
             if (isText(reader.peek())) {
               run.append(part);
             } else if (run.isEmpty()) {
-              addText(part, level);
+              addText(part, level == 0 && (wholeDocument || documentTarget));
             } else {
-              addText(run.append(part).toString(), level);
+              addText(run.append(part).toString(), level == 0 && (wholeDocument || documentTarget));
               run.setLength(0);
             }
             break;
@@ -289,9 +294,8 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
     return type == XMLStreamConstants.CHARACTERS || type == XMLStreamConstants.CDATA;
   }
 
-  /** Stores a run of text. White space outside the root element is markup, not text. */
-  private void addText(final String text, final int level) {
-    if (level > 0 || !WhitespaceOnlyTextFilter.isWhitespace(text)) {
+  private void addText(final String text, final boolean outsideDocumentElement) {
+    if (!outsideDocumentElement || !WhitespaceOnlyTextFilter.isWhitespace(text)) {
       processText(text);
     }
   }

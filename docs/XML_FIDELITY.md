@@ -67,6 +67,12 @@ for a client that did not ask for anything. The price of the other one: a client
 document and stores it again adds white space to it with every round, because a reader cannot tell
 the server's indentation from the document's own.
 
+A fragment event reader that has not reported `START_DOCUMENT` keeps whitespace before its first
+element and in a text-only fragment when inserted inside an element. This applies to first-child
+and sibling insertions and reader replacements. At a document-node target whitespace is omitted,
+because a document node cannot own text. `dropWhitespaceOnlyText` still explicitly removes such
+fragment text.
+
 ## What is kept now
 
 Every way in and out follows the same rule. *Kept* means every character of the item.
@@ -75,7 +81,7 @@ Every way in and out follows the same rule. *Kept* means every character of the 
 |---|---|---|
 | Text, white space at its ends included | kept | kept |
 | Text of white space only, inside the root | kept, left out with `dropWhitespaceOnlyText` | the same; left out too where a DTD in the document declares element content |
-| White space outside the root | not content: XML 1.0, `Misc` | the same |
+| White space outside the root of a whole document | not content: XML 1.0, `Misc` | the same |
 | Comment or processing instruction before, inside or after the root | kept, an empty comment too | the same |
 | Characters in a CDATA section, character references, `&amp;` and its kind | kept as characters | the same |
 | Boundary of a CDATA section | not kept: not in the data model | the same |
