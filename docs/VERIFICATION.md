@@ -599,6 +599,10 @@ covered by tests selected for another source. `results.json` records unresolved 
 sources. A module where nothing maps reports state `unmapped` instead of running PIT without a
 baseline. This focused selection can omit integration assertions; if a survivor is
 already killed by a broader deterministic test, rerun with that test included and link the report.
+HTTP property fixtures selected by the lane must support repeated execution in one JVM: each
+container start creates fresh completion signals and a live client, and each stop releases that run.
+`PropertyFixtureLifecycleTest` executes each affected fixture’s HTTP readiness example twice through the JUnit launcher;
+both executions must serve a response from their live server.
 Random jqwik/property exploration, the random model oracle, HOT structural properties, soak
 suites and methods tagged `benchmark` are excluded from the PR mutation baseline; keep exploration in its normal test lane and
 promote discovered seeds to deterministic regressions. The reporter passes the excluded tags to

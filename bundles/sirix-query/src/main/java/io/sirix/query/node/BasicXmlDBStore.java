@@ -375,7 +375,9 @@ public final class BasicXmlDBStore implements XmlDBStore {
         collections.put(database, collection);
         return collection;
       } catch (final SirixRuntimeException e) {
-        throw DocumentFailures.of(e);
+        // The failure itself is the cause: its words name the owner of a held database, and a commit
+        // whose outcome is unknown stays visible (spec: TXN-705).
+        throw new DocumentException(e, "%s", e.getMessage());
       }
     }
     return null;

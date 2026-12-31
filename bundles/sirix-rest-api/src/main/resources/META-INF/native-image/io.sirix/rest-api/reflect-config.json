@@ -53,6 +53,14 @@
     "methods": [{"name": "<init>", "parameterTypes": []}]
   },
   {
+    "name": "ch.qos.logback.classic.util.DefaultJoranConfigurator",
+    "methods": [{"name": "<init>", "parameterTypes": []}]
+  },
+  {
+    "name": "ch.qos.logback.core.status.NopStatusListener",
+    "methods": [{"name": "<init>", "parameterTypes": []}]
+  },
+  {
     "name": "ch.qos.logback.core.ConsoleAppender",
     "queryAllPublicMethods": true,
     "methods": [{"name": "<init>", "parameterTypes": []}]
