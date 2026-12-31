@@ -1500,18 +1500,26 @@ lives. The last four of these were killed by hand, one at a time, and not by a f
 record, a record that did not change but its page's form did (both directions), and a page that is
 read in chunks. The older lines of the two classes have survivors that this work did not touch.
 
-After the repairs for the scans every line that they had changed was measured, those of `SirixVectorizedExecutor` and `KeyValueLeafPage` with them, in two local runs over the code of `504ea4686`:
+After the repairs for the scans every line that they had changed was measured, those of `SirixVectorizedExecutor` and `KeyValueLeafPage` with them, in local runs of PIT. The numbers are those of
+the last run, over the code of `8a39340d4`; six small classes that had not changed since the run before (191 mutants, all found) were not run again:
 
 | Changed lines of | Mutants | Found in the run | Found by a test written after it | Entry |
 |---|---:|---:|---:|---:|
-| the core, 30 classes, among them `KeyValueLeafPage` (128) and `RowLanes` (203) | 1,026 | 921 | 99 | 6 |
-| the query module, among them `SirixVectorizedExecutor` | 339 | 293 | 43 | 3 |
+| the core, 32 classes, among them `KeyValueLeafPage` (128) and `RowLanes` (205) | 1,018 | 1,008 | 3 | 7 |
+| the query module, among them `SirixVectorizedExecutor` | 329 | 310 | 0 | 3 |
+
+The other 16 mutants of the query module are in seven lines of `SirixVectorizedExecutor` that are the same as on `main`: the first version of the scans had changed them, and the repairs put them back. They are open there as they are on `main`.
+The run before had left 105 mutants of the core and 51 of the query module, and most of these tests were written for them; three of the 16 counted as found in it only because they ran into its time limit.
+PIT 1.30.2 as it is published does not take
+`SirixVectorizedExecutor`, neither here nor on `main`: its transformer ends with `LimitExceededException: Too many operations`, a limit of the bytecode library for computing the frames of a class. For this run the class with that
+limit, `ComputeLimits`, was replaced on the machine by one without; that changes no mutant. The lane of a pull request has the limit, so it cannot measure this class before PIT or the class changes.
 
 What a test written after the run finds was put into the code by hand, one after the other, and a test failed for each. The code was right in every case but
 no test held it: a page with removed records was never asked for the texts of its dictionary; a number in an object that has the key of the group twice; a page of rows that is handed over with the
 ids of its database in its references; an older segment of a shape table that is read after the transaction that asked first is closed; a fragment that nobody gives back when its shapes cannot
 be read; the numbers of the columns of a page, which start over after two billion. The room of the shape tables was held by allocation tests only, which have a process of their own and cannot run in PIT.
-`ShapeRoomTest` and `ShapeLoadingConformanceTest` state it now. One comparison in `RowLanes.textsOfPage` could not fail for any page and is gone.
+`ShapeRoomTest` and `ShapeLoadingConformanceTest` state it now. The names of a page were compared between a page of rows and one of slots, so what emptied both was not seen; they are compared with the records now. A second failure while a damaged
+page is given back must not hide the damage. One comparison in `RowLanes.textsOfPage` could not fail for any page and is gone.
 
 Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. Those that
 only cost memory are found by allocation tests, which have a process of their own and cannot run in PIT.
@@ -1537,7 +1545,7 @@ stay, and each entry names the rule that needs it.
 
 Mutants that change nothing that can be observed have an entry with the reason in
 [`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the
-lane of a pull request can confirm them.
+lane of a pull request can confirm them. One entry that came with the storage base, for `XmlDeweyIDManager.persistUpdatedRecord`, names a method that is gone, and `pr_mutation.py dispositions --check` refuses it.
 
 ### Mutants of the writer
 
