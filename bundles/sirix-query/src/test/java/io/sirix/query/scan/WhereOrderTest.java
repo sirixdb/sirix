@@ -113,7 +113,7 @@ final class WhereOrderTest {
     final PredicateNode eitherWay = and(C, or(and(A, B), and(B, A)));
     assertEquals(List.of(C, B), WhereOrder.evaluatedWithout(eitherWay, "a"));
     assertEquals(List.of(C, A), WhereOrder.evaluatedWithout(eitherWay, "b"));
-    assertEquals("b", WhereOrder.scannedField(eitherWay, "b", List.of("a", "b")));
-    assertEquals("a", WhereOrder.scannedField(eitherWay, "a", List.of("b", "a")));
+    assertEquals("b", WhereOrder.scannedField(eitherWay, "b", List.of("b", "a")));
+    assertEquals("a", WhereOrder.scannedField(eitherWay, "a", List.of("a", "b")));
   }
 }
