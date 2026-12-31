@@ -1541,7 +1541,11 @@ public enum PageKind {
         }
         if (!lazyChunks) {
           // The records are complete. A page that is expanded lazily does this for each chunk.
-          StoredRecordLengths.requireInPage(slottedPage, recordPageKey);
+          if (offsetTableDedup && templateCount > 0 && !PageLayout.areDeweyIDsStored(slottedPage)) {
+            decodeState.requireLengths(slottedPage, PageLayout.HEAP_START, 0, populatedCount, recordPageKey);
+          } else {
+            StoredRecordLengths.requireInPage(slottedPage, recordPageKey);
+          }
         }
 
         // Read overlong entries
@@ -2282,7 +2286,8 @@ public enum PageKind {
         final long prepared = page.prepareSideSlot(kindId, scratch, imageLength);
         page.publishSideSlot(slot, prepared);
         StoredRecordLengths.requireInRecord(page.getSideSlotImage(slot), 0L, imageLength, kindId,
-            PageLayout.areDeweyIDsStored(page.getSlottedPage()), slot, page.getPageKey());
+            PageLayout.areDeweyIDsStored(page.getSlottedPage()),
+            (page.getPageKey() << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
       }
       final long consumed = source.position() - payloadStart;
       if (consumed != payloadLength) {
@@ -10129,6 +10134,13 @@ public enum PageKind {
       widths[at] = width;
       kinds[at] = kind;
       return count + 1;
+    }
+
+    /** Check the records of a run of entries without DeweyIDs, the first of which starts at {@code firstBase}. */
+    void requireLengths(final MemorySegment slottedPage, final long firstBase, final int from, final int to,
+        final long pageKey) {
+      StoredRecordLengths.requireInDecoded(slottedPage, firstBase, templatePool, templateOffsets, slotTemplateIds,
+          inMemDataLengths, from, to, pageKey);
     }
 
     /**

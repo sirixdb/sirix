@@ -36,6 +36,9 @@ final class StoredRecordLengthsConformanceTest {
 
   private static final long PAGE_KEY = 3;
 
+  /** Where the record stands in the heap. */
+  private static final int HEAP_OFFSET = 9;
+
   /** A kind with its number of offsets and the place of the offset of its last field, which is variable. */
   private record Kind(NodeKind kind, int offsets, boolean number, boolean keys) {
   }
@@ -125,7 +128,7 @@ final class StoredRecordLengthsConformanceTest {
       final byte[] record = record(KINDS.getFirst(), 0, new byte[] {0, 0});
       final byte[] deweyId = {1, 2, 3};
       final MemorySegment page = page(arena, record, NodeKind.STRING_VALUE.getId(), deweyId, 5);
-      final long trailer = PageLayout.HEAP_START + 9L + record.length + deweyId.length;
+      final long trailer = PageLayout.HEAP_START + (long) HEAP_OFFSET + record.length + deweyId.length;
       assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
       for (final int wrong : new int[] {record.length + deweyId.length + 1, 0x7FFF, 0xFFFF}) {
         page.set(ValueLayout.JAVA_SHORT_UNALIGNED, trailer, (short) wrong);
@@ -145,14 +148,33 @@ final class StoredRecordLengthsConformanceTest {
       if (intact) {
         assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
         assertDoesNotThrow(() -> StoredRecordLengths.requireInChunk(page, slots, 1, 2, PAGE_KEY));
+        if (deweyId == null) {
+          assertDoesNotThrow(() -> decoded(page, record));
+        }
       } else {
         assertTrue(refusal(page).startsWith("Corrupt record " + (PAGE_KEY * 1_024 + slot) + " of page 3: "));
         assertThrows(SirixIOException.class,
             () -> StoredRecordLengths.requireInChunk(page, slots, 1, 2, PAGE_KEY));
+        if (deweyId == null) {
+          assertEquals(refusal(page), assertThrows(SirixIOException.class, () -> decoded(page, record)).getMessage());
+        }
       }
       // The chunk in front of it holds no record of this slot.
       assertDoesNotThrow(() -> StoredRecordLengths.requireInChunk(page, slots, 1, 1, PAGE_KEY));
     }
+  }
+
+  /** The same check with what a decode knows of the record: its template and its length. */
+  private static void decoded(final MemorySegment page, final byte[] record) {
+    final int offsets = NodeFieldLayout.fieldCountForKind(record[0]);
+    final byte[] templates = new byte[3 + 2 + offsets];
+    // The template of the record stands behind one that no record has.
+    templates[1] = 1;
+    templates[3] = record[0];
+    templates[4] = (byte) offsets;
+    System.arraycopy(record, 1, templates, 5, offsets);
+    StoredRecordLengths.requireInDecoded(page, PageLayout.HEAP_START + HEAP_OFFSET, templates, new int[] {0, 3},
+        new byte[] {1}, new int[] {record.length}, 0, 1, PAGE_KEY);
   }
 
   private static String refusal(final MemorySegment page) {
@@ -165,8 +187,7 @@ final class StoredRecordLengthsConformanceTest {
     final MemorySegment page = arena.allocate(PageLayout.HEAP_START + 2_048L);
     PageLayout.initializePage(page, PAGE_KEY, 1, (byte) 0, deweyId != null);
     page.asSlice(PageLayout.HEAP_START).fill((byte) 0);
-    final int heapOffset = 9;
-    long end = PageLayout.HEAP_START + heapOffset;
+    long end = PageLayout.HEAP_START + HEAP_OFFSET;
     MemorySegment.copy(record, 0, page, ValueLayout.JAVA_BYTE, end, record.length);
     end += record.length;
     if (deweyId != null) {
@@ -175,7 +196,7 @@ final class StoredRecordLengthsConformanceTest {
       page.set(ValueLayout.JAVA_SHORT_UNALIGNED, end, (short) deweyId.length);
       end += Short.BYTES;
     }
-    PageLayout.setDirEntry(page, slot, heapOffset, (int) (end - PageLayout.HEAP_START - heapOffset), kindId);
+    PageLayout.setDirEntry(page, slot, HEAP_OFFSET, (int) (end - PageLayout.HEAP_START - HEAP_OFFSET), kindId);
     PageLayout.markSlotPopulated(page, slot);
     return page;
   }

@@ -105,64 +105,93 @@ final class StoredRecordLengths {
   private static void requireInSlot(final MemorySegment page, final int slot, final boolean deweyIds,
       final long pageKey) {
     final long entry = PageLayout.getDirEntry(page, slot);
-    final int kindId = PageLayout.dirEntryNodeKindId(entry);
-    if (!deweyIds && FORM[kindId] == NOTHING) {
-      return;
-    }
-    final long base = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
-    final int length = PageLayout.dirEntryDataLength(entry);
-    if (deweyIds || !fitsPlainly(page, base, base + length, kindId)) {
-      requireInRecord(page, base, length, kindId, deweyIds, slot, pageKey);
+    requireInRecord(page, PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry)),
+        PageLayout.dirEntryDataLength(entry), PageLayout.dirEntryNodeKindId(entry), deweyIds,
+        (pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot);
+  }
+
+  /**
+   * Check the records without DeweyIDs that a decode has just put together, one behind the other. The
+   * arrays of the decode say where each one is, so this takes one load of the page for a record.
+   *
+   * @param page the page with its directory and these records
+   * @param firstBase the offset of the first of them in {@code page}
+   * @param templates the templates of the page: kind, number of offsets, offsets
+   * @param templateOffsets where each template starts
+   * @param templateIds the template of each record, by rank
+   * @param lengths the bytes of each record in the page, by rank
+   * @param from the rank of the first record
+   * @param to the rank behind the last one
+   * @param pageKey the key of the page, for the refusal
+   * @throws SirixIOException if a length goes beyond its record
+   */
+  static void requireInDecoded(final MemorySegment page, final long firstBase, final byte[] templates,
+      final int[] templateOffsets, final byte[] templateIds, final int[] lengths, final int from, final int to,
+      final long pageKey) {
+    final long lastWord = page.byteSize() - Long.BYTES;
+    long end = firstBase;
+    for (int entry = from; entry < to; entry++) {
+      final long base = end;
+      end += lengths[entry];
+      final int template = templateOffsets[templateIds[entry] & 0xFF];
+      final int kindId = templates[template] & 0xFF;
+      final byte form = FORM[kindId];
+      if (form == NOTHING) {
+        continue;
+      }
+      final long payload = base + FIELDS[kindId] + (templates[template + 2 + PAYLOAD[kindId]] & 0xFF);
+      if (payload >= end || payload > lastWord
+          || !fits(page.get(LE.LONG, payload), (int) (end - payload), form)) {
+        requireInRecord(page, base, (int) (end - base), kindId, false,
+            (pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotOfRank(page, entry));
+      }
     }
   }
 
   /**
-   * Whether a record with a payload and without a DeweyID is intact, by the few loads that answer it
-   * for nearly every record: a length of a single byte. A page has up to 1,024 records, so the full check
-   * with its refusals is left to those that do not pass here.
+   * Whether a payload is intact, by its first eight bytes. They answer it for nearly every record.
+   *
+   * @param word the first eight bytes, and what follows a shorter payload
+   * @param bytes the length of the payload, at least 1
+   * @param form what the payload starts with
+   * @return false if the payload needs the full check
    */
-  private static boolean fitsPlainly(final MemorySegment memory, final long base, final long end, final int kindId) {
-    final byte form = FORM[kindId];
-    final long fields = base + FIELDS[kindId];
-    if (fields >= end) {
-      return false;
-    }
-    final long payload = fields + (memory.get(ValueLayout.JAVA_BYTE, base + 1 + PAYLOAD[kindId]) & 0xFF);
-    if (payload + 1 >= end) {
-      return false;
-    }
-    final short head = memory.get(LE.SHORT, payload);
-    if (form == KEYS) {
-      // An element without attributes and namespaces has two zeros here.
-      return head == 0 || keysFit(memory, payload, end);
+  private static boolean fits(final long word, final int bytes, final byte form) {
+    if (form == VALUE) {
+      // A flag, then the length as a zigzag number: an even one is not negative.
+      if ((word & 0x8000) == 0) {
+        return (word & 0x100) == 0 && 2 + (int) (word >>> 9 & 0x3F) <= bytes;
+      }
+      return (word & 0x80_0100) == 0 && 3 + (int) (word >>> 9 & 0x3F | word >>> 10 & 0x1FC0) <= bytes;
     }
     if (form == NUMBER) {
-      return (byte) head != NumberTypeTag.BIG_INTEGER && (byte) head != NumberTypeTag.BIG_DECIMAL;
+      final int tag = (int) word & 0xFF;
+      return tag != NumberTypeTag.BIG_INTEGER && tag != NumberTypeTag.BIG_DECIMAL
+          || (word & 0x8000) == 0 && 2 + (int) (word >>> 8 & 0x7F) <= bytes;
     }
-    // The length is a zigzag number: an even one is not negative.
-    return head >= 0 && (head & 0x100) == 0 && payload + 2 + (head >>> 9) <= end;
+    if (bytes > Long.BYTES) {
+      return false;
+    }
+    // A list of attributes and an empty one of namespaces: as many numbers end here as the two have.
+    final int unused = (Long.BYTES - bytes) << 3;
+    final long keys = word << unused;
+    return (word & 0x81) == 0 && keys >>> 56 == 0
+        && Long.bitCount(~keys & 0x8080_8080_8080_8080L & -1L << unused) == ((int) word >>> 1 & 0x3F) + 2;
   }
 
-  /** Whether two lists of keys, each with a number of keys of one byte, stand in front of {@code end}. */
-  private static boolean keysFit(final MemorySegment memory, final long payload, final long end) {
-    long position = payload;
-    for (int list = 0; list < 2; list++) {
-      if (position >= end) {
-        return false;
-      }
-      final byte count = memory.get(ValueLayout.JAVA_BYTE, position++);
-      if (count < 0 || (count & 1) != 0) {
-        return false;
-      }
-      for (int keys = count >>> 1; keys > 0; position++) {
-        if (position >= end) {
-          return false;
-        }
-        // The last byte of a key has no continuation bit.
-        keys -= memory.get(ValueLayout.JAVA_BYTE, position) >>> 31 & 1 ^ 1;
-      }
+  /** The slot of a record by its rank. */
+  private static int slotOfRank(final MemorySegment page, final int rank) {
+    int index = 0;
+    int before = 0;
+    long word = PageLayout.getBitmapWord(page, 0);
+    for (int records = Long.bitCount(word); before + records <= rank; records = Long.bitCount(word)) {
+      before += records;
+      word = PageLayout.getBitmapWord(page, ++index);
     }
-    return true;
+    for (; before < rank; before++) {
+      word &= word - 1;
+    }
+    return (index << 6) + Long.numberOfTrailingZeros(word);
   }
 
   /**
@@ -173,12 +202,11 @@ final class StoredRecordLengths {
    * @param length the bytes of the record with its DeweyID
    * @param kindId the kind of the record, or 0 for a record in its generic form, whose reader compares
    * @param deweyIds whether a DeweyID and its length follow the record
-   * @param slot the slot of the record, for the refusal
-   * @param pageKey the key of the page, for the refusal
+   * @param nodeKey the node key of the record, for the refusal
    * @throws SirixIOException if a length goes beyond the record
    */
   static void requireInRecord(final MemorySegment memory, final long base, final int length, final int kindId,
-      final boolean deweyIds, final int slot, final long pageKey) {
+      final boolean deweyIds, final long nodeKey) {
     long end = base + length;
     if (deweyIds) {
       end -= PageLayout.DEWEY_ID_TRAILER_SIZE;
@@ -186,7 +214,7 @@ final class StoredRecordLengths {
           ? 0L
           : Short.toUnsignedInt(memory.get(ValueLayout.JAVA_SHORT_UNALIGNED, end));
       if (end - deweyId < base) {
-        throw refused(deweyId, end - base, "DeweyID", slot, pageKey);
+        throw refused(deweyId, end - base, "DeweyID", nodeKey);
       }
       end -= deweyId;
     }
@@ -196,64 +224,63 @@ final class StoredRecordLengths {
     }
     final long fields = base + FIELDS[kindId];
     if (fields >= end) {
-      throw new SirixIOException(record(slot, pageKey) + ": it ends inside its offset table");
+      throw new SirixIOException(record(nodeKey) + ": it ends inside its offset table");
     }
     final long payload = fields + (memory.get(ValueLayout.JAVA_BYTE, base + 1 + PAYLOAD[kindId]) & 0xFF);
     if (form == VALUE) {
       // The flag of the value is in front of its length.
-      requireSigned(memory, payload + 1, end, "value", slot, pageKey);
+      requireSigned(memory, payload + 1, end, "value", nodeKey);
     } else if (form == KEYS) {
-      final long namespaces = requireKeys(memory, payload, end, "attributes", slot, pageKey);
-      requireKeys(memory, namespaces, end, "namespaces", slot, pageKey);
+      final long namespaces = requireKeys(memory, payload, end, "attributes", nodeKey);
+      requireKeys(memory, namespaces, end, "namespaces", nodeKey);
     } else if (payload >= end) {
-      throw new SirixIOException(record(slot, pageKey) + ": it ends in front of its number");
+      throw new SirixIOException(record(nodeKey) + ": it ends in front of its number");
     } else {
       final byte tag = memory.get(ValueLayout.JAVA_BYTE, payload);
       if (tag == NumberTypeTag.BIG_INTEGER || tag == NumberTypeTag.BIG_DECIMAL) {
-        final long lengthEnd = varintEnd(memory, payload + 1, end, "number", slot, pageKey);
-        require(varint(memory, payload + 1, lengthEnd), end - lengthEnd, "number", slot, pageKey);
+        final long lengthEnd = varintEnd(memory, payload + 1, end, "number", nodeKey);
+        require(varint(memory, payload + 1, lengthEnd), end - lengthEnd, "number", nodeKey);
       }
     }
   }
 
   /** Check a list of keys, one variable-length number each, and return the offset behind it. */
   private static long requireKeys(final MemorySegment memory, final long offset, final long end, final String field,
-      final int slot, final long pageKey) {
-    final long count = requireSigned(memory, offset, end, field, slot, pageKey);
-    long position = varintEnd(memory, offset, end, field, slot, pageKey);
+      final long nodeKey) {
+    final long count = requireSigned(memory, offset, end, field, nodeKey);
+    long position = varintEnd(memory, offset, end, field, nodeKey);
     for (long key = 0; key < count; key++) {
-      position = varintEnd(memory, position, end, field, slot, pageKey);
+      position = varintEnd(memory, position, end, field, nodeKey);
     }
     return position;
   }
 
   /** Check the zigzag number at {@code offset} against the bytes behind it, and return it. */
   private static long requireSigned(final MemorySegment memory, final long offset, final long end, final String field,
-      final int slot, final long pageKey) {
-    final long lengthEnd = varintEnd(memory, offset, end, field, slot, pageKey);
+      final long nodeKey) {
+    final long lengthEnd = varintEnd(memory, offset, end, field, nodeKey);
     final long zigzag = varint(memory, offset, lengthEnd);
     final long stored = zigzag >>> 1 ^ -(zigzag & 1);
-    require(stored, end - lengthEnd, field, slot, pageKey);
+    require(stored, end - lengthEnd, field, nodeKey);
     return stored;
   }
 
-  private static void require(final long stored, final long remaining, final String field, final int slot,
-      final long pageKey) {
+  private static void require(final long stored, final long remaining, final String field, final long nodeKey) {
     if (stored < 0 || stored > remaining) {
-      throw refused(stored, remaining, field, slot, pageKey);
+      throw refused(stored, remaining, field, nodeKey);
     }
   }
 
   /** The offset behind a variable-length number, which has to end inside the record. */
   private static long varintEnd(final MemorySegment memory, final long offset, final long end, final String field,
-      final int slot, final long pageKey) {
+      final long nodeKey) {
     long position = offset;
     while (position < end) {
       if (memory.get(ValueLayout.JAVA_BYTE, position++) >= 0) {
         return position;
       }
     }
-    throw new SirixIOException(record(slot, pageKey) + ": it ends in front of or inside the size of its " + field);
+    throw new SirixIOException(record(nodeKey) + ": it ends in front of or inside the size of its " + field);
   }
 
   /** The variable-length number between two offsets; one with more bits than a long has is negative. */
@@ -268,13 +295,12 @@ final class StoredRecordLengths {
     return number;
   }
 
-  private static SirixIOException refused(final long stored, final long remaining, final String field, final int slot,
-      final long pageKey) {
-    return new SirixIOException(record(slot, pageKey) + ": " + stored + " as the size of its " + field + ", with "
+  private static SirixIOException refused(final long stored, final long remaining, final String field, final long nodeKey) {
+    return new SirixIOException(record(nodeKey) + ": " + stored + " as the size of its " + field + ", with "
         + remaining + " bytes left");
   }
 
-  private static String record(final int slot, final long pageKey) {
-    return "Corrupt record " + ((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot) + " of page " + pageKey;
+  private static String record(final long nodeKey) {
+    return "Corrupt record " + nodeKey + " of page " + (nodeKey >> Constants.NDP_NODE_COUNT_EXPONENT);
   }
 }

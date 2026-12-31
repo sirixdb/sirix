@@ -326,8 +326,14 @@ final class LazyChunkedBody {
           }
           injector.inject(slottedPage, page.getRegionTable(), from, to, firstSlot[chunk], lastSlot[chunk]);
         }
-        StoredRecordLengths.requireInChunk(slottedPage, slotOfEntry, firstEntry[chunk],
-            firstEntry[chunk] + entryCount[chunk], recordPageKey);
+        final int first = firstEntry[chunk];
+        final int behind = first + entryCount[chunk];
+        if (decodeState == null || PageLayout.areDeweyIDsStored(slottedPage)) {
+          StoredRecordLengths.requireInChunk(slottedPage, slotOfEntry, first, behind, recordPageKey);
+        } else {
+          decodeState.requireLengths(slottedPage, PageLayout.HEAP_START + heapFrom[chunk], first, behind,
+              recordPageKey);
+        }
       } finally {
         lease.close();
       }
