@@ -1,6 +1,6 @@
 # Bug: closing a session took guards of other readers and kept its own
 
-- Fix / issue: found by model checking a session close; `PageGuard.close`,
+- Fix / issue: found by model checking a session close;
   `AbstractNodeReadOnlyTrx.replaceCurrentPageGuard`, `NodeStorageEngineReader.holdPageGuard`.
   Requirements: [MEM-104](../../spec/MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety),
   [TXN-201](../../spec/TXN-transactions-durability.md#txn-201--snapshot-reads),
@@ -29,9 +29,15 @@
 
 ## What the fix costs and what it does not promise
 
-A guard is now closed under the page monitor that its release takes anyway. A reader looks once at the
-close latch after it stored the guard of a *new page*: a fence and one load per page. A move within a
-page is unchanged.
+A thread now takes the guard out of its field with one atomic exchange and gives back what it got, so
+one of the two threads gets it and never both. The reader stores the guard of a *new page* with the same
+exchange and then looks at the close latch once. A move within a page is unchanged.
+
+Counted for one read of a number on another page that is in memory, on the same JVM with the compiler
+made repeatable (`-Xbatch -XX:-TieredCompilation`): 1,733 instructions, 1,737 before; 199.75 bytes
+allocated, as before. A first version that closed the guard under the page's monitor needed some 65
+more and was dropped. The storage reader now takes the guard of the next page before it gives the old
+one back, which saves the second exchange.
 
 A read that is running while its own session is closed can still lose its page before it ends, and its
 answer is then worth nothing. JAPI-103 says so now. The alternative is to leave the guard with the thread

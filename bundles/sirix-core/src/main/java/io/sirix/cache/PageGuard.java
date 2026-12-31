@@ -71,8 +71,9 @@ public final class PageGuard implements AutoCloseable {
       // own guard on a freshly-orphaned current page during remove(), freeing the page out
       // from under the cursor.
       if (!page.acquireGuard()) {
-        throw new IllegalStateException("Cannot guard page " + page.getPageKey()
-            + ": page is orphaned or closed (revision " + page.getRevision() + ")");
+        throw new IllegalStateException(
+            "Cannot guard page " + page.getPageKey() + ": page is orphaned or closed (revision "
+                + page.getRevision() + ")");
       }
     }
     // Capture version AFTER acquireGuard so an in-flight evictor that sees
@@ -84,19 +85,17 @@ public final class PageGuard implements AutoCloseable {
     this.versionAtFix = page.getVersion();
   }
 
-  /**
+   /**
    * Wrap an already-guarded page without re-acquiring the guard. Use this when the guard was acquired
    * inside a compute() block to prevent eviction races.
    *
-   * <p>
-   * <b>The caller MUST have checked that its {@code acquireGuard()} returned true.</b> That call
+   * <p><b>The caller MUST have checked that its {@code acquireGuard()} returned true.</b> That call
    * returns false WITHOUT incrementing on a closed or orphaned page, so wrapping an unchecked result
    * produces a guard object backed by nothing — and this class cannot catch that in the case that
    * matters. {@link #close()} detects a zero guard count, but when ANOTHER holder's guard is live the
    * count is positive and the unbacked release is indistinguishable from a real one: it releases, and
    * that holder loses its guard. Prefer {@link #PageGuard(KeyValueLeafPage)}, which acquires and
-   * throws on failure, unless the guard genuinely was taken elsewhere under a lock.
-   * </p>
+   * throws on failure, unless the guard genuinely was taken elsewhere under a lock.</p>
    *
    * @param page the page that already has an acquired guard
    * @return a new PageGuard wrapper (guard is NOT re-acquired)
@@ -139,41 +138,30 @@ public final class PageGuard implements AutoCloseable {
    * Release the guard. Throws FrameReusedException if the page version changed (indicating the frame
    * was recycled).
    *
-   * <p>
-   * A live guard makes both "already closed" and "guard count is zero" impossible: {@code close()}
+   * <p>A live guard makes both "already closed" and "guard count is zero" impossible: {@code close()}
    * defers on a guarded page, and nothing may release a guard it did not take. This used to tolerate
-   * both silently, because the cache-invalidation and {@code clear()} paths force-released guards
-   * they did not own; those drains are gone, so reaching either state now means some page's guard
+   * both silently, because the cache-invalidation and {@code clear()} paths force-released guards they
+   * did not own; those drains are gone, so reaching either state now means some page's guard
    * accounting is already wrong — typically an unbacked guard object, from {@code wrapAlreadyGuarded}
-   * over an {@code acquireGuard()} whose result was discarded.
-   * </p>
+   * over an {@code acquireGuard()} whose result was discarded.</p>
    *
-   * <p>
-   * Reported, NOT thrown. Guards are released from {@code finally} blocks and close paths —
+   * <p>Reported, NOT thrown. Guards are released from {@code finally} blocks and close paths —
    * {@code NodeStorageEngineReader.closeCurrentPageGuard} catches only {@link FrameReusedException} —
    * so throwing here aborts the rest of a teardown and strands whatever it had left to release. That
    * turns a counting slip into a cascading resource leak, which is strictly worse than the bug it
-   * announces. The release is skipped either way, so no one else's guard is taken.
-   * </p>
+   * announces. The release is skipped either way, so no one else's guard is taken.</p>
    */
   @Override
   public void close() {
-    // The monitor releaseGuard() takes anyway. A session closes the guards of a transaction that
-    // another
-    // thread still uses; without it both could find the guard open and release two (MEM-104).
-    synchronized (page) {
-      if (closed) {
-        return;
-      }
-      closed = true;
+    if (!closed) {
+      closed = true; // Mark as closed first to prevent double-close
 
       if (page.isClosed() || page.getGuardCount() <= 0) {
         UNGUARDED_RELEASES.increment();
-        LOGGER.warn(
-            "Guard release on an unguarded page {} (revision {}, closed={}, guardCount={}): the "
+        LOGGER.warn("Guard release on an unguarded page {} (revision {}, closed={}, guardCount={}): the "
                 + "guard was never acquired, or someone released it on this holder's behalf. Skipping "
-                + "the release so another holder's guard is not taken.",
-            page.getPageKey(), page.getRevision(), page.isClosed(), page.getGuardCount());
+                + "the release so another holder's guard is not taken.", page.getPageKey(), page.getRevision(),
+            page.isClosed(), page.getGuardCount());
         return;
       }
 
