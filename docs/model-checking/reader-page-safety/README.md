@@ -75,7 +75,7 @@ Every run without an error covered all states within its bounds; the bounds are 
   stamps are enough on x86 and Arm is an assumption.
 - More threads, pages and operations than the bounds; two cache keys that share a load lock; the FIFO
   and the clock over many pages.
-- Traces: 74 % of the operations, see [trace-coverage.md](trace-coverage.md). The transfer of a frame
+- Traces: 72 % of the operations, see [trace-coverage.md](trace-coverage.md). The transfer of a frame
   beside an optimistic read, shutdown and a refused release are checked in the models only.
 - `DatabaseRemoval` takes the close of one session as one step; `SessionClose` has its steps. A copy of the
   files of a removed database, opened later in the same process, is not modelled.
@@ -96,6 +96,7 @@ Every run without an error covered all states within its bounds; the bounds are 
 | A close waits for the change in progress at most for the close timeout and then fails (TXN-506) | without a limit a shutdown would hang behind a long import |
 | A thread that waits for the lock looks again after 5 µs to 1 ms, instead of being woken | waking needs a second atomic instruction at the end of every change |
 | A load gives way only between two records and only if somebody waits; a subtree insertion does not | a close would have to wait for a whole import, and timed commits too |
+| While JSON from a URI makes a load wait, a close can go first and a commit cannot | a stalled connection would hold up the close; a commit would store half a subtree |
 | `WriterClose` stays as the model of the code before the repair, `WriterGate` is the code now | one model with more switches, harder to read |
 | The hunt for a wrong answer after a session close runs 2,000 closes by default and more with `-Dsirix.sessionClose.rounds` | about 40 seconds in every build for a consequence of a fault that a faster test already shows |
 | The search for damage in another database (F4) runs only with `-Dsirix.sessionClose.neighbourSeconds` | minutes in every build for a consequence that `SessionCloseDuringWriteTest` shows the cause of in a second |

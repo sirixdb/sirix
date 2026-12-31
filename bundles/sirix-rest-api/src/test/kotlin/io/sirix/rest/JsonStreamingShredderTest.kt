@@ -1085,7 +1085,7 @@ class JsonStreamingShredderTest {
         fun aCloseDoesNotWaitForTheNetwork() {
             withResource { session, vertx ->
                 val wtx = session.beginNodeTrx()
-                val parser = JsonParser.newParser()
+                val parser = JsonBodyParser()
                 val import = KotlinJsonStreamingShredder(wtx, parser, vertx).call()
                 parser.handle(Buffer.buffer("[1,2,3,"))
                 awaitNodes(wtx, 3)
@@ -1109,7 +1109,7 @@ class JsonStreamingShredderTest {
         fun anImportLeavesTheWriterFree() {
             withResource { session, vertx ->
                 session.beginNodeTrx().use { wtx ->
-                    val parser = JsonParser.newParser()
+                    val parser = JsonBodyParser()
                     val import = KotlinJsonStreamingShredder(wtx, parser, vertx).call()
                     parser.handle(Buffer.buffer("[1,2,"))
                     awaitNodes(wtx, 3)

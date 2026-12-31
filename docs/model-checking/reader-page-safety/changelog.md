@@ -15,4 +15,7 @@
 | SessionClose | traces: the close always came before the first move | the harness spreads the start of the close; the model did not change |
 | WriterGate | the repair of F4 | new: the lock as it is in the code now, with its two words, loads, background commits, a timed commit and a close that gives up and comes back. `WriterClose` stays as the model of the code before |
 | WriterGate | a shredder that is called on its own held up timed commits | the operation `shred` gives way between two records; the code does the same |
+| WriterGate | a test of the query module: a cancelled `jn:load` whose connection stalls could not be closed | `Pause`: a load that waits for its input lets a close go first and nobody else (`MC_hunt_gate_stall`, `MC_hunt_gate_half`); a close can also be refused and give the lock back |
+| WriterGate | `CloseEnds` in the first version of `Pause` | not a fault of the code: the model let a load wait for input again and again without a record |
+| WriterGate | traces | `TraceWriter` checks the repaired code, where an operation is done or refused as a whole; it no longer has to allow a change that fails in the middle |
 | `validate_traces.sh` | a trace file that did not exist counted as "no error" | no traces is a failure |
