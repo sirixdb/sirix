@@ -16,7 +16,7 @@ Two campaigns, each with the row form as the new arm: **A** against main, **B** 
 
 1. Mains power, no other work, no browser. The kit rejects a pair by itself when the machine is more than 5 % busy before a process, and takes another one.
 2. JDK 25: `export JAVA_HOME=<Temurin 25.0.5>` (the runtime of the JMH gates in [CONDITIONS.md](bench/CONDITIONS.md)). Python 3 and Git are needed too.
-3. About 10 GB of free disk for each campaign, for two builds and the stores of both arms, and 3 GB for the two data files at a million records each.
+3. In `/var/tmp`, about 10 GB of free disk for each campaign, for two builds and the stores of both arms, and 3 GB for the two data files at a million records each.
 4. The machine needs its entry in CONDITIONS.md. `python3 bundles/sirix-query/bench/common/bench_ledger.py fingerprint` prints what it is now. If the kernel or the firmware is newer than the entry of
    2026-11-23, the ledger refuses to start and says which field differs; then an entry has to be added first (CONV-303).
 5. The data sets, if they are not there: `hits.json` by [the ClickBench kit](../bundles/sirix-query/bench/clickbench/README.md), a prefix of 1,000,000 rows is enough; `bluesky-1m-clean.ndjson` by
@@ -30,30 +30,33 @@ export MAIN=6257a6bfa6556079fd8698258abd947a61b61448 JOINED=71826f2d88a8e3baffcd
 export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"
 export CLICKBENCH=<path>/hits-1m.json JSONBENCH=<path>/bluesky-1m-clean.ndjson
 export GRADLE_USER_HOME="$HOME/.gradle"
+export OUT=/var/tmp/sirix-bitemporal/row-form   # below /var/tmp/sirix-bitemporal, because Supply History 1 writes nowhere else
+mkdir -p "$OUT"
 git checkout --detach "$NEW"
 KIT=bundles/sirix-benchmarks/scripts/row-form-timing.sh
 ```
 
 ## Trying it out
 
-A pair of every stage in its shortest form, about half an hour, most of it for the two builds. Its numbers mean nothing.
+A pair of every stage in its shortest form. Its numbers mean nothing. Done once on 31 December in a container with four processors, main against `512666388`, with 2,000 records of ClickBench and of JSONBench: every stage ended without an
+error, 3 minutes for the builds and 12 for the rest, and both builds gave the same 60 answers. That container has no entry in CONDITIONS.md; the trial had one in a file of its own, named by `SIRIX_BENCH_CONDITIONS`. Do not do that for a campaign.
 
 ```bash
 env -u CLICKBENCH -u JSONBENCH PAIRS=1 MAX_BUSY_PERCENT=100 RECORDS=5000 SH1_TIER=development HEAP=1g JMH_ARGS='-wi 1 -i 1 -w 100ms -r 100ms' \
-  SIRIX_BENCH_LEDGER=/tmp/row-form-try.jsonl taskset -c 0-11 $KIT "$MAIN" "$NEW" "$HOME/row-form-try"
+  SIRIX_BENCH_LEDGER=/tmp/row-form-try.jsonl taskset -c 0-11 $KIT "$MAIN" "$NEW" "$OUT/try"
 ```
 
 ## The campaign against main
 
 ```bash
 for stage in build stores answers load commit query open read walk; do
-  taskset -c 0-11 $KIT "$MAIN" "$NEW" "$HOME/row-form-main" $stage || echo "$stage: FAILED OR SLOWER" | tee -a "$HOME/row-form-main/failed.txt"
+  taskset -c 0-11 $KIT "$MAIN" "$NEW" "$OUT/main" $stage || echo "$stage: FAILED OR SLOWER" | tee -a "$OUT/main/failed.txt"
 done
 ```
 
-`load` comes first because its result is the one that was in question. A stage that was stopped starts again after `rm -r "$HOME/row-form-main/<stage>"`; builds and stores are kept. `answers` has to pass before any time counts.
+`load` comes first because its result is the one that was in question. A stage that was stopped starts again after `rm -r "$OUT/main/<stage>"`; builds and stores are kept. `answers` has to pass before any time counts.
 
-The campaign against the joined format is the same with `"$JOINED"` and `$HOME/row-form-joined`.
+The campaign against the joined format is the same with `"$JOINED"` and `$OUT/joined`.
 
 A gate takes 10 to 20 accepted pairs (CONV-302). What one pair needs at least, both arms, from the seconds that the benchmarks ask for: `read` 24 benchmarks of 10 s, 8 minutes; `walk` 9, 3 minutes; `open`
 20 seconds; `query` 60 queries, each with and without caches, 40 minutes; `commit` and `load` as long as their work takes. So `query` is a night of its own: 7 to 14 hours. It can be split: run it once without `JSONBENCH` and `CLICKBENCH` in a directory of its
@@ -92,10 +95,10 @@ JMH warms up first, so the kit does not see them. By hand, 20 processes for each
 
 ```bash
 for i in $(seq 20); do for arm in baseline candidate; do
-  taskset -c 0-11 "$JAVA_HOME/bin/java" --enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED -jar "$HOME/row-form-main/$arm.jar" \
+  taskset -c 0-11 "$JAVA_HOME/bin/java" --enable-preview --add-modules=jdk.incubator.vector --enable-native-access=ALL-UNNAMED -jar "$OUT/main/$arm.jar" \
     'RowFormBenchmark.query$' -p query=CLICKBENCH-8 -p cached=false -bm ss -wi 0 -i 100 -f 1 \
-    -jvmArgsAppend "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED -Xms4g -Xmx4g -Dsirix.rowForm.dir=$HOME/row-form-main/stores-$arm" \
-    -rf json -rff "$HOME/row-form-main/first-$i-$arm.json"
+    -jvmArgsAppend "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED -Xms4g -Xmx4g -Dsirix.rowForm.dir=$OUT/main/stores-$arm" \
+    -rf json -rff "$OUT/main/first-$i-$arm.json"
 done; done
 ```
 

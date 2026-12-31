@@ -5,6 +5,7 @@
 #
 #   row-form-timing.sh <old commit> <new commit> <output directory> [stage...]
 #
+# The output directory is one below /var/tmp/sirix-bitemporal: the programs of Supply History 1 write nowhere else, in both commits.
 # Both commits are full SHAs. Run it twice, with two directories: against main (6257a6bfa6e...) and against the joined format before
 # the row form (71826f2d8...). Stages, in the order without a stage:
 #
@@ -50,6 +51,8 @@ old=$1
 new=$2
 mkdir -p "$3"
 out=$(cd "$3" && pwd -P)
+# The older commits have this directory in their code, so no option changes it.
+case $out in /var/tmp/sirix-bitemporal/*) ;; *) die "the directory must be below /var/tmp/sirix-bitemporal: $out" ;; esac
 case $out/ in "$root"/*) die "the directory must be outside the checkout $root" ;; esac
 shift 3
 stages=("$@")
