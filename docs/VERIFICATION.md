@@ -549,6 +549,11 @@ at all, so every mutant on a changed line is analysed and the changed-line count
 measurement rather than a sample.
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns these rules.
 
+Inspect `report/uninstrumented.tsv` in each module's artifact directory for the class names and
+causes recorded by the lane's Java agent.
+[CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns the rules for
+the frame-operation limit, unmeasured changed lines and missing instrumentation evidence.
+
 The interceptor records what it removed in `census.jsonl`, beside the map - identity, class,
 source file and line, never a status. A record the reporter cannot read names the field at fault
 and fails the module, because the interceptor wrote it. The reporter re-derives each census entry's attribution from its own changed-line

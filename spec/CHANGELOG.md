@@ -55,6 +55,9 @@
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Extend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope). The mutation lane of
+  pull requests raises the limit at which PIT gives up on a large class. A class PIT still cannot
+  instrument is reported as not measured, by name, instead of as not covered.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
   changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
   `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
