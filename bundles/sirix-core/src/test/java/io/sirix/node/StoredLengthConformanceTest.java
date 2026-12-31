@@ -17,6 +17,7 @@ import io.sirix.node.xml.TextNode;
 import io.sirix.spec.Verifies;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.jqwik.api.ForAll;
+import net.jqwik.api.Label;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
 import net.openhft.hashing.LongHashFunction;
@@ -145,7 +146,7 @@ final class StoredLengthConformanceTest {
   }
 
   @Property
-  @DisplayName("a length is accepted exactly when it is not negative and not above what remains")
+  @Label("a length is accepted exactly when it is not negative and not above what remains")
   void lengthsAgainstPlainArithmetic(@ForAll final long length, @ForAll @IntRange final int remaining,
       @ForAll final byte nearby) {
     for (final long stored : new long[] {length, (long) remaining + nearby, nearby}) {
@@ -159,7 +160,7 @@ final class StoredLengthConformanceTest {
   }
 
   @Property
-  @DisplayName("a number of entries is accepted exactly when the smallest entries fit into what remains")
+  @Label("a number of entries is accepted exactly when the smallest entries fit into what remains")
   void entriesAgainstPlainArithmetic(@ForAll final long count, @ForAll @IntRange(min = 1, max = 16) final int size,
       @ForAll @IntRange final int remaining, @ForAll final byte nearby) {
     for (final long stored : new long[] {count, remaining / size + nearby, nearby}) {

@@ -2061,8 +2061,8 @@ and from the column read, while the other page stays readable in its own place.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [StoredLength.java](../bundles/sirix-core/src/main/java/io/sirix/node/StoredLength.java); [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`largestPathNumber`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
-- **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java); [StoredLengthConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/StoredLengthConformanceTest.java); [RecordLengthsInPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordLengthsInPageConformanceTest.java); [PathStatsLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathStatsLengthsConformanceTest.java); [LargestPathNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/LargestPathNumberConformanceTest.java)
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [StoredRecordLengths.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoredRecordLengths.java); [StoredLength.java](../bundles/sirix-core/src/main/java/io/sirix/node/StoredLength.java); [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`largestPathNumber`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
+- **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java); [StoredLengthConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/StoredLengthConformanceTest.java); [StoredRecordLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoredRecordLengthsConformanceTest.java); [RecordLengthsInPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordLengthsInPageConformanceTest.java); [PathStatsLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathStatsLengthsConformanceTest.java); [LargestPathNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/LargestPathNumberConformanceTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The counts inside a live-key bitmap of the name page belong to the format of the RoaringBitmap library, which allocates by them without a check; the checksum of the name page (FMT-202) is the only protection there. Node-history pages have the same rule in FMT-242.
 
@@ -2076,8 +2076,14 @@ length MUST NOT end in an out-of-memory error, which a caller cannot tell from a
 The same holds inside a record (FMT-263 to FMT-265), where it stands on a record page or an overflow
 page: for the length of a value, of the digits of a number, of a symbol table and of a history, and for the
 number of attributes, namespaces, dictionary entries, vector parts and neighbours. The bytes that remain are those of
-the record: a length that ends in the next record of the page MUST be refused too. A reader that asks only for the
-number of attributes compares it as well. A read that was refused MUST be refused again when it is repeated.
+the record: a length that ends in the next record of the page MUST be refused too.
+
+A reader MUST make this comparison for every record of a record page when it takes the bytes of the record from
+the store: when it decodes the page, or the chunk of a chunked page that holds the record, after the values in the
+column regions are back in their records, and for each side image. One such record makes it refuse the
+page or the chunk, so that no reader, also none that asks only for the number of attributes, meets the length. What
+is in memory needs no second comparison. A chunk that nobody asked for is not decoded and not refused. A read that
+was refused MUST be refused again when it is repeated.
 
 A path summary names two numbers that no bytes stand behind: the largest path number of its page and the level of a
 path. A reader sizes tables by them, so it MUST refuse a largest path number that is negative or that its
@@ -2089,7 +2095,8 @@ one byte more than remains, and for negative values. Overwrite every four consec
 metadata page outside the live-key bitmaps with such values and require that no read ends with an
 out-of-memory error or a negative array size. For each length and number of a record, on a record page
 and alone, take the length that fills the record as accepted, and one more, the largest int32 and -1 as refused
-by name, once and again at a second read; the next record of the page stays readable.
+by name. Write such a page whole and in chunks, and require the refusal of the page or of the chunk, once and again at
+a second read, while the other chunks stay readable.
 
 ### FMT-247 — The last revision number
 

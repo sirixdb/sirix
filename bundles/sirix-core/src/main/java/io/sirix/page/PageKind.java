@@ -1539,6 +1539,10 @@ public enum PageKind {
           injectValueElidedRecords(slottedPage, valueElidedCount, valueElidedSlots, valueElidedTypes, valueElidedWidths,
               valueElidedAbsIdx, regionTable, 0, PageLayout.SLOT_COUNT - 1, null);
         }
+        if (!lazyChunks) {
+          // The records are complete. A page that is expanded lazily does this for each chunk.
+          StoredRecordLengths.requireInPage(slottedPage, recordPageKey);
+        }
 
         // Read overlong entries
         final var overlongEntriesBitmap = SerializationType.deserializeBitSet(source);
@@ -2277,6 +2281,8 @@ public enum PageKind {
         // would put a heap receiver on the segment copy path shared with native page memory.
         final long prepared = page.prepareSideSlot(kindId, scratch, imageLength);
         page.publishSideSlot(slot, prepared);
+        StoredRecordLengths.requireInRecord(page.getSideSlotImage(slot), 0L, imageLength, kindId,
+            PageLayout.areDeweyIDsStored(page.getSlottedPage()), slot, page.getPageKey());
       }
       final long consumed = source.position() - payloadStart;
       if (consumed != payloadLength) {

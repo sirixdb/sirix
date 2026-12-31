@@ -326,6 +326,8 @@ final class LazyChunkedBody {
           }
           injector.inject(slottedPage, page.getRegionTable(), from, to, firstSlot[chunk], lastSlot[chunk]);
         }
+        StoredRecordLengths.requireInChunk(slottedPage, slotOfEntry, firstEntry[chunk],
+            firstEntry[chunk] + entryCount[chunk], recordPageKey);
       } finally {
         lease.close();
       }

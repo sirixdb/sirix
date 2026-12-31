@@ -647,7 +647,6 @@ public final class AttributeNode extends AbstractFlyweightNode
 
     // Read value bytes
     final long dataOffset = lenOffset + lenBytes;
-    StoredLength.requireInSlot(page, slotIndex, recordBase, dataOffset, length, "value");
     this.value = new byte[length];
     if (length > 0) {
       MemorySegment.copy(page, ValueLayout.JAVA_BYTE, dataOffset, this.value, 0, length);

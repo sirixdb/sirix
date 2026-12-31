@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import io.sirix.spec.Verifies;
 import java.math.BigInteger;
 import net.jqwik.api.ForAll;
+import net.jqwik.api.Label;
 import net.jqwik.api.Property;
 import net.jqwik.api.constraints.IntRange;
 import org.junit.jupiter.api.DisplayName;
@@ -25,7 +26,7 @@ class LargestPathNumberConformanceTest {
   private static final BigInteger LARGEST_ARRAY = BigInteger.valueOf(Integer.MAX_VALUE - 8);
 
   @Property
-  @DisplayName("it is accepted exactly when the tree has a place for it and an array has room for it")
+  @Label("it is accepted exactly when the tree has a place for it and an array has room for it")
   void againstPlainArithmetic(@ForAll final long any, @ForAll @IntRange(max = 7) final int levels,
       @ForAll final byte nearby) {
     final BigInteger room = FANOUT.pow(levels + 1);

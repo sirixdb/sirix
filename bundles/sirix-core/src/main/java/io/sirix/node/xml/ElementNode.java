@@ -355,12 +355,13 @@ public final class ElementNode extends AbstractFlyweightNode
     if (payloadParsed || page == null) {
       return;
     }
+    payloadParsed = true;
 
     final int payloadFieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_PAYLOAD) & 0xFF;
     long pos = dataRegionStart + payloadFieldOff;
 
     // Read attribute count and keys
-    final int attrCount = readCount(pos, "attributes");
+    final int attrCount = DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
     pos += DeltaVarIntCodec.readSignedVarintWidth(page, pos);
     if (attributeKeys == null) {
       attributeKeys = new LongArrayList(attrCount);
@@ -375,7 +376,7 @@ public final class ElementNode extends AbstractFlyweightNode
     }
 
     // Read namespace count and keys
-    final int nsCount = readCount(pos, "namespaces");
+    final int nsCount = DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
     pos += DeltaVarIntCodec.readSignedVarintWidth(page, pos);
     if (namespaceKeys == null) {
       namespaceKeys = new LongArrayList(nsCount);
@@ -388,8 +389,6 @@ public final class ElementNode extends AbstractFlyweightNode
       pos += width;
       namespaceKeys.add(nsKey);
     }
-    // Last, so that lists that were refused are refused again and do not answer as empty ones.
-    payloadParsed = true;
   }
 
   // ==================== DIRECT WRITE ====================
@@ -1243,16 +1242,6 @@ public final class ElementNode extends AbstractFlyweightNode
     }
   }
 
-  /**
-   * Read the number of keys of one of the two lists. Every key takes one byte at least, so a number
-   * above the bytes that remain of the record is refused before anything loops or allocates by it.
-   */
-  private int readCount(final long offset, final String keys) {
-    final int count = DeltaVarIntCodec.decodeSignedFromSegment(page, offset);
-    StoredLength.requireInSlot(page, slotIndex, recordBase, offset + 1, count, keys);
-    return count;
-  }
-
   /** Absolute offset of the payload region ({@code [attrCount][attrKeys][nsCount][nsKeys]}). */
   private long payloadStart() {
     final int payloadFieldOff = page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.ELEM_PAYLOAD) & 0xFF;
@@ -1264,7 +1253,7 @@ public final class ElementNode extends AbstractFlyweightNode
       if (!payloadParsed) {
         // Count-only fast path: the attribute count is the leading varint of the payload —
         // no need to materialize the key lists.
-        return readCount(payloadStart(), "attributes");
+        return DeltaVarIntCodec.decodeSignedFromSegment(page, payloadStart());
       }
     } else if (!lazyFieldsParsed) {
       parseLazyFields();
@@ -1318,12 +1307,12 @@ public final class ElementNode extends AbstractFlyweightNode
         // Count-only fast path: width-skip the attribute keys, then read the namespace count —
         // allocation-free, no list materialization.
         long pos = payloadStart();
-        final int attrCount = readCount(pos, "attributes");
+        final int attrCount = DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
         pos += DeltaVarIntCodec.readSignedVarintWidth(page, pos);
         for (int i = 0; i < attrCount; i++) {
           pos += DeltaVarIntCodec.readDeltaEncodedWidth(page, pos);
         }
-        return readCount(pos, "namespaces");
+        return DeltaVarIntCodec.decodeSignedFromSegment(page, pos);
       }
     } else if (!lazyFieldsParsed) {
       parseLazyFields();

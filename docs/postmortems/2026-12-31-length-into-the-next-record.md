@@ -12,8 +12,11 @@
   did not find the next record either. An XML element kept two half-read lists after a refusal: it set its flag
   "read" first, and the second read gave an empty list.
 - Why tests missed it: they damaged lengths of metadata pages, not of records. The corpus and every round trip hold correct lengths only.
-- Regression test: `RecordLengthsInPageConformanceTest`, `StoredLengthConformanceTest`, `PathStatsLengthsConformanceTest`,
+- Regression test: `StoredRecordLengthsConformanceTest`, `RecordLengthsInPageConformanceTest`, `StoredLengthConformanceTest`, `PathStatsLengthsConformanceTest`,
   `LargestPathNumberConformanceTest` and two tests of `RecordPageHeadConformanceTest`:
-  `./gradlew :sirix-core:test --tests '*LengthsInPage*' --tests '*StoredLength*' --tests '*PathStatsLengths*' --tests '*LargestPathNumber*' --tests '*RecordPageHead*'`.
-  25 of them fail before the change; in 10 of these nothing was thrown.
+  `./gradlew :sirix-core:test --tests '*RecordLengths*' --tests '*StoredLength*' --tests '*PathStatsLengths*' --tests '*LargestPathNumber*' --tests '*RecordPageHead*'`.
+  26 of them fail before the change; in 11 of these nothing was thrown.
+- Second fault, found on the way: three property tests of this change never ran. jqwik skips a property that has a
+  JUnit annotation such as `@DisplayName`, and the report counts it as skipped and not as failed. They have `@Label` now; a
+  scan of all 182 properties found no other.
 - Lesson: see [Lessons](../LESSONS.md). The bound of a length is the end of the smallest thing that holds it.

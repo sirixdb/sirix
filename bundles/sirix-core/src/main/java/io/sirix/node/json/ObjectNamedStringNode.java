@@ -300,7 +300,6 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     }
     this.isCompressed = flag == PAYLOAD_FLAG_FSST;
     final int length = DeltaVarIntCodec.decodeSigned(bytesIn);
-    StoredLength.requireInSlot(page, slotIndex, recordBase, bytesIn.position(), length, "value");
     this.value = new byte[length];
     bytesIn.read(this.value);
     this.valueParsed = true;
@@ -343,9 +342,15 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
     final boolean compressed = flag == PAYLOAD_FLAG_FSST;
     final long lengthOffset = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(page, lengthOffset);
+    if (length < 0) {
+      throw new IllegalStateException("Corrupted fused string payload: negative byte length " + length);
+    }
     final int lengthWidth = DeltaVarIntCodec.readSignedVarintWidth(page, lengthOffset);
     final long valueStart = lengthOffset + lengthWidth;
-    StoredLength.requireInSlot(page, slotIndex, recordBase, valueStart, length, "value");
+    if (valueStart < 0 || valueStart > page.byteSize() || length > page.byteSize() - valueStart) {
+      throw new IllegalStateException("Corrupted fused string payload: " + length + " bytes at offset " + valueStart
+          + " exceed page size " + page.byteSize());
+    }
     if (!compressed) {
       if (valueOut.length < length) {
         return FusedStringCursor.insufficientCapacity(length);
@@ -751,7 +756,9 @@ public final class ObjectNamedStringNode extends AbstractFlyweightNode
         final long lengthOffset = payloadStart + 1;
         final int length = DeltaVarIntCodec.decodeSignedFromSegment(page, lengthOffset);
         final long valueStart = lengthOffset + DeltaVarIntCodec.readSignedVarintWidth(page, lengthOffset);
-        StoredLength.requireInSlot(page, slotIndex, recordBase, valueStart, length, "value");
+        if (length < 0 || valueStart < 0 || valueStart > page.byteSize() || length > page.byteSize() - valueStart) {
+          throw new IllegalStateException("Corrupted fused string payload length " + length + " for node " + nodeKey);
+        }
         bytes.writeSegment(page, valueStart, length);
         return bytes.hashDirect(hashFunction);
       }

@@ -1,8 +1,5 @@
 package io.sirix.node;
 
-import io.sirix.page.PageLayout;
-import java.lang.foreign.MemorySegment;
-
 /**
  * Compares a length or a number of entries that a record stores with the bytes that remain of the
  * record, before a reader allocates by it or steps over it (FMT-246).
@@ -44,41 +41,6 @@ public final class StoredLength {
       throw refused(count, remaining, entries);
     }
     return (int) count;
-  }
-
-  /**
-   * Check the length of a value of a bound record. The bytes that remain end where {@link #recordEnd}
-   * ends the record, in front of its DeweyID.
-   *
-   * @param page the page
-   * @param slotIndex the slot of the record
-   * @param recordBase the absolute offset of the record
-   * @param valueStart the absolute offset of the first byte of the value
-   * @param length the stored length of the value
-   * @param field what the length belongs to, for the refusal
-   * @throws IllegalStateException if it is negative or goes beyond the record
-   */
-  public static void requireInSlot(final MemorySegment page, final int slotIndex, final long recordBase,
-      final long valueStart, final int length, final String field) {
-    require(length, recordEnd(page, slotIndex, recordBase) - valueStart, field);
-  }
-
-  /**
-   * The absolute offset behind the last field of a bound record. The slot directory states it for the
-   * record at the place that it names, and every record read from a store is at that place.
-   *
-   * <p>
-   * Two records of a writer are not: one that is bound outside of a page, always at offset 0, and one
-   * whose slot was rewritten elsewhere in the page while a cursor still reads the old image. The bytes
-   * of both were written by this process. They are bounded by the segment, because the directory
-   * speaks of no record or of another one.
-   * </p>
-   */
-  public static long recordEnd(final MemorySegment page, final int slotIndex, final long recordBase) {
-    if (recordBase == 0 || recordBase != PageLayout.heapAbsoluteOffset(PageLayout.getDirHeapOffset(page, slotIndex))) {
-      return page.byteSize();
-    }
-    return recordBase + PageLayout.getRecordOnlyLength(page, slotIndex);
   }
 
   /** Read a value whose length is a signed varint in front of it. */

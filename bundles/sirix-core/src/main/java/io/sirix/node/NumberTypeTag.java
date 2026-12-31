@@ -79,11 +79,6 @@ public final class NumberTypeTag {
    */
   public static final byte OVERFLOW_DESCRIPTOR = 0x7F;
 
-  /** Whether a number with this tag stores the length of its bytes in front of them. */
-  public static boolean hasLength(final byte tag) {
-    return tag == BIG_INTEGER || tag == BIG_DECIMAL;
-  }
-
   private NumberTypeTag() {
     throw new AssertionError("constants only");
   }

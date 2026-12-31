@@ -361,11 +361,16 @@ head that names two heap sizes, or another one than its records have, is refused
 
 **What was wrong, beyond the four places of S1.** The bound that some readers had was the end of the page. A
 length that is only too large by a little then reached into the next record, and the value came back with bytes of a
-neighbour and no message. Every reader of a record now asks for the end that the slot directory states. The heap size is compared
-before the page is allocated by it.
+neighbour and no message. The lengths of a record are now compared once, when its bytes come from the store: after the decode
+of a page, after the expansion of a chunk, and for a side image. The bound is the end that the slot directory
+states. A record in memory is read as before. The heap size is compared before the page is allocated by it.
 
-**What failed before.** The new tests ran against the classes from before the change: 25 fail, and in 10 of these nothing was
-thrown. The largest path number has a test of its own on a method that did not exist.
+**What was tried and given up.** The first form compared at each read of a value. A scan took 6 to 7 % more time. The second
+handed the end of the record to the cursor with its position: 3 to 10 % more. Reads of a value are so short that one more
+load shows. A comparison at the decode is made once for as many reads as follow.
+
+**What failed before.** The new tests ran on the classes from before the change: 26 of the 40 fail, and in 11 of these nothing was
+thrown. A property of the largest path number fails as well, because it needs a method that did not exist.
 
 **Cost.** Two stores of 4,000 records each (32,001 nodes in JSON, 28,001 in XML), each store written before the change and read
 by both versions. A point read moves to a random node and reads its value; a scan does the same in the order of the
@@ -396,8 +401,8 @@ a small object. The number is now decoded from the page itself, as the other num
 | Choice taken | Other choice | Its price |
 |---|---|---|
 | The two heap sizes stay in the head and are compared | write both as zero and reserve them | changes 8 bytes of each record page, and a later release could use them |
-| A record that a writer moved while a cursor still reads its old image is bounded by the page | copy the length into each cursor | 4 bytes and one store for each move, for bytes that this process wrote itself |
-| The refusal inside a record is an `IllegalStateException`, as for other damage there | an exception of its own | every caller that names the page would have to change |
+| One wrong length refuses its page, or its chunk | refuse the one record at its read | 3 to 10 % of a scan |
+| The refusal is a `SirixIOException` that names page, record and field, as for other damage of a page | an exception of its own | every caller that names the page would have to change |
 
 ## S4 to S6, the text
 

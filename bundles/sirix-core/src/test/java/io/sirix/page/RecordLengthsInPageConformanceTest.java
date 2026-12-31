@@ -15,6 +15,9 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathSummaryReader;
+import io.sirix.node.Bytes;
+import io.sirix.node.BytesIn;
+import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
@@ -34,6 +37,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.StringJoiner;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -66,7 +70,7 @@ final class RecordLengthsInPageConformanceTest {
 
   @ParameterizedTest(name = "DeweyIDs={0}")
   @ValueSource(booleans = {false, true})
-  @DisplayName("a value of a JSON record ends where its record ends")
+  @DisplayName("a page with a JSON record whose value ends behind the record is refused")
   void jsonValues(final boolean deweyIds) {
     final Path database = createJson(deweyIds);
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
@@ -75,38 +79,27 @@ final class RecordLengthsInPageConformanceTest {
       final KeyValueLeafPage page = page(transaction, IndexType.DOCUMENT);
 
       final long text = find(transaction, NodeKind.STRING_VALUE, 0);
-      final Length textLength = new Length(page, text, TEXT.getBytes(StandardCharsets.UTF_8), true);
-      textLength.refuseEach(() -> value(transaction, text));
-      textLength.refuseEach(() -> hash(transaction, text));
-      textLength.refuseEach(() -> page.readStringValueBytes((int) text));
+      new Length(page, text, TEXT.getBytes(StandardCharsets.UTF_8), true).refuseEach("value");
       assertEquals(TEXT, value(transaction, text));
 
       final long field = find(transaction, NodeKind.OBJECT_NAMED_STRING, 0);
-      final byte[] stored = FIELD.getBytes(StandardCharsets.UTF_8);
-      final Length fieldLength = new Length(page, field, stored, true);
-      fieldLength.refuseEach(() -> value(transaction, field));
-      fieldLength.refuseEach(() -> hash(transaction, field));
-      fieldLength.refuseEach(() -> page.readFusedObjectNamedStringStoredBytes((int) field));
-      fieldLength.refuseEach(() -> page.readFusedObjectNamedStringBytes((int) field));
-      fieldLength.refuseEach(() -> page.copyFusedObjectNamedStringStoredBytes((int) field, new byte[64]));
-      fieldLength.refuseEach(() -> page.copyFusedObjectNamedStringStoredBytes((int) field, new byte[0]));
+      // Written, this value is in a column, and the reader of the column refuses another width in its own words.
+      new Length(page, field, FIELD.getBytes(StandardCharsets.UTF_8), true).refuseEach("value", "");
       assertEquals(FIELD, value(transaction, field));
-      assertArrayEquals(stored, page.readFusedObjectNamedStringStoredBytes((int) field));
 
       final long number = find(transaction, NodeKind.NUMBER_VALUE, 0);
-      new Length(page, number, NUMBER.toByteArray(), false).refuseEach(() -> number(transaction, number));
+      new Length(page, number, NUMBER.toByteArray(), false).refuseEach("number");
       assertEquals(NUMBER, number(transaction, number));
 
       final long decimal = find(transaction, NodeKind.OBJECT_NAMED_NUMBER, 0);
-      new Length(page, decimal, DECIMAL.unscaledValue().toByteArray(), false).refuseEach(
-          () -> number(transaction, decimal));
+      new Length(page, decimal, DECIMAL.unscaledValue().toByteArray(), false).refuseEach("number");
       assertEquals(DECIMAL, number(transaction, decimal));
     }
   }
 
   @ParameterizedTest(name = "DeweyIDs={0}")
   @ValueSource(booleans = {false, true})
-  @DisplayName("a value and the lists of an XML record end where the record ends")
+  @DisplayName("a page with an XML record whose value or list ends behind the record is refused")
   void xmlValues(final boolean deweyIds) {
     final Path database = createXml(deweyIds);
     try (final Database<XmlResourceSession> db = Databases.openXmlDatabase(database);
@@ -121,11 +114,7 @@ final class RecordLengthsInPageConformanceTest {
             || kind == NodeKind.ATTRIBUTE) {
           values++;
           final byte[] stored = transaction.getValue().getBytes(StandardCharsets.UTF_8);
-          final Length length = new Length(page, node, stored, true);
-          length.refuseEach(() -> value(transaction, node));
-          if (kind != NodeKind.ATTRIBUTE) {
-            length.refuseEach(() -> hash(transaction, node));
-          }
+          new Length(page, node, stored, true).refuseEach("value");
           assertArrayEquals(stored, value(transaction, node).getBytes(StandardCharsets.UTF_8));
         }
       }
@@ -134,18 +123,43 @@ final class RecordLengthsInPageConformanceTest {
       // An element: one attribute and one namespace, each with one key of one byte: 2, a, 2, n.
       final long element = 1;
       final long end = recordEnd(page, element);
-      final Length attributes = new Length(page, element, end - 4, end, true);
-      attributes.refuseEach(() -> firstAttribute(transaction, element));
-      final Length namespaces = new Length(page, element, end - 2, end, true);
-      namespaces.refuseEach(() -> firstAttribute(transaction, element));
-      namespaces.refuseEach(() -> firstNamespace(transaction, element));
+      new Length(page, element, end - 4, end, true).refuseEach("attributes");
+      new Length(page, element, end - 2, end, true).refuseEach("namespaces");
       assertEquals(FIELD, firstAttribute(transaction, element));
       assertEquals("urn:test", firstNamespace(transaction, element));
     }
   }
 
   @Test
-  @DisplayName("a value in a side slot ends where its image ends")
+  @DisplayName("a chunk with such a record is refused at every read, and the other chunks stay readable")
+  void oneChunkOfAPage() {
+    final StringJoiner json = new StringJoiner(",", "[", "]");
+    for (int index = 0; index < 1_000; index++) {
+      json.add("\"" + TEXT + "\"");
+    }
+    final Path database = createJson(json.toString(), false);
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+      final KeyValueLeafPage page = page(transaction, IndexType.DOCUMENT);
+      final int last = 1_001;
+      final int first = 2;
+      final byte[] text = TEXT.getBytes(StandardCharsets.UTF_8);
+      page.getSlottedPage().set(ValueLayout.JAVA_BYTE, indexOf(page, last, text) - 1, signed(text.length + 1));
+      final byte[] image = write(page, true);
+      try (final KeyValueLeafPage read = readLazily(image, configuration(false))) {
+        assertArrayEquals(text, read.readStringValueBytes(first));
+        for (int time = 0; time < 2; time++) {
+          assertRefused("record " + last, () -> read.readStringValueBytes(last));
+        }
+        assertRefused("record " + last, read::ensureAllChunks);
+        assertArrayEquals(text, read.readStringValueBytes(first));
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("a page with a side image whose value ends behind the image is refused")
   void sideSlotValue() {
     final Path database = createJson(false);
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
@@ -160,15 +174,22 @@ final class RecordLengthsInPageConformanceTest {
                                .toArray(ValueLayout.JAVA_BYTE);
       final int length = image.length - stored.length - 1;
       final int free = 1_000;
+      for (int side = free; side < free + 2; side++) {
+        final PageReference value = new PageReference();
+        value.setKey(4_096L);
+        page.setPageReference(side, value);
+      }
       publish(page, free, image);
-      assertArrayEquals(stored, page.readFusedObjectNamedStringStoredBytes(free));
+      publish(page, free + 1, image);
+      readAll(write(page, false), configuration(false), false);
       for (final int wrong : new int[] {stored.length + 1, 63, -1}) {
         final byte[] changed = image.clone();
         changed[length] = signed(wrong);
         // Another image stands behind it in the same storage.
         publish(page, free, changed);
         publish(page, free + 1, image);
-        assertRefused("value", () -> page.readFusedObjectNamedStringStoredBytes(free));
+        final byte[] written = write(page, false);
+        assertRefused("value", () -> readAll(written, configuration(false), false));
       }
     }
   }
@@ -233,6 +254,7 @@ final class RecordLengthsInPageConformanceTest {
 
   /** The place of the length of a value in the memory of a page. */
   private static final class Length {
+    private final KeyValueLeafPage page;
     private final MemorySegment memory;
     private final long position;
     private final long recordEnd;
@@ -244,6 +266,7 @@ final class RecordLengthsInPageConformanceTest {
 
     Length(final KeyValueLeafPage page, final long key, final long position, final long recordEnd,
         final boolean signed) {
+      this.page = page;
       this.memory = page.getSlottedPage();
       this.position = position;
       this.recordEnd = recordEnd;
@@ -252,7 +275,11 @@ final class RecordLengthsInPageConformanceTest {
     }
 
     /** One more than remains of the record, the largest of one byte, and a negative length. */
-    void refuseEach(final Executable read) {
+    void refuseEach(final String field) {
+      refuseEach(field, field);
+    }
+
+    void refuseEach(final String field, final String written) {
       final byte right = memory.get(ValueLayout.JAVA_BYTE, position);
       try {
         final int remaining = (int) (recordEnd - position - 1);
@@ -261,7 +288,11 @@ final class RecordLengthsInPageConformanceTest {
             : new byte[] {(byte) (remaining + 1), 127};
         for (final byte length : wrong) {
           memory.set(ValueLayout.JAVA_BYTE, position, length);
-          assertRefused("", read);
+          assertRefused(field, () -> StoredRecordLengths.requireInPage(memory, page.getPageKey()));
+          for (final boolean chunked : new boolean[] {false, true}) {
+            final byte[] image = write(page, chunked);
+            assertRefused(written, () -> readAll(image, configuration(PageLayout.areDeweyIDsStored(memory)), chunked));
+          }
         }
       } finally {
         memory.set(ValueLayout.JAVA_BYTE, position, right);
@@ -269,9 +300,44 @@ final class RecordLengthsInPageConformanceTest {
     }
   }
 
+  /** The page as it is stored, with the bytes that its records have now. */
+  private static byte[] write(final KeyValueLeafPage page, final boolean chunked) {
+    final boolean previous = ChunkedBodyConfig.setEnabledForTesting(chunked);
+    try {
+      final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+      page.setBytes(null);
+      final ResourceConfiguration configuration = configuration(PageLayout.areDeweyIDsStored(page.getSlottedPage()));
+      PageKind.KEYVALUELEAFPAGE.serializePage(configuration, sink, page, SerializationType.DATA);
+      return sink.toByteArray();
+    } finally {
+      ChunkedBodyConfig.setEnabledForTesting(previous);
+    }
+  }
+
+  private static KeyValueLeafPage read(final byte[] image, final ResourceConfiguration configuration) {
+    final BytesIn<?> input = Bytes.wrapForRead(image);
+    input.readByte();
+    return (KeyValueLeafPage) PageKind.KEYVALUELEAFPAGE.deserializePage(configuration, input, SerializationType.DATA);
+  }
+
+  private static KeyValueLeafPage readLazily(final byte[] image, final ResourceConfiguration configuration) {
+    final BytesIn<?> input = Bytes.wrapForRead(image);
+    input.readByte();
+    return (KeyValueLeafPage) PageKind.KEYVALUELEAFPAGE.deserializePageLazily(configuration, input,
+        SerializationType.DATA, null);
+  }
+
+  private static void readAll(final byte[] image, final ResourceConfiguration configuration,
+      final boolean lazily) {
+    try (final KeyValueLeafPage page = lazily
+        ? readLazily(image, configuration)
+        : read(image, configuration)) {
+      page.ensureAllChunks();
+    }
+  }
+
   private static void assertRefused(final String field, final Executable read) {
-    final IllegalStateException refusal = assertThrows(IllegalStateException.class, read);
-    assertTrue(refusal.getMessage().startsWith("Corrupt"), refusal.getMessage());
+    final RuntimeException refusal = assertThrows(RuntimeException.class, read);
     assertTrue(refusal.getMessage().contains(field), refusal.getMessage());
   }
 
@@ -319,11 +385,6 @@ final class RecordLengthsInPageConformanceTest {
     return transaction.getValue();
   }
 
-  private static long hash(final NodeReadOnlyTrx transaction, final long key) {
-    moveAfresh(transaction, key);
-    return transaction.getHash();
-  }
-
   private static Number number(final JsonNodeReadOnlyTrx transaction, final long key) {
     moveAfresh(transaction, key);
     return transaction.getNumberValue();
@@ -348,14 +409,18 @@ final class RecordLengthsInPageConformanceTest {
   }
 
   private Path createJson(final boolean deweyIds) {
+    return createJson(
+        "[\"" + TEXT + "\",{\"name\":\"" + FIELD + "\",\"n\":" + DECIMAL + "}," + NUMBER + ",\"" + TEXT + "\"]", deweyIds);
+  }
+
+  private Path createJson(final String json, final boolean deweyIds) {
     final Path database = temporary.resolve("json");
     Databases.createJsonDatabase(new DatabaseConfiguration(database));
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
       db.createResource(configuration(deweyIds));
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
           final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(
-            "[\"" + TEXT + "\",{\"name\":\"" + FIELD + "\",\"n\":" + DECIMAL + "}," + NUMBER + ",\"" + TEXT + "\"]"));
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json));
       }
     }
     Databases.clearGlobalCaches();

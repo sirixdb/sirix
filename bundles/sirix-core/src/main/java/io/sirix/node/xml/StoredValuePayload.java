@@ -2,7 +2,6 @@ package io.sirix.node.xml;
 
 import io.sirix.node.BytesOut;
 import io.sirix.node.DeltaVarIntCodec;
-import io.sirix.node.StoredLength;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -20,22 +19,17 @@ final class StoredValuePayload {
    * change beside it (TXN-909 clause 3), so computing it must not copy the value to the heap first.
    *
    * @param page the page the record is bound to
-   * @param slotIndex the slot of the record
-   * @param recordBase the absolute offset of the record in {@code page}
    * @param payloadStart the absolute offset of the stored value in {@code page}
    * @param bytes the buffer to append to
    * @return {@code false} if the value is stored compressed; nothing is appended then
    */
-  static boolean appendUncompressed(final MemorySegment page, final int slotIndex, final long recordBase,
-      final long payloadStart, final BytesOut<?> bytes) {
+  static boolean appendUncompressed(final MemorySegment page, final long payloadStart, final BytesOut<?> bytes) {
     if (page.get(ValueLayout.JAVA_BYTE, payloadStart) == 1) {
       return false;
     }
     final long lengthOffset = payloadStart + 1;
     final int length = DeltaVarIntCodec.decodeSignedFromSegment(page, lengthOffset);
-    final long valueStart = lengthOffset + DeltaVarIntCodec.readSignedVarintWidth(page, lengthOffset);
-    StoredLength.requireInSlot(page, slotIndex, recordBase, valueStart, length, "value");
-    bytes.writeSegment(page, valueStart, length);
+    bytes.writeSegment(page, lengthOffset + DeltaVarIntCodec.readSignedVarintWidth(page, lengthOffset), length);
     return true;
   }
 }
