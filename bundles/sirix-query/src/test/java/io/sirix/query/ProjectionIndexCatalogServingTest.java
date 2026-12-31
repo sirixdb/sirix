@@ -2,6 +2,8 @@ package io.sirix.query;
 
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.Int64;
+import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.json.JsonResourceSession;
@@ -25,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -3637,9 +3640,131 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
 
   @Test
   @Verifies("TXN-914")
+  void rootAggregateScopeDoesNotIncludeFieldsOfAnObject() {
+    query("jn:store('json-path1','shape.jn','{\"Aa\":88,\"named\":[{\"other\":12}]}')");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn")) {
+        final SirixVectorizedExecutor executor =
+            new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
+        try {
+          final String[] root = {"[]"};
+          final String[] named = {"named", "[]"};
+          Assertions.assertEquals(0L, ((Int64) executor.executeAggregate(null, root, "sum", "Aa")).longValue());
+          Assertions.assertEquals(12L, ((Int64) executor.executeAggregate(null, named, "sum", "other")).longValue());
+          Assertions.assertEquals(0L, ((Int64) executor.executeAggregate(null, root, "sum", "Aa")).longValue());
+        } finally {
+          executor.close();
+        }
+      }
+    }
+  }
+
+  @Test
+  @Verifies("TXN-914")
   void unrepresentablePredicatePreservesDocumentError() throws IOException {
     verifyUnsupportedShape("[{\"Aa\":[]},{\"Aa\":2}]", "count(for $r in $d[] where $r.Aa = 1 return $r)",
         "ERROR:err:FOTY0012");
+  }
+
+  @Test
+  @Verifies("TXN-914")
+  void scalarComparisonAdmissionFollowsFieldShape() {
+    query("jn:store('json-path1','shape.jn','[{\"Aa\":[],\"number\":2,\"text\":\"x\",\"tags\":[\"x\"]},"
+        + "{\"Aa\":2,\"number\":1,\"text\":\"y\",\"tags\":[\"y\"]}]')");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn")) {
+        final SirixVectorizedExecutor executor =
+            new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
+        final String[] source = {"[]"};
+        final PredicateNode arrayComparison = new PredicateNode.NumCmp("Aa", "eq", 1L);
+        final PredicateNode numberComparison = new PredicateNode.NumCmp("number", "eq", 1L);
+        final PredicateNode otherNumberComparison = new PredicateNode.NumCmp("number", "eq", 2L);
+        try {
+          for (final PredicateNode comparison : List.of(arrayComparison, new PredicateNode.FpCmp("Aa", "eq", 1.5),
+              new PredicateNode.DecCmp("Aa", "eq", BigDecimal.ONE), new PredicateNode.StrEq("Aa", "x"),
+              new PredicateNode.StrNe("Aa", "x"), new PredicateNode.StrCmp("Aa", "lt", "x"),
+              new PredicateNode.StrContains("Aa", "x"))) {
+            Assertions.assertFalse(executor.acceptsPredicate(source, comparison), comparison.toString());
+          }
+          for (final PredicateNode comparison : List.of(numberComparison, new PredicateNode.FpCmp("number", "eq", 1.5),
+              new PredicateNode.DecCmp("number", "eq", BigDecimal.ONE), new PredicateNode.StrEq("text", "x"),
+              new PredicateNode.StrNe("text", "x"), new PredicateNode.StrCmp("text", "lt", "x"),
+              new PredicateNode.StrContains("text", "x"), new PredicateNode.ArrayContains("tags", "x"))) {
+            Assertions.assertTrue(executor.acceptsPredicate(source, comparison), comparison.toString());
+          }
+          final PredicateNode arrayOr =
+              new PredicateNode.Or(List.of(arrayComparison, new PredicateNode.NumCmp("Aa", "eq", 2L)));
+          final PredicateNode numberOr = new PredicateNode.Or(List.of(numberComparison, otherNumberComparison));
+          for (final PredicateNode predicate : List.of(
+              new PredicateNode.And(List.of(numberComparison, arrayComparison)), arrayOr,
+              new PredicateNode.Or(List.of(numberComparison, arrayComparison)),
+              new PredicateNode.And(List.of(numberComparison, arrayOr)),
+              new PredicateNode.And(List.of(numberComparison, new PredicateNode.Not(arrayComparison))),
+              new PredicateNode.Not(arrayComparison))) {
+            Assertions.assertFalse(executor.acceptsPredicate(source, predicate), predicate.toString());
+          }
+          for (final PredicateNode predicate : List.of(
+              new PredicateNode.And(List.of(numberComparison, otherNumberComparison)), numberOr,
+              new PredicateNode.And(List.of(numberComparison, numberOr)),
+              new PredicateNode.And(List.of(numberComparison, new PredicateNode.Not(otherNumberComparison))))) {
+            Assertions.assertTrue(executor.acceptsPredicate(source, predicate), predicate.toString());
+          }
+        } finally {
+          executor.close();
+        }
+      }
+    }
+  }
+
+  @Test
+  @Verifies("TXN-914")
+  void liveWriterArrayShapeDoesNotLeakAcrossRevisions() {
+    query("jn:store('json-path1','shape.jn','[{\"Aa\":7}]')");
+    query("let $d := jn:doc('json-path1','shape.jn') "
+        + "let $i := jn:create-projection-index($d,'/[]',('/[]/Aa'),('long')) return sdb:commit($d)");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn")) {
+        final int revision = session.getMostRecentRevisionNumber();
+        session.getNodeTrx().ifPresent(writer -> writer.close());
+        try (final var writer = session.beginNodeTrx()) {
+          final SirixVectorizedExecutor live = new SirixVectorizedExecutor(writer, 2);
+          final SirixVectorizedExecutor committed = new SirixVectorizedExecutor(session, revision, 2);
+          final String[] source = {"[]"};
+          try {
+            Assertions.assertEquals(7L, ((Int64) live.executeAggregate(null, source, "sum", "Aa")).longValue());
+            Assertions.assertEquals(7L, ((Int64) committed.executeAggregate(null, source, "sum", "Aa")).longValue());
+            writer.moveToDocumentRoot();
+            Assertions.assertTrue(writer.moveToFirstChild());
+            writer.remove();
+            writer.moveToDocumentRoot();
+            writer.insertObjectAsFirstChild().insertObjectRecordAsFirstChild("Aa", new NumberValue(88));
+            final long saved = writer.getNodeKey();
+            Assertions.assertEquals(0L, ((Int64) live.executeAggregate(null, source, "sum", "Aa")).longValue());
+            Assertions.assertEquals(saved, writer.getNodeKey());
+            Assertions.assertEquals(7L, ((Int64) committed.executeAggregate(null, source, "sum", "Aa")).longValue());
+            writer.moveToDocumentRoot();
+            Assertions.assertTrue(writer.moveToFirstChild());
+            writer.remove();
+            writer.moveToDocumentRoot();
+            writer.insertArrayAsFirstChild()
+                  .insertObjectAsFirstChild()
+                  .insertObjectRecordAsFirstChild("Aa", new NumberValue(9));
+            Assertions.assertEquals(9L, ((Int64) live.executeAggregate(null, source, "sum", "Aa")).longValue());
+            Assertions.assertEquals(7L, ((Int64) committed.executeAggregate(null, source, "sum", "Aa")).longValue());
+            writer.rollback();
+          } finally {
+            live.close();
+            committed.close();
+          }
+        }
+      }
+    }
   }
 
   private void verifyUnsupportedShape(final String json, final String expression, final String expected)
@@ -3666,6 +3791,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
         SequentialPipelineStrategy.setVectorizedExecutor(executor);
         try {
           Assertions.assertEquals(expected, queryOutcome(chain, ctx, expressionQuery), "explicit executor");
+          Assertions.assertEquals(expected, queryOutcome(chain, ctx, expressionQuery), "reused executor");
         } finally {
           SequentialPipelineStrategy.setVectorizedExecutor(null);
           executor.close();
