@@ -67,6 +67,14 @@
 - Amend [FMT-239](FMT-disk-format.md#fmt-239--change-log-leaves-as-integer-lanes). The leaf sections of
   FMT-233 to FMT-235 meet it. Suffixes count in bit positions, not in differences, and only a leaf
   that one stored image describes stays encoded in a cache (FMT-236).
+- Add [TXN-913](TXN-transactions-durability.md#txn-913--restricted-index-membership-follows-a-retained-path-class).
+  On an exclusive XML rename, restricted PATH and CAS indexes follow changes in matching path
+  expressions even when numeric path class keys remain stable. No stored byte changes its form.
+
+- Extend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write).
+  A rename that gives descendants new path classes also moves their PATH and CAS postings.
+  No stored byte changes its form.
+
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic

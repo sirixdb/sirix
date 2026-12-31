@@ -1960,6 +1960,11 @@ final class XmlNodeTrxImpl extends
           // Get a TIL-owned copy via prepareRecordForModification (proper COW).
           final NameNode node =
               (NameNode) storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1);
+          // A leaf without attributes or namespaces has only the root posting, already maintained
+          // by the notifications bracketing the rename. Read these fields before mutating the record.
+          final boolean maintainDescendantIndexes = buildPathSummary && node instanceof ElementNode element
+              && (indexController.hasPathIndex() || indexController.hasCASIndex())
+              && (element.hasFirstChild() || element.getAttributeCount() != 0 || element.getNamespaceCount() != 0);
           // Disabled hashing has no own-hash state to preserve before the rename.
           final long oldHash = resourceSession.getResourceConfig().hashType == HashType.NONE
               ? 0
@@ -2020,7 +2025,9 @@ final class XmlNodeTrxImpl extends
           // Adapt path summary.
           if (buildPathSummary) {
             pathSummaryWriter.adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey,
-                PathSummaryWriter.OPType.SETNAME);
+                PathSummaryWriter.OPType.SETNAME, maintainDescendantIndexes
+                    ? indexController
+                    : null);
           }
 
           // Re-acquire the record: adaptPathForChangedNode may have rebound the write
