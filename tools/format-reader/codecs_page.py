@@ -39,8 +39,9 @@ def _count(c: Cursor) -> int:
     return n
 
 
-def lz4_block(raw: bytes, size: int) -> bytes:
-    """An LZ4 block. A last token may be left unread when it brings no byte (FMT-216)."""
+def lz4_block(raw: bytes, size: int | None) -> bytes:
+    """An LZ4 block. A last token may be left unread when it brings no byte (FMT-216). Without a size it
+    ends where its bytes end, behind literals."""
     c = Cursor(raw)
     out = bytearray()
 
@@ -51,13 +52,13 @@ def lz4_block(raw: bytes, size: int) -> bytes:
             if x != 255:
                 return n
 
-    while len(out) < size:
+    while size is None or len(out) < size:
         token = c.u8()
         literals = token >> 4
         if literals == 15:
             literals = extend(literals)
         out += c.take(literals)
-        if len(out) >= size:
+        if (c.left() == 0) if size is None else (len(out) >= size):
             break
         distance = c.u16()
         length = token & 15
@@ -70,7 +71,7 @@ def lz4_block(raw: bytes, size: int) -> bytes:
             piece = out[start:start + length]
             out += piece
             length -= len(piece)
-    require(len(out) == size, "an LZ block of another size")
+    require(size is None or len(out) == size, "an LZ block of another size")
     require(c.left() <= 1, f"{c.left()} bytes behind an LZ block")
     return bytes(out)
 
@@ -83,7 +84,6 @@ def decode(codec: int, raw: bytes, size: int | None = None) -> bytes:
     elif codec == LZ77:
         out = _lz77(raw)
     elif codec == LZ4:
-        require(size is not None, "an LZ4 block without its size")
         out = lz4_block(raw, size)
     else:
         require(codec != 5, "codec 5 is reserved for Zstandard")
