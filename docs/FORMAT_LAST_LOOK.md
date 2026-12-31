@@ -22,6 +22,9 @@ written down nowhere but in the Java code.
 - [The text alone](#the-text-alone)
 - [The questions, structure by structure](#the-questions-structure-by-structure)
 - [Limits a user can reach](#limits-a-user-can-reach)
+- [S1 and S2, the repair](#s1-and-s2-the-repair)
+- [S4 to S6, the text](#s4-to-s6-the-text)
+- [S3, the proposal](#s3-the-proposal)
 - [Checked and found right](#checked-and-found-right)
 - [Not checked](#not-checked)
 - [Choices a maintainer could take differently](#choices-a-maintainer-could-take-differently)
@@ -84,7 +87,10 @@ longer opened.
 - **Change:** the two offsets; two members with one script, `json-key-columns` (default writer) and
   `json-sibling-key-columns` (columns for the siblings, the only way to form `0x01`); six rows of the
   inventory.
-- **Open:** no XML member holds a form other than `0x10`, though XML stores can (mine did for `0x08`).
+- **Closed in round 2:** no XML member held a form other than `0x10`. `xml-key-columns` (default writer) and
+  `xml-sibling-key-columns` have one script with the same shapes in XML: 99 elements in each other, 2,500 empty elements in
+  one, and groups of few and of 300 elements. Together they hold all seven forms; the default writer alone gives six of them, all
+  but `0x01`. Both readers read them: 4 of 4 revisions each, and 13,136 records field by field.
 
 ### M2. The body of a record page is specified nowhere
 
@@ -144,6 +150,9 @@ written as zero and be named reserved, so that a later release can use them.
 
 ### S3. Bytes that belong to the version of a library
 
+*Status: open, a decision of the maintainer. Compared and one form recommended in
+[S3, the proposal](#s3-the-proposal). Nothing is changed.*
+
 The postings of an index above the plain form (tag `ff`) and the live keys of a name page are the
 *internal* serialization of `Roaring64Bitmap`, not the portable one. It contains a radix tree and
 arrays of its bookkeeping. Example: name page at 23504 of a random JSON store, bytes 72 to 153: 82
@@ -152,8 +161,8 @@ write; FMT-246 already notes that it allocates by them without a check.
 
 **Change:** at least a sentence that fixes the byte layout by library version and class, and a golden
 vector. The better change, a layout of our own or the portable form, changes bytes and needs a
-decision before the freeze. For the name page there is a cheaper way: its live keys were in every
-store exactly the keys of the name records it points to, so they are stored twice.
+decision before the freeze. The live keys of a name page were in every store exactly the keys of the
+name records it points to, so they are stored twice.
 
 ### S4. The byte handlers are named, not specified
 
@@ -385,6 +394,14 @@ keys; a cold pass clears every cache of the process and reads all nodes.
 | XML, node of a scan | 45.82 | 45.82 |
 | XML, cold pass | 1,353,783 | 1,353,783 |
 
+| Instructions (cachegrind, compiled code) | Before | After |
+|---|---|---|
+| JSON, point read | 2,146 | 2,164 |
+| JSON, node of a scan | 546.7 | 548.3 |
+| XML, point read | 1,436.2 | 1,436.4 |
+| XML, node of a scan | 638.2 | 638.3 |
+| XML, node of a cold pass | 2,439 | 2,536 |
+
 | Page reads (calls of `pread64`, bytes) of a whole process | Before | After |
 |---|---|---|
 | JSON, 2 and 12 cold passes | 986 (4,659,813), 1,686 (6,475,503) | the same |
@@ -435,6 +452,127 @@ machine: their parameters are from the bytes and from the source of the library,
 | Associated data stays empty | the resource, the file and the frame number as associated data | a page can no longer be copied to another place without its key; 0 bytes more; changes every encrypted page |
 | `hashFunction` keeps its tolerance in the code, the text calls it one | drop it from `ResourceConfiguration#deserialize` | one line of product code, which this step does not touch |
 | The heads of the chapters name no date for the freeze | a new date | only the maintainer knows it |
+
+## S3, the proposal
+
+*A proposal only. No code, no requirement and no stored byte is changed.*
+
+**What is stored today.** Every index cuts its lists into chunks of 65,536 node keys, so a stored list holds only values
+from 0 to 65,535.
+
+| Place | Bytes |
+|---|---|
+| a list of up to 64 keys | no RoaringBitmap at all: the packed column of FMT-235 |
+| a list above 64 keys | `ff` and `Roaring64Bitmap#serialize` of RoaringBitmap 1.6.14: **64 bit, internal to the library**, never turned into runs |
+| the same, too large for its leaf | the same bytes on a side page, a marker `fd` in the leaf |
+| live keys of a name page, for each dictionary | an i32 length and the same internal form |
+| the statistics of a path | `RoaringBitmap#serialize` after `runOptimize`: **32 bit, the published portable form**; not touched by this proposal |
+
+The library has a portable 64-bit form as well, but `Roaring64Bitmap` does not write it. Its own form is a radix tree with
+the bookkeeping of its arrays.
+
+**The usual lists do not come here.** In the corpus 7,117 of the 7,268 lists that lie in a leaf have up to 64 keys, 6,615 of them one. The
+packed column costs 2.3 bytes per list over all leaves, heads included, and 1.5 where every list has one key. None of the
+three forms below gets near that for one key, so the column should stay in every case. The question is only about the 151
+longer lists and the 418 bitmaps of live keys that are not empty.
+
+**The three forms.**
+
+- **(a)** as today.
+- **(b)** the published format, [RoaringFormatSpec](https://github.com/RoaringBitmap/RoaringFormatSpec). Its 64-bit extension
+  is a u64 count of 32-bit bitmaps and a u32 with the high bits before each. As a chunk needs no more than 16 bits, the 32-bit form is
+  enough and is 12 bytes shorter.
+- **(c)** a form of our own, *packed gaps*: a form byte; count − 1 and the first key as u16; then for each 128 gaps their width as u8, the
+  least gap as a varint, and each gap minus the least in that width. Form byte 1 is a bitmap of 8,192 bytes, taken when
+  it is shorter. It is the technique that FMT-235 already uses for its columns.
+
+**Bytes per list.** Three kinds of keys: gaps of 1 to 15 at random, consecutive keys, and keys at random below 10 million (1,000 keys then lie in 153
+chunks, so these are 153 lists).
+
+| Keys | Order | (a) today | (b) 64 bit | (b) 32 bit | (c) packed gaps |
+|---|---|---|---|---|---|
+| 1 | | 60 | 30 | 18 | 5 |
+| 2 | gaps 1–15 | 62 | 32 | 20 | 7 |
+| 10 | gaps 1–15 | 78 | 48 | 36 | 12 |
+| 1,000 | gaps 1–15 | 2,058 | 2,028 | 2,016 | 521 |
+| 100,000 | gaps 1–15 | 102,656 | 102,266 | 102,110 | 51,637 |
+| 10 | consecutive | 78 | 48 | 36, as a run 15 | 7 |
+| 1,000 | consecutive | 2,058 | 2,028 | 2,016, as a run 15 | 21 |
+| 100,000 | consecutive | 16,500 | 16,440 | 16,416, as runs 30 | 1,576 |
+| 10 | random | 600 | 300 | 180 | 50 |
+| 1,000 | random | 10,874 | 6,284 | 4,448 | 2,805 |
+| 100,000 | random | 208,874 | 204,284 | 202,448 | 121,119 |
+
+The rows for 1, 2 and 10 keys show what the forms would cost there. An index stores such lists in the column, only live keys can be so
+few.
+
+Over the corpus:
+
+| Bytes | (a) today | (b) 64 bit | (b) 32 bit | (c) packed gaps |
+|---|---|---|---|---|
+| the 151 lists above 64 keys, 47,282 keys | 103,473 | 98,792 | 96,980 | 16,630 |
+| the 418 sets of live keys, 2,353 keys | 29,012 | 16,410 | 11,394, with runs 11,067 | 2,744 |
+
+The first column of the second row also has the 62 empty sets.
+
+**Work and allocation per list**, gaps of 1 to 15. Encoding starts from a sorted array and decoding ends in one, so (a) and
+(b) include the building and the walking of the bitmap object. Instructions were counted with cachegrind after the
+code was compiled.
+
+| Keys | | (a) today | (b) 64 bit | (b) 32 bit | (c) packed gaps |
+|---|---|---|---|---|---|
+| 1 | encode: instructions, bytes allocated | 1,197, 368 | 1,259, 408 | 952, 240 | 356, 0 |
+| | decode | 1,618, 928 | 1,733, 840 | 986, 488 | 373, 0 |
+| 2 | encode, instructions | 1,778 | 1,995 | 1,246 | 689 |
+| | decode, instructions | 2,108 | 2,621 | 1,239 | 677 |
+| 10 | encode | 5,362, 1,312 | 4,597, 488 | 3,316, 320 | 2,065, 0 |
+| | decode | 3,369, 944 | 4,353, 856 | 2,234, 504 | 1,356, 0 |
+| 1,000 | encode | 300,345, 102,880 | 170,796, 7,016 | 83,537, 6,848 | 35,914, 0 |
+| | decode | 69,806, 2,920 | 195,559, 2,832 | 51,109, 2,480 | 27,203, 0 |
+| 100,000 | encode | 31.8 M, 10.2 M | 14.2 M, 569,008 | 8.5 M, 567,496 | 3.5 M, 0 |
+| | decode | 8.0 M, 113,960 | 10.8 M, 112,816 | 5.6 M, 108,240 | 2.6 M, 0 |
+
+The allocation of two keys is between those of one and ten.
+
+**What the table does not say about (c).** The array it decodes into belongs to the caller. `NodeReferences` already has a form that
+holds an array, so a reader that walks a list needs no bitmap, but the array has 8 bytes per key: 8,016 bytes
+for 1,000 keys against 2,920 today, and 524,304 for a full chunk against about 9,000. Where a set is intersected or changed, as
+in the writer that folds deltas into a list, a bitmap must still be built from the keys, which today comes ready from the bytes:
+that is the encoding row of (a) for the build. A list with form byte 1 can be turned into a bitmap by word. A test of one key in a
+long list has to walk half of a list in (c); in (b) it is a binary search. These have to be measured on the real paths before
+the change is accepted.
+
+**Who else can read it.**
+
+| Form | Readers |
+|---|---|
+| (a) | the Java library, in the versions that keep this internal form. No specification. Our Python reader does it from the source of the library |
+| (b) | the official libraries for Java, C and C++, Go and Rust, and others; written down publicly |
+| (c) | whoever has our specification: 5 fixed bytes and one loop, about 20 lines. The reader needs the same loop for the columns of FMT-235 |
+
+**Recommendation: (c), for the lists above 64 keys and for the live keys.**
+
+1. (a) should not be frozen. It is the largest in every row, no document describes it, and a new version of the library may
+   write other bytes. FMT-201 cannot promise a layout that we do not own.
+2. (c) needs 16 % of the bytes of today in the corpus and half or less in every other row but the random ones, there 26 and 58 %. It has the
+   fewest instructions and no allocation of its own, and a length can be checked before the first key is read. The
+   price is a layout that we have to specify, test and maintain, and that no other tool knows. As nobody can read the page around the list without our
+   specification either, that is worth little.
+3. The live keys of a name page are the keys of the records of its dictionary; in every store of the corpus and in all
+   random stores both sets were equal. So they are stored twice, and I first thought of leaving them out. They
+   have a purpose, though: `Names` opens a dictionary by them without a walk over the numbers of all names that were ever
+   removed (up to the largest number). They should stay, in form (c): 2,744 bytes instead of 29,012. These keys are not cut into chunks.
+   A dictionary of more than 32,768 names passes 65,535, so here the first key has to be a varint and the count too.
+
+If a list has to be readable by other tools, the second choice is (b) in 32 bit with `runOptimize`: a published format, less work than today, and
+only 6 % fewer bytes in the corpus.
+
+| Choice | Its price |
+|---|---|
+| (c), recommended | a requirement of its own, a writer, a reader, damage tests; the measurement of the folding writer and of the test of one key; new corpus |
+| (b) 32 bit | about 80,000 bytes more than (c) in the corpus, allocation at each read; small change of code |
+| (b) 64 bit | 12 bytes more for each list than 32 bit, for high bits that are always 0; the class that writes it takes more instructions to decode than today |
+| (a) with a sentence and a golden vector | no work now; the library can never be updated without a check of its bytes, and a second reader has to copy the radix tree |
 
 ## Checked and found right
 
