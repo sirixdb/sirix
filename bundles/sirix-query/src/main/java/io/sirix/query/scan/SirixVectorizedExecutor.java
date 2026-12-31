@@ -1779,16 +1779,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Not closed: it would close the reader of the transaction, which it shares.
       final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
       for (final String field : fields) {
-        if (knownCountPathScope(sourcePath, field) == null) {
-          keepCountPathScope(sourcePath, field, computeCountPathScope(summary, ancestors, field));
+        if (knownCountPathScope(sourcePath, field) != null) {
+          continue;
         }
-        // A name that the summary does not hold is left to resolveFieldKey.
-        if (!fieldKeyCache.containsKey(field) && summary.containsLocalName(field)) {
+        final CountPathScope scope = computeCountPathScope(summary, ancestors, field);
+        keepCountPathScope(sourcePath, field, scope);
+        // A field below this source has its name in the document; any other is left to resolveFieldKey.
+        if (!scope.absent()) {
           fieldKeyCache.put(field, rtx.keyForName(field));
         }
       }
       if (isRootArraySource(sourcePath) && rootArrayVerdict < 0L) {
-        keepRootArrayVerdict(0L, documentRootIsArray(rtx));
+        keepRootArrayVerdict(0L, movesToRootArray(rtx));
       }
     }
   }
@@ -6497,7 +6499,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   private boolean readCommittedRootIsArray() {
     try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-      final boolean array = documentRootIsArray(rtx);
+      final boolean array = movesToRootArray(rtx);
       keepRootArrayVerdict(0L, array);
       return array;
     }
@@ -6512,7 +6514,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final boolean[] array = new boolean[1];
     wtx.runLocked(() -> {
       final long state = wtx.getMutationSequence();
-      array[0] = documentRootIsArray(wtx);
+      final long cursor = wtx.getNodeKey();
+      try {
+        array[0] = movesToRootArray(wtx);
+      } finally {
+        wtx.moveTo(cursor);
+      }
       if (state == wtx.getMutationSequence()) {
         keepRootArrayVerdict(state, array[0]);
       }
@@ -6526,14 +6533,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : 0L);
   }
 
-  private static boolean documentRootIsArray(final JsonNodeReadOnlyTrx rtx) {
-    final long saved = rtx.getNodeKey();
-    try {
-      rtx.moveToDocumentRoot();
-      return rtx.moveToFirstChild() && rtx.isArray();
-    } finally {
-      rtx.moveTo(saved);
-    }
+  /** Whether the root is an array, on which the cursor then stands. */
+  private static boolean movesToRootArray(final JsonNodeReadOnlyTrx rtx) {
+    rtx.moveToDocumentRoot();
+    return rtx.moveToFirstChild() && rtx.isArray();
   }
 
   /**
