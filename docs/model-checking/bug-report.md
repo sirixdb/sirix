@@ -82,6 +82,9 @@ finding; "Repair" says what was built where that differs.
 - **Repair.** As proposed. Each record is written whole from what the file or the ring holds, so a second crash in that
   recovery leaves a file from which the next recovery does the same again. Records that only an older force could prove
   are not in the ring any more, and a record leaves the ring only after a force that succeeded.
+- **Found later, not by the model.** The same loss follows a force that fails when the storage is closed: no commit
+  reports it, and the close left no marker, so the next writer ran no recovery. The close now leaves the marker.
+  `RevisionRecordsAfterFailedForceTest.recordsOfAForceThatFailedAtTheCloseSurviveTheirEviction` failed before.
 
 ## 5. A truncation with one whole beacon (repaired)
 
