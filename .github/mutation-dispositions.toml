@@ -2005,7 +2005,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [107]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8e8a58034980137c4752fd4e42248b01e3662334"
+checked_at = "6e77f442354f9d226a110601d46441a9ad156481"
 justification = """TXN-914. The boundary >= 0 versus > 0 differs only for key zero.
 CountPathScope.UNSCOPED and ABSENT both carry -1 as the anonymous array path key.
 The other scope uses uniqueAnonymousArrayChild, which returns -1 for no array, -2 for ambiguity
