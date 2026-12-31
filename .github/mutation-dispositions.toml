@@ -4026,3 +4026,17 @@ justification = """FMT-605: only a field of no bits starts at the end of its chu
 first < size becomes <=, which differs only there. The mutant then loads the last word of the chunk, and
 the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
 makes one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
+method = "replaceNode"
+descriptor = "(Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)Lio/sirix/api/xml/XmlNodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [154]
+description = "removed call to io/sirix/access/trx/node/xml/XmlNodeTrxImpl::checkName"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """TXN-921: the name comes from the cursor of a reader that stands on a stored namespace. Every stored
+namespace name passed the same checkName: insertNamespace and setName, the only two calls that store
+one, ask it before they store. So the check never refuses here, and without it insertNamespace asks it
+once more behind the removal. Answers and stored bytes are the same, with one test less."""

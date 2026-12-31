@@ -310,6 +310,13 @@ cover both sides now.
 - Both endless waits are the effect of the mutant: a released document that is never let go, and a request that never gets an answer.
 - The first run of the core module stopped before its first mutant. A static mock of `DeweyIDEncoder` made the allocation tests behind it
   fail; [the post-mortem](postmortems/allocation-test-beside-mocks.md) says how the test counts the calls now.
+- The core module, 51 files, is still running. What it showed so far: cases without a test in the aggregate parts, in the merge of
+  aggregate summaries, in the checks and counts that every call of the two writers makes first, and in the place where a copied JSON node
+  may stand. Each has a test now.
+- It also found one wrong answer: an XML import with a comment or a processing instruction before its root element
+  [stood in the wrong place](postmortems/xml-import-sibling-placement.md) when it was asked for as a sibling. It is repaired.
+- Two pieces of code went because nothing depended on them: a second count of the lanes in `TemporalAggregateParts`, and a second store of
+  a renumbered node in `XmlDeweyIDManager`, which the merge had brought back.
 
 ## SonarQube
 
