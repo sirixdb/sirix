@@ -57,7 +57,7 @@ lock back before it waits for the network.
 first version of this repair held the lock there too: a cancelled load with a stalled connection could not
 be closed, and the database it was creating stayed (`LoadReaderOwnershipTest` in the query module). They
 use `WaitingJsonReader` now. It puts the change on hold while it waits for the next block of input. Then a
-close can go first, but no commit, which could store half a subtree. This costs two atomic instructions
+close can go first, but no commit, which could store half a subtree. This costs a store and one compare-and-set
 for each block of the network input and nothing for text and files.
 
 Counted on one JVM with the compiler made repeatable (`-Xbatch -XX:-TieredCompilation`) and all pages in
