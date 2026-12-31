@@ -51,6 +51,7 @@ import static io.sirix.access.trx.node.BackgroundCommitFixture.NODE_LIMIT;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -314,6 +315,42 @@ final class BackgroundCommitFailureConformanceTest {
     }
   }
 
+  /**
+   * The task is refused, and the part fails on the thread of the caller: both are reported, and what
+   * became of the commit is not hidden behind the refusal (TXN-705).
+   */
+  @ParameterizedTest
+  @EnumSource(Step.class)
+  void aRefusedTaskThatTheCallerCannotFinishReportsBoth(final Step step) throws Exception {
+    final Throwable injected = new IllegalStateException("injected");
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(Flavor.JSON, VersioningType.FULL, NODE_LIMIT)) {
+      store.onCommit(FAULTY_COMMIT, failingAt(step.hook, injected));
+      store.insertUntilPipelined(FAULTY_COMMIT - 1);
+      final Throwable reported =
+          assertThrows(Throwable.class, () -> store.insertUntilPipelined(FAULTY_COMMIT, Executor.REJECTED));
+      final String refusal = "unable to create native thread";
+      switch (step.outcome) {
+        case UNKNOWN -> {
+          assertInstanceOf(CommitOutcomeUnknownException.class, reported);
+          assertSame(injected, reported.getCause());
+          assertEquals(refusal, reported.getSuppressed()[0].getMessage());
+        }
+        case NOT_COMMITTED -> {
+          assertEquals(refusal, reported.getMessage());
+          assertSame(injected, reported.getSuppressed()[0]);
+          store.assertRefuses(step.outcome, CANDIDATE, reported);
+        }
+        default -> assertInstanceOf(IllegalStateException.class, reported);
+      }
+      store.assertPublished(step.outcome == Outcome.DURABLE
+          ? CANDIDATE
+          : CANDIDATE - 1);
+      store.assertNothingAnnounced();
+      store.close(store.wtx);
+      store.assertReopened(step.outcome, CANDIDATE);
+    }
+  }
+
   /** Clause 1: the handling of the failure fails as well, once in the background. */
   @ParameterizedTest
   @CsvSource({"BEFORE_HARDENING,failure-recorded", "HARDENING_STARTED,failure-recorded", "HARDENED,failure-recorded",
@@ -536,6 +573,8 @@ final class BackgroundCommitFailureConformanceTest {
         if (kind == Helper.FAILS) {
           assertSame(injected, failure);
         } else {
+          // The helper may still read the pages that a further mutation would change.
+          assertThrows(RuntimeException.class, store::insert);
           assertThrows(SirixIOException.class, store.wtx::rollback);
           assertThrows(RuntimeException.class, store.wtx::commit);
           assertThrows(RuntimeException.class, ((InternalNodeTrx<?>) store.wtx)::abort);

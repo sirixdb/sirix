@@ -874,9 +874,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       lock.lock();
     }
     try {
-      if (acquireAsyncCommitSlot()) {
-        asyncCommitPermit.release();
-      }
+      acquireAsyncCommitSlot();
+      asyncCommitPermit.release();
       // spec: TXN-705 clause 2 -- a normal return says that the commit is durable, so an unknown outcome
       // is reported by every wait, however often it was reported before.
       reportUnknownCommitOutcome();
@@ -915,14 +914,13 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   /**
    * Takes the async slot, which is free once the background part of the last pipelined commit has
    * ended. A part that no thread has started runs here; one that stands still, or whose thread has
-   * ended without finishing it, is given up. {@code spec: TXN-707}
-   *
-   * @return {@code false} if the part was given up and its thread may still be inside it; the slot is
-   *         then not taken
+   * ended without finishing it, is given up. If the thread of a part that was given up may still be
+   * inside it, the slot stays with it, and the call ends with the error of the part.
+   * {@code spec: TXN-707}
    */
-  private boolean acquireAsyncCommitSlot() {
+  private void acquireAsyncCommitSlot() {
     if (asyncCommitPermit.tryAcquire()) {
-      return true;
+      return;
     }
     BackgroundCommit pending = backgroundCommit;
     // Interrupts wait: neither may one that is pending close the channels under the commit, nor may one
@@ -947,7 +945,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
             giveUpBackgroundCommit(pending, "its thread has ended");
             retireAbandonedBackgroundCommit(pending);
           }
-          return true;
+          return;
         }
         final BackgroundCommit.@Nullable Step reached = pending == null
             ? null
@@ -958,7 +956,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           stepNanos = now;
         }
         if (pending != null && pending.isGivenUp()) {
-          return false;
+          reportUnknownCommitOutcome();
+          reportBackgroundCommitFailure();
+          // Nothing to report: the part has ended after all, and gives the slot back.
+          continue;
         }
         if (now - stepNanos >= stallNanos) {
           final String reason = "it made no progress for " + TimeUnit.NANOSECONDS.toMillis(stallNanos) + " ms";
@@ -966,11 +967,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
             throw new SirixIOException("Another thread commits through this transaction: " + reason);
           }
           giveUpBackgroundCommit(pending, reason);
-          return false;
+          continue;
         }
         try {
           if (asyncCommitPermit.tryAcquire(lookNanos, TimeUnit.NANOSECONDS)) {
-            return true;
+            return;
           }
         } catch (final InterruptedException _) {
           interrupted = true;
@@ -1091,6 +1092,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     try {
       notifyAsyncCommitTestHook("failure-recorded");
       fenceIfOutcomeUnknown(commit, failure);
+      // An unknown outcome kept it open up to the fence.
+      closeCommittingWriter(commit);
     } catch (final Throwable fenceFailure) {
       // The next call that reports the failure tries again; until then no close releases the writer.
       ShardedPageCache.retainCleanupFailure(failure, fenceFailure);
@@ -1142,9 +1145,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // serialization retires those buffers. Publish the immutable cache only after hardening.
         publishUpdateDiffs = prepareAsyncUpdateDiffs(preCommitRevision);
         committingHooks = List.copyOf(postCommitHooks);
-        if (!acquireAsyncCommitSlot()) {
-          throw new IllegalStateException("The background part of the last commit has not ended");
-        }
+        acquireAsyncCommitSlot();
       } catch (final RuntimeException | Error e) {
         withdrawCommit(announcement);
         resumeAfterKnownFailure();
@@ -1214,10 +1215,12 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       } catch (final RuntimeException | Error hardeningFailure) {
         backgroundCommitFailed(commit, hardeningFailure);
         if (terminalIfCommitOutcomeUnknown()) {
-          // spec: TXN-705 -- the unknown outcome is what the caller must learn; the foreground
-          // failure that led here rides along and must not be reported in its place.
-          hardeningFailure.addSuppressed(failure);
-          throw hardeningFailure;
+          // spec: TXN-705 clause 2 -- the unknown outcome is what the caller must learn, whatever kind of
+          // failure it has; the foreground failure that led here rides along.
+          final CommitOutcomeUnknownException unknown = requireNonNull(resourceSession.unknownCommitOutcome());
+          commitOutcomeUnknownReported = true;
+          unknown.addSuppressed(failure);
+          throw unknown;
         }
         ShardedPageCache.retainCleanupFailure(failure, hardeningFailure);
         asyncCommitFailure = failure;
