@@ -708,6 +708,7 @@ final class DerivedElisionSectionTest {
   private static KeyValueLeafPage roundTrip(final ResourceConfiguration config, final KeyValueLeafPage page) {
     PageKind.resetStickyCodecElectionForCurrentThread();
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+    OverflowPagePlaces.assign(config, page);
     PageKind.KEYVALUELEAFPAGE.serializePage(config, sink, page, SerializationType.DATA);
     final BytesIn<?> source = sink.bytesForRead();
     source.readByte();
