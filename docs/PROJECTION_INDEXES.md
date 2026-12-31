@@ -37,7 +37,7 @@ for exact row lookup and positional updates, and the storage-design notes in thi
 JSON array-element roots such as `/[]` project arrays of records. The row membership,
 field presence for other element kinds, and revision maintenance contract is
 [TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
-A root with no matching array can be created as an empty projection.
+An array-element root with no matching array can be created as an empty projection.
 
 For an unavailable projection, follow the explicit rebuild procedure under
 [Building during the load](#building-during-the-load-one-pass).

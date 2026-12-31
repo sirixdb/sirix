@@ -174,7 +174,8 @@ public final class IndexDefs {
    *
    * @param rootPath projection root (e.g. {@code /[]}); JSON array membership follows TXN-914 in
    *        {@code spec/TXN-transactions-durability.md}
-   * @param fieldPaths ordered sub-field paths; order dictates column layout
+   * @param fieldPaths ordered field paths absolute from the document root; order dictates column
+   *        layout
    * @param fieldTypes per-field value type (index-aligned with {@code fieldPaths})
    * @param indexDefNo stable id slot in the resource's index catalogue
    * @param dbType XML / JSON
