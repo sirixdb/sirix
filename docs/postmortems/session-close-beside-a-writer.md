@@ -25,7 +25,7 @@
 - Regression tests in `:sirix-core:test`: `SessionCloseDuringWriteTest` looks for writes into memory that
   has a new owner; before the fix it fails within some ten closes, fixed, 2,000 pass.
   `SessionCloseDuringLongChangeTest` checks what TXN-506 says for JSON and XML: the change after the
-  close, a close that waits, times out and is repeated, an idle writer, seven ways to load a document, and
+  close, a close that waits, times out and is repeated, an idle writer, eight ways to load a document,
   asynchronous commits, and input that stalls. `TransactionExecutionLockTest` checks the lock.
   `SessionCloseNeighbourDatabaseTest` is the search for the damage, on demand
   (`-Dsirix.sessionClose.neighbourSeconds=500`).
@@ -57,7 +57,7 @@ lock back before it waits for the network.
 first version of this repair held the lock there too: a cancelled load with a stalled connection could not
 be closed, and the database it was creating stayed (`LoadReaderOwnershipTest` in the query module). They
 use `WaitingJsonReader` now. It puts the change on hold while it waits for the next block of input. Then a
-close can go first, but no commit, which could store half a subtree. This costs two atomic instructions
+close can go first, but no commit, which could store half a subtree. This costs a store and one compare-and-set
 for each block of the network input and nothing for text and files.
 
 Counted on one JVM with the compiler made repeatable (`-Xbatch -XX:-TieredCompilation`) and all pages in
@@ -71,7 +71,7 @@ memory; "main" is `14c66cae`:
 | removal of a number | 13,408 | 13,438 | 13,419 | +0.09 % | 784 | 784 |
 | insert of an object field | 19,821 | 19,824 | 19,803 | −0.09 % | 657 | 657 |
 | insert of an attribute | 17,225 | 17,267 | 17,265 | +0.23 % | 1,112 | 1,112 |
-| shredding, per node | 9,734 | not counted | 9,788 | +0.56 % | 168.9 | 168.8 |
+| shredding, per node | 9,734 | not counted | 9,790 | +0.57 % | 168.9 | 168.9 |
 | commit of 200 records | 22.35 million | 22.18 million | 22.33 million | −0.07 % | 1,260,331 | 1,260,324 |
 | insert and commit of one number, 4 runs | 10.27 to 10.38 million | 10.47 million, 1 run | 10.33 to 10.45 million | +0.6 % of the mean | 357,505 to 357,730 | 357,235 to 357,545 |
 | the same with the first compiler only | 50.919 million | not counted | 50.909 million | −0.02 % | 419,348 to 419,490 | 419,303 to 419,489 |
@@ -85,7 +85,8 @@ The commit of one number differs from run to run by about 1 % on the same code, 
 compiler decides differently; the first compiler does not, and shows no difference. The bytes of its row
 come from six runs of each version, with equal means. The reads do not touch the lock: their differences
 belong to the other repairs of this branch. The object field, the attribute, the commits and the reads were
-counted before a load gave way between two records; only loads run that code.
+counted before a load gave way between two records; only loads run that code. The object field and the
+attribute were counted again with the final code, with more warm-up on both sides: −0.20 % and +0.24 %.
 
 ## What it costs the caller
 
@@ -93,11 +94,11 @@ counted before a load gave way between two records; only loads run that code.
   `SirixThreadedException` and has closed nothing. It has to be called again. The alternative is to wait
   without a limit; then a shutdown would hang behind an import of an hour, and nobody would learn why.
 - A thread that closes a transaction from inside its own `runLocked` or atomic operation gets an
-  `IllegalStateException` for every writer, no longer for self-committing ones only. Closing another
-  session or database handle there stays allowed. That check used to ask every writer of the resource, or
-  of the database, so with a lock in every writer a load could not have closed the session that its own
-  input reads from. It asks only the writers that close with the handle now. A test of the query module
-  (`AppendMutationBoundaryTest`) showed it.
+  `IllegalStateException` for every writer, no longer for self-committing ones only. For the other
+  sessions and handles nothing changes: inside a change of a self-committing writer no session of its
+  resource can be closed, inside a change of another writer all but its own can. A load may read its
+  input from another session of the same resource and close that (`AppendMutationBoundaryTest` in the
+  query module, `SharedCallbackLifetimeTest`).
 - A load whose own reader stalls holds up a close until the timeout, unless the reader is a
   `WaitingJsonReader`. The Jackson, bulk and XML loads have no such reader yet; SirixDB itself gives them
   no network input.

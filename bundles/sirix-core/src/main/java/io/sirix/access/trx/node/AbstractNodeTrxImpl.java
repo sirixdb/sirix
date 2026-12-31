@@ -1996,6 +1996,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
+  public final boolean commitsByItself() {
+    return isAutoCommitting;
+  }
+
+  @Override
   public final void assertCanClose() {
     resourceSession.assertNotInCommitCallback();
     lock.assertCanClose();

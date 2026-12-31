@@ -154,8 +154,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return;
     }
     assertNotInCommitCallback();
-    for (final R transaction : nodeTrxMap.values()) {
-      if (transaction instanceof InternalNodeTrx<?> writer) {
+    for (final Map.Entry<Integer, InternalNodeTrx<?>> entry : resourceWriters.entrySet()) {
+      final InternalNodeTrx<?> writer = entry.getValue();
+      if (writer.commitsByItself() || nodeTrxMap.get(entry.getKey()) == writer) {
         writer.assertCanClose();
       }
     }

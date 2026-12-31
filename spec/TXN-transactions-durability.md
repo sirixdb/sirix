@@ -640,8 +640,9 @@ operation. A session, a transaction or a database can be closed by another threa
 5. The order of the close and a change is taken once for the outermost change: once for a subtree or a
    load, not for each record of it. It allocates nothing.
 6. A thread inside a change that closes the transaction of that change, its session or its database handle
-   MUST get an `IllegalStateException`, and nothing is closed. It can close every other session and
-   database handle, also of the same resource: the input of a load may open and close its own.
+   MUST get an `IllegalStateException`, and nothing is closed. If the transaction commits by itself, this
+   holds for every session of its resource. Otherwise the thread can close every other session and database
+   handle, also of the same resource: the input of a load may open and close its own.
 
 ### TXN-601 — Marker identity
 

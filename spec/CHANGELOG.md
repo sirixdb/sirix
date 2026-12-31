@@ -89,8 +89,9 @@
   goes between two records of a shredder or of the streaming import, and ahead of a load of JSON from a URI
   whose connection stalls.
   Afterwards the writer's next change fails and writes nothing. A thread cannot close a transaction from
-  inside its own `runLocked` or atomic operation; until now only self-committing writers refused that. It
-  can close every other session and database handle there. No stored byte changes.
+  inside its own `runLocked` or atomic operation; until now only self-committing writers refused that. A
+  self-committing writer refuses it for every session of its resource, as before; inside a change of
+  another writer the thread can close every other session and database handle. No stored byte changes.
 
 - Amend [JAPI-103](JAPI-java-api.md#japi-103--handle-ownership) and
   [JAPI-104](JAPI-java-api.md#japi-104--transaction-threading-boundary). A read that runs while another

@@ -52,6 +52,7 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -60,11 +61,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -88,7 +91,8 @@ public final class SessionCloseDuringLongChangeTest {
   /** The ways to load a document through a writer; each reads its input while it writes. */
   private enum Load {
     SUBTREE(Format.JSON, true), BULK(Format.JSON, true), PARALLEL_BULK(Format.JSON, true), XML_SUBTREE(Format.XML,
-        true), JSON_SHREDDER(Format.JSON, false), JACKSON_SHREDDER(Format.JSON, false), XML_SHREDDER(Format.XML, false);
+        true), JSON_SHREDDER(Format.JSON, false), JACKSON_SHREDDER(Format.JSON,
+            false), JSON_LINES(Format.JSON, false), XML_SHREDDER(Format.XML, false);
 
     private final Format format;
     /** Whether a close waits for the whole load; else it goes between two records. */
@@ -123,24 +127,34 @@ public final class SessionCloseDuringLongChangeTest {
 
   /**
    * Clause 6: a load may read its input from another session, also of the document that it changes.
+   * Only a writer that commits by itself refuses the close of every session of its document.
    */
   @ParameterizedTest
   @CsvSource({"JSON,0", "JSON,1000000", "XML,0", "XML,1000000"})
   void aThreadInsideAChangeClosesWhatOthersOpenedButNotItsOwnWriter(final Format format, final int maxNodes) {
     commitBase(format);
-    try (ResourceSession<?, ?> session = open(format);
+    try (Database<?> other = format == Format.JSON
+        ? Databases.openJsonDatabase(PATHS.PATH1.getFile())
+        : Databases.openXmlDatabase(XmlTestHelper.PATHS.PATH2.getFile());
+        ResourceSession<?, ?> session = open(format);
         NodeTrx writer = maxNodes == 0
             ? session.beginNodeTrx()
             : session.beginNodeTrx(maxNodes)) {
       writer.runLocked(() -> {
         change(writer);
-        try (Database<?> other = format == Format.JSON
-            ? Databases.openJsonDatabase(PATHS.PATH1.getFile())
-            : Databases.openXmlDatabase(XmlTestHelper.PATHS.PATH2.getFile());
-            ResourceSession<?, ?> source = other.beginResourceSession(JsonTestHelper.RESOURCE);
-            NodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx()) {
+        final ResourceSession<?, ?> source = other.beginResourceSession(JsonTestHelper.RESOURCE);
+        try (NodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx()) {
           assertEquals(1, reader.getRevisionNumber());
         }
+        if (maxNodes == 0) {
+          source.close();
+          other.close();
+        } else {
+          assertThrows(IllegalStateException.class, source::close);
+          assertThrows(IllegalStateException.class, other::close);
+        }
+        assertEquals(maxNodes == 0, source.isClosed());
+        assertEquals(maxNodes != 0, other.isOpen());
         assertThrows(IllegalStateException.class, writer::close);
         assertThrows(IllegalStateException.class, session::close);
         assertThrows(IllegalStateException.class, format == Format.JSON
@@ -303,21 +317,24 @@ public final class SessionCloseDuringLongChangeTest {
 
   /** Clause 3: a connection that stalls in the middle of a document holds up no close. */
   @ParameterizedTest
-  @ValueSource(booleans = {true, false})
-  void aCloseDoesNotWaitForInputThatStalls(final boolean subtree) throws Exception {
+  @CsvSource({"true,false", "true,true", "false,false", "false,true"})
+  void aCloseDoesNotWaitForInputThatStalls(final boolean subtree, final boolean atOnce) throws Exception {
     final JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
     closeTimeout(session, LONG);
     final JsonNodeTrx writer = session.beginNodeTrx();
     final CompletableFuture<Void> close = new CompletableFuture<>();
     final AtomicBoolean closedWhileStalled = new AtomicBoolean();
     final AtomicBoolean ownCloseRefused = new AtomicBoolean();
-    final Reader input = new PausingReader(document(Format.JSON), () -> {
-      ownCloseRefused.set(assertThrows(IllegalStateException.class, session::close) != null);
-      startClose(session, close);
-      close.orTimeout(60, TimeUnit.SECONDS).join();
-      closedWhileStalled.set(writer.isClosed());
-    }, () -> {
-    });
+    final String document = document(Format.JSON);
+    final Reader input = new PausingReader(document, atOnce
+        ? 0
+        : document.length() / 2, () -> {
+          ownCloseRefused.set(assertThrows(IllegalStateException.class, session::close) != null);
+          startClose(session, close);
+          close.orTimeout(9, TimeUnit.SECONDS).join();
+          closedWhileStalled.set(writer.isClosed());
+        }, () -> {
+        });
     assertThrows(IllegalStateException.class, () -> loadWaiting(subtree, writer, input));
     assertTrue(ownCloseRefused.get(), "the input cannot close the load that reads it");
     assertTrue(closedWhileStalled.get());
@@ -328,36 +345,57 @@ public final class SessionCloseDuringLongChangeTest {
     }
   }
 
-  /**
-   * Clause 3: a half-loaded document is not committed while its input stalls, and a refused close
-   * changes nothing.
-   */
+  /** Clause 3: a half-loaded document is not committed while its input stalls. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void inputThatStallsLetsNoCommitInAndTheLoadGoesOnAfterARefusedClose(final boolean subtree) throws Exception {
+  void inputThatStallsLetsNoCommitIn(final boolean subtree) throws Exception {
     try (JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
         JsonNodeTrx writer = session.beginNodeTrx(1, TimeUnit.MILLISECONDS)) {
-      final AtomicInteger before = new AtomicInteger();
+      final AtomicInteger before = new AtomicInteger(-1);
       final AtomicInteger after = new AtomicInteger();
-      final AtomicReference<Throwable> refusal = new AtomicReference<>();
       loadWaiting(subtree, writer, new PausingReader(document(Format.JSON), () -> {
         before.set(session.getMostRecentRevisionNumber());
         while (!writer.isClosed() && !((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock.isAwaited()) {
           Thread.onSpinWait();
         }
-        // A close without an abort is refused while there is uncommitted work.
-        refusal.set(CompletableFuture.supplyAsync(() -> assertThrows(SirixUsageException.class, writer::close)).join());
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
         after.set(session.getMostRecentRevisionNumber());
       }, () -> {
       }));
-      assertNotNull(refusal.get());
       assertEquals(before.get(), after.get(), "a timed commit has stored half a document");
       writer.commit();
-      writer.moveToDocumentRoot();
-      toFirstChild(writer);
-      assertEquals(RECORDS, writer.getChildCount());
+      assertHasAllRecords(writer);
     }
   }
+
+  /**
+   * Clause 2: a close that is refused while the input stalls, for uncommitted work here, changes
+   * nothing.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLoadGoesOnAfterARefusedClose(final boolean subtree) throws Exception {
+    try (JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      final AtomicReference<Throwable> refusal = new AtomicReference<>();
+      loadWaiting(subtree, writer,
+          new PausingReader(document(Format.JSON),
+              () -> refusal.set(
+                  CompletableFuture.supplyAsync(() -> assertThrows(SirixUsageException.class, writer::close)).join()),
+              () -> {
+              }));
+      assertNotNull(refusal.get());
+      writer.commit();
+      assertHasAllRecords(writer);
+    }
+  }
+
+  private static void assertHasAllRecords(final JsonNodeTrx writer) {
+    writer.moveToDocumentRoot();
+    toFirstChild(writer);
+    assertEquals(RECORDS, writer.getChildCount());
+  }
+
 
   private static void loadWaiting(final boolean subtree, final JsonNodeTrx writer, final Reader input) {
     final WaitingJsonReader json = new WaitingJsonReader(input);
@@ -365,6 +403,49 @@ public final class SessionCloseDuringLongChangeTest {
       writer.insertSubtreeAsFirstChild(json, JsonNodeTrx.Commit.NO);
     } else {
       new JsonShredder.Builder(writer, json, InsertPosition.AS_FIRST_CHILD).build().call();
+    }
+  }
+
+  /** Clause 6: a database handle that cannot close its writer closes nothing else either. */
+  @ParameterizedTest
+  @EnumSource(Format.class)
+  void aHandleThatIsNotClosedKeepsAllItsSessions(final Format format) {
+    final Database<?> handle = format == Format.JSON
+        ? json
+        : xml;
+    final List<ResourceSession<?, ?>> idle = new ArrayList<>();
+    for (int i = 0; i < 16; i++) {
+      handle.createResource(ResourceConfiguration.newBuilder("idle" + i).build());
+      idle.add(handle.beginResourceSession("idle" + i));
+    }
+    try (NodeTrx writer = open(format).beginNodeTrx()) {
+      writer.runLocked(() -> assertThrows(IllegalStateException.class, handle::close));
+      assertTrue(handle.isOpen());
+      for (final ResourceSession<?, ?> session : idle) {
+        assertFalse(session.isClosed());
+      }
+      change(writer);
+      writer.commit();
+    }
+    handle.close();
+    assertTrue(idle.getFirst().isClosed());
+  }
+
+  /**
+   * A bulk load builds a document of its own: it adds nothing to one that has content, and holds
+   * nothing then.
+   */
+  @Test
+  void aBulkLoadRefusesADocumentWithContentAndLeavesTheWriterFree() throws Exception {
+    try (JsonResourceSession session = json.beginResourceSession(resourceFor(Load.BULK));
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertArrayAsFirstChild();
+      writer.commit();
+      final long nodes = writer.getMaxNodeKey();
+      assertThrows(IllegalStateException.class,
+          () -> BulkJsonTreeAssembler.assemble(writer, new StringReader("[1,2]")));
+      assertEquals(nodes, writer.getMaxNodeKey());
+      ((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock.assertCanClose();
     }
   }
 
@@ -442,15 +523,15 @@ public final class SessionCloseDuringLongChangeTest {
         final JsonIndexController indexes =
             ((JsonResourceSession) session).getWtxIndexController(writer.getRevisionNumber());
         assertTakesItsTurn(writer, () -> indexes.createProjectionIndexAtLoadStart(projection, json, 1));
-        assertTakesItsTurn(writer, () -> indexes.createIndexes(Set.of(name), json));
-        assertTakesItsTurn(writer, () -> indexes.dropIndexes(Set.of(name), json));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.createIndexes(Set.of(name), json)));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.dropIndexes(Set.of(name), json)));
       } else {
         final XmlNodeTrx xml = (XmlNodeTrx) writer;
         final XmlIndexController indexes =
             ((XmlResourceSession) session).getWtxIndexController(writer.getRevisionNumber());
         assertTakesItsTurn(writer, () -> indexes.createProjectionIndexAtLoadStart(projection, xml, 1));
-        assertTakesItsTurn(writer, () -> indexes.createIndexes(Set.of(name), xml));
-        assertTakesItsTurn(writer, () -> indexes.dropIndexes(Set.of(name), xml));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.createIndexes(Set.of(name), xml)));
+        assertTakesItsTurn(writer, () -> assertSame(indexes, indexes.dropIndexes(Set.of(name), xml)));
       }
       writer.rollback();
     }
@@ -561,6 +642,8 @@ public final class SessionCloseDuringLongChangeTest {
                                                                                                             .call();
       case JACKSON_SHREDDER -> new JacksonJsonShredder.Builder((JsonNodeTrx) writer,
           new JsonFactory().createParser(input), InsertPosition.AS_FIRST_CHILD).build().call();
+      case JSON_LINES -> new JacksonJsonShredder.Builder((JsonNodeTrx) writer, new JsonFactory().createParser(input),
+          InsertPosition.AS_FIRST_CHILD).ldjsonMode().build().call();
       case BULK -> BulkJsonTreeAssembler.assemble((JsonNodeTrx) writer, input);
       case PARALLEL_BULK -> ParallelBulkJsonImporter.assemble((JsonNodeTrx) writer, input, 4096, 2);
       case XML_SUBTREE -> ((XmlNodeTrx) writer).insertSubtreeAsFirstChild(
@@ -684,9 +767,13 @@ public final class SessionCloseDuringLongChangeTest {
     private boolean paused;
 
     PausingReader(final String text, final Runnable inTheMiddle, final Runnable atTheEnd) {
+      this(text, text.length() / 2, inTheMiddle, atTheEnd);
+    }
+
+    PausingReader(final String text, final int middle, final Runnable inTheMiddle, final Runnable atTheEnd) {
       this.text = new StringReader(text);
       this.length = text.length();
-      this.middle = length / 2;
+      this.middle = middle;
       this.inTheMiddle = inTheMiddle;
       this.atTheEnd = atTheEnd;
     }

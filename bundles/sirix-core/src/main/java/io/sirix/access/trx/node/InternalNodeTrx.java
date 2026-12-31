@@ -13,6 +13,9 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
 
   void assertCanClose();
 
+  /** Whether the transaction commits on its own, after a number of changes or a time. */
+  boolean commitsByItself();
+
   void runStorageMaintenance(Runnable maintenance);
 
   N setBulkInsertion(boolean bulkInsertion);
