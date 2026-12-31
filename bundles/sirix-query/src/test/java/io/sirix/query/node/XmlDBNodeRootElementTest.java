@@ -297,9 +297,13 @@ final class XmlDBNodeRootElementTest {
       update("xn:store('db','r',<r/>)");
     }
     update("delete node " + DOC + "/r");
-    assertEquals(neighbours ? "<!--c--><?q y?>" : "", serializedDocument());
+    assertEquals(neighbours
+        ? "<!--c--><?q y?>"
+        : "", serializedDocument());
     reopenStore();
-    assertEquals(neighbours ? "<!--c--><?q y?>" : "", serializedDocument());
+    assertEquals(neighbours
+        ? "<!--c--><?q y?>"
+        : "", serializedDocument());
   }
 
   /** Clause 5 for a node that cannot be stored where the call puts it. */
