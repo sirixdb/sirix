@@ -4,6 +4,7 @@ import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
 import io.sirix.exception.SecondRootElementException
+import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
@@ -122,6 +123,9 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // faults of the server and stay a 500.
     val secondRootElement =
         generateSequence(failure) { it.cause }.filterIsInstance<SecondRootElementException>().firstOrNull()
+    // REST-209: the revision exists and its content is gone for good, whichever read selected it. The
+    // history loads its revisions on other threads, whose failure arrives wrapped.
+    val pruned = generateSequence(failure) { it.cause }.filterIsInstance<SirixRevisionPrunedException>().firstOrNull()
     val resolvedStatus = when {
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
         preconditionFailure != null -> preconditionFailure.statusCode
@@ -135,6 +139,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         // IllegalArgumentException — a client error. Only the message branch below
         // existed, so these still surfaced with a 500 status.
         failure is IllegalArgumentException -> HttpResponseStatus.BAD_REQUEST.code()
+        pruned != null -> HttpResponseStatus.GONE.code()
         statusCode > 0 -> statusCode
         else -> HttpResponseStatus.INTERNAL_SERVER_ERROR.code()
     }
@@ -146,6 +151,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         secondRootElement != null -> secondRootElement.message ?: "Bad request"
         failure is QueryException -> failure.message ?: "Query error"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
+        pruned != null -> pruned.message
         resolvedStatus == 404 -> "Not found"
         resolvedStatus == 401 -> "Unauthorized"
         resolvedStatus == 403 -> "Forbidden"
