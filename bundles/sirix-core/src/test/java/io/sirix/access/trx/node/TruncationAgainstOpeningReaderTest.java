@@ -11,6 +11,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.cache.BufferManager;
 import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.summary.PathSummaryOracle;
@@ -20,6 +21,7 @@ import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.io.fault.InterceptingProvider;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
 import java.nio.file.Path;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -36,9 +39,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -246,6 +252,102 @@ final class TruncationAgainstOpeningReaderTest {
       commitMember(session, "written");
       assertEquals("/[]/written=1 /[]=1", paths(session));
     }
+  }
+
+  /**
+   * A reader keeps the cache identity it was opened with. What it reads again after the truncation
+   * points into the history it was opened on, while a reader opened later points into the new one.
+   */
+  @Test
+  @Verifies("TXN-404")
+  void aReaderKeepsTheHistoryItWasOpenedOn(@TempDir final Path root) throws Exception {
+    final Path store = storeWithTwoRevisions(root);
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE);
+        final StorageEngineReader before = session.beginStorageEngineReader(REISSUED - 1)) {
+      final RevisionRootPage first = before.loadRevRoot(REISSUED - 1);
+      final long removed = session.getResourceConfig().getCacheIdentity();
+      truncate(session);
+
+      final RevisionRootPage again = before.loadRevRoot(REISSUED - 1);
+      assertNotSame(first, again, "the truncation dropped the cached root");
+      assertEquals(Set.of(removed), identities(again));
+      try (final StorageEngineReader after = session.beginStorageEngineReader(REISSUED - 1)) {
+        final long present = session.getResourceConfig().getCacheIdentity();
+        assertNotEquals(removed, present);
+        assertEquals(Set.of(present), identities(after.loadRevRoot(REISSUED - 1)));
+      }
+    }
+  }
+
+  /** A truncation leaves no page of the history it ended in the memory of the process. */
+  @Test
+  @Verifies("TXN-404")
+  void aTruncationReleasesTheCachedPagesOfTheRemovedHistory(@TempDir final Path root) throws Exception {
+    final Path store = storeWithTwoRevisions(root);
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      assertEquals("[]", answer(session, REISSUED - 1));
+      assertEquals("[11]", answer(session, REISSUED));
+      final long removed = session.getResourceConfig().getCacheIdentity();
+      assertTrue(cachedPages(removed) > 0, "the readers left pages behind");
+      assertTrue(cachedRoots(removed) > 0, "the readers left roots behind");
+
+      truncate(session);
+
+      assertEquals(0, cachedPages(removed));
+      assertEquals(0, cachedRoots(removed));
+    }
+  }
+
+  /** Only the roots that go are waited for: a load of a root that stays holds up no truncation. */
+  @Test
+  @Verifies("TXN-404")
+  void aTruncationDoesNotWaitForTheRootOfAKeptRevision(@TempDir final Path root) throws Exception {
+    pauseAfter = result -> result instanceof final RevisionRootPage page && page.getRevision() == 1;
+    final Path store = storeWithTwoRevisions(root, session -> commit(session, 11));
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      commit(session, 12);
+      try (final StorageEngineReader kept = session.beginStorageEngineReader(2);
+          final StorageEngineWriter writer = session.beginStorageEngineWriter()) {
+        Databases.clearGlobalCaches();
+        final CompletableFuture<Void> late = readLate(() -> kept.loadRevRoot(1));
+
+        CompletableFuture.runAsync(() -> writer.truncateTo(2)).get(20, TimeUnit.SECONDS);
+
+        assertFalse(late.isDone(), "the root of revision 1 is still being loaded");
+        letTheLateReaderEnd(late);
+      }
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      assertEquals("[11]", answer(session, 2));
+    }
+  }
+
+  private static Set<Long> identities(final RevisionRootPage root) {
+    return Stream.of(root.getNamePageReference(), root.getPathSummaryPageReference(), root.getPathPageReference(),
+        root.getCASPageReference(), root.getIndirectDocumentIndexPageReference())
+                 .map(PageReference::getResourceId)
+                 .collect(Collectors.toSet());
+  }
+
+  private static long cachedPages(final long identity) {
+    final BufferManager buffers = Databases.getGlobalBufferManager();
+    return Stream.of(buffers.getRecordPageCache(), buffers.getRecordPageFragmentCache(), buffers.getPageCache(),
+        buffers.getHOTLeafPageCache(), buffers.getHOTLeafFragmentCache())
+                 .flatMap(cache -> cache.asMap().keySet().stream())
+                 .filter(reference -> reference.getResourceId() == identity)
+                 .count();
+  }
+
+  private static long cachedRoots(final long identity) {
+    return Databases.getGlobalBufferManager()
+                    .getRevisionRootPageCache()
+                    .asMap()
+                    .keySet()
+                    .stream()
+                    .filter(root -> root.resourceId() == identity)
+                    .count();
   }
 
   private static boolean isPathSummaryPage(final Object result) {
