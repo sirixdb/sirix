@@ -149,9 +149,7 @@ public final class PagePersister {
    * @param image positioned at the page's first byte; it may end anywhere behind the page header
    */
   public void readSlotKinds(final BytesIn<?> image) {
-    final SlotKindsScratch slotKinds = SlotKindsScratch.get();
-    slotKinds.clear();
-    PageKind.getKind(image.readByte()).readSlotKinds(image, slotKinds);
+    PageKind.getKind(image.readByte()).readSlotKinds(image, SlotKindsScratch.get());
   }
 
   /** See {@link PageKind#deserializeRegionTableAt}. */

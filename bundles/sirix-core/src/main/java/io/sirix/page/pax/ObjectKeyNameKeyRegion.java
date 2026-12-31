@@ -118,8 +118,8 @@ public final class ObjectKeyNameKeyRegion {
   /** Node kinds of a named member: true or false, number, text, null, object, array. */
   private static final int FIRST_NAMED_KIND = NodeKind.OBJECT_NAMED_BOOLEAN.getId();
   private static final int LAST_NAMED_KIND = NodeKind.OBJECT_NAMED_ARRAY.getId();
-  private static final int TEXT_AND_NULL_KINDS = 1 << NodeKind.OBJECT_NAMED_STRING.getId() - FIRST_NAMED_KIND
-      | 1 << NodeKind.OBJECT_NAMED_NULL.getId() - FIRST_NAMED_KIND;
+  private static final long TEXT_AND_NULL_KINDS =
+      1L << NodeKind.OBJECT_NAMED_STRING.getId() | 1L << NodeKind.OBJECT_NAMED_NULL.getId();
 
   /** The names from this dictionary position on share one bit of {@link #namesOfOtherValues}. */
   private static final int SHARED_NAME_BIT = 63;
@@ -147,7 +147,7 @@ public final class ObjectKeyNameKeyRegion {
         if (member == members) {
           return -1L;
         }
-        if ((TEXT_AND_NULL_KINDS >>> kind - FIRST_NAMED_KIND & 1) == 0) {
+        if ((TEXT_AND_NULL_KINDS >>> kind & 1L) == 0L) {
           final int name = payload.get(ValueLayout.JAVA_BYTE, dictIdsOff + member) & 0xFF;
           names |= 1L << Math.min(name, SHARED_NAME_BIT);
         }

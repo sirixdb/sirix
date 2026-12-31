@@ -41,6 +41,9 @@ final class ValueKindsOnReadTest {
   private static final int NAMES = RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY);
   private static final int RECORDS = 900;
 
+  /** Five nodes for each record: its number is one of the last ones of page 2. */
+  private static final int RECORD_WITH_A_LATE_NUMBER = (3 * 1024 - 20) / 5;
+
   /** How the pages come to the reader. */
   enum Way {
     /** The first bytes of the page and then its columns. */
@@ -82,6 +85,10 @@ final class ValueKindsOnReadTest {
           .append(i % 5 == 0
               ? "null"
               : "\"o\"")
+          .append(",\"late\":")
+          .append(i == RECORD_WITH_A_LATE_NUMBER
+              ? "2"
+              : "\"l\"")
           .append('}');
     }
     final boolean chunkedBefore =
@@ -108,6 +115,7 @@ final class ValueKindsOnReadTest {
       final int text = rtx.keyForName("text");
       final int mixed = rtx.keyForName("mixed");
       final int open = rtx.keyForName("open");
+      final int late = rtx.keyForName("late");
       final long lastPage = rtx.getMaxNodeKey() >> 10;
       assertTrue(lastPage >= 2, "fixture: several pages");
       Databases.clearGlobalCaches();
@@ -127,6 +135,7 @@ final class ValueKindsOnReadTest {
           assertTrue(table.holdsOnlyTextOrNull(text), "page " + page);
           assertTrue(table.holdsOnlyTextOrNull(open), "page " + page);
           assertFalse(table.holdsOnlyTextOrNull(mixed), "page " + page);
+          assertEquals(page != 2, table.holdsOnlyTextOrNull(late), "page " + page);
         }
       }
       reads.close();

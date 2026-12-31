@@ -231,8 +231,8 @@ final class IndexCreationMemoryBoundTest {
           ? ""
           : ",").append("{\"text\":\"text-").append(record * 7919L % LOADED).append("\"}");
     }
-    final IndexDef cas = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(JsonPathText.parse("/[]/text")), 0,
-        IndexDef.DbType.JSON);
+    final IndexDef cas =
+        IndexDefs.createCASIdxDef(false, Type.STR, Set.of(JsonPathText.parse("/[]/text")), 0, IndexDef.DbType.JSON);
     final int leaves;
     try (final var database = Databases.openJsonDatabase(path)) {
       database.createResource(ResourceConfiguration.newBuilder("r").build());

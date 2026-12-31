@@ -49,13 +49,13 @@ final class SlotKindsScratch {
     return (regionKindMask & SKETCH) != 0;
   }
 
-  /** Forget the page before. */
+  /** The kinds of this page are not to be had; forget those of the page before. */
   void clear() {
     slots = -1;
   }
 
   /**
-   * Take the directory of a body.
+   * Take the directory of a body, in place of what is known of the page before.
    *
    * @param source at the first encoded byte; it may end before the body does, and is left anywhere
    * @param encodedBytes length of the encoded body
@@ -67,10 +67,7 @@ final class SlotKindsScratch {
     if (codec != CODEC_LZ77 || populatedSlots < 0 || populatedSlots > Constants.NDP_NODE_COUNT) {
       return;
     }
-    final int bytes = (int) Math.min(Math.min(encodedBytes, window.length), source.remaining());
-    if (bytes <= 0) {
-      return;
-    }
+    final int bytes = (int) Math.max(0, Math.min(Math.min(encodedBytes, window.length), source.remaining()));
     source.read(window, 0, bytes);
     if (SirixLZ77Codec.decodePrefix(window, bytes, directory, populatedSlots * PageLayout.COMPACT_DIR_ENTRY_SIZE)) {
       slots = populatedSlots;

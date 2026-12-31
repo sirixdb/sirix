@@ -4606,3 +4606,41 @@ checked_at = "c5f26748e69c170633f5fc01fe8f86e19066a841"
 justification = """The method returns the last of two values in a total order, after one comparison. The mutant returns the
 other one only if the order holds the two for equal. The range is then split by a value that every comparison
 treats as it treats the first, so each comparison, each exchange and the place of the split are the same."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$1"
+method = "readSlotKindsOfChunkedBody"
+descriptor = "(Lio/sirix/page/SlotKindsScratch;Lio/sirix/node/BytesIn;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "896fd097b765fea985187ad8df20174f416776d6"
+justification = """The two differ only if the source ends exactly behind the fixed head of the META frame. The original reads the
+head and has no byte left: SlotKindsScratch.read sets the kinds to unknown, and decodePrefix refuses an input of no
+bytes, so they stay unknown. The mutant sets them to unknown at once. The position of the source is not used again
+by the read of a cut image, and a whole body is never that short."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.expression.TextComparisonExpr"
+method = "anyDiffer"
+descriptor = "(Lio/brackit/query/QueryContext;Lio/brackit/query/jdm/Sequence;Lio/brackit/query/jdm/Sequence;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
+indexes = [53]
+description = "replaced boolean return with true for io/sirix/query/compiler/expression/TextComparisonExpr::anyDiffer"
+kind = "equivalent"
+checked_at = "896fd097b765fea985187ad8df20174f416776d6"
+justification = """The line is `return true`. Because of the finally block the compiler keeps the constant in a local variable, so PIT
+does not see that it replaces true with true."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.expression.TextComparisonExpr"
+method = "anyDiffer"
+descriptor = "(Lio/brackit/query/QueryContext;Lio/brackit/query/jdm/Sequence;Lio/brackit/query/jdm/Sequence;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [99]
+description = "replaced boolean return with false for io/sirix/query/compiler/expression/TextComparisonExpr::anyDiffer"
+kind = "equivalent"
+checked_at = "896fd097b765fea985187ad8df20174f416776d6"
+justification = """The line is `return false`. Because of the finally block the compiler keeps the constant in a local variable, so PIT
+does not see that it replaces false with false."""

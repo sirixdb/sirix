@@ -232,17 +232,13 @@ public enum PageKind {
     }
 
     /**
-     * Take the slot directory of a body whose first byte is the next one of {@code source}: it is the
-     * front of a monolith's only frame ({@code codec} 0 or more) and of a chunked body's META frame.
+     * Take the slot directory of a body in chunks, whose first byte is the next one of {@code source}:
+     * it is the front of the META frame.
      */
-    private static void readSlotKinds(final SlotKindsScratch slotKinds, final BytesIn<?> source, final int bodyBytes,
-        final int codec, final int populatedCount) {
-      if (codec >= 0) {
-        slotKinds.read(source, bodyBytes, codec, populatedCount);
-        return;
-      }
-      slotKinds.clear();
+    private static void readSlotKindsOfChunkedBody(final SlotKindsScratch slotKinds, final BytesIn<?> source,
+        final int populatedCount) {
       if (source.remaining() < META_FRAME_HEAD_BYTES) {
+        slotKinds.clear();
         return;
       }
       source.readInt(); // decoded length
@@ -250,10 +246,8 @@ public enum PageKind {
       final int metaCodec = source.readByte();
       source.readLong(); // checksum
       final int chunkTableBytes = (source.readByte() & 0xFF) * CHUNK_TABLE_ENTRY_BYTES;
-      if (chunkTableBytes < source.remaining()) {
-        source.skip(chunkTableBytes);
-        slotKinds.read(source, metaBytes, metaCodec, populatedCount);
-      }
+      source.skip(Math.min(chunkTableBytes, source.remaining()));
+      slotKinds.read(source, metaBytes, metaCodec, populatedCount);
     }
 
     @Override
@@ -275,9 +269,11 @@ public enum PageKind {
         Utils.getVarLong(source); // FSST symbol table
       }
       final int bodyBytes = source.readInt();
-      readSlotKinds(slotKinds, source, bodyBytes, chunkedBody
-          ? -1
-          : source.readByte(), populatedCount);
+      if (chunkedBody) {
+        readSlotKindsOfChunkedBody(slotKinds, source, populatedCount);
+      } else {
+        slotKinds.read(source, bodyBytes, source.readByte(), populatedCount);
+      }
     }
 
     @Override
@@ -355,7 +351,11 @@ public enum PageKind {
           ? SlotKindsScratch.get()
           : null;
       if (slotKinds != null) {
-        readSlotKinds(slotKinds, source, bodyBytes, bodyCodec, populatedCount);
+        if (chunkedBody) {
+          readSlotKindsOfChunkedBody(slotKinds, source, populatedCount);
+        } else {
+          slotKinds.read(source, bodyBytes, bodyCodec, populatedCount);
+        }
       }
       source.skip(bodyStart + bodyBytes - source.position());
 
