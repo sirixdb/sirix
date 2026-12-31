@@ -249,7 +249,7 @@ leaves of 4,128 bytes, and the merge of its limit for large values on the heap. 
 | Query suite, 6,785 tests in 473 classes (34 skipped) | the merged head | passed |
 | Clean processes of core and query, 476 tests; MCP, 165; REST without a network, 1,259 | the merged head | passed |
 | The proof, full size, new seeds | the merged head | 0 wrong, see below |
-| Mutation lane over all lines since `f1eddc979` | the merged head | running |
+| Mutation lane over all lines since `f1eddc979` | the merged head | query, REST, MCP and CLI done; core running, see [the mutants](#mutants-of-the-added-lines) |
 
 The proof on the merged head has the sizes of the table above:
 
@@ -293,6 +293,30 @@ The mutation lane ran over the lines that this branch adds to the joined format 
 The lane first left five mutants of the repairs alive: the tests covered the refused calls and not the accepted ones, which count and
 publish the pending mutation. `HalfSurrogatePairTest`, `XmlImportExactnessTest` and `ValuePageStoreConformanceTest`
 cover both sides now.
+
+### All lines since `f1eddc979`, on the merged head
+
+| Module | Changed lines | Mutants | Killed | Endless wait, stopped | Killed out of the lane, with an entry | Left |
+|---|---:|---:|---:|---:|---:|---:|
+| Query | 365 | 64 | 63 | 1 | 0 | 0 |
+| REST, tests without Docker | 98 | 13 | 12 | 1 | 0 | 0 |
+| MCP | 55 | 9 | 9 | 0 | 0 | 0 |
+| CLI | 66 | 11 | 10 | 0 | 1 | 0 |
+
+- The first run left nine mutants of the query module alive. They showed cases without a test, and no wrong answer: a request for a
+  single function of a single field (`TemporalAggregateSingleFunctionTest`); a refused name conflict with the writer on the document, or
+  with a writer that the call opened itself, and the node that a replacement returns (`XmlNameConflictTest`). One case had a test that the
+  lane did not know (`TemporalAggregateDerivedLagTest`).
+- Both endless waits are the effect of the mutant: a released document that is never let go, and a request that never gets an answer.
+- The first run of the core module stopped before its first mutant. A static mock of `DeweyIDEncoder` made the allocation tests behind it
+  fail; [the post-mortem](postmortems/allocation-test-beside-mocks.md) says how the test counts the calls now.
+- The core module, 51 files, is still running. What it showed so far: cases without a test in the aggregate parts, in the merge of
+  aggregate summaries, in the checks and counts that every call of the two writers makes first, and in the place where a copied JSON node
+  may stand. Each has a test now.
+- It also found one wrong answer: an XML import with a comment or a processing instruction before its root element
+  [stood in the wrong place](postmortems/xml-import-sibling-placement.md) when it was asked for as a sibling. It is repaired.
+- Two pieces of code went because nothing depended on them: a second count of the lanes in `TemporalAggregateParts`, and a second store of
+  a renumbered node in `XmlDeweyIDManager`, which the merge had brought back.
 
 ## SonarQube
 

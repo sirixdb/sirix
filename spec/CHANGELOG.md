@@ -10,6 +10,9 @@
   outcome, the writer refuses further writes, and its close works.
 - Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
   background flush ends with every page written whatever becomes of the threads that encode pages for it.
+- Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
+  at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
+  the root element with it, stood below the node they should stand beside.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
   [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
   Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page

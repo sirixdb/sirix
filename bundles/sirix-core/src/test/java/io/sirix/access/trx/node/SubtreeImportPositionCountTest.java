@@ -211,29 +211,27 @@ final class SubtreeImportPositionCountTest {
 
   /**
    * TXN-901 for the sibling positions of an XML import whose text starts with a comment or a
-   * processing instruction: the shredder places such a leading record, and with it the whole import,
-   * below the anchor rather than beside it, so the counts have to follow the records wherever they
-   * are. The document root's count is written out by hand from the fixture, and every container is
-   * checked against {@link io.sirix.counts.CountOracle}, which walks child and sibling links and
-   * reads no stored count; both hold whatever the placement is, which is why nothing here asserts
-   * where the import landed. Removing the imported root element afterwards must not be refused: an
-   * ancestor whose count the import never reached would be driven below zero (TXN-902).
+   * processing instruction, which stands beside the anchor like the root element. The document root's
+   * count is written out by hand from the fixture, and every container is checked against
+   * {@link io.sirix.counts.CountOracle}, which walks child and sibling links and reads no stored
+   * count. Removing the imported root element afterwards must not be refused: an ancestor whose count
+   * the import never reached would be driven below zero (TXN-902).
    *
    * <p>
    * A leading text is left out because it cannot be imported at all: character data before the root
-   * element is not well-formed XML, so the reader fails in the prolog. The {@code COUNTS_ROLLING}
-   * variants are left out because with node hashes the ancestors of such an import are wrong on main
-   * as well; that belongs to the placement defect, not to counts.
+   * element is not well-formed XML, so the reader fails in the prolog.
    */
-  @ParameterizedTest(name = "{0} lead={1}")
-  @CsvSource({"RIGHT_SIBLING,<!--lead-->", "LEFT_SIBLING,<!--lead-->", "RIGHT_SIBLING,<?lead x?>",
-      "LEFT_SIBLING,<?lead x?>"})
-  @DisplayName("TXN-901: an XML import asked for a sibling position counts every record it added, wherever it was placed")
-  void aSiblingImportWithALeadingRecordIsCounted(final Position position, final String lead) throws Exception {
+  @ParameterizedTest(name = "{0} lead={1} {2}")
+  @CsvSource({"RIGHT_SIBLING,<!--lead-->,COUNTS_NONE", "LEFT_SIBLING,<!--lead-->,COUNTS_NONE",
+      "RIGHT_SIBLING,<?lead x?>,COUNTS_NONE", "LEFT_SIBLING,<?lead x?>,COUNTS_NONE",
+      "RIGHT_SIBLING,<!--lead-->,COUNTS_ROLLING", "LEFT_SIBLING,<!--lead-->,COUNTS_ROLLING",
+      "RIGHT_SIBLING,<?lead x?>,COUNTS_ROLLING", "LEFT_SIBLING,<?lead x?>,COUNTS_ROLLING"})
+  @DisplayName("TXN-901: an XML import with a leading record at a sibling position counts every record it added")
+  void aSiblingImportWithALeadingRecordIsCounted(final Position position, final String lead,
+      final CountModel.Settings settings) throws Exception {
     final CountModel model = CountModel.XML;
-    final String context = position + " " + lead;
-    final Path database =
-        model.create(Files.createDirectories(temporary.resolve("db")), CountModel.Settings.COUNTS_NONE);
+    final String context = position + " " + lead + " " + settings;
+    final Path database = model.create(Files.createDirectories(temporary.resolve("db")), settings);
 
     // Six counted records: r, a, t, b, c and d. The anchor b holds one.
     final String base = "<r><a>t</a><b><c/></b><d/></r>";
