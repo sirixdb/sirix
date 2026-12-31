@@ -78,7 +78,8 @@ final class QryRows {
     return answers;
   }
 
-  private static List<String> rows(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
+  /** The answer of {@code chain}, or the code of its error. */
+  static List<String> rows(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
     SequentialPipelineStrategy.setVectorizedExecutor(null);
     try {
       return texts(new Query(chain, query).evaluate(ctx));

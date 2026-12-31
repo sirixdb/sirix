@@ -27,7 +27,7 @@
 - Why tests missed it: The comparisons of executor and interpreter used documents in which every field had one type.
 - Regression test: `WhereConditionPropertyTest` compares both for random documents and random conditions, for the four
   versioning types, with and without path statistics, with a projection index, and for two revisions.
-  `WhereConditionTest` has the table cell by cell. On the code before the repair the property fails, and 59 of the 86
+  `WhereConditionTest` has the table cell by cell. On the code before the repair the property fails, and 61 of the 86
   cases do.
 - Lesson: see [LESSONS](../LESSONS.md): a value that a fast route cannot judge is not a missing value.
 

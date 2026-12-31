@@ -6,6 +6,7 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.pageskip.PageSkipRegistry;
 import io.sirix.query.SirixCompileChain;
@@ -102,7 +103,7 @@ public final class PageSkipNegativeHashTest {
       assertEquals(interpreted, first, "first vectorized run differs from interpreted");
       final PageSkipRegistry.Handle handle = PageSkipRegistry.lookup(resourceKey);
       assertNotNull(handle, "scan must create the per-resource page-skip handle");
-      assertNotNull(handle.pagesForOrNull(amountNameKey),
+      assertNotNull(pagesOf(handle, amountNameKey, session),
           "the negative-hash anchor's bitmap must be published after a complete scan");
 
       // Second run (fresh executor — per-executor caches are empty) consults
@@ -127,7 +128,16 @@ public final class PageSkipNegativeHashTest {
       final String resourceKey = session.getResourceConfig().getResource().toString();
       final PageSkipRegistry.Handle handle = PageSkipRegistry.lookup(resourceKey);
       assertNotNull(handle);
-      assertNotNull(handle.pagesForOrNull(activeNameKey));
+      assertNotNull(pagesOf(handle, activeNameKey, session));
+    }
+  }
+
+  /** What the scans of the newest revision have found for one name. */
+  private static int[] pagesOf(final PageSkipRegistry.Handle handle, final int nameKey,
+      final JsonResourceSession session) {
+    try (final var rtx = session.beginNodeReadOnlyTrx()) {
+      return handle.pagesOf(nameKey, rtx.getRevisionNumber(),
+          rtx.getStorageEngineReader().getActualRevisionRootPage().getRevisionTimestampMicros());
     }
   }
 

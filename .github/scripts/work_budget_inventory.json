@@ -77,6 +77,7 @@
     "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest",
     "io.sirix.index.interval.ValidTimeScanWorkTest",
     "io.sirix.budget.TextEncodingAllocationBudgetTest",
+    "io.sirix.page.ValueKindsAllocationBudgetTest",
     "io.sirix.service.validtime.ValidTimeSplitAllocationBudgetTest",
     "io.sirix.budget.ValidTimeTimestampAllocationBudgetTest",
     "io.sirix.budget.ValuePageWorkBudgetTest",
@@ -114,6 +115,7 @@
     "io.sirix.query.function.jn.temporal.ValidTimeContainerMoveQueryTest",
     "io.sirix.query.budget.ValidTimeRunWorkBudgetTest",
     "io.sirix.query.budget.ValidTimeSliceWorkBudgetTest",
+    "io.sirix.query.scan.WhereConditionWorkBudgetTest",
     "io.sirix.query.budget.XmlAbsentValidTimeBoundAllocationBudgetTest",
     "io.sirix.query.budget.XmlValidTimeBoundReaderAllocationBudgetTest",
     "io.sirix.query.budget.XmlValidTimeScanAllocationBudgetTest"

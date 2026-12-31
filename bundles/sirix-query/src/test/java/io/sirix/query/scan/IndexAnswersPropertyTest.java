@@ -6,7 +6,9 @@ package io.sirix.query.scan;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
+import io.brackit.query.atomic.Str;
 import io.brackit.query.compiler.CompileChain;
+import io.brackit.query.compiler.translator.Translator;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.sirix.access.DatabaseConfiguration;
@@ -20,6 +22,8 @@ import io.sirix.index.IndexDefs;
 import io.sirix.index.path.JsonPathText;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
+import io.sirix.query.compiler.translator.SirixPipelineStrategy;
+import io.sirix.query.compiler.translator.SirixTranslator;
 import io.sirix.query.function.sdb.explain.QueryPlan;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -126,7 +130,7 @@ final class IndexAnswersPropertyTest {
       try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
           var context = SirixQueryContext.createWithJsonStore(store);
           var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
-        final CompileChain plain = new CompileChain();
+        final CompileChain plain = new ScanningChain();
         for (int revision = 1; revision <= revisions.size(); revision++) {
           final Object content = revisions.get(revision - 1);
           for (int i = 0; i < QUERIES; i++) {
@@ -151,6 +155,14 @@ final class IndexAnswersPropertyTest {
       queries.check("PATH").count(count -> isFilter || count > 200);
       queries.check("NAME").count(count -> isFilter || count > 100);
     });
+  }
+
+  /** Sirix's expressions behind the optimizer of the library, which knows no index. */
+  private static final class ScanningChain extends CompileChain {
+    @Override
+    protected Translator getTranslator(final Map<QNm, Str> options) {
+      return new SirixTranslator(options, new SirixPipelineStrategy());
+    }
   }
 
   private static void compare(final RandomQuery query, final List<String> expected, final List<String> actual,
