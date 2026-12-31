@@ -951,6 +951,107 @@ These counts are of the code before the storage base came in with the writer. Wi
 - SH1 Q3 warm, 1.02 in one run (0.99 in the table, 0.98 at `a7548ff91`).
 - ClickBench Q5 warm is at 1.00, but with 1.21 times the instructions; it has 13 % fewer first-level and 28 % fewer last-level misses. ClickBench Q4 is like it, with 1.03 times the instructions and a cost of 0.96. Which of the two weighs more is for the clock of a quiet machine to say.
 
+**All queries of the three workloads, in stores as their loaders make them.** The counts above are of stores without a projection index, so that the pages themselves are scanned. The loaders of ClickBench, JSONBench and
+Supply History 1 make projections by default, and most queries are answered by them. These are all 60 queries in such stores: ClickBench with 30,000 rows, JSONBench and Supply History 1 in the small sizes of `RowScanCounts`.
+Each entry is instructions · first-level misses · bytes allocated; the columns *joined* (`71826f2d8`, the joined format without rows) and *now* are parts of `main` (`6257a6bfa`). Each
+query runs in the same group of queries on each side, because what ran before in a process changes its counts by up to a tenth. An entry is the median of the runs three to six. Every answer is the same. *Now* is `3e2a87e5a` for warm queries and `f04f04b56` for cold ones; what
+came in between concerns the first opening of a page only.
+
+*ClickBench*
+
+| Query | Cold, `main` | joined | now | Warm, `main` | joined | now |
+|---|---:|---:|---:|---:|---:|---:|
+| Q0 | 30.3 M · 351 k · 552 kB | 1.03 · 0.94 · 0.91 | 1.03 · 1.01 · 0.96 | 8.0 M · 197 k · 157 kB | 0.98 · 0.97 · 0.76 | 1.00 · 0.99 · 0.77 |
+| Q1 | 44.4 M · 590 k · 1,220 kB | 1.13 · 0.98 · 0.94 | 0.84 · 1.03 · 0.94 | 11.1 M · 226 k · 208 kB | 0.97 · 0.98 · 0.82 | 0.97 · 0.99 · 0.83 |
+| Q2 | 37.6 M · 522 k · 1,104 kB | 1.17 · 1.00 · 0.96 | 0.90 · 1.04 · 0.97 | 10.2 M · 200 k · 251 kB | 0.98 · 0.99 · 0.85 | 0.99 · 1.00 · 0.85 |
+| Q3 | 33.5 M · 418 k · 1,185 kB | 0.94 · 0.97 · 0.96 | 0.92 · 1.03 · 0.97 | 9.0 M · 163 k · 207 kB | 0.98 · 1.00 · 0.82 | 1.00 · 1.00 · 0.82 |
+| Q4 | 52.4 M · 657 k · 1,284 kB | 1.09 · 0.98 · 0.96 | 1.10 · 1.02 · 0.97 | 11.4 M · 226 k · 225 kB | 0.98 · 0.98 · 0.83 | 1.02 · 1.00 · 0.84 |
+| Q5 | 45.0 M · 602 k · 3,786 kB | 1.13 · 0.97 · 0.99 | 0.84 · 1.01 · 0.99 | 15.8 M · 326 k · 2,969 kB | 1.02 · 0.96 · 0.99 | 0.98 · 0.99 · 0.99 |
+| Q6 | 31.8 M · 420 k · 1,049 kB | 1.01 · 0.98 · 0.96 | 0.92 · 1.03 · 0.97 | 9.2 M · 195 k · 244 kB | 0.98 · 0.98 · 0.85 | 1.01 · 1.00 · 0.85 |
+| Q7 | 32.6 M · 413 k · 1,114 kB | 0.99 · 0.98 · 0.96 | 0.96 · 1.03 · 0.97 | 11.4 M · 198 k · 294 kB | 0.97 · 0.98 · 0.87 | 1.00 · 1.00 · 0.88 |
+| Q8 | 70.8 M · 861 k · 2,103 kB | 1.07 · 0.98 · 0.97 | 1.07 · 1.02 · 0.99 | 30.2 M · 404 k · 1,022 kB | 0.99 · 1.00 · 0.96 | 0.99 · 0.99 · 0.96 |
+| Q9 | 64.0 M · 735 k · 2,085 kB | 1.08 · 0.98 · 0.98 | 0.89 · 1.03 · 0.98 | 31.1 M · 344 k · 1,025 kB | 0.99 · 0.98 · 0.96 | 1.00 · 0.99 · 0.96 |
+| Q10 | 40.3 M · 496 k · 1,649 kB | 0.98 · 0.98 · 0.97 | 0.92 · 1.03 · 0.98 | 14.4 M · 244 k · 576 kB | 0.98 · 0.98 · 0.94 | 1.00 · 1.00 · 0.94 |
+| Q11 | 39.9 M · 476 k · 1,909 kB | 0.98 · 0.97 · 0.98 | 0.96 · 1.03 · 0.98 | 16.3 M · 247 k · 838 kB | 0.98 · 0.98 · 0.96 | 0.99 · 1.00 · 0.96 |
+| Q12 | 72.5 M · 941 k · 1,899 kB | 1.08 · 0.99 · 0.97 | 1.07 · 1.02 · 0.98 | 32.0 M · 517 k · 832 kB | 0.99 · 0.98 · 0.96 | 1.00 · 1.00 · 0.96 |
+| Q13 | 59.9 M · 690 k · 2,611 kB | 1.07 · 0.99 · 0.98 | 0.86 · 1.03 · 0.99 | 23.8 M · 319 k · 1,443 kB | 0.99 · 0.99 · 0.97 | 1.00 · 1.00 · 0.98 |
+| Q14 | 48.7 M · 519 k · 2,279 kB | 0.99 · 0.98 · 0.98 | 0.92 · 1.02 · 0.99 | 22.3 M · 272 k · 1,282 kB | 0.99 · 0.97 · 0.97 | 0.99 · 0.99 · 0.97 |
+| Q15 | 50.3 M · 570 k · 2,033 kB | 0.96 · 0.98 · 0.97 | 0.95 · 1.02 · 0.98 | 26.9 M · 344 k · 1,060 kB | 0.99 · 0.99 · 0.96 | 1.00 · 0.99 · 0.96 |
+| Q16 | 72.7 M · 819 k · 3,004 kB | 1.08 · 0.98 · 0.98 | 1.08 · 1.02 · 0.99 | 29.2 M · 332 k · 1,503 kB | 0.99 · 0.98 · 0.97 | 1.00 · 0.99 · 0.98 |
+| Q17 | 50.2 M · 648 k · 2,019 kB | 1.09 · 0.97 · 0.98 | 0.84 · 1.00 · 0.98 | 34.4 M · 299 k · 599 kB | 0.99 · 0.97 · 0.94 | 1.00 · 1.01 · 0.94 |
+| Q18 | 67.9 M · 593 k · 3,812 kB | 1.00 · 0.97 · 0.99 | 0.95 · 1.01 · 0.99 | 36.3 M · 298 k · 2,249 kB | 0.99 · 0.99 · 0.98 | 1.00 · 1.00 · 0.98 |
+| Q19 | 28.8 M · 365 k · 1,032 kB | 0.98 · 0.98 · 0.95 | 0.95 · 1.03 · 0.97 | 10.0 M · 163 k · 279 kB | 0.98 · 1.00 · 0.86 | 1.01 · 1.01 · 0.87 |
+| Q20 | 63.0 M · 857 k · 2,032 kB | 1.01 · 0.98 · 0.97 | 0.80 · 0.99 · 0.98 | 10.8 M · 251 k · 219 kB | 0.98 · 0.97 · 0.82 | 1.04 · 1.02 · 0.83 |
+| Q21 | 91.3 M · 1036 k · 11,952 kB | 1.01 · 0.99 · 0.99 | 0.87 · 1.02 · 1.00 | 14.3 M · 255 k · 422 kB | 0.97 · 0.98 · 0.91 | 0.98 · 1.00 · 0.90 |
+| Q22 | 109.5 M · 1250 k · 14,078 kB | 1.04 · 1.00 · 1.00 | 0.89 · 1.01 · 1.00 | 23.3 M · 330 k · 636 kB | 0.99 · 0.99 · 0.94 | 1.01 · 1.00 · 0.94 |
+| Q23 | 42.3 M · 558 k · 2,298 kB | 1.01 · 0.99 · 0.98 | 0.91 · 1.00 · 0.99 | 14.3 M · 272 k · 511 kB | 0.95 · 0.97 · 0.92 | 0.97 · 1.00 · 0.94 |
+| Q24 | 78.3 M · 859 k · 1,617 kB | 1.10 · 0.98 · 0.96 | 0.85 · 0.97 · 1.02 | 21.2 M · 438 k · 580 kB | 1.01 · 0.97 · 0.93 | 1.01 · 1.01 · 0.94 |
+| Q25 | 65.5 M · 619 k · 1,494 kB | 0.99 · 0.95 · 0.97 | 0.61 · 0.98 · 1.02 | 13.3 M · 270 k · 385 kB | 0.99 · 0.97 · 0.90 | 1.00 · 1.01 · 0.91 |
+| Q26 | 61.8 M · 529 k · 1,550 kB | 0.98 · 0.96 · 0.97 | 0.57 · 0.98 · 1.02 | 15.8 M · 301 k · 593 kB | 1.01 · 0.96 · 0.93 | 1.00 · 1.01 · 0.95 |
+| Q27 | 51.5 M · 603 k · 2,191 kB | 1.05 · 0.98 · 0.98 | 0.93 · 1.04 · 0.99 | 21.8 M · 243 k · 420 kB | 0.99 · 0.99 · 0.91 | 1.00 · 1.01 · 0.91 |
+| Q28 | 155.4 M · 1323 k · 14,370 kB | 1.02 · 0.99 · 0.99 | 0.93 · 1.01 · 1.00 | 72.1 M · 429 k · 2,729 kB | 1.00 · 0.99 · 0.99 | 1.00 · 1.00 · 0.99 |
+| Q29 | 63.2 M · 743 k · 2,240 kB | 0.99 · 0.99 · 0.98 | 0.87 · 1.02 · 0.98 | 36.6 M · 492 k · 1,399 kB | 0.99 · 0.99 · 0.97 | 0.99 · 0.99 · 0.97 |
+| Q30 | 48.6 M · 510 k · 2,065 kB | 0.99 · 0.99 · 0.98 | 0.91 · 1.02 · 0.98 | 19.6 M · 252 k · 1,032 kB | 0.99 · 0.98 · 0.96 | 0.99 · 1.00 · 0.97 |
+| Q31 | 47.1 M · 494 k · 2,906 kB | 0.97 · 0.98 · 0.98 | 0.91 · 1.02 · 0.99 | 19.2 M · 248 k · 1,848 kB | 0.99 · 1.00 · 0.99 | 1.02 · 1.01 · 0.99 |
+| Q32 | 82.4 M · 977 k · 4,372 kB | 1.07 · 0.97 · 0.99 | 1.07 · 1.01 · 0.99 | 46.7 M · 547 k · 3,819 kB | 0.99 · 0.95 · 0.99 | 1.00 · 0.96 · 0.99 |
+| Q33 | 47.6 M · 589 k · 1,308 kB | 1.00 · 0.98 · 0.97 | 0.86 · 1.01 · 0.97 | 25.5 M · 444 k · 1,525 kB | 0.98 · 0.98 · 0.98 | 0.97 · 0.99 · 0.99 |
+| Q34 | 39.9 M · 491 k · 1,307 kB | 1.00 · 0.98 · 0.97 | 0.89 · 1.01 · 0.97 | 23.6 M · 412 k · 1,538 kB | 0.98 · 0.99 · 0.98 | 0.99 · 1.00 · 0.98 |
+| Q35 | 44.3 M · 579 k · 1,970 kB | 0.99 · 0.97 · 0.98 | 0.95 · 1.01 · 0.98 | 22.0 M · 361 k · 1,095 kB | 0.98 · 0.99 · 0.97 | 1.00 · 1.00 · 0.97 |
+| Q36 | 54.1 M · 755 k · 1,270 kB | 1.31 · 0.99 · 0.96 | 0.85 · 1.02 · 1.02 | 14.9 M · 319 k · 441 kB | 1.00 · 0.99 · 0.91 | 1.02 · 1.04 · 0.92 |
+| Q37 | 46.3 M · 608 k · 1,275 kB | 1.00 · 0.99 · 0.97 | 0.82 · 1.03 · 0.97 | 13.2 M · 263 k · 443 kB | 0.96 · 1.00 · 0.91 | 0.99 · 1.02 · 0.92 |
+| Q38 | 36.6 M · 478 k · 1,125 kB | 0.98 · 0.99 · 0.96 | 0.90 · 1.04 · 0.97 | 11.3 M · 207 k · 291 kB | 0.99 · 1.00 · 0.87 | 1.02 · 1.03 · 0.88 |
+| Q39 | 35.6 M · 476 k · 1,226 kB | 1.01 · 0.98 · 0.96 | 0.94 · 1.03 · 0.97 | 11.4 M · 209 k · 335 kB | 0.98 · 1.00 · 0.89 | 1.02 · 1.02 · 0.90 |
+| Q40 | 52.5 M · 695 k · 1,402 kB | 1.11 · 0.99 · 0.92 | 1.11 · 1.04 · 0.93 | 22.3 M · 338 k · 375 kB | 0.99 · 0.98 · 0.90 | 1.01 · 1.02 · 0.91 |
+| Q41 | 42.8 M · 549 k · 1,131 kB | 1.13 · 0.99 · 0.96 | 0.84 · 1.04 · 0.97 | 12.4 M · 255 k · 302 kB | 0.98 · 0.99 · 0.88 | 1.00 · 1.03 · 0.89 |
+| Q42 | 35.3 M · 461 k · 1,105 kB | 1.00 · 0.99 · 0.96 | 0.89 · 1.04 · 0.97 | 10.8 M · 210 k · 295 kB | 0.99 · 0.99 · 0.87 | 1.00 · 1.01 · 0.88 |
+| all | 2369 M · 27727 k · 114,037 kB | 1.04 · 0.98 · 0.98 | **0.91 · 1.02 · 0.99** | 889 M · 12857 k · 38,516 kB | 0.99 · 0.98 · 0.96 | **1.00 · 1.00 · 0.96** |
+
+*JSONBench*
+
+| Query | Cold, `main` | joined | now | Warm, `main` | joined | now |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 | 41.0 M · 533 k · 882 kB | 1.06 · 0.98 · 0.95 | 0.98 · 1.01 · 0.96 | 13.1 M · 289 k · 300 kB | 1.00 · 0.98 · 0.88 | 1.00 · 0.99 · 0.88 |
+| Q2 | 78.8 M · 801 k · 2,128 kB | 0.96 · 0.98 · 0.96 | 0.88 · 1.02 · 0.96 | 51.6 M · 464 k · 1,559 kB | 0.99 · 0.99 · 0.98 | 0.99 · 1.00 · 0.98 |
+| Q3 | 50.0 M · 662 k · 2,156 kB | 0.93 · 0.98 · 0.98 | 0.88 · 1.01 · 0.98 | 47.1 M · 291 k · 593 kB | 1.00 · 0.98 · 0.94 | 1.00 · 1.01 · 0.94 |
+| Q4 | 26.5 M · 357 k · 1,027 kB | 0.99 · 0.99 · 0.96 | 0.97 · 1.03 · 0.97 | 13.3 M · 220 k · 388 kB | 0.98 · 0.99 · 0.90 | 0.99 · 1.00 · 0.91 |
+| Q5 | 37.9 M · 386 k · 1,361 kB | 0.98 · 0.99 · 0.97 | 0.95 · 1.02 · 0.97 | 23.8 M · 266 k · 637 kB | 0.98 · 0.98 · 0.94 | 0.99 · 1.00 · 0.94 |
+| all | 234 M · 2739 k · 7,556 kB | 0.97 · 0.98 · 0.97 | **0.92 · 1.02 · 0.97** | 149 M · 1530 k · 3,479 kB | 0.99 · 0.98 · 0.95 | **0.99 · 1.00 · 0.95** |
+
+*Supply History 1*
+
+| Query | Cold, `main` | joined | now | Warm, `main` | joined | now |
+|---|---:|---:|---:|---:|---:|---:|
+| Q1 | 66.5 M · 1065 k · 1,440 kB | 1.07 · 0.97 · 0.85 | 0.74 · 0.92 · 0.61 | 26.7 M · 599 k · 838 kB | 1.00 · 0.98 · 0.77 | 0.97 · 1.00 · 0.78 |
+| Q2 | 47.3 M · 717 k · 1,427 kB | 0.96 · 0.96 · 0.85 | 0.80 · 1.01 · 0.68 | 23.0 M · 480 k · 886 kB | 0.96 · 0.97 · 0.78 | 0.97 · 0.98 · 0.79 |
+| Q3 | 42.2 M · 568 k · 1,437 kB | 1.01 · 0.96 · 0.85 | 0.72 · 0.90 · 0.62 | 21.2 M · 401 k · 854 kB | 1.00 · 0.97 · 0.78 | 0.97 · 0.97 · 0.78 |
+| Q4 | 60.3 M · 677 k · 2,611 kB | 0.98 · 0.98 · 0.88 | 0.83 · 0.95 · 0.83 | 30.3 M · 414 k · 1,396 kB | 0.99 · 0.99 · 0.86 | 1.03 · 1.02 · 0.87 |
+| Q5 | 215.8 M · 1841 k · 9,805 kB | 1.00 · 0.98 · 0.92 | 0.38 · 0.69 · 0.46 | 34.5 M · 691 k · 2,748 kB | 0.98 · 0.97 · 0.92 | 0.97 · 0.99 · 0.91 |
+| Q6 | 120.0 M · 1146 k · 5,863 kB | 0.95 · 0.98 · 0.95 | 0.40 · 0.77 · 0.68 | 35.4 M · 773 k · 3,063 kB | 0.98 · 0.96 · 0.93 | 1.09 · 1.05 · 1.01 |
+| Q7 | 53.0 M · 862 k · 1,117 kB | 1.05 · 0.97 · 0.82 | 0.75 · 0.96 · 0.80 | 25.2 M · 554 k · 909 kB | 0.97 · 0.98 · 0.79 | 0.98 · 1.01 · 0.81 |
+| Q8 | 51.9 M · 672 k · 1,795 kB | 0.94 · 0.98 · 0.88 | 0.75 · 1.04 · 1.14 | 28.3 M · 480 k · 1,569 kB | 0.98 · 0.98 · 0.88 | 1.02 · 1.04 · 0.89 |
+| Q9 | 65.1 M · 803 k · 2,346 kB | 0.98 · 0.98 · 0.86 | 0.85 · 0.86 · 0.82 | 33.3 M · 517 k · 1,363 kB | 1.11 · 0.99 · 0.85 | 1.00 · 0.99 · 0.86 |
+| Q10 | 60.7 M · 758 k · 2,579 kB | 0.97 · 0.95 · 0.89 | 0.87 · 0.99 · 0.86 | 28.8 M · 481 k · 1,654 kB | 0.97 · 0.96 · 0.87 | 1.01 · 0.98 · 0.88 |
+| Q11 | 50.9 M · 795 k · 3,578 kB | 0.99 · 0.99 · 0.91 | 0.84 · 1.03 · 0.88 | 38.2 M · 798 k · 3,253 kB | 0.99 · 1.00 · 0.93 | 0.99 · 0.98 · 0.90 |
+| Q12 | 54.5 M · 521 k · 2,306 kB | 0.97 · 0.97 · 0.88 | 0.82 · 0.96 · 0.82 | 28.9 M · 325 k · 1,349 kB | 0.99 · 0.99 · 0.86 | 1.00 · 1.01 · 0.87 |
+| all | 888 M · 10426 k · 36,309 kB | 0.99 · 0.97 · 0.90 | **0.64 · 0.89 · 0.70** | 354 M · 6512 k · 19,888 kB | 0.99 · 0.98 · 0.88 | **1.00 · 1.00 · 0.89** |
+
+**What is above `main` in these stores.** In sum no workload is, neither cold nor warm, neither in instructions nor in allocated bytes; first-level misses are 2 % above for cold ClickBench and JSONBench. Of single queries:
+
+- *Cold, instructions:* ClickBench Q0 (1.03), Q4 (1.10), Q8 (1.08), Q12 (1.07), Q16 (1.08), Q32 (1.07) and Q40 (1.11). Each is the first query of its process, after 12 runs for warming up, so much of it still runs in code of the first
+  compiler. Q0 after 150 runs takes 15.0 million instructions and `main` 16.0.
+- *Cold, allocation:* ClickBench Q24, Q25, Q26 and Q36, 1.02 each, and Supply History 1 Q8, 1.14 (see below).
+- *Warm, instructions:* Supply History 1 Q6 (1.09, see below) and Q4 (1.03); ClickBench Q20 (1.04), Q31, Q36, Q38, Q39 and Q4 (1.02 each); Supply History 1 Q8 (1.02); five more by less than 1 %. Two runs of one query differ by up to 3 %.
+- *Warm, allocation:* Supply History 1 Q6, 1.01.
+
+**The first page took all shapes in front of its own.** Before `f984abcfe` the first page of rows after a start brought 0.27 MB (JSONBench) to 0.35 MB (ClickBench) of shapes into memory. A cold query on such a store allocates about 1 MB, so
+nearly all queries of the two workloads were above `main`, by 2 to 64 % in allocation and by up to 19 % in instructions, and the sum of JSONBench by 1 %. The loader takes only the shapes now that a page names, and only looks for the end of
+those in front of them (FMT-267). The counts above did not show it: they are of stores in which a cold query reads thousands of pages
+([post-mortem](postmortems/cold-query-loaded-the-shapes-in-front.md)).
+
+**Supply History 1 Q6 and Q8 read more pages, and it is not the rows.** In two processes on each side Q6 read 123 and 139 pages warm and 484 both times cold, on `main` 96 and 98 warm and 391 and 408 cold; Q8 read 320 and 333 cold, on `main` 59 and 61.
+The same classes on a store that was made before the leaves of the aggregate trees got their limit of 4,128 bytes (FMT-604) read 96 pages for Q6 warm, as `main` does. Smaller leaves make a commit cheaper and a query over many keys dearer; [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) has the price for single reads. The limit is a
+rule of the writer and a reader reads a leaf of any size (FMT-604), so it can be changed after the format is fixed.
+
 **With the first compiler only** (`TieredStopAtLevel=1`), a step that each method goes through before the top compiler has it. It folds no bounds check of a memory
 segment and no call of the vector interface, so a loop over bytes costs it many times what it costs in the end. Queries that are not listed were not counted there:
 
