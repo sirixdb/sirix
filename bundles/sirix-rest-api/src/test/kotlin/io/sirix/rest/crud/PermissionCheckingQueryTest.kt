@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -303,6 +304,33 @@ class PermissionCheckingQueryTest {
         }
     }
 
+
+    /** REST-209: an identity provider that cannot answer is a fault of the server, not a missing right. */
+    @Test
+    fun aFailedLookupOfTheRolesIsNoRefusal() {
+        createDatabase(false)
+        val user = userWith("modify")
+        val lookup = Promise.promise<Void>()
+        val outage = IllegalStateException("identity provider unreachable")
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        Mockito.`when`(authz.getAuthorizations(user)).thenAnswer {
+            Thread.ofVirtual().start {
+                Thread.sleep(50)
+                lookup.fail(outage)
+            }
+            lookup.future()
+        }
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            SirixQueryContext.createWithJsonStore(store).use { context ->
+                SirixCompileChain.createWithJsonStore(store).use { chain ->
+                    val query = PermissionCheckingQuery(chain, "append json 1 into jn:doc('auth','records')",
+                        Mockito.mock(OAuth2Auth::class.java), user, authz)
+                    val failure = assertThrows(IllegalStateException::class.java) { query.execute(context) }
+                    assertEquals(outage.message, failure.message)
+                }
+            }
+        }
+    }
 
     private fun numberField(writer: JsonNodeTrx, record: Long) {
         writer.moveTo(record)

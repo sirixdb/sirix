@@ -10,7 +10,7 @@ import java.nio.file.Path
  */
 internal class RevisionPair private constructor(private val first: Side, private val second: Side) {
 
-    private class Side(val name: String, val number: Int?, val timestamp: String?) {
+    private class Side(private val name: String, val number: Int?, private val timestamp: String?) {
         fun resolve(session: JsonResourceSession): Int {
             val recent = session.mostRecentRevisionNumber
             require(number == null || number <= recent) { "$name ($number) must be at most $recent, the most recent revision." }
@@ -26,19 +26,16 @@ internal class RevisionPair private constructor(private val first: Side, private
     fun resolve(session: JsonResourceSession): Pair<Int, Int> {
         val old = first.resolve(session)
         val new = second.resolve(session)
-        requireAscending(old, new)
+        require(old < new) { "first-revision ($old) must be less than second-revision ($new)." }
         return old to new
     }
 
     companion object {
-        /** @throws IllegalArgumentException (400) if a side is missing, given twice, malformed or out of order */
+        /** @throws IllegalArgumentException (400) if a side is missing, given twice or malformed */
         fun of(ctx: RoutingContext): RevisionPair {
             val first = side(ctx, "first-revision")
             val second = side(ctx, "second-revision")
             require(first.number == null || first.number >= 1) { "first-revision (${first.number}) must be >= 1." }
-            if (first.number != null && second.number != null) {
-                requireAscending(first.number, second.number)
-            }
             return RevisionPair(first, second)
         }
 
@@ -51,10 +48,6 @@ internal class RevisionPair private constructor(private val first: Side, private
             timestamp?.let(Revisions::parseRevisionTimestamp)
             return Side(name, number?.let { requireIntParam(name, it) }, timestamp)
         }
-
-        private fun requireAscending(first: Int, second: Int) {
-            require(first < second) { "first-revision ($first) must be less than second-revision ($second)." }
-        }
     }
 }
 
@@ -65,8 +58,8 @@ internal class RevisionPair private constructor(private val first: Side, private
 internal fun <T> withJsonSession(
     location: Path, ctx: RoutingContext, database: String, resource: String, block: (JsonResourceSession, RevisionPair) -> T
 ): T = openStoredDatabaseOrNotFound(location.resolve(database)).use { db ->
-    db.beginSessionOrNotFound(resource).use { session ->
-        require(session is JsonResourceSession) { "Diffing is only supported for JSON resources." }
-        block(session, RevisionPair.of(ctx))
-    }
+    // Closing the database closes the session.
+    val session = db.beginSessionOrNotFound(resource)
+    require(session is JsonResourceSession) { "Diffing is only supported for JSON resources." }
+    block(session, RevisionPair.of(ctx))
 }
