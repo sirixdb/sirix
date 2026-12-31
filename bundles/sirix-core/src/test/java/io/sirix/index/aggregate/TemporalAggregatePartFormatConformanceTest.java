@@ -38,6 +38,8 @@ final class TemporalAggregatePartFormatConformanceTest {
   private static final Lane ALL = new Lane(true, true);
   private static final Lane SUM = new Lane(true, false);
   private static final Lane EXTREMA = new Lane(false, true);
+  /** Bytes in front of the endpoints of a part without lanes whose counts take one bit. */
+  private static final int HEADER = 10;
 
   /**
    * One record [10, 20) with the value 7 in a lane with a sum and extrema.
@@ -221,6 +223,17 @@ final class TemporalAggregatePartFormatConformanceTest {
         HexFormat.of().formatHex(parts(8, List.of(SUM)).builder().encode(true)));
     assertEquals("010801" + "00".repeat(4) + "00".repeat(2),
         HexFormat.of().formatHex(parts(8, List.of(new Lane(false, false))).builder().encode(true)));
+    // Without lanes it is the shortest part there is, the eight bytes that every part has: it is read
+    // and folded like any other.
+    final TemporalAggregateParts counting = parts(8, List.of());
+    final byte[] shortest = counting.builder().encode(true);
+    assertEquals("010800" + "00".repeat(3) + "00".repeat(2), HexFormat.of().formatHex(shortest));
+    assertEquals(0, point(counting, 5, shortest).count());
+    assertEquals(0, counting.point(lending(shortest), new long[] {1}, 5, null, 0, 0, 0).count());
+    final TemporalAggregateParts.Builder taken = counting.builder();
+    taken.merge(store(shortest), 1);
+    assertTrue(taken.isEmpty());
+    assertArrayEquals(shortest, taken.encode(true));
   }
 
   /** A delta is stored only if its changes do not cancel, whichever lane they differ in. */
@@ -1466,6 +1479,47 @@ final class TemporalAggregatePartFormatConformanceTest {
       final TemporalAggregateParts.Builder folded = parts.builder();
       folded.merge(store(stored), 1);
       assertTrue(folded.isEmpty(), "endpoints at which nothing changes");
+    }
+  }
+
+  /**
+   * The chunk of an endpoint is found by the first endpoint that starts after the start of each
+   * chunk. Where the last endpoint starts with a chunk, or one bit before one, no endpoint starts
+   * after that place: the search must end with the chunk before, and must not take the record
+   * counts that follow the endpoints for a coordinate. A part of two chunks and one of six, with 10
+   * bytes in front of 1,161 endpoints of 14 bits and of 2,812 endpoints of 29 bits; the record counts
+   * change with every endpoint, so that the row beside the right one has another answer.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void theLastEndpointAtTheStartOfAChunkEndsTheSearchForAChunk() {
+    final long stride = 2040L * Byte.SIZE;
+    for (final int[] shape : new int[][] {{14, 1161, 0, 2}, {29, 2812, (int) stride - 1, 6}}) {
+      final int height = shape[0];
+      final int endpoints = shape[1];
+      final List<Lane> lanes = List.of();
+      final TemporalAggregatePartImage image = new TemporalAggregatePartImage(height, lanes);
+      for (int row = 0; row < endpoints; row++) {
+        image.endpoints.add(row == endpoints - 1
+            ? (1L << height) - 1
+            : row);
+        image.counts.add((long) (row & 1));
+      }
+      final byte[] stored = image.encode();
+      final int header = stored.length - (endpoints * (height + 1) + 7) / 8;
+      assertEquals(HEADER, header, "bytes in front of the endpoints");
+      assertEquals(height, stored[4], "bits of a coordinate");
+      final long lastStart = (long) header * Byte.SIZE + (endpoints - 1L) * height;
+      assertEquals(shape[2], lastStart % stride, "the last endpoint starts at bit " + lastStart);
+      assertEquals(shape[3], TemporalAggregateParts.chunkCount(stored.length));
+      final TemporalAggregateParts parts = parts(height, lanes);
+      for (final long point : new long[] {0, 1, endpoints - 3, endpoints - 2, endpoints - 1, endpoints,
+          (1L << height - 1) + 3, (1L << height) - 2, (1L << height) - 1}) {
+        final int through = point == (1L << height) - 1
+            ? endpoints
+            : (int) Math.min(point + 1, endpoints - 1);
+        assertEquals(image.counts.get(through - 1), point(parts, point, stored).count(), "point " + point);
+      }
     }
   }
 
