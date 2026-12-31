@@ -298,7 +298,8 @@ public final class JsonNodeReadOnlyTrxImpl extends
   private String textOf(final RowRecord row, final Charset charset) {
     int length = row.copyText(textBytes);
     if (length < 0) {
-      textBytes = new byte[Math.max(-1 - length, 2 * textBytes.length)];
+      // The next power of two, so that texts that become longer one by one do not need an array each.
+      textBytes = new byte[Integer.highestOneBit(-2 - length) << 1];
       length = row.copyText(textBytes);
     }
     return new String(textBytes, 0, length, charset);

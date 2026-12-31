@@ -1,5 +1,6 @@
 package io.sirix.access.node.json;
 
+import com.sun.management.ThreadMXBean;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.InternalNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
@@ -7,6 +8,7 @@ import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
+import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.Node;
 import io.sirix.node.json.NumberNode;
 import io.sirix.node.json.ObjectNamedNumberNode;
@@ -22,11 +24,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -37,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated("The counters of row pages are of the whole process.")
 final class RowViewConformanceTest {
   private static final long KEYS = 3_000;
+  private static final int COMPARISONS = 20_000;
 
   @TempDir
   private Path directory;
@@ -118,6 +123,40 @@ final class RowViewConformanceTest {
         assertEquals(text, new String(node.getRawValue(), StandardCharsets.UTF_8));
         assertTrue(RowFormDiagnostics.pageLongs() > before, "node " + key);
       }
+    }
+  }
+
+  /** The same for a view of a page with slots: so many comparisons need less memory than one array each. */
+  @Test
+  void aComparisonOfASlottedTextMakesNoArray() {
+    final Path path = directory.resolve("slotted");
+    try (final ForcedForms _ = ForcedForms.slotted()) {
+      RowCursorConformanceTest.write(path, VersioningType.FULL, 7, 1);
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> slottedDatabase = Databases.openJsonDatabase(path);
+        final JsonResourceSession slottedSession = slottedDatabase.beginResourceSession(RowCursorConformanceTest.RESOURCE);
+        final JsonNodeReadOnlyTrx slotted = slottedSession.beginNodeReadOnlyTrx(1)) {
+      long key = 2;
+      while (!slotted.moveTo(key) || slotted.getKind() != NodeKind.STRING_VALUE || slotted.getValue().isEmpty()) {
+        assertTrue(++key < KEYS);
+      }
+      final byte[] text = slotted.getValue().getBytes(StandardCharsets.UTF_8);
+      final ThreadMXBean threads = assertInstanceOf(ThreadMXBean.class, ManagementFactory.getThreadMXBean());
+      compare(slotted, key, text);
+      final long before = threads.getCurrentThreadAllocatedBytes();
+      compare(slotted, key, text);
+      final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+      assertTrue(allocated < (long) COMPARISONS * text.length, "bytes: " + allocated);
+    }
+  }
+
+  private static void compare(final JsonNodeReadOnlyTrx cursor, final long key, final byte[] text) {
+    for (int i = 0; i < COMPARISONS; i++) {
+      cursor.moveTo(1);
+      cursor.moveTo(key);
+      final StringNode view = (StringNode) ((InternalNodeReadOnlyTrx<?>) cursor).getStructuralNodeView();
+      assertTrue(view.rawValueEquals(text));
     }
   }
 

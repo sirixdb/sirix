@@ -123,6 +123,8 @@ final class RowCopyConformanceTest {
     rowSession = rowDatabase.beginResourceSession(RowCursorConformanceTest.RESOURCE);
     slotted = slottedSession.beginNodeReadOnlyTrx();
     rows = rowSession.beginNodeReadOnlyTrx();
+    // A cursor holds the page that it stands on, from the start. The pages of the copies are to go, so it stands behind them.
+    assertTrue(rows.moveTo(KEYS + 5));
   }
 
   @AfterEach
@@ -552,6 +554,7 @@ final class RowCopyConformanceTest {
         Databases.clearGlobalCaches();
         final byte[] text = "a text with more than eight bytes".getBytes(StandardCharsets.UTF_8);
         try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          assertTrue(cursor.moveTo(KEYS + 5));
           final StringNode compared = (StringNode) record(cursor, 100);
           assertTrue(compared.isBound());
           assertTrue(compared.rawValueEquals(text));
