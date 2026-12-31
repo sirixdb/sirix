@@ -8,6 +8,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.cache.Allocators;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.io.StorageType;
@@ -24,7 +25,9 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
 import org.junit.jupiter.api.function.Executable;
@@ -95,6 +98,8 @@ final class BackgroundCommitFixture implements AutoCloseable {
 
   static final int NODE_LIMIT = 3;
 
+  private final long lentBefore = lentBuffers();
+
   private final Path root;
 
   private final Flavor flavor;
@@ -161,6 +166,11 @@ final class BackgroundCommitFixture implements AutoCloseable {
   /** No storage writer of a transaction that was closed keeps a file open. */
   void assertNoWriterHoldsAFile() throws Exception {
     OpenFiles.assertNoneOfTheResources(database);
+  }
+
+  /** The buffers outside the heap that are lent now. */
+  private static long lentBuffers() {
+    return Allocators.getInstance().scratchStats().totalLentBuffers();
   }
 
   void open() {
@@ -426,5 +436,18 @@ final class BackgroundCommitFixture implements AutoCloseable {
         FaultedStore.deleteRecursive(root);
       }
     }
+    assertBuffersReturned();
+  }
+
+  /**
+   * Whatever became of the commits, every storage writer has given its buffers back, at the latest
+   * when the thread of a part that was given up has left it.
+   */
+  private void assertBuffersReturned() {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20L);
+    while (lentBuffers() > lentBefore && System.nanoTime() < deadline) {
+      LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(5L));
+    }
+    assertTrue(lentBuffers() <= lentBefore, () -> lentBuffers() - lentBefore + " buffers outside the heap are lost");
   }
 }

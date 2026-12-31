@@ -4057,6 +4057,50 @@ first < size becomes <=, which differs only there. The mutant then loads the las
 the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
 makes one extra constant-time step."""
 
+# TXN-504, TXN-707: the ends of three waits, from the changed-line PIT report.
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "acquireFlushPermitUntilProgressStalls"
+descriptor = "(Z)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [81]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison ends the wait for a flush once the time since its last progress has
+reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
+apart, and there by one extra constant-time step: one more poll interval, after which it gives up with the same error.
+The stall time is a lower bound of the wait (TXN-504)."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.BoundedParallelPass"
+method = "awaitHelpers"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [36]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison ends the wait when no stall time remains. The mutant
+differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: parkNanos(0)
+returns at once, the clock is read again, and the next comparison ends the wait with the same error. A helper that
+leaves in that step ends the pass as complete, which is as right as the error: the stall time is a lower bound of the
+wait (TXN-707 clause 6), and it had not been exceeded."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "acquireAsyncCommitSlot"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [173]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison gives a background part up once the time since its last step has reached
+the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time apart, and
+there by one extra constant-time step: one more bounded look, after which it gives up with the same error. The stall
+time is a lower bound of the wait (TXN-707 clause 3)."""
+
 [[mutant]]
 class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
 method = "replaceNode"

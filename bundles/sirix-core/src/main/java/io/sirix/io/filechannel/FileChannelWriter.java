@@ -489,7 +489,6 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   private void truncateTo(final int revision, final boolean rewriteBoth) {
-    long keptDataEnd = -1L;
     try {
       ResourceFormatCompatibility.verifyRepair(dataFileChannel, revisionsFileChannel, reader);
       requireCompatibleRevisionRoots(revision);
@@ -511,9 +510,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // A failed truncateTo may have left only the cached primary pointing at this lower revision.
       // Settle both beacons before removing any page the on-device primary might still reference.
       alignBeaconSlots(revision, rewriteBoth);
-      RevisionRecordDurability.invalidateFor(revisionsFilePath);
 
-      keptDataEnd = newSize;
       dataAllocationDurability.markMetadataDirty();
       dataFileChannel.truncate(newSize);
 
@@ -529,7 +526,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     } finally {
       // TXN-404: whatever the files did, the numbers after the target are free. What this process
       // remembers of them must not answer for the commits that take them next.
-      forgetRevisionsAfter(revision, keptDataEnd);
+      forgetRevisionsAfter(revision);
     }
   }
 
@@ -600,10 +597,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   /**
    * Drops what this process remembers of the revisions after {@code revision}. None of it touches a
    * file, so it completes after a failure of the storage, too.
-   *
-   * @param keptDataEnd where the kept pages end, or {@code -1} if the truncation did not get that far
    */
-  private void forgetRevisionsAfter(final int revision, final long keptDataEnd) {
+  private void forgetRevisionsAfter(final int revision) {
     // Drop cached RevisionFileData for THIS resource — entries are populated at write time
     // (before durability), so any past the truncated revision are stale. The per-resource
     // invalidateAll only clears this resource's entries; truncateTo is a cold recovery/
@@ -618,19 +613,10 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     durability = RevisionRecordDurability.forFile(revisionsFilePath, resourceUuidMsb, resourceUuidLsb);
     tailLog = null;
     tailLogView = null;
-    if (highestWrittenRevision > revision) {
-      highestWrittenRevision = revision;
-    }
+    highestWrittenRevision = Math.min(highestWrittenRevision, revision);
 
-    if (preallocatedCommit && keptDataEnd >= 0L) {
-      // Recovery seeds the frontier from the revision we trimmed back to, so subsequent
-      // preallocated writes resume at the recovered data end (not past the crashed garbage). Files
-      // that could not be shortened only hold more than these ends say: garbage that is overwritten.
-      dataLogicalEnd = keptDataEnd;
-      dataPreallocEnd = Math.max(keptDataEnd, IOStorage.DATA_REGION_START);
-      revisionsPreallocEnd = IOStorage.revisionsFileOffset(revision + 1);
-      frontiersInitialised = true;
-    }
+    // The next write derives the ends from the files and the revision that the beacons name then.
+    frontiersInitialised = false;
   }
 
   /**
