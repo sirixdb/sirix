@@ -20,7 +20,7 @@ final class LoadTimeChange implements ClassFileTransformer {
   /**
    * Loads the class with the change.
    *
-   * @param change the changed class, or null if the class does not have the expected form
+   * @param change transformation returning the changed class, or null if its form is unexpected
    * @throws IllegalStateException if the change was not made: PIT has another form in this release,
    *         or the class was loaded before the agent
    */

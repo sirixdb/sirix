@@ -549,9 +549,10 @@ at all, so every mutant on a changed line is analysed and the changed-line count
 measurement rather than a sample.
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns these rules.
 
-The lane's Java agent raises PIT's limit on the work for one method's stack map frames, which
-`SirixVectorizedExecutor` exceeds, in every PIT process. A class PIT still cannot instrument is
-listed in `report/uninstrumented.tsv`, and its module is red as *not measured*, by name.
+Inspect `report/uninstrumented.tsv` in each module's artifact directory for the class names and
+causes recorded by the lane's Java agent.
+[CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope) owns the rules for
+the frame-operation limit, unmeasured changed lines and missing instrumentation evidence.
 
 The interceptor records what it removed in `census.jsonl`, beside the map - identity, class,
 source file and line, never a status. A record the reporter cannot read names the field at fault
