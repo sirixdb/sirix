@@ -524,8 +524,9 @@ public final class TransactionIntentLog implements AutoCloseable {
   private @Nullable ParkedSlots[] parkedLeaves = NO_PARKED_LEAVES;
   private static final @Nullable ParkedSlots[] NO_PARKED_LEAVES = new ParkedSlots[0];
 
-  /** The pinned slots whose leaf is out of memory now. */
-  private final BitSet parkedSlots = new BitSet();
+  /** The pinned slots whose leaf is out of memory now. Made with the first of them, as each commit makes a log. */
+  private BitSet parkedSlots = NO_PARKED_SLOTS;
+  private static final BitSet NO_PARKED_SLOTS = new BitSet(0);
   private int parkedCount;
 
   /** Leaves the last {@link #parkHOTLeaves()} had to leave in memory. */
@@ -1939,6 +1940,9 @@ public final class TransactionIntentLog implements AutoCloseable {
         parkedLeaves[slot] = parked;
       }
       leaf.park(store, parked);
+      if (parkedSlots == NO_PARKED_SLOTS) {
+        parkedSlots = new BitSet();
+      }
       parkedSlots.set(slot);
       parkedCount++;
     }
@@ -2641,7 +2645,7 @@ public final class TransactionIntentLog implements AutoCloseable {
     pinnedSpillScanCursor = 0;
     pinnedSlotByPage.clear();
     parkedLeaves = NO_PARKED_LEAVES;
-    parkedSlots.clear();
+    parkedSlots = NO_PARKED_SLOTS;
     parkedCount = 0;
     unparkableCount = 0;
     if (allSurvivingHandlesDurable && !pinnedSlotReusePermanentlyDisabled) {

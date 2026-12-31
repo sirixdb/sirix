@@ -48,7 +48,9 @@ final class JsonHashingMutation {
   private final Long2IntOpenHashMap offsets = new Long2IntOpenHashMap(16);
   private final LongArrayList states = new LongArrayList(16 * WIDTH);
   private final LongArrayList ready = new LongArrayList(16);
-  private final LongArrayList open = new LongArrayList(16 * OPEN_WIDTH);
+  /** Made by the first subtree: most transactions store none, and each commit makes a new one of these. */
+  private LongArrayList open = NOTHING_OPEN;
+  private static final LongArrayList NOTHING_OPEN = LongArrayList.of();
 
   JsonHashingMutation(final StorageEngineWriter writer, final InternalJsonNodeReadOnlyTrx cursor,
       final HashType hashType, final BytesOut<?> bytes, final JsonNodeHashing hashing) {
@@ -140,6 +142,9 @@ final class JsonHashingMutation {
       cursor.moveTo(key);
     }
     final long parent = cursor.getParentKey();
+    if (open == NOTHING_OPEN) {
+      open = new LongArrayList(16 * OPEN_WIDTH);
+    }
     open.clear();
     if (cursor.hasFirstChild()) {
       final var axis = new PostOrderAxis(cursor, IncludeSelf.YES);
