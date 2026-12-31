@@ -1113,6 +1113,41 @@ final class TemporalAggregatePartFormatConformanceTest {
   }
 
   /**
+   * The same for parts that are opened, as a read with extrema opens them: a reader keeps its opened
+   * parts for the next read, and with them the bases that it described for the lanes of that read.
+   * Two of them keep a base of missing values of 2^62 + 5 for the first lane. The next read does not
+   * ask for that lane and must not put those bases under the records of its own two small parts.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aReadOfOpenedPartsAddsNothingOfTheReadsBeforeToALaneItWasNotAsked() {
+    final List<Lane> lanes = List.of(ALL, ALL);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final TemporalAggregatePartImage image = new TemporalAggregatePartImage(8, lanes);
+    image.endpoints.add(0L);
+    image.counts.add((1L << 62) + 5);
+    for (int lane = 0; lane < 2; lane++) {
+      image.missing.get(lane).add((1L << 62) + 5);
+      image.sums.get(lane).add(BigInteger.ZERO);
+    }
+    final byte[] large = image.encode();
+    final TemporalAggregateParts.Builder builder = parts.builder();
+    builder.add(10, 20, new long[] {7, 9}, 0b11, 1);
+    final byte[] small = builder.encode(true);
+    final TemporalAggregateParts.PointReader reader = parts.reader(store(large, small));
+    // The second opened part reads the large one, then the first.
+    assertEquals(1, reader.point(new long[] {2, 1}, 15, null, 0b01, 0, 0b01).present(0));
+    assertEquals(0, reader.point(new long[] {1}, 15, null, 0b01, 0, 0b01).present(0));
+    final AggregateSummary answer = reader.point(new long[] {2, 2}, 15, null, 0b10, 0b10, 0b10);
+    assertEquals(2, answer.count());
+    assertEquals(0, answer.present(0), "the first lane was not asked");
+    assertEquals(2, answer.present(1));
+    assertEquals(BigInteger.valueOf(18), answer.sum(1));
+    assertEquals(9, answer.min(1));
+    assertEquals(9, answer.max(1));
+  }
+
+  /**
    * What is asked of a lane is answered as in the answer for every lane, and what is not asked as for
    * a lane without records, over a checkpoint, a delta of candidates and a tail.
    */
