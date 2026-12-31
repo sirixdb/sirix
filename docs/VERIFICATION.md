@@ -1303,6 +1303,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
                            --tests 'io.sirix.page.*WorkBudgetTest' \
                            --tests 'io.sirix.index.interval.ValidTimeScanWorkTest' \
                            --tests 'io.sirix.access.trx.node.WriterCatalogueHandoffTest' \
+                           --tests 'io.sirix.access.trx.node.*AllocationBudgetTest' \
                            --tests 'io.sirix.access.trx.page.RefusedOverflowLeafTableTest' \
                            --tests 'io.sirix.index.projection.ProjectionOpenRowGroupTailTest' \
                            --tests 'io.sirix.index.projection.RecordKeySetPredicateTest'

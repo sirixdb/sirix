@@ -54,7 +54,7 @@ JOBS = {
                     modules=('sirix-core',)),
     'TestQuery': Job(('Test query, Kotlin, and PIT tooling',),
                      modules=QUERY_MODULES + ('sirix-mcp', 'sirix-rest-api', 'sirix-benchmarks',
-                                              'sirix-pit-changed-lines'),
+                                              'sirix-pit-changed-lines', 'sirix-api-manifest'),
                      inputs=('docs/VERIFICATION.md', '.github/scripts/work_budget_selection.py',
                              '.github/scripts/work-budget-selection.gradle',
                              '.github/scripts/work_budget_inventory.json')),
