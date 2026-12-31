@@ -30,11 +30,13 @@ import io.sirix.query.StoreDatabasePaths;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -44,6 +46,7 @@ import java.util.StringJoiner;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.io.TempDirDeletionStrategy;
 
 /**
  * REST-226: a query under a policy that refuses server files opens none; an embedded one opens any.
@@ -51,7 +54,8 @@ import org.junit.jupiter.api.io.TempDir;
 @Verifies("REST-226")
 final class ServerFileAccessTest {
 
-  @TempDir
+  /** Some functions of the library leave a file open, and Windows deletes no open file. */
+  @TempDir(deletionStrategy = TempDirDeletionStrategy.IgnoreFailures.class)
   Path directory;
 
   private static final class Refused extends RuntimeException {
@@ -72,6 +76,11 @@ final class ServerFileAccessTest {
     public void checkServerFile() {
       throw new Refused();
     }
+  }
+
+  /** The path as a query writes it: a backslash starts an escape in an evaluated query. */
+  private static String named(final Path file) {
+    return file.toString().replace(File.separatorChar, '/');
   }
 
   private String run(final String query) {
@@ -115,7 +124,7 @@ final class ServerFileAccessTest {
           for (final SequenceType parameter : function.getSignature().getParams()) {
             arguments.add(parameter.getItemType() == AtomicType.BOOL
                 ? "false()"
-                : "'" + file + "'");
+                : "'" + named(file) + "'");
           }
           calls.add(name.getPrefix() + ":" + arguments);
           if (!IOFun.IO_NSURI.equals(name.getNamespaceURI()) && arity < 3) {
@@ -138,7 +147,7 @@ final class ServerFileAccessTest {
     final Path target = directory.resolve("target");
     final Set<String> calls = callsNaming(target);
     assertTrue(calls.size() >= 12, calls::toString);
-    calls.add("xn:serialize(<a/>,false(),'%s')".formatted(target));
+    calls.add("xn:serialize(<a/>,false(),'%s')".formatted(named(target)));
     for (final String call : calls) {
       assertRefused(call);
       assertRefused("bit:eval(\"%s\")".formatted(call));
@@ -148,7 +157,7 @@ final class ServerFileAccessTest {
   }
 
   private String importing(final Path module) {
-    return "import module namespace m = 'urn:m' at '%s'; m:answer()".formatted(module);
+    return "import module namespace m = 'urn:m' at '%s'; m:answer()".formatted(module.toUri());
   }
 
   /** An import opens its location while the query is compiled, before any function runs. */
@@ -186,7 +195,11 @@ final class ServerFileAccessTest {
   void anEvaluatedQueryReadsTheStoresOfItsCaller() throws IOException {
     final Path document = Files.writeString(directory.resolve("document.json"), "[1]");
     run("jn:store('db','r','[42]')");
-    for (final String name : List.of(document.toString(), document.toUri().toString())) {
+    final List<String> names = new ArrayList<>(List.of(named(document)));
+    if (File.separatorChar == '/') {
+      names.add(document.toUri().toString()); // Windows allows no colon in the name of a directory.
+    }
+    for (final String name : names) {
       final String lookup = "jn:exists-database('%s')".formatted(name);
       assertEquals("false", run("bit:eval(\"%s\")".formatted(lookup)), name);
     }
@@ -202,7 +215,7 @@ final class ServerFileAccessTest {
   @Test
   void aDatabaseNameThatLeadsOutOfTheStoreAsksThePolicy() {
     final Path outside = directory.resolve("outside");
-    for (final String name : List.of(outside.toString(), "../outside", "db/../../outside", "db/../other")) {
+    for (final String name : List.of(named(outside), "../outside", "db/../../outside", "db/../other")) {
       for (final String query : List.of("jn:doc('%s','r')", "jn:exists-database('%s')", "jn:store('%s','r','[1]')",
           "xn:doc('%s','r')", "xn:store('%s','r',<a/>)", "bit:create('%s')", "bit:drop('%s')", "doc('%s')")) {
         assertRefused(query.formatted(name));
@@ -212,10 +225,10 @@ final class ServerFileAccessTest {
     ResourceAccessScope.where(new NoFiles()).run(() -> {
       run("jn:store('tenant..a/db','r','[1]')");
       assertEquals("1", run("jn:doc('tenant..a/db','r')[0]"));
-      assertEquals("1", run("jn:doc('%s','r')[0]".formatted(directory.resolve("data/tenant..a/db"))));
+      assertEquals("1", run("jn:doc('%s','r')[0]".formatted(named(directory.resolve("data/tenant..a/db")))));
     });
 
-    run("jn:store('%s','r','[1]')".formatted(outside));
+    run("jn:store('%s','r','[1]')".formatted(named(outside)));
     assertEquals("1", run("jn:doc('../outside','r')[0]"));
   }
 
@@ -232,13 +245,13 @@ final class ServerFileAccessTest {
   @Test
   void anEmbeddedCallerOpensFilesAsBefore() throws IOException {
     final Path target = directory.resolve("target");
-    assertEquals("1", run("io:write('%s','written')".formatted(target)));
+    assertEquals("1", run("io:write('%s','written')".formatted(target.toUri())));
     assertEquals("written", Files.readString(target));
-    assertEquals("written", run("io:read('%s')".formatted(target)));
-    assertEquals("true", run("bit:mkdir('%s')".formatted(directory.resolve("made"))));
+    assertEquals("written", run("io:read('%s')".formatted(target.toUri())));
+    assertEquals("true", run("bit:mkdir('%s')".formatted(named(directory.resolve("made")))));
     assertTrue(Files.isDirectory(directory.resolve("made")));
     final Path source = Files.writeString(directory.resolve("source.xml"), "<source/>");
-    run("bit:load('loaded','%s')".formatted(source));
+    run("bit:load('loaded','%s')".formatted(source.toUri()));
     assertTrue(Files.isDirectory(directory.resolve("data/loaded")));
   }
 

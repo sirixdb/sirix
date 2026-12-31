@@ -47,12 +47,14 @@ import java.util.jar.JarFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.io.TempDirDeletionStrategy;
 
 /** REST-226: execute the registered function surface against disposable local boundaries. */
 @Verifies("REST-226")
 final class QueryLibraryFileAccessTest {
   private static final String MARKER = "query-file-marker-823719";
-  @TempDir
+  /** Some functions of the library leave a file open, and Windows deletes no open file. */
+  @TempDir(deletionStrategy = TempDirDeletionStrategy.IgnoreFailures.class)
   Path directory;
 
   private static final class NoFiles implements ResourceAccessScope.Policy {
