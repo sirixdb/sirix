@@ -24,6 +24,7 @@ import io.sirix.index.interval.ValidTimeIntervalIndexWriter;
 import io.sirix.index.interval.json.JsonValidTimeIndexBuilder;
 import io.sirix.index.interval.json.JsonValidTimeIndexListener;
 import io.sirix.index.name.json.JsonNameIndexImpl;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.index.path.PathFilter;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.json.JsonPathIndexImpl;
@@ -36,7 +37,6 @@ import io.sirix.index.vector.json.JsonVectorIndexImpl;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
-import io.brackit.query.util.path.PathParser;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -119,7 +119,7 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
 
   @Override
   protected Path<QNm> parsePath(String path) {
-    return Path.parse(path, PathParser.Type.JSON);
+    return JsonPathText.parse(path);
   }
 
   @Override
@@ -481,7 +481,7 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
       throws PathException {
     final Set<Path<QNm>> paths = new HashSet<>(queryString.size());
     for (final String path : queryString) {
-      paths.add(Path.parse(path, PathParser.Type.JSON));
+      paths.add(JsonPathText.parse(path));
     }
     return new PathFilter(paths, new JsonPCRCollector(rtx));
   }

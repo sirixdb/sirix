@@ -1,5 +1,6 @@
 package io.sirix.query.compiler.expression;
 
+import io.sirix.index.path.JsonPathText;
 import io.sirix.utils.ChildCounts;
 import io.sirix.utils.Utf8;
 
@@ -162,7 +163,7 @@ public final class IndexExpr implements Expr {
       final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
 
       for (final Map.Entry<IndexDef, List<Path<QNm>>> entrySet : indexDefsToPaths.entrySet()) {
-        final var pathStrings = entrySet.getValue().stream().map(Path::toString).collect(toSet());
+        final var pathStrings = entrySet.getValue().stream().map(JsonPathText::print).collect(toSet());
 
         switch (indexType) {
           case PATH -> {

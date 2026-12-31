@@ -963,7 +963,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWire
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.VectorizedPipelineExpr"
@@ -1328,7 +1328,11 @@ tests = ["io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.changelog.ChangeLogGroupKey"
-tests = ["io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest"]
+tests = [
+  "io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest",
+  "io.sirix.index.aggregate.TemporalAggregateGroupColumnsTest",
+  "io.sirix.index.changelog.ChangeLogTextTest",
+]
 
 [[association]]
 class = "io.sirix.page.pax.HeapBits"
@@ -1605,3 +1609,130 @@ tests = ["io.sirix.service.xml.shredder.XmlImportPositionTest", "io.sirix.access
 [[association]]
 class = "io.sirix.access.trx.node.AbstractIndexController"
 tests = ["io.sirix.access.trx.node.RefusedMutationTest"]
+
+# CONF-116: an empty member name on the routes that read or compare paths.
+[[association]]
+class = "io.sirix.query.compiler.optimizer.walker.json.Paths"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreatePathIndex"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateCASIndex"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateProjectionIndex"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.find.FindPathIndex"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.find.FindCASIndex"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.find.FindProjectionIndex"
+tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+
+[[association]]
+class = "io.sirix.query.json.JsonItemPaths"
+tests = [
+  "io.sirix.query.json.JsonItemPathsTest",
+  "io.sirix.query.scan.StoredItemPositionTest",
+  "io.sirix.query.scan.StoredItemPathPropertyTest",
+]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.GetPath"
+tests = [
+  "io.sirix.query.function.sdb.trx.GetPathTest",
+  "io.sirix.query.scan.StoredItemPositionTest",
+]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.LevelOrder"
+tests = [
+  "io.sirix.query.function.sdb.trx.LevelOrderTest",
+  "io.sirix.query.scan.StoredItemPositionTest",
+  "io.sirix.query.function.xml.index.XmlSequencePassesTest",
+]
+
+[[association]]
+class = "io.sirix.query.json.JsonDBObject"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.json.AbstractJsonDBArray"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.scan.AbstractScanIndex"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.scan.ScanPathIndex"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.scan.ScanNameIndex"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.scan.ScanCASIndex"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.scan.ScanCASIndexRange"
+tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.scan.AbstractScanIndex"
+tests = ["io.sirix.query.function.xml.index.XmlSequencePassesTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.scan.ScanPathIndex"
+tests = ["io.sirix.query.function.xml.index.XmlSequencePassesTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.scan.ScanNameIndex"
+tests = ["io.sirix.query.function.xml.index.XmlSequencePassesTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.scan.ScanCASIndex"
+tests = ["io.sirix.query.function.xml.index.XmlSequencePassesTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.scan.ScanCASIndexRange"
+tests = ["io.sirix.query.function.xml.index.XmlSequencePassesTest"]
+
+[[association]]
+class = "io.sirix.index.changelog.ChangeLogStorage"
+tests = [
+  "io.sirix.index.changelog.ChangeLogStorageTest",
+  "io.sirix.index.changelog.ChangeLogTextTest",
+]
+
+[[association]]
+class = "io.sirix.index.changelog.ChangeLogSlabEncoder"
+tests = [
+  "io.sirix.index.changelog.ChangeLogSlabTest",
+  "io.sirix.index.changelog.ChangeLogSlabPropertyTest",
+  "io.sirix.index.changelog.ChangeLogTextTest",
+]
+
+[[association]]
+class = "io.sirix.index.changelog.ChangeLogSlabDecoder"
+tests = [
+  "io.sirix.index.changelog.ChangeLogSlabTest",
+  "io.sirix.index.changelog.ChangeLogSlabPropertyTest",
+  "io.sirix.index.changelog.ChangeLogTextTest",
+]

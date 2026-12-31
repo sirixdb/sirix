@@ -90,7 +90,6 @@ import io.sirix.index.projection.ProjectionTemporalCodec;
 import io.sirix.index.projection.ProjectionColumnSegmentFoldScan;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.path.summary.PathSummaryReader;
-import io.sirix.index.path.summary.PathSummaryWriter;
 import io.sirix.node.NodeKind;
 import io.sirix.node.SegmentAccess;
 import io.sirix.node.ValueDictionaryHeaderNode;
@@ -6442,39 +6441,33 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  /** Sentinel local name of anonymous {@code ARRAY} path-summary layers. */
-  private static final String ARRAY_PATH_LOCAL_NAME = PathSummaryWriter.ARRAY_PATH_QNM.getLocalName();
-
   /**
-   * Local name of a path-summary node, or {@code null} for anonymous layers.
+   * Local name of a path-summary node, or {@code null} for an array layer, the only one without a
+   * name. A member may have any name, the empty one and that of the layers included (CONF-116), so
+   * the kind decides and not the name.
    *
    * <p>
    * {@link PathNode#getName()} is only populated for nodes created in THIS process — a deserialized
    * summary carries nameKeys, and reading the raw field made every named ancestor look anonymous
    * after re-open (the chain matcher then failed and the aggregate fell back to an UNSCOPED name
    * sweep — over-counting same-named fields under other roots). Resolve through the positioned reader
-   * instead, and treat the {@code __array__} sentinel as anonymous so fresh and re-opened summaries
-   * walk identically.
+   * instead, so fresh and re-opened summaries walk identically.
    */
-  private static String resolvedLocalName(final PathSummaryReader summary, final PathNode node) {
+  private static @Nullable String resolvedLocalName(final PathSummaryReader summary, final PathNode node) {
+    if (node.getPathKind() == NodeKind.ARRAY) {
+      return null;
+    }
     final QNm inMemory = node.getName();
     if (inMemory != null) {
-      final String local = inMemory.getLocalName();
-      return local.isEmpty() || ARRAY_PATH_LOCAL_NAME.equals(local)
-          ? null
-          : local;
+      return inMemory.getLocalName();
     }
     if (!summary.moveTo(node.getNodeKey())) {
       return null;
     }
     final QNm resolved = summary.getName();
-    if (resolved == null) {
-      return null;
-    }
-    final String local = resolved.getLocalName();
-    return local.isEmpty() || ARRAY_PATH_LOCAL_NAME.equals(local)
+    return resolved == null
         ? null
-        : local;
+        : resolved.getLocalName();
   }
 
   /**

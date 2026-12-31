@@ -44,7 +44,8 @@ public final class JsonCASStep extends AbstractJsonPathWalker {
 
       if (Path.Axis.CHILD_ARRAY.equals(step.getAxis())) {
         level++;
-      } else if (step.getAxis() == Path.Axis.CHILD_OBJECT_FIELD && step.getValue().equals(new QNm(pathSegment))) {
+      } else if (step.getAxis() == Path.Axis.CHILD_OBJECT_FIELD && pathSegment != null
+          && step.getValue().equals(new QNm(pathSegment))) {
         level++;
 
         if (predicateSegmentNames.isEmpty()) {

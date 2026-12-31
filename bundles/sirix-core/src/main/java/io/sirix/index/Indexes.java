@@ -9,6 +9,7 @@ import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.FragmentHelper;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathException;
+import io.sirix.index.path.JsonPathText;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -463,7 +464,8 @@ public final class Indexes implements Materializable {
 
   private static boolean sameProjectionShape(final IndexDef index, final Path<QNm> rootPath,
       final List<Path<QNm>> fieldPaths, final @Nullable List<Type> fieldTypesOrNull) {
-    if (!index.isProjectionIndex() || !rootPath.toString().equals(index.getProjectionRootPath().toString())) {
+    if (!index.isProjectionIndex()
+        || !JsonPathText.print(rootPath).equals(JsonPathText.print(index.getProjectionRootPath()))) {
       return false;
     }
     final List<Path<QNm>> indexedFields = index.getProjectionFields();
@@ -472,7 +474,7 @@ public final class Indexes implements Materializable {
       return false;
     }
     for (int i = 0; i < indexedFields.size(); i++) {
-      if (!indexedFields.get(i).toString().equals(fieldPaths.get(i).toString())) {
+      if (!JsonPathText.print(indexedFields.get(i)).equals(JsonPathText.print(fieldPaths.get(i)))) {
         return false;
       }
     }

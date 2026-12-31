@@ -3,6 +3,7 @@ package io.sirix.index;
 import io.brackit.query.atomic.QNm;
 import io.sirix.index.aggregate.TemporalAggregateSpec;
 import io.sirix.index.aggregate.TemporalAggregateSpec.Lane;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.utils.Utf8;
 import io.brackit.query.atomic.Una;
 import io.brackit.query.jdm.DocumentException;
@@ -14,7 +15,6 @@ import io.brackit.query.node.parser.FragmentHelper;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.Path.Axis;
 import io.brackit.query.util.path.Path.Step;
-import io.brackit.query.util.path.PathParser;
 import io.brackit.query.util.serialize.SubtreePrinter;
 import org.jspecify.annotations.Nullable;
 
@@ -514,7 +514,7 @@ public final class IndexDef implements Materializable {
    */
   private void materializePath(final FragmentHelper fragment, final Path<QNm> path) {
     if (dbType == DbType.JSON) {
-      fragment.content(path.toString());
+      fragment.content(JsonPathText.print(path));
       return;
     }
     for (final Step<QNm> step : path.steps()) {
@@ -536,7 +536,7 @@ public final class IndexDef implements Materializable {
    */
   private Path<QNm> readPath(final Node<?> node) {
     if (dbType == DbType.JSON) {
-      return Path.parse(node.getValue().stringValue(), PathParser.Type.JSON);
+      return JsonPathText.parse(node.getValue().stringValue());
     }
     if (!node.getValue().stringValue().isBlank()) {
       throw new DocumentException("XML index paths require encoded axes and expanded names");
@@ -947,13 +947,13 @@ public final class IndexDef implements Materializable {
    *
    * <p>
    * XML paths persist exact axes and expanded names and are compared structurally. JSON paths are
-   * compared in their PERSISTED form: {@link #materialize()} stores them as {@link Path#toString()}
-   * and {@link #init(Node)} parses that text back, and the parser does not reproduce the internal
-   * step representation for every spelling it accepts: a relative JSON name such as {@code foo}
-   * parses with a CHILD step, prints as {@code ./foo}, and re-parses as CHILD_OBJECT_FIELD, so
-   * {@link Path#equals(Object)} reports a definition as different from its own persisted copy. The
-   * catalogue re-binds listeners from that copy on every commit; comparing the printed form is what
-   * makes a definition equal to what the catalogue will hand back.
+   * compared in their PERSISTED form: {@link #materialize()} stores them as
+   * {@link JsonPathText#print(Path)} and {@link #init(Node)} parses that text back, and the parser
+   * does not reproduce the internal step representation for every spelling it accepts: a relative
+   * JSON name such as {@code foo} parses with a CHILD step, prints as {@code ./foo}, and re-parses as
+   * CHILD_OBJECT_FIELD, so {@link Path#equals(Object)} reports a definition as different from its own
+   * persisted copy. The catalogue re-binds listeners from that copy on every commit; comparing the
+   * printed form is what makes a definition equal to what the catalogue will hand back.
    * </p>
    *
    * @param other definition to compare
@@ -984,11 +984,11 @@ public final class IndexDef implements Materializable {
     }
     final Set<String> leftPrinted = new HashSet<>(left.size() * 2);
     for (final Path<QNm> path : left) {
-      leftPrinted.add(path.toString());
+      leftPrinted.add(JsonPathText.print(path));
     }
     final Set<String> rightPrinted = new HashSet<>(right.size() * 2);
     for (final Path<QNm> path : right) {
-      rightPrinted.add(path.toString());
+      rightPrinted.add(JsonPathText.print(path));
     }
     return leftPrinted.equals(rightPrinted);
   }
@@ -1002,7 +1002,7 @@ public final class IndexDef implements Materializable {
       return false;
     }
     for (int i = 0, n = left.size(); i < n; i++) {
-      if (!left.get(i).toString().equals(right.get(i).toString())) {
+      if (!JsonPathText.print(left.get(i)).equals(JsonPathText.print(right.get(i)))) {
         return false;
       }
     }

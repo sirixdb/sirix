@@ -3,7 +3,6 @@ package io.sirix.query.json;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeTrx;
@@ -11,6 +10,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.settings.Constants;
@@ -56,7 +56,7 @@ public final class ValidTimeIndexes {
   }
 
   private static Path<QNm> toArrayFieldPath(final String fieldPath) {
-    return Path.parse("/[]/" + ValidTimeConfig.toSlashSeparatedPath(fieldPath), PathParser.Type.JSON);
+    return JsonPathText.parse("/[]/" + ValidTimeConfig.toSlashSeparatedPath(fieldPath));
   }
 
   /**

@@ -2,6 +2,14 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns). A slab of any permitted size is stored in
+  full, a string with half a surrogate pair is refused, and so are string bytes that are not UTF-8. The form of a
+  slab does not change.
+- Add [QRY-930](QRY-query-execution.md#qry-930--an-answer-about-an-item-does-not-depend-on-what-was-asked-before) and
+  [QRY-931](QRY-query-execution.md#qry-931--the-path-of-an-item-names-its-place). A function answers for its own
+  item in any order of evaluation, a sequence gives its items on every pass, and every array element has a path.
+- Add [CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path). A member with the empty name
+  has a form in a JSON path, `.""` in front of another step and nothing at the end, so an index can be made for it.
 - Add [TXN-709](TXN-transactions-durability.md#txn-709--an-import-needs-bounded-memory). An import needs a memory
   pool that does not grow with the document, also while it stores counts and hashes behind the shredder.
 - Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and

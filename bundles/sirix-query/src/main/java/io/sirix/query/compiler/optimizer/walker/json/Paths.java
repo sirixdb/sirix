@@ -49,7 +49,9 @@ public class Paths {
         } else {
           indexesDeque.removeLast();
         }
-      } else if (step.getAxis() == Path.Axis.CHILD_OBJECT_FIELD && step.getValue().equals(new QNm(pathSegment))) {
+      } else if (step.getAxis() == Path.Axis.CHILD_OBJECT_FIELD && pathSegment != null
+          && step.getValue().equals(new QNm(pathSegment))) {
+        // The segment of the document has no name, and a QNm without a name equals the empty name.
         if (currentPathSegmentNames.isEmpty()) {
           pathSegment = null;
         } else {

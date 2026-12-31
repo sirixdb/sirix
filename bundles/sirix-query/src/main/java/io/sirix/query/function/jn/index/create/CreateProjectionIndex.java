@@ -13,7 +13,8 @@ import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
+import io.brackit.query.util.path.Path.Axis;
+import io.brackit.query.util.path.Path.Step;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -21,6 +22,7 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
 import io.sirix.index.ProjectionSortedSpec;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.index.path.summary.PathNode;
 import io.sirix.index.path.summary.PathStats;
 import io.sirix.index.path.summary.PathSummaryReader;
@@ -131,7 +133,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
     }
 
     final String rootPathString = ((Str) args[1]).stringValue();
-    final Path<QNm> rootPath = Path.parse(rootPathString, PathParser.Type.JSON);
+    final Path<QNm> rootPath = JsonPathText.parse(rootPathString);
     final List<Path<QNm>> fieldPaths = new ArrayList<>();
     final List<String> fieldNames = new ArrayList<>();
     final Set<String> seenNames = new HashSet<>();
@@ -139,9 +141,9 @@ public final class CreateProjectionIndex extends AbstractFunction {
       // A path ending in an ARRAY step declares the field's ELEMENTS — a set column. Its column
       // name is the field step before the array layer, so `/[]/genres/[]` is the column `genres`
       // and collides with a scalar `/[]/genres` exactly as it should.
-      final String canonical = Path.parse(value, PathParser.Type.JSON).toString();
-      final String name = columnNameOf(canonical);
-      if (name.isEmpty() || "[]".equals(name)) {
+      final Path<QNm> fieldPath = JsonPathText.parse(value);
+      final String name = columnNameOf(JsonPathText.print(fieldPath));
+      if (!endsInMember(fieldPath) || "[]".equals(name)) {
         throw new QueryException(
             new QNm("Projected field path '" + value + "' must end in an object-key step, or in an array "
                 + "step naming the elements of an array-valued field (for example " + "'/[]/genres/[]')."));
@@ -150,7 +152,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
         throw new QueryException(new QNm("Duplicate projected field name '" + name + "' — column lookup is by trailing "
             + "field name, which must be unique."));
       }
-      fieldPaths.add(Path.parse(value, PathParser.Type.JSON));
+      fieldPaths.add(fieldPath);
       fieldNames.add(name);
     });
     if (fieldPaths.isEmpty()) {
@@ -227,10 +229,10 @@ public final class CreateProjectionIndex extends AbstractFunction {
       final List<Type> fieldTypes) {
     final List<Integer> keyColumns = new ArrayList<>(fieldPaths.size());
     forEachString(sortColumns, value -> {
-      final String canonical = Path.parse(value, PathParser.Type.JSON).toString();
+      final String canonical = JsonPathText.print(JsonPathText.parse(value));
       int column = -1;
       for (int i = 0; i < fieldPaths.size(); i++) {
-        if (fieldPaths.get(i).toString().equals(canonical)) {
+        if (JsonPathText.print(fieldPaths.get(i)).equals(canonical)) {
           column = i;
           break;
         }
@@ -344,10 +346,10 @@ public final class CreateProjectionIndex extends AbstractFunction {
    */
   private static void assertUnambiguousFieldNames(final PathSummaryReader pathSummary, final Path<QNm> rootPath,
       final List<Path<QNm>> fieldPaths, final List<String> fieldNames) {
-    final String declaredRoot = rootPath.toString();
+    final String declaredRoot = JsonPathText.print(rootPath);
     LongSet rootPcrs = null;
     for (int i = 0; i < fieldPaths.size(); i++) {
-      if (ProjectionIndexMetadata.relativeFieldChain(declaredRoot, fieldPaths.get(i).toString()) != null) {
+      if (ProjectionIndexMetadata.relativeFieldChain(declaredRoot, JsonPathText.print(fieldPaths.get(i))) != null) {
         // Path-qualified: the declared chain is what lookup compares, so it disambiguates itself.
         continue;
       }
@@ -387,14 +389,14 @@ public final class CreateProjectionIndex extends AbstractFunction {
    * {@code /[]/genres/[]} → {@code /[]/genres}: the field whose elements the column holds.
    */
   private static Path<QNm> withoutTrailingArraySteps(final Path<QNm> path) {
-    String text = path.toString();
+    String text = JsonPathText.print(path);
     boolean trimmed = false;
     while (text.endsWith("/[]")) {
       text = text.substring(0, text.length() - 3);
       trimmed = true;
     }
     return trimmed && !text.isEmpty()
-        ? Path.parse(text, PathParser.Type.JSON)
+        ? JsonPathText.parse(text)
         : null;
   }
 
@@ -439,6 +441,19 @@ public final class CreateProjectionIndex extends AbstractFunction {
       path = path.substring(0, path.length() - 3);
     }
     return lastStep(path);
+  }
+
+  /** Whether the last step in front of the trailing array layers names a member, by whatever name. */
+  private static boolean endsInMember(final Path<QNm> fieldPath) {
+    final List<Step<QNm>> steps = fieldPath.steps();
+    int last = steps.size() - 1;
+    while (last >= 0 && steps.get(last).getAxis() == Axis.CHILD_ARRAY) {
+      last--;
+    }
+    return last >= 0 && switch (steps.get(last).getAxis()) {
+      case CHILD, CHILD_OBJECT_FIELD, DESC, DESC_OBJECT_FIELD -> true;
+      default -> false;
+    };
   }
 
   /** Column name = the final object-key step of the (canonical) field path. */
