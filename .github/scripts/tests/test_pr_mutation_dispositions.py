@@ -179,7 +179,7 @@ class Lane:
     def run(self, mutants, head=None, base=None, changed=(11,), exit_code=0, baz_changed=(),
             census=(), stream=(), report=True, timed_out=False, stream_unreadable=False,
             report_bytes=None, census_unreadable=False, targets=('a.Foo',), generated=(),
-            only=(), skip=()):
+            only=(), skip=(), log_text=None, record=None):
         dispositions = self.root / mutation.DISPOSITIONS_FILE
         if head is None:
             dispositions.unlink(missing_ok=True)
@@ -215,6 +215,10 @@ class Lane:
             if generated:
                 (directory / mutation.GENERATED_CENSUS_FILE).write_text(
                     ''.join(record + '\n' for record in generated))
+            if record is not None:
+                (directory / 'report' / mutation.UNINSTRUMENTED_FILE).write_text(record)
+            if log_text is not None:
+                log.write_text(log_text)
             if timed_out:
                 raise subprocess.TimeoutExpired(command, timeout)
             return exit_code
@@ -250,7 +254,8 @@ class CompletionEvidenceTest(unittest.TestCase):
     """CONV-202: each rejected fact withholds every completion claim, never rule 4."""
 
     FACTS = ('unfinished', 'report_unreadable', 'census_unreadable', 'census_malformed',
-             'census_violations', 'missing_artifacts', 'sampled', 'invalid_evidence')
+             'census_violations', 'missing_artifacts', 'sampled', 'invalid_evidence',
+             'uninstrumented')
     JUDGEMENTS = ('acceptance', 'dispositioned_equivalent', 'dispositioned_out_of_lane',
                   'staleness', 'empty_scope', 'rule_1_status')
 
@@ -280,6 +285,8 @@ class CompletionEvidenceTest(unittest.TestCase):
             module['mutants_per_class'] = 1
         elif fact == 'invalid_evidence':
             module['census'] = {'count': 'unknown'}
+        elif fact == 'uninstrumented':
+            module['completion_rejections'] = {fact: mutation.COMPLETION_FACTS[fact]}
         manifest.write_text(json.dumps(document))
         loaded, = mutation.load_evidence([report], [census], {('a', 'Foo.java'): {11}})
         result = mutation.read_report(report, {('a', 'Foo.java'): {11}})
