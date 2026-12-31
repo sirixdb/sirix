@@ -143,6 +143,7 @@ with warm caches load none. Commits load the same pages as on main, with the exc
 | New reader in a store with symbol tables, bytes allocated | 4,512 | 4,520 | The reference to the value page in the revision root |
 | Commit of new texts under a projection, pages read | 44.3 | 45.3 | The value page is a page of its own; such a commit loads the name page as before |
 | Moves and scans, instructions | 17,766,719, 24,960,232 | 17,766,945, 24,961,612 | 0.001 % and 0.006 % |
+| An overflow page read from a mapped file, or written through a compressing byte handler: bytes allocated by its checksum | 0 | 64 | The CRC32C of the JDK takes a `ByteBuffer`, so the memory segment needs a view. A read from a file channel and a write without compression allocate nothing |
 
 What the parts list for their own kits stays true: [value page](VALUE_PAGE.md#counts),
 [checksums](FRAGMENT_CHECKSUMS.md#what-was-counted), with the bytes that a cold read of the newest revision copies when reads over small gaps
@@ -269,6 +270,51 @@ The aggregates are part of the JSON histories, and their leaves of up to 4,128 b
 ([MEM-204](../spec/MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget)) is an eighth of the heap, and the histories never
 reach it. The last two rows therefore ran with a build whose limit is 12,000 bytes: it took a value out of the heap more than 188,000 and
 102,000 times, and every revision was whole.
+
+### The final form, 31 December
+
+After the table above came the [shorter overflow references](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) with CRC32C, and `main` at
+`834756bda`. The proof ran on `661230fe2`, from a fresh checkout for each command, with JDK 25.0.5.1:
+
+| What ran | Seeds | Size | Wrong |
+|---|---|---:|---:|
+| A crash at every write and every sync, with and without a value page | 45000, 4 for each setting | 256 histories, 37,308 crashed stores | 0 |
+| The same with a value page | 42000, 3 for each setting | 96 histories, 14,164 crashed stores | 0 |
+| The same without one | 43000, 3 for each setting | 96 histories, 14,096 crashed stores | 0 |
+| Histories: JSON over all indexes, JSON values, XML | 41000, 12 for each setting | 672 histories, 213,631,928 answers | 0 |
+| The same, 300 records and 15 steps | 46000, 6 for each setting | 336 histories, 2,276,943,496 answers | 0 |
+
+Damage, with 12 damages for each fragment (`FragmentReplacementTest`, `ValuePageFragmentChecksumsTest`, `OverflowChecksumConformanceTest` and the
+tests of the page formats, 294 tests):
+
+| What was damaged | How often | Answered |
+|---|---:|---:|
+| One changed byte in one of 377 page fragments, in chains of up to 8 | 4,524 | 0 |
+| One changed byte in the list of checksums that a fragment holds | 318 | 0 |
+| A fragment replaced by an intact older or newer one of the same page | 958 | 0 |
+| A fragment replaced by an intact page of another place | 2,030 | 0 |
+| The value page and its older fragments: a damaged list, another intact page in its place | 58, 335 | 0 |
+| Two overflow pages: each of their bytes; 32 bursts of each length from 1 to 32 bits; a cut end; the other page in its place | all, 2,048, 2, 2 | 0 |
+
+A damage counts as found when the read is refused. The tests also refuse a wrong width, a frame number of 0 or beyond the largest offset, the retired hash form,
+and a checksum of 0 that does not match. The suites ran on the same program code with the tests that the mutation lane led to:
+
+| Suite | Tests | Classes | Skipped | Failed at the end |
+|---|---:|---:|---:|---:|
+| Core | 28,120 | 1,589 | 97 | 0 |
+| Core, tests that need a process of their own | 390 | 20 tasks | 0 | 0 |
+| Query | 6,841 | 482 | 34 | 0 |
+| Query, tests that need a process of their own | 25 | 6 tasks | 1 | 0 |
+| REST without Docker | 1,550 | 100 | 16 | 0 |
+
+The REST tests that need Docker and Keycloak did not run here. The suites ran in many small processes; the classes that needed more heap or a property of the
+build ran again through Gradle.
+
+The full core suite showed 14 tests in four classes that wrote pages by hand with overflow references no commit writes: an offset that is no multiple of
+eight, or no offset at all. The writer or the reader refuses both now. The tests give those pages a place first (`OverflowPagePlaces`), and one
+expected image has the new bytes. The two archives of the format tests are written again, because the old ones hold the retired form.
+The REST suite showed that `openapi.yaml` of `main` promised 500 for a JSON body of `PUT` that is not well-formed, where this branch answers 400 since it stores
+numbers exactly; the document and its test say 400 now.
 
 ## Mutants of the added lines
 
