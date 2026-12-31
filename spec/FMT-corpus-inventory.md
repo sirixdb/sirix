@@ -294,7 +294,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `PageLayout.FLAG_DEWEY_IDS_STORED` | `json-dewey-ids`, `xml-dewey-ids` |
 | `PathNodeKeyRegion.COMPACT_MARKER` | `json-temporal-aggregate`, `xml-incremental` |
 | `PathNodeKeyRegion.FLAG_DICT_DELTA` | `xml-indexes` |
-| `PathNodeKeyRegion.FLAG_LANE_DELTA_RLE` | `json-temporal-aggregate`, `xml-incremental` |
+| `PathNodeKeyRegion.FLAG_LANE_DELTA_RLE` | `json-temporal-aggregate` |
 | `RecordOrdinalRegion.VERSION_V1` | `json-temporal-aggregate` |
 | `RegionTable.KIND_BOOLEAN` | `json-temporal-aggregate` |
 | `RegionTable.KIND_DOUBLE` | `json-temporal-aggregate` |
@@ -313,12 +313,12 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `StringRegion.TAG_KIND_NAME` | `json-without-extras` |
 | `StringRegion.TAG_KIND_PATH_NODE` | `json-temporal-aggregate` |
 | `StringRegion.TAG_ORPHAN_ELEMENTS` | `json-profile-optional-lanes` |
-| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-temporal-aggregate`, `xml-incremental` |
+| `StructuralKeyColumnCodec.FLAG_ALL_NULL` | `json-sibling-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_CONSTANT` | `json-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_HAS_BITMAP` | `json-key-columns` |
+| `StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH` | `json-key-columns` |
 | `StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED` | `json-temporal-aggregate`, `xml-incremental` |
-| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-projection-of-inserts`, `xml-full` |
+| `StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1` | `json-key-columns` |
 | `TemporalTextCodec.FORM_DATE` | `json-profile-optional-lanes` |
 | `TemporalTextCodec.FORM_DATETIME` | `json-profile-optional-lanes` |
 | `ZeroRunByteCodec.FRAME_MARKER` | part of `body-codec:0`: the frame of the codec |

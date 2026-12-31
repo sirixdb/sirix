@@ -95,6 +95,27 @@ final class FrozenStoreCorpusConformanceTest {
     assertNone(problems);
   }
 
+  /** The forms were read from the pages by a reader that shares no code with this one (tools/format-reader). */
+  @Verifies("FMT-405")
+  @Test
+  void aMemberHoldsNoColumnFormBeyondItsOwn() throws IOException {
+    assertEquals(Set.of("StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED", "PathNodeKeyRegion.COMPACT_MARKER",
+        "PathNodeKeyRegion.FLAG_DICT_DELTA"), columnForms("xml-incremental"));
+    assertEquals(
+        Set.of("StructuralKeyColumnCodec.FLAG_NODEKEY_PREDICTED", "StructuralKeyColumnCodec.FLAG_CONSTANT",
+            "StructuralKeyColumnCodec.FLAG_SEQUENTIAL_PLUS1", "StructuralKeyColumnCodec.FLAG_HAS_BITMAP",
+            "StructuralKeyColumnCodec.FLAG_LANE_RUN_LENGTH", "PathNodeKeyRegion.COMPACT_MARKER",
+            "PathNodeKeyRegion.FLAG_DICT_DELTA", "PathNodeKeyRegion.FLAG_LANE_DELTA_RLE"),
+        columnForms("json-key-columns"));
+  }
+
+  private Set<String> columnForms(final String member) throws IOException {
+    final Path store = Objects.requireNonNull(stores.get(member));
+    final Set<String> forms = new HashSet<>(StoredForms.ofMember(DeclaredForms.ofRunningEngine(), store));
+    forms.removeIf(form -> !form.startsWith("StructuralKeyColumnCodec.") && !form.startsWith("PathNodeKeyRegion."));
+    return forms;
+  }
+
   @Verifies("FMT-405")
   @Test
   void anUnlistedFormIsReported() throws IOException {

@@ -285,6 +285,7 @@ final class CorpusMembers {
         history.append(wideKeys().get(i)).commit();
       }
     }));
+    members.add(json("json-key-columns", settings -> settings, CorpusMembers::keyColumns));
     members.add(json("json-many-revisions", settings -> settings, history -> {
       history.load(records(20)).commit();
       for (int i = 0; i < 60; i++) {
@@ -665,6 +666,8 @@ final class CorpusMembers {
         history -> {
           history.bulkLoad(outgrownCodes(), codeProjection(), -1).commit();
         }));
+    members.add(json("json-sibling-key-columns", CorpusProfile.CHUNKED, Set.of(), settings -> settings,
+        CorpusMembers::keyColumns));
     for (final CorpusProfile profile : CorpusProfile.values()) {
       if (profile == CorpusProfile.DEFAULT || profile == CorpusProfile.EXHAUSTED_DICTIONARY) {
         continue;
@@ -688,6 +691,38 @@ final class CorpusMembers {
         }
       }));
     }
+  }
+
+  /**
+   * One shape for each form of a column of node keys: arrays in arrays, where every parent is the record
+   * before and no record has a sibling; more numbers in one array than two pages hold; objects of
+   * changing size.
+   */
+  private static void keyColumns(final JsonHistory history) {
+    JsonArray nested = new JsonArray();
+    for (int depth = 1; depth < 100; depth++) {
+      final JsonArray outer = new JsonArray(1);
+      outer.add(nested);
+      nested = outer;
+    }
+    history.load(nested).commit();
+    final JsonArray numbers = new JsonArray(2_500);
+    for (int i = 0; i < 2_500; i++) {
+      numbers.add(i % 7);
+    }
+    history.append(numbers).commit();
+    final JsonArray objects = new JsonArray(60);
+    for (int i = 0; i < 60; i++) {
+      final JsonObject object = new JsonObject();
+      final int fields = i % 5 == 0
+          ? i
+          : 9;
+      for (int field = 0; field < fields; field++) {
+        object.addProperty("f" + field, i * field);
+      }
+      objects.add(object);
+    }
+    history.append(objects).commit();
   }
 
   /** Sixteen row groups that make a dictionary worthwhile, then more text than its budget admits. */

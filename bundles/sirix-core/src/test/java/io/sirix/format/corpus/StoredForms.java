@@ -673,7 +673,7 @@ final class StoredForms {
       final byte[] column = meta.asSlice(at + Integer.BYTES, length).toArray(ValueLayout.JAVA_BYTE);
       if (PathNodeKeyRegion.expandedSize(column, length) > 0) {
         add("PathNodeKeyRegion.COMPACT_MARKER");
-        flags("PathNodeKeyRegion.FLAG_", column[2]);
+        flags("PathNodeKeyRegion.FLAG_", column[1]);
       } else {
         add("path-node-key-column:plain");
       }
@@ -686,7 +686,7 @@ final class StoredForms {
   }
 
   private long structuralColumn(final MemorySegment meta, final long at) {
-    flags("StructuralKeyColumnCodec.FLAG_", meta.get(ValueLayout.JAVA_BYTE, at + Integer.BYTES + Short.BYTES));
+    flags("StructuralKeyColumnCodec.FLAG_", meta.get(ValueLayout.JAVA_BYTE, at + Integer.BYTES));
     return at + Integer.BYTES + bigEndianInt(meta, at);
   }
 
