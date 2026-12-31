@@ -294,6 +294,65 @@ final class ShapeLoadingConformanceTest {
     assertEquals(newest.shapes, ShapeFixture.shapes(table));
   }
 
+  /** FMT-268: a wrong field that does not hide where its shape ends concerns those who ask for that shape, each time, and nobody else. */
+  @Test
+  void aWrongFieldConcernsOnlyThoseWhoAskForItsShape() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 400).getLast();
+    final byte[] image = store.image(newest.head.getKey());
+    final int from = image.length - ShapeFixture.concat(newest.shapes.subList(200, 400)).length;
+    assertEquals(48, image[from + 1], "the kind of the first record of shape 200");
+    assertEquals(2, image[from + 2], "its class");
+    image[from + 2] = 3;
+    final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+    assertEquals(newest.shapes.get(399), loaded(table, 399));
+    for (int tries = 0; tries < 2; tries++) {
+      final String message =
+          String.valueOf(assertThrows(IllegalStateException.class, () -> table.with(200)).getMessage());
+      assertTrue(message.contains("a record of kind 48 with value class 3"), message);
+      assertEquals(newest.shapes.get(199 - tries), loaded(table, 199 - tries));
+      assertEquals(newest.shapes.get(201 + tries), loaded(table, 201 + tries));
+    }
+    assertThrows(IllegalStateException.class, table::complete);
+  }
+
+  /** FMT-268: what hides the end of a shape is refused by all who ask for one behind it, with the place where it was seen. */
+  @Test
+  void whatHidesTheEndOfAShapeConcernsAllBehindIt() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 3).getLast();
+    final byte[] whole = store.image(newest.head.getKey());
+    final int from = whole.length - ShapeFixture.concat(newest.shapes).length;
+    final int second = whole.length - ShapeFixture.concat(newest.shapes.subList(1, 3)).length;
+    refuses(store, newest, whole, from, 0, "a shape of 0 records");
+    refuses(store, newest, whole, from + 1, 255, "a record of kind 255");
+    refuses(store, newest, whole, second, 0, "a shape of 0 records");
+    // Every byte says that another one follows, as far as a record can be long and beyond it.
+    final byte[] endless = whole.clone();
+    Arrays.fill(endless, from + 2, endless.length, (byte) 0x80);
+    store.images.put(newest.head.getKey(), endless);
+    refuses(store, newest, endless, from + 2, 0x80, "the end of a record is not found");
+    // The bytes end within the second shape: with a record, and within one.
+    final int bytesOfRecord = (whole.length - second) / 2 / RECORDS;
+    for (int cut = second + 1; cut < second + 3 * bytesOfRecord; cut++) {
+      store.images.put(newest.head.getKey(), Arrays.copyOf(whole, cut));
+      final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+      assertThrows(IllegalStateException.class, () -> table.with(2), "cut at " + cut);
+      assertEquals(newest.shapes.get(0), loaded(table, 0));
+    }
+  }
+
+  private static void refuses(final Store store, final Revision revision, final byte[] whole, final int at, final int value,
+      final String reason) {
+    final byte[] damaged = whole.clone();
+    damaged[at] = (byte) value;
+    store.images.put(revision.head.getKey(), damaged);
+    final ShapeTable table = store.open(ShapeTable.EMPTY, revision.head);
+    final String message =
+        String.valueOf(assertThrows(IllegalStateException.class, () -> table.with(2)).getMessage());
+    assertTrue(message.contains(reason), message);
+  }
+
   @Test
   void bytesBehindTheLastShapeAreRefusedWithIt() {
     final Store store = new Store();

@@ -27,7 +27,7 @@ final class ShapeLoader {
   private static final int[] NONE_READ_OVER = {};
 
   /**
-   * A segment of which not all shapes are loaded. It is read from its start up to the largest number that was asked for, because
+   * A segment of which not all shapes are loaded. It is gone through from its start up to the largest number that was asked for, because
    * a shape does not say how long it is; whoever asks for one that was read over finds its place here.
    */
   private static final class Part {
@@ -214,7 +214,10 @@ final class ShapeLoader {
     while (part.next <= number) {
       final int shape = part.next;
       final int start = part.startOfNext;
-      final int records = reader.next();
+      // One that was loaded before the segment had to be read again is read over too.
+      final int records = shape == number
+          ? reader.next()
+          : reader.readOver();
       if (shape == part.first + part.shapes - 1) {
         // Before the shape is taken: a page that names it is refused each time.
         reader.requireEnd(part.shapes);
@@ -225,7 +228,6 @@ final class ShapeLoader {
       if (shape == number) {
         takeNext(part, number, records);
       } else if (store.has(shape)) {
-        // It was loaded before the segment had to be read again.
         part.missing--;
       } else {
         part.readOver(shape, start);

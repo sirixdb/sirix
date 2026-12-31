@@ -70,6 +70,19 @@ final class RowRecordKinds {
     }
   }
 
+  private static final byte[] VARINTS_IN_SHAPE = new byte[256];
+
+  static {
+    for (int kind = 0; kind < FIELDS.length; kind++) {
+      final int fields = FIELDS[kind];
+      // A value class takes one byte, as a small varint does.
+      VARINTS_IN_SHAPE[kind] = (byte) (fields == 0
+          ? -1
+          : 3 * bit(fields, SIBLINGS) + 4 * bit(fields, CONTAINER) + bit(fields, NAME) + bit(fields, PATH)
+              + bit(fields, VALUE));
+    }
+  }
+
   private static int bit(final int fields, final int field) {
     return (fields & field) != 0
         ? 1
@@ -90,6 +103,14 @@ final class RowRecordKinds {
   /** The fields of a record image of the kind, 0 for a removed marker, which has one byte. */
   static int fieldCount(final int kind) {
     return FIELD_COUNTS[kind];
+  }
+
+  /**
+   * How many varints a record of the kind has behind its kind in a stored shape (FMT-266), if it is not the first of the shape, its value class
+   * counted as one; -1 for a kind that no row holds.
+   */
+  static int varintsInShape(final int kind) {
+    return VARINTS_IN_SHAPE[kind];
   }
 
   /** Whether a record of the kind, which has a value, can have one of the class, which is a known one. */

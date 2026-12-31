@@ -21,6 +21,11 @@ public final class ShapeReader {
   private static final long MAX_INT_CODE = 0xFFFF_FFFFL;
   private static final int MAX_REMOVED = 64;
 
+  /** Parent, right and left sibling, which the first record of a shape does not have in it. */
+  private static final int SIBLING_LINKS = 3;
+  /** A record has less: its kind, its class and nine numbers of five bytes. */
+  private static final int RECORD_BYTES = 64;
+
   /** Five groups of seven bits hold every number of a shape. */
   private static final int MAX_VARINT_BITS = 35;
   private static final int WINDOW_BYTES = 1 << 12;
@@ -73,10 +78,7 @@ public final class ShapeReader {
    * @throws IllegalStateException if the bytes are no shape
    */
   int next() {
-    final int records = (int) unsigned("number of records", ShapeEntry.MAX_COUNT);
-    if (records == 0 || records > length - position) {
-      throw damage("a shape of " + records + " records in " + (length - position) + " bytes");
-    }
+    final int records = records();
     if (entries.length < records * ShapeEntry.LONGS) {
       // The shapes of a table are often of nearly the same length.
       final int room = entries.length == 0
@@ -100,6 +102,51 @@ public final class ShapeReader {
       readFields(recordIndex, records, kind, fields, valueClass, valueClass == ValueClass.NONE
           ? ShapeEntry.NO_VALUE
           : values++);
+    }
+    return records;
+  }
+
+  private int records() {
+    final int records = (int) unsigned("number of records", ShapeEntry.MAX_COUNT);
+    if (records == 0 || records > length - position) {
+      throw damage("a shape of " + records + " records in " + (length - position) + " bytes");
+    }
+    return records;
+  }
+
+  /**
+   * Go behind the next shape. Its fields are not checked: only their number is, by which its end is found. Whoever needs the shape reads it.
+   *
+   * @return its records
+   * @throws IllegalStateException if it is not found where the shape ends
+   */
+  int readOver() {
+    final int records = records();
+    for (int recordIndex = 0; recordIndex < records; recordIndex++) {
+      if (windowEnd - position < RECORD_BYTES && windowEnd < length) {
+        fill();
+      }
+      final int end = windowEnd - windowAt;
+      int at = position - windowAt;
+      if (at == end) {
+        throw damage("the last shape is cut");
+      }
+      final int kind = window[at++] & 0xFF;
+      int varints = RowRecordKinds.varintsInShape(kind);
+      if (varints < 0) {
+        throw damage(RECORD_OF_KIND + kind);
+      }
+      if (recordIndex == 0 && RowRecordKinds.has(kind, RowRecordKinds.SIBLINGS)) {
+        varints -= SIBLING_LINKS;
+      }
+      while (varints > 0) {
+        if (at == end) {
+          throw damage("the end of a record is not found");
+        }
+        // The last byte of a varint is the one without the highest bit.
+        varints -= ~window[at++] >>> Integer.SIZE - 1;
+      }
+      position = windowAt + at;
     }
     return records;
   }

@@ -2693,9 +2693,10 @@ holds in memory, together with its cached pages.
 resource or a transaction reads nothing of it. The newest page of a table is read when the first page of a
 revision that names a shape is opened, because it says where the other segments are. An older segment is read
 when a page names a shape of it, and never before. From a segment that was read only the shapes that
-were asked for are taken into the memory of the table. Those in front of the largest one are read over and checked, for a shape has no
-length of its own, and it is kept where each of them starts, four bytes for a shape; those behind it are not looked at. A shape that is asked for
-later is read at its place, and the segment stays as it was stored until all its shapes are taken. So the memory that a cold read takes for shapes
+were asked for are taken into the memory of the table. Those in front of the largest one are read over, for a shape has no
+length of its own: the kind of a record says how many fields it has, and no more is looked at than it takes to find their end. It is kept where
+each of them starts, four bytes for a shape; those behind the largest one are not looked at. A shape that is asked for
+later is read and checked (FMT-268) at its place, and the segment stays as it was stored until all its shapes are taken. So the memory that a cold read takes for shapes
 grows with the shapes that its pages name and not with those that the resource has, nor with their numbers. This is true of memory as well: the room for
 loaded shapes is made for those that the first page names, doubles when it is full, and does not grow beyond what the whole table
 seems to need.
@@ -2770,8 +2771,9 @@ varints, known kinds, classes that fit the kind, distances that lead to a record
 the slot behind it or at most 64 away, a parent *as the root* only behind the first record, counts within the bounds of
 FMT-261, and the order and number of kinds that FMT-266 allows. With the last shape of a segment it MUST check the exact end.
 That no two shapes are equal is checked by whoever loads the whole table, thus by every writer that adds a shape. Two equal shapes
-do not make an answer wrong. A page is refused for damage in a shape that it names, or in front of that shape in its segment, and
-not for damage in another segment. A tool that checks a shape-table page MUST check all its shapes.
+do not make an answer wrong. A page is refused for damage in a shape that it names. It is refused too for damage in front of that shape in its segment that hides
+where a shape ends: an unknown kind, a number of records that is 0 or above the limit, or an end of the bytes within a shape. Other damage in front of it is found by
+whoever asks for the damaged shape, and damage in another segment does not concern the page. A tool that checks a shape-table page MUST check all its shapes.
 
 **Acceptance criteria.** For each rule write an image that breaks only this rule and require the
 refusal with its reason. For pages with every section and for shape-table pages change each byte to
