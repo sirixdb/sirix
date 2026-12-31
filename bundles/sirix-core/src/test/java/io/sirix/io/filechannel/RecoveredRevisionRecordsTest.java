@@ -14,6 +14,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.io.IOStorage;
 import io.sirix.io.StorageChannels;
 import io.sirix.io.StorageType;
+import io.sirix.io.Superblock;
 import io.sirix.io.Writer;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -39,6 +40,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -49,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -165,19 +168,41 @@ final class RecoveredRevisionRecordsTest {
     assertArrayEquals(written, records());
   }
 
-  /** The commit of the next revision restores what is missing, too. */
+  /** The commit of the next revision restores what the file lost while the resource was open. */
   @ParameterizedTest
   @EnumSource(Damage.class)
   void theNextCommitRestoresDamagedRecords(final Damage damage) throws IOException {
     final byte[] written = createAndReadRecords();
-    damage.apply(revisions);
 
     try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      damage.apply(revisions);
       commit(session, 9);
     }
 
     assertArrayEquals(written, records());
+  }
+
+  /**
+   * The header is covered by the same force as the first records, so it is in doubt with them: a later
+   * force covers only what the recovery wrote again.
+   */
+  @Test
+  @Verifies("TXN-705")
+  void aForceFollowsTheHeaderAndEveryRecordWrittenAgain() throws IOException {
+    create();
+    Databases.clearGlobalCaches();
+    final BitSet written = new BitSet();
+    final BitSet forced = new BitSet();
+    noteWritesAndForces(written, forced);
+
+    recoverAfter(() -> {
+      written.clear();
+      forced.clear();
+    });
+
+    assertEquals(Superblock.BYTES, Math.min(Superblock.BYTES, forced.nextClearBit(0)), "the header");
+    assertTrue(forced.nextClearBit(start(0)) >= start(NEWEST + 1), "the records");
   }
 
   /**
@@ -294,6 +319,32 @@ final class RecoveredRevisionRecordsTest {
     } finally {
       storage.close();
     }
+  }
+
+  /** Which bytes of the revisions file were written, and which of them before a force. */
+  private void noteWritesAndForces(final BitSet written, final BitSet forced) {
+    StorageChannels.decorateWriterChannels((file, channel, _) -> {
+      if (!file.equals(revisions)) {
+        return channel;
+      }
+      final FileChannel noting = mock(FileChannel.class, delegatesTo(channel));
+      try {
+        doAnswer(call -> {
+          final long position = call.getArgument(1);
+          final int count = channel.write(call.getArgument(0), position);
+          written.set((int) position, (int) position + count);
+          return count;
+        }).when(noting).write(any(ByteBuffer.class), anyLong());
+        doAnswer(call -> {
+          channel.force(call.getArgument(0));
+          forced.or(written);
+          return null;
+        }).when(noting).force(anyBoolean());
+      } catch (final IOException e) {
+        throw new AssertionError(e);
+      }
+      return noting;
+    });
   }
 
   /** Reads of the records return at most {@code step} bytes each. */
