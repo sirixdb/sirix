@@ -49,13 +49,13 @@ final class SlotKindsScratch {
     return (regionKindMask & SKETCH) != 0;
   }
 
-  /** Forget the page before. */
+  /** The kinds of this page are not to be had; forget those of the page before. */
   void clear() {
     slots = -1;
   }
 
   /**
-   * Take the directory of a body.
+   * Take the directory of a body, in place of what is known of the page before.
    *
    * @param source at the first encoded byte; it may end before the body does, and is left anywhere
    * @param encodedBytes length of the encoded body

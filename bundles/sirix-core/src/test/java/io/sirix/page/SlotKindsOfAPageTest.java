@@ -24,6 +24,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.FileChannel;
@@ -131,6 +132,29 @@ final class SlotKindsOfAPageTest {
       assertArrayEquals(expected, kinds);
       page.close();
     }
+  }
+
+  @Test
+  @DisplayName("a page without a slot has no value that is no text, stored or in memory")
+  void aPageWithoutASlotProvesEveryName() {
+    final SlotKindsScratch kinds = SlotKindsScratch.get();
+    final byte[] body = new byte[SirixLZ77Codec.maxEncodedSize(0)];
+    final int bytes = SirixLZ77Codec.encode(MemorySegment.ofArray(new byte[0]), 0, 0, body, 0);
+    kinds.read(Bytes.wrapForRead(body), bytes, 3, 0);
+    assertKnowsWithoutAName(kinds);
+
+    final KeyValueLeafPage page = page();
+    kinds.read(page);
+    assertKnowsWithoutAName(kinds);
+    page.close();
+  }
+
+  private static void assertKnowsWithoutAName(final SlotKindsScratch kinds) {
+    final RegionTable regions = new RegionTable();
+    regions.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, ObjectKeyNameKeyRegion.encode(new int[0], new int[0], 0));
+    kinds.noteIn(regions);
+    assertTrue(regions.holdsOnlyTextOrNull(TEXT));
+    regions.close();
   }
 
   @Test

@@ -238,6 +238,7 @@ public enum PageKind {
     private static void readSlotKindsOfChunkedBody(final SlotKindsScratch slotKinds, final BytesIn<?> source,
         final int populatedCount) {
       if (source.remaining() < META_FRAME_HEAD_BYTES) {
+        slotKinds.clear();
         return;
       }
       source.readInt(); // decoded length
@@ -350,7 +351,6 @@ public enum PageKind {
           ? SlotKindsScratch.get()
           : null;
       if (slotKinds != null) {
-        slotKinds.clear();
         if (chunkedBody) {
           readSlotKindsOfChunkedBody(slotKinds, source, populatedCount);
         } else {
