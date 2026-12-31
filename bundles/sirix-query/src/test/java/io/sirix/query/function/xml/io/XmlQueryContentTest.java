@@ -444,6 +444,11 @@ final class XmlQueryContentTest {
     assertEquals(XmlContent.of(document), XmlContent.of(serialized("xn:doc('db','r')")));
   }
 
+  /** Pretty printing ends a line as the platform does; the documents here have no line break of their own. */
+  private static String withLineFeeds(final String written) {
+    return written.replace(System.lineSeparator(), "\n");
+  }
+
   @ParameterizedTest
   @CsvSource(delimiter = '|', ignoreLeadingAndTrailingWhitespace = false,
       value = {"<p>see <b>x</b> of</p>|<p>see <b>x</b> of</p>\\n", "<p><b/><i/>a</p>|<p><b/><i/>a</p>\\n",
@@ -453,7 +458,7 @@ final class XmlQueryContentTest {
   @Verifies("JAPI-319")
   void prettyPrintingAddsNothingToASentence(final String document, final String expected) throws IOException {
     run("xn:load('db','r','" + source(document) + "')");
-    assertEquals(expected.replace("\\n", "\n"), result("xn:doc('db','r')", true));
+    assertEquals(expected.replace("\\n", "\n"), withLineFeeds(result("xn:doc('db','r')", true)));
   }
 
   /** A node a query builds is written by the same rule as a stored one. */
@@ -465,8 +470,8 @@ final class XmlQueryContentTest {
   @Verifies("JAPI-319")
   void aBuiltNodeIsPrettyPrintedLikeAStoredOne(final String node, final String expected) throws IOException {
     run("xn:load('db','r','" + source(node) + "')");
-    assertEquals(expected.replace("\\n", "\n"), result(node, true));
-    assertEquals(expected.replace("\\n", "\n"), result("xn:doc('db','r')", true));
+    assertEquals(expected.replace("\\n", "\n"), withLineFeeds(result(node, true)));
+    assertEquals(expected.replace("\\n", "\n"), withLineFeeds(result("xn:doc('db','r')", true)));
   }
 
   /** Nodes among other items, in both forms of the output. */
