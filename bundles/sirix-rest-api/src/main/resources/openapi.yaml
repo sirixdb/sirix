@@ -73,7 +73,7 @@ info:
 
     An XML document may carry a document type definition, in a query and in a
     request body. Its internal subset is applied: declared entities, attribute
-    defaults, attribute types and element content. Nothing the document names is
+    defaults and attribute types. Nothing the document names is
     ever opened. An external subset (unless the document says
     `standalone="yes"`), a reference to an external entity and whatever else is
     not supported or exceeds the bounds of expansion is refused with 400, and the

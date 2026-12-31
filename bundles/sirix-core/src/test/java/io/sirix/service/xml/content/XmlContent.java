@@ -64,7 +64,8 @@ public final class XmlContent {
 
   /**
    * A document that says little itself: its declarations supply attributes, texts and an element, and
-   * change a value.
+   * change a value. They say too that the root holds elements only; its white space is content all the
+   * same.
    */
   public static final String DECLARED = """
       <!DOCTYPE law [<!-- not content --><?not content?>
@@ -78,8 +79,12 @@ public final class XmlContent {
   /** The items of {@link #DECLARED}, written down without the help of a parser. */
   public static final List<String> DECLARED_ITEMS =
       List.of("element law {} [xmlns:x=|u:x|] [date {}=|2026|, lang {}=|de|, x:kind {u:x}=|act|]",
-          "element part {} [] [title {}=|\u00A7|]", "text |see \u00A7 5 |", "element i {} [] []", "text |old|", "end",
-          "text | of|", "end", "end");
+          "text |\\n  |", "element part {} [] [title {}=|\u00A7|]", "text |see \u00A7 5 |", "element i {} [] []", "text |old|", "end",
+          "text | of|", "end", "text |\\n|", "end");
+
+  /** What {@code dropWhitespaceOnlyText} leaves of them. */
+  public static final List<String> DECLARED_ITEMS_WITHOUT_WHITE_SPACE =
+      DECLARED_ITEMS.stream().filter(item -> !item.equals("text |\\n  |") && !item.equals("text |\\n|")).toList();
 
   /** A document that every way in must refuse, and what the refusal must name. */
   public record Refused(String document, String named) {
@@ -295,15 +300,11 @@ public final class XmlContent {
 
     private boolean inDocumentType;
 
-    /** Whether the run holds more than white space that the declared content model makes no content. */
-    private boolean runIsContent;
-
     private void endRun() {
-      if (!run.isEmpty() && runIsContent) {
+      if (!run.isEmpty()) {
         items.add(text(run.toString()));
       }
       run.setLength(0);
-      runIsContent = false;
     }
 
     @Override
@@ -334,9 +335,9 @@ public final class XmlContent {
     @Override
     public void characters(final char[] characters, final int start, final int length) {
       run.append(characters, start, length);
-      runIsContent = true;
     }
 
+    /** The parser names white space in declared element content; it is a text all the same. */
     @Override
     public void ignorableWhitespace(final char[] characters, final int start, final int length) {
       run.append(characters, start, length);
@@ -345,11 +346,6 @@ public final class XmlContent {
     @Override
     public void skippedEntity(final String name) throws SAXException {
       throw new SAXException("The entity '" + name + "' is not declared.");
-    }
-
-    @Override
-    public void startCDATA() {
-      runIsContent = true;
     }
 
     @Override

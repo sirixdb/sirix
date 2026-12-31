@@ -67,35 +67,40 @@ final class XmlDocumentTypeQueryTest {
   }
 
   private List<String> stored(final Way way, final String document) throws IOException {
+    return stored(way, document, "");
+  }
+
+  /** @param option the options object of the call with a comma before it, for the ways that take one */
+  private List<String> stored(final Way way, final String document, final String option) throws IOException {
     final Path stores = directory.resolve("stores" + this.stores++);
     final File file = Files.writeString(directory.resolve("source.xml"), document).toFile();
     final String source = file.toURI().toString();
     String resource = "r";
     try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(stores).build()) {
       switch (way) {
-        case LOAD -> run(store, "xn:load('db','r','" + source + "')");
+        case LOAD -> run(store, "xn:load('db','r','" + source + "'" + option + ")");
         case LOAD_BESIDE -> {
           run(store, "xn:store('db','other',<o/>)");
-          run(store, "xn:load('db','r','" + source + "')");
+          run(store, "xn:load('db','r','" + source + "'" + option + ")");
         }
         case REPLACE -> {
           run(store, "xn:store('db','r',<o/>)");
-          run(store, "xn:replace-resource-from('db','r','" + source + "')");
+          run(store, "xn:replace-resource-from('db','r','" + source + "'" + option + ")");
         }
         case IMPORT_FILE -> {
           run(store, "xn:store('db','r',<o/>)");
-          run(store, "xn:import('db','r','" + file + "')");
+          run(store, "xn:import('db','r','" + file + "'" + option + ")");
         }
         case IMPORT_TEXT -> {
           run(store, "xn:store('db','r',<o/>)");
-          run(store, "xn:import('db','r'," + literal(document) + ")");
+          run(store, "xn:import('db','r'," + literal(document) + option + ")");
         }
         case BIT_LOAD -> {
           run(store, "bit:load('db','" + source + "')");
           resource = "resource1";
         }
         case BIT_PARSE -> run(store, "xn:store('db','r',bit:parse(" + literal(document) + "))");
-        case STORE -> store.create("db", "r", new XmlDocumentParser(document));
+        case STORE -> store.create("db", "r", new XmlDocumentParser(document, !option.isEmpty()));
         case STORE_PARSER -> store.create("db", "r", new DocumentParser(document));
         case STORE_BYTES -> store.create("db", "r", bytes(document));
         case STORE_FILE -> store.create("db", "r", new DocumentParser(file));
@@ -135,6 +140,14 @@ final class XmlDocumentTypeQueryTest {
   @EnumSource(Way.class)
   void theInternalSubsetDecidesTheContent(final Way way) throws IOException {
     assertEquals(XmlContent.DECLARED_ITEMS, stored(way, XmlContent.DECLARED));
+  }
+
+  /** White space between elements is content; the option leaves it out, declared or not (JAPI-318). */
+  @ParameterizedTest
+  @EnumSource(value = Way.class, names = {"LOAD", "LOAD_BESIDE", "REPLACE", "IMPORT_FILE", "IMPORT_TEXT", "STORE"})
+  void theOptionCoversWhiteSpaceInDeclaredElementContent(final Way way) throws IOException {
+    assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE,
+        stored(way, XmlContent.DECLARED, ",{'dropWhitespaceOnlyText':true()}"));
   }
 
   /** Neither the file nor the server is asked, and the file's content is in no message. */

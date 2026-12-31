@@ -6,7 +6,7 @@ section: Fixed
   document could store the content of a server's file or make the server fetch an address. The library,
   `xn:import`, REST and the command line left declared attribute defaults out without a message. All of
   them now apply the internal subset as XML 1.0 demands (entities, attribute defaults, normalization by
-  type, element content) and bound its expansion. An external subset without `standalone="yes"`, a
+  type) and bound its expansion. An external subset without `standalone="yes"`, a
   reference to an external or undeclared entity, and attributes of the types `ENTITY` and `NOTATION` are
   refused by name. XML queries over REST and the MCP server accept documents with an internal subset. A
   refused XML document in a REST request is answered with 400 and the reason instead of 500

@@ -167,8 +167,6 @@ public final class XmlDocumentReaders {
     factory.setXMLResolver(refusal);
     factory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
     factory.setProperty("http://java.sun.com/xml/stream/properties/ignore-external-dtd", true);
-    // White space in a CDATA section is content also where a declaration makes other white space none.
-    factory.setProperty("http://java.sun.com/xml/stream/properties/report-cdata-event", true);
     for (final Map.Entry<String, Object> bound : DocumentTypeDeclarations.PARSER_BOUNDS.entrySet()) {
       factory.setProperty(bound.getKey(), bound.getValue());
     }

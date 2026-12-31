@@ -74,6 +74,8 @@ final class XmlContentToolTest {
     final String document = "<!-- a -->\n<p>\n  <b> x </b> </p>\n<?c d?>";
     assertThat(create(Map.of("data", document, "dropWhitespaceOnlyText", true)).isError()).isFalse();
     assertThat(stored()).isEqualTo(XmlContent.of("<!-- a --><p><b> x </b></p><?c d?>"));
+    assertThat(create(Map.of("data", XmlContent.DECLARED, "dropWhitespaceOnlyText", true)).isError()).isFalse();
+    assertThat(stored()).isEqualTo(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE);
     assertThat(create(Map.of("data", document, "dropWhitespaceOnlyText", false)).isError()).isFalse();
     assertThat(stored()).isEqualTo(XmlContent.of(document));
   }

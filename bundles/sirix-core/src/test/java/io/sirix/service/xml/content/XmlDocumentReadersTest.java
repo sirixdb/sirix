@@ -67,8 +67,8 @@ final class XmlDocumentReadersTest {
       final String declared = declarations + "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes
           + " n='  x   y '>&t;</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'/>\tlast word </q:p>";
       final String supplied = " q:z='zz' d=' x ' q:e='y' xml:lang='de'";
-      final String same = "<q:p xmlns:q='u'" + attributes + "><b" + attributes.toString().replace("w0=' 0 '", "w0='0'")
-          + " n='x y'" + supplied + ">one<c/>two</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --><b xmlns='v' q:e='own'"
+      final String same = "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes.toString().replace("w0=' 0 '", "w0='0'")
+          + " n='x y'" + supplied + ">one<c/>two</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'"
           + " q:z='zz' d=' x ' xml:lang='de'/>\tlast word </q:p>";
       assertEquals(described(XmlDocumentReaders.open(same)), described(XmlDocumentReaders.open(declared)));
     }

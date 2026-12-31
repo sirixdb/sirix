@@ -64,13 +64,21 @@ final class XmlDocumentTypeTest {
   }
 
   private List<String> stored(final Way way, final String document) throws IOException, XMLStreamException {
+    return stored(way, document, false);
+  }
+
+  /** The program has no option; every other way can leave out the text of white space only. */
+  private List<String> stored(final Way way, final String document, final boolean dropWhitespaceOnlyText)
+      throws IOException, XMLStreamException {
     final Path target = directory.resolve("database" + databases++);
     if (way == Way.PROGRAM) {
       XmlShredder.main(file(document).toString(), target.toString());
     } else if (way == Way.IMPORT) {
-      new FMSEImport().shredder(file(document), target);
+      try (final FileInputStream input = new FileInputStream(file(document).toFile())) {
+        new FMSEImport().shredder(chosen(XmlShredder.createFileReader(input), dropWhitespaceOnlyText), target);
+      }
     } else {
-      load(way, document, target);
+      load(way, document, target, dropWhitespaceOnlyText);
     }
     return stored(target);
   }
@@ -82,19 +90,26 @@ final class XmlDocumentTypeTest {
     }
   }
 
-  private void load(final Way way, final String document, final Path target) throws IOException {
+  private static XMLEventReader chosen(final XMLEventReader reader, final boolean dropWhitespaceOnlyText) {
+    return dropWhitespaceOnlyText
+        ? XmlShredder.dropWhitespaceOnlyText(reader)
+        : reader;
+  }
+
+  private void load(final Way way, final String document, final Path target, final boolean dropWhitespaceOnlyText)
+      throws IOException {
     Databases.createXmlDatabase(new DatabaseConfiguration(target));
     try (final var database = Databases.openXmlDatabase(target)) {
       database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
       try (final XmlResourceSession session = database.beginResourceSession(RESOURCE);
           final XmlNodeTrx writer = session.beginNodeTrx();
           final FileInputStream input = new FileInputStream(file(document).toFile())) {
-        writer.insertSubtreeAsFirstChild(switch (way) {
+        writer.insertSubtreeAsFirstChild(chosen(switch (way) {
           case STRING -> XmlShredder.createStringReader(document);
           case STREAM ->
             XmlShredder.createStreamReader(new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)));
           default -> XmlShredder.createFileReader(input);
-        });
+        }, dropWhitespaceOnlyText));
       }
     }
   }
@@ -182,19 +197,56 @@ final class XmlDocumentTypeTest {
       "<!ENTITY % i '<!ATTLIST p a CDATA \"d\">'><!ENTITY % o '&#37;i;<!ENTITY e \"x\">'>%o;=><p>&e;</p>=><p a='d'>x</p>",
       // declarations nobody uses
       "<!ENTITY e SYSTEM 'no'><!ENTITY % f SYSTEM 'no'><!NOTATION n PUBLIC 'n'><!ENTITY g SYSTEM 'no' NDATA n>=><p/>=><p/>",
-      "<!ENTITY a '&b;'><!ENTITY b '&a;'><!ATTLIST p s ENTITY #IMPLIED>=><p/>=><p/>",
-      // white space where elements only are declared
-      "<!ELEMENT p (b?,c*)>=><p> <b> </b>\\n<!-- --> <c/>&#32;</p>=><p><b> </b><!-- --><c/></p>",
-      "<!ELEMENT p (b)+>=><p> <b/> x <b/> y&#32;</p>=><p><b/> x <b/> y </p>",
-      "<!ELEMENT p (b)><!ENTITY e ' '>=><p>&e;<b/> <![CDATA[ ]]> </p>=><p><b/>   </p>",
-      "<!ELEMENT p ANY><!ELEMENT q (#PCDATA|b)*><!ELEMENT r EMPTY><!ATTLIST s a CDATA #IMPLIED>"
-          + "=><p> <q> <b/> </q> <r> </r> <s> </s> <t> </t></p>=><p> <q> <b/> </q> <r> </r> <s> </s> <t> </t></p>",
-      "<!ELEMENT x:p (b)>=><p xmlns:x='u'> <x:p> <p> </p> </x:p> </p>=><p xmlns:x='u'> <x:p><p> </p></x:p> </p>",
-      "<!ELEMENT p (p|b)*>=><p> <p> <b> </b> </p> <b> </b> </p>=><p><p><b> </b></p><b> </b></p>"})
+      "<!ENTITY a '&b;'><!ENTITY b '&a;'><!ATTLIST p s ENTITY #IMPLIED>=><p/>=><p/>"})
   void declarationsAreApplied(final String declarations, final String content, final String same)
       throws IOException, XMLStreamException {
     final String document = "<!DOCTYPE p [" + declarations + "]>" + content;
     assertEquals(XmlContent.of(same), stored(Way.STRING, document.replace("\\n", "\n").replace("\\t", "\t")));
+  }
+
+  /**
+   * White space is content whatever the declarations say about the element, with xml:space or without
+   * it, and only the option leaves it out (JAPI-318).
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', ignoreLeadingAndTrailingWhitespace = false, value = {
+      "<!ELEMENT p (b?,c*)>|<p> <b> </b>\\n<!-- --> <c/>&#32;</p>|<p><b/><!-- --><c/></p>",
+      "<!ELEMENT p (b)+>|<p> <b/> x <b/> y&#32;</p>|<p><b/> x <b/> y </p>",
+      "<!ELEMENT p (b)><!ENTITY e ' '>|<p>&e;<b/> <![CDATA[ ]]> </p>|<p><b/></p>",
+      "<!ELEMENT p (b)><!ENTITY e '\\t<b> </b> '>|<p>&e;</p>|<p><b/></p>",
+      "<!ELEMENT p (b)>|<p xml:space='default'> <b/> </p>|<p xml:space='default'><b/></p>",
+      "<!ELEMENT p (b)>|<p xml:space='preserve'> <b/> </p>|<p xml:space='preserve'> <b/> </p>",
+      "<!ELEMENT p (b)><!ATTLIST p xml:space (default\\u007Cpreserve) 'preserve'>|<p>\\n<b> </b></p>"
+          + "|<p xml:space='preserve'>\\n<b> </b></p>",
+      "<!ELEMENT p ANY><!ELEMENT q (#PCDATA\\u007Cb)*><!ELEMENT r EMPTY>"
+          + "|<p> <q> <b/> </q> <r> </r> <s> </s></p>|<p><q><b/></q><r/><s/></p>",
+      "<!ELEMENT x:p (b)>|<p xmlns:x='u'> <x:p> <p> </p> </x:p> </p>|<p xmlns:x='u'><x:p><p/></x:p></p>"})
+  void whiteSpaceInDeclaredElementContentIsContent(final String declarations, final String content,
+      final String dropped) throws IOException, XMLStreamException {
+    final String given = lines("<!DOCTYPE p [" + declarations + "]>" + content);
+    // The same elements, with the attribute the declaration supplies and without the declarations.
+    final String same = lines((declarations.contains("ATTLIST")
+        ? content.replace("<p>", "<p xml:space='preserve'>")
+        : content).replace("&e;", declarations.contains("<b>")
+            ? "\\t<b> </b> "
+            : " "));
+    for (final Way way : Way.values()) {
+      assertEquals(XmlContent.of(same), stored(way, given), way.name());
+      if (way != Way.PROGRAM) {
+        assertEquals(XmlContent.of(lines(dropped)), stored(way, given, true), way.name());
+      }
+    }
+    assertEquals(XmlContent.of(same), XmlContent.of(given), "the model");
+  }
+
+  private static String lines(final String text) {
+    return text.replace("\\n", "\n").replace("\\t", "\t").replace("\\u007C", "|");
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = Way.class, names = "PROGRAM", mode = EnumSource.Mode.EXCLUDE)
+  void theOptionCoversWhiteSpaceInDeclaredElementContent(final Way way) throws IOException, XMLStreamException {
+    assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored(way, XmlContent.DECLARED, true));
   }
 
   /** With {@code standalone="yes"} the document says that the subset changes nothing (2.9). */

@@ -88,6 +88,10 @@ internal class XmlContentCommandTest {
             val part = if (name == "dropped") "<q><r/></q>" else "<q>\n<r/> </q>"
             assertEquals(XmlContent.of(expected.replace("<p>", "<p>$part")), stored(database), name)
         }
+        val declared = directory.resolve("declared")
+        parseArgs(arrayOf("-l", declared.toString(), "create", "xml", "-r", RESOURCE, "-d", XmlContent.DECLARED,
+            OPTION, "true"))!!.execute()
+        assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored(declared))
     }
 
     @ParameterizedTest

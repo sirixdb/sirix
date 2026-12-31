@@ -81,7 +81,7 @@ reader for all ways in, so the table has one column.
 | Item | A load |
 |---|---|
 | Text, white space at its ends included | kept |
-| Text of white space only, inside the root | kept; left out with `dropWhitespaceOnlyText`, and where a DTD in the document declares element content |
+| Text of white space only, inside the root | kept, also where a DTD declares element content; left out with `dropWhitespaceOnlyText` |
 | White space outside the root of a whole document | not content: XML 1.0, `Misc` |
 | Comment or processing instruction before, inside or after the root | kept, an empty comment too |
 | Characters in a CDATA section, character references, `&amp;` and its kind | kept as characters |
@@ -158,6 +158,14 @@ the parser of the JDK that ignores definitions, as `XmlShredder` configured it b
 | `BufferedReader` of a program | 41,680 | 40,616 | 1,760 | 1,760 |
 | `BufferedInputStream` of a program | 33,728 | 32,144 | 1,785 | 1,785 |
 
+### White space in declared element content
+
+It is kept, and `dropWhitespaceOnlyText` leaves it out as it does all white space between elements.
+**The maintainer decided this on 31 December 2026**: one rule holds for every document, and XML 1.0
+(2.10) asks a processor to pass every character on. The first version of this reader left such white
+space out, as the query loader did before it, because the XQuery data model takes it for no content. The
+price of keeping it is that of every indentation (see [The default](#the-default)).
+
 ### Choices, and the price of the other ones
 
 These choices were made with the implementation; a maintainer could decide each of them differently.
@@ -168,10 +176,6 @@ These choices were made with the implementation; a maintainer could decide each 
   standalone. Ignoring the subset instead would load them unchanged, and a document whose defaults
   stand there would lose them without a word. An option to ignore it could be added later without
   breaking anything.
-- **White space where element content is declared is left out**, also under `xml:space="preserve"`. The
-  XQuery data model says so, and the query loader did it before. Library loads kept it. Keeping it
-  everywhere would bring the document back more exactly, but would store what the document itself
-  declares to be no content.
 - **A namespace declaration that only the definition supplies is refused.** Applying it would be
   exact for the names below it, but the reader of the JDK resolves names before the default is
   known, so the load would need a namespace resolution of its own.

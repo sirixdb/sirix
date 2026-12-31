@@ -134,6 +134,10 @@ class XmlContentRestTest {
                 assertTrue(created.statusCode() in 200..201, created.bodyAsString())
                 assertEquals(XmlContent.of(expected), stored(name), name)
             }
+            val declared = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "declared",
+                "dropWhitespaceOnlyText=true", XmlContent.DECLARED)
+            assertTrue(declared.statusCode() in 200..201, declared.bodyAsString())
+            assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored("declared"))
         }
     }
 

@@ -2,7 +2,6 @@ package io.sirix.service.xml.shredder;
 
 import io.sirix.service.xml.shredder.DocumentTypeDeclarations.DeclaredAttribute;
 import io.sirix.service.xml.shredder.DocumentTypeDeclarations.DeclaredElement;
-import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
 
@@ -17,8 +16,8 @@ import java.util.Objects;
 
 /**
  * Reports the content of a document as its document type definition decides it (JAPI-320): with the
- * declared attributes that a start tag does not write, with attribute values normalized by their
- * declared type, and without the white space of elements that hold elements only.
+ * declared attributes that a start tag does not write, and with attribute values normalized by their
+ * declared type.
  *
  * <p>
  * Only a document with a document type declaration is read through this class.
@@ -27,9 +26,6 @@ import java.util.Objects;
 final class DeclaredContentReader extends StreamReaderDelegate {
 
   private final DocumentTypeDeclarations declarations;
-
-  /** For each open element whether it holds elements only. */
-  private final BooleanArrayList elementContent = new BooleanArrayList();
 
   /** The number of attributes the start tag writes. */
   private int written;
@@ -44,9 +40,6 @@ final class DeclaredContentReader extends StreamReaderDelegate {
 
   private @Nullable String[] suppliedNamespaces = new String[8];
 
-  /** A run of text in an element that holds elements only; the parser stands behind it already. */
-  private @Nullable String run;
-
   private long allowance = DocumentTypeDeclarations.SUPPLIED_CHARACTERS;
 
   DeclaredContentReader(final XMLStreamReader parser, final DocumentTypeDeclarations declarations) {
@@ -56,25 +49,17 @@ final class DeclaredContentReader extends StreamReaderDelegate {
 
   @Override
   public int next() throws XMLStreamException {
-    int event;
-    if (run == null) {
-      event = super.next();
-    } else {
-      run = null;
-      event = super.getEventType();
-    }
-    if (isText(event) && !elementContent.isEmpty() && elementContent.topBoolean()) {
-      event = gatherRun(event);
-    }
+    final int event = super.next();
     if (event == XMLStreamConstants.START_ELEMENT) {
       startElement();
-    } else if (event == XMLStreamConstants.END_ELEMENT) {
-      elementContent.popBoolean();
     }
     return reported(event);
   }
 
-  /** Text is text for the consumer, whatever the parser takes it for. */
+  /**
+   * Text is text for the consumer, whatever the parser takes it for: a CDATA section, or white space
+   * where the declarations expect elements only (JAPI-318).
+   */
   private static int reported(final int event) {
     return isText(event)
         ? XMLStreamConstants.CHARACTERS
@@ -86,27 +71,8 @@ final class DeclaredContentReader extends StreamReaderDelegate {
         || event == XMLStreamConstants.SPACE;
   }
 
-  /** Reads a whole run of text. Returns the event behind it if the run is no content. */
-  private int gatherRun(final int first) throws XMLStreamException {
-    final StringBuilder text = new StringBuilder();
-    boolean content = false;
-    int event = first;
-    do {
-      final String part = super.getText();
-      content |= event == XMLStreamConstants.CDATA || !WhitespaceOnlyTextFilter.isWhitespace(part);
-      text.append(part);
-      event = super.next();
-    } while (isText(event));
-    if (!content) {
-      return event;
-    }
-    run = text.toString();
-    return XMLStreamConstants.CHARACTERS;
-  }
-
   private void startElement() throws XMLStreamException {
     final DeclaredElement element = declarations.element(super.getPrefix(), super.getLocalName());
-    elementContent.push(element != null && element.elementContent);
     allowance += DocumentTypeDeclarations.SUPPLIED_CHARACTERS_PER_ELEMENT;
     supplied = 0;
     // The parser adds declared attributes of its own behind the written ones, not always and without
@@ -342,67 +308,11 @@ final class DeclaredContentReader extends StreamReaderDelegate {
         : tokens.toString();
   }
 
-  // ---------------------------------------------------------------- the gathered run
+  // ---------------------------------------------------------------- text
 
   @Override
   public int getEventType() {
-    return run == null
-        ? reported(super.getEventType())
-        : XMLStreamConstants.CHARACTERS;
-  }
-
-  @Override
-  public boolean hasNext() throws XMLStreamException {
-    return run != null || super.hasNext();
-  }
-
-  @Override
-  public String getText() {
-    return run == null
-        ? super.getText()
-        : run;
-  }
-
-  @Override
-  public char[] getTextCharacters() {
-    return run == null
-        ? super.getTextCharacters()
-        : run.toCharArray();
-  }
-
-  @Override
-  public int getTextCharacters(final int sourceStart, final char[] target, final int targetStart, final int length)
-      throws XMLStreamException {
-    if (run == null) {
-      return super.getTextCharacters(sourceStart, target, targetStart, length);
-    }
-    final int copied = Math.min(length, run.length() - sourceStart);
-    run.getChars(sourceStart, sourceStart + copied, target, targetStart);
-    return copied;
-  }
-
-  @Override
-  public int getTextStart() {
-    return run == null
-        ? super.getTextStart()
-        : 0;
-  }
-
-  @Override
-  public int getTextLength() {
-    return run == null
-        ? super.getTextLength()
-        : run.length();
-  }
-
-  @Override
-  public boolean hasText() {
-    return run != null || super.hasText();
-  }
-
-  @Override
-  public boolean hasName() {
-    return run == null && super.hasName();
+    return reported(super.getEventType());
   }
 
   @Override
@@ -411,20 +321,13 @@ final class DeclaredContentReader extends StreamReaderDelegate {
   }
 
   @Override
-  public boolean isStartElement() {
-    return run == null && super.isStartElement();
-  }
-
-  @Override
-  public boolean isEndElement() {
-    return run == null && super.isEndElement();
+  public boolean hasText() {
+    return isCharacters() || super.hasText();
   }
 
   @Override
   public boolean isWhiteSpace() {
-    return run == null
-        ? super.isWhiteSpace()
-        : WhitespaceOnlyTextFilter.isWhitespace(run);
+    return isCharacters() && WhitespaceOnlyTextFilter.isWhitespace(getText());
   }
 
   @Override

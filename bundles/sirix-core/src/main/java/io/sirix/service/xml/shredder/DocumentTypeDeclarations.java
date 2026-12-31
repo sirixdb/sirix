@@ -132,11 +132,6 @@ final class DocumentTypeDeclarations {
 
     private final @Nullable DeclaredElement next;
 
-    /** Whether the content model holds elements only, so that white space is no content. */
-    boolean elementContent;
-
-    private boolean modelDeclared;
-
     private DeclaredAttribute[] attributes = NO_ATTRIBUTES;
 
     private int attributeCount;
@@ -303,15 +298,6 @@ final class DocumentTypeDeclarations {
             + "\"). SirixDB reads nothing outside the document, so it cannot tell which attributes and entities the "
             + "subset declares. Leave its identifier out, or declare standalone=\"yes\" if the document does not "
             + "depend on it.");
-      }
-    }
-
-    @Override
-    public void elementDecl(final String name, final String model) {
-      final DeclaredElement element = declared().elementToDeclare(name);
-      if (!element.modelDeclared) {
-        element.modelDeclared = true;
-        element.elementContent = model.startsWith("(") && !model.startsWith("(#PCDATA");
       }
     }
 
