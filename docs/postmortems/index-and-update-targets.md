@@ -19,6 +19,7 @@
 - Regression test: `IndexUpdatesTest` and `IndexUpdatesPropertyTest`. In the commit before this one, which already
   has QRY-940, five of their 15 cases failed, the property on its first document.
 - Seen and left: `delete json D[1].t[]` and `replace json value of D[1].t[] with 5` end with a `NullPointerException`
-  in Brackit, with an index and without one, because the position is absent. `rename json` of a member of a number
-  ends with a `ClassCastException` there. Both change nothing in the document.
+  in Brackit, with an index and without one, because the position is absent. Both statements end with a
+  `ClassCastException` for a member of a value that is no object, such as `D[1].n.a` over a number; `rename json`
+  raises XUTY0008 there. None of them changes anything in the document.
 - Lesson: a rewrite of an expression asks who reads it ([lesson](../lessons.d/index-and-update-targets.md)).
