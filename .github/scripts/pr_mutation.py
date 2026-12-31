@@ -124,6 +124,8 @@ GENERATED_SHAPES = ('K1_NULL_CHECK_INTRINSIC', 'K2_STATE_MACHINE_ENTRY', 'K3_SUS
 # and discarded every finished mutant. The STREAM listener flushes each analysed class as it
 # arrives; the reporter falls back to it and tolerates a record torn by the kill (CONV-202).
 STREAM_FILE = 'mutations-stream.xml'
+# The classes PIT could not instrument, as the lane's agent recorded them beside PIT's report.
+UNINSTRUMENTED_FILE = 'uninstrumented.tsv'
 DAEMON_JVM_ARGS = '-Xmx2g'
 # CONV-206: the scheduled full-scope report mutates every line of the sources the default branch
 # changed within its window, which is stated in the report rather than fixed by the criterion.
@@ -707,11 +709,17 @@ def tally(elements):
             'detected': sum(element.get('detected') == 'true' for element in elements)}
 
 
-def read_report(path, index, allow_empty=False):
-    return build_report(ET.parse(path).getroot().findall('mutation'), index, allow_empty)
+def read_report(path, index, allow_empty=False, unmeasured=()):
+    return build_report(measured(ET.parse(path).getroot().findall('mutation'), unmeasured), index,
+                        allow_empty)
 
 
-def read_stream(path, index):
+def measured(mutations, unmeasured):
+    """The mutants outside the classes PIT could not instrument, whose statuses say nothing (CONV-205)."""
+    return [element for element in mutations if element.findtext('mutatedClass') not in unmeasured]
+
+
+def read_stream(path, index, unmeasured=()):
     """The statuses a killed run already recorded: whole records only, torn tail dropped.
 
     The STREAM listener writes one `mutation` element per line and flushes each analysed class, so
@@ -726,6 +734,7 @@ def read_stream(path, index):
             mutations.append(ET.fromstring(record.decode('utf-8')))
         except (UnicodeError, ET.ParseError):
             break  # only the last write can be torn; stop rather than read past it
+    mutations = measured(mutations, unmeasured)
     if not mutations:
         return None
     report = build_report(mutations, index)
@@ -1953,13 +1962,76 @@ def resolve_empty_scope(result, index, evidence):
     return True
 
 
-def attach_report(result, report, index, stream=None):
+def uninstrumented_classes(directory, module_root, index):
+    """Classes the lane agent recorded as uninstrumented, with their changed lines (CONV-205)."""
+    reasons = {}
+    path = directory / 'report' / UNINSTRUMENTED_FILE
+    for line in path.read_text(encoding='utf-8').splitlines():
+        name, separator, cause = line.partition('\t')
+        if not separator or not QUALIFIED_NAME.fullmatch(name) or not cause:
+            raise ValueError(f'invalid instrumentation record in {path}')
+        reasons.setdefault(name, cause)
+    return {name: {'reason': cause, 'changed_lines': changed_class_lines(module_root, name, index)}
+            for name, cause in reasons.items()}
+
+
+def recorded_instrumentation(record):
+    """Validate the persisted class failure contract before reusing a part's evidence."""
+    rejections = record.get('completion_rejections', {})
+    if (not isinstance(rejections, dict)
+            or any(not isinstance(fact, str) or not isinstance(cause, str)
+                   for fact, cause in rejections.items())):
+        raise ValueError('invalid recorded completion rejections')
+    failures = record.get('uninstrumented', {})
+    if not isinstance(failures, dict):
+        raise ValueError('invalid recorded instrumentation failures')
+    for name, failure in failures.items():
+        if (not isinstance(name, str) or not QUALIFIED_NAME.fullmatch(name)
+                or not isinstance(failure, dict) or not isinstance(failure.get('reason'), str)
+                or not failure['reason'] or 'changed_lines' not in failure
+                or not (failure.get('changed_lines') is None
+                        or isinstance(failure['changed_lines'], list)
+                        and all(type(line) is int and line > 0 for line in failure['changed_lines']))):
+            raise ValueError('invalid recorded instrumentation failures')
+    return failures
+
+
+def changed_class_lines(module_root, name, index):
+    """The changed lines a compiled class has code on, or None when its class file is not there."""
+    for language in ('java', 'kotlin'):
+        path = module_root / f'build/classes/{language}/main' / (name.replace('.', '/') + '.class')
+        if path.is_file():
+            _, source, methods = read_class(path.read_bytes())
+            changed = index.get((name.rpartition('.')[0], source), set())
+            return sorted(changed & set().union(*methods.values()))
+    return None
+
+
+def refuse_uninstrumented(result, unmeasured, restrict):
+    """Name what PIT could not instrument; a class with changed lines leaves the module unmeasured."""
+    result['uninstrumented'] = unmeasured
+    lost = [name for name, record in sorted(unmeasured.items())
+            if not restrict or record['changed_lines'] != []]
+    if not lost:
+        return
+    message = ('PIT could not instrument '
+               + '; '.join(f"{name} ({unmeasured[name]['reason']})" for name in lost)
+               + ', so no test result says anything about the changed lines there. '
+                 'The mutants PIT lists for it as not covered are left out')
+    if result['state'] == 'complete':
+        result.update(state='not measured', error=message)
+    elif message not in result.get('error', ''):
+        result['error'] = '. '.join(filter(None, (result.get('error'), message)))
+    result.setdefault('completion_rejections', {})['uninstrumented'] = COMPLETION_FACTS['uninstrumented']
+
+
+def attach_report(result, report, index, stream=None, unmeasured=()):
     empty_report = False
     try:
         empty_report = not report.exists() or report.stat().st_size == 0
         if not empty_report:
-            parsed = read_report(report, index, allow_empty=True)
-            empty_report = parsed['total'] == 0
+            parsed = read_report(report, index, allow_empty=True, unmeasured=unmeasured)
+            empty_report = parsed['total'] == 0 and not unmeasured
             if not empty_report:
                 result['_report_valid'] = True
                 result.update(parsed)
@@ -1972,7 +2044,7 @@ def attach_report(result, report, index, stream=None):
     # run with a malformed report is incomplete, as it always was.
     if result['state'] != 'complete' and stream is not None and stream.exists():
         try:
-            recovered = read_stream(stream, index)
+            recovered = read_stream(stream, index, unmeasured)
         except (OSError, ValueError) as stream_error:
             result['stream_error'] = str(stream_error)
     if recovered:
@@ -1994,12 +2066,13 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     directory.mkdir(parents=True, exist_ok=True)
     report = directory / 'report/mutations.xml'
     stream = directory / 'report' / STREAM_FILE
+    uninstrumented = directory / 'report' / UNINSTRUMENTED_FILE
     census = directory / CENSUS_FILE
     generated = directory / GENERATED_CENSUS_FILE
     index, executed = {}, False
     try:
         # Never attach cached/rerun output to a new selection, even when mapping fails.
-        for stale in (report, stream, census, generated):
+        for stale in (report, stream, census, generated, uninstrumented):
             if stale.exists():
                 stale.unlink()
         index = changed_line_index(root / 'bundles' / DIRECTORIES[module], lines)
@@ -2021,7 +2094,7 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     except (OSError, ValueError, IndexError, struct.error) as error:
         result.update(state='error', error=str(error))
     result['executed'] = executed
-    return attach_evidence(result, directory, index, restrict)
+    return attach_evidence(result, directory, index, restrict, root / 'bundles' / DIRECTORIES[module])
 
 
 def pit_completed_without_mutants(log):
@@ -2044,11 +2117,28 @@ def pit_completed_without_mutants(log):
     return statistics == [0] or not statistics and prescan and skipped
 
 
-def attach_evidence(result, directory, index, restrict):
+def attach_evidence(result, directory, index, restrict, module_root):
     """Read what one PIT run left in `directory` into its result: statuses, censuses, completion."""
     executed = result['executed']
-    empty_report = attach_report(result, directory / 'report/mutations.xml', index,
-                                 directory / 'report' / STREAM_FILE)
+    unmeasured = dict(recorded_instrumentation(result))
+    try:
+        current = uninstrumented_classes(directory, module_root, index)
+    except (OSError, ValueError, UnicodeError) as error:
+        message = f'Instrumentation record unavailable or invalid: {reason(error)}'
+        result.setdefault('completion_rejections', {})['instrumentation_record'] = message
+        if result['state'] == 'complete':
+            result.update(state='not measured', error=message)
+        if (executed is True or (directory / 'report/mutations.xml').exists()
+                or (directory / 'report' / STREAM_FILE).exists()):
+            result.update(build_report([], index, allow_empty=True))
+        empty_report = False
+    else:
+        current.update(unmeasured)
+        unmeasured = current
+        empty_report = attach_report(result, directory / 'report/mutations.xml', index,
+                                     directory / 'report' / STREAM_FILE, unmeasured)
+    if unmeasured:
+        refuse_uninstrumented(result, unmeasured, restrict)
     if restrict:
         attach_census(result, directory / CENSUS_FILE, index)
     attach_generated(result, directory / GENERATED_CENSUS_FILE)
@@ -2371,7 +2461,8 @@ def run_part(root, output, seconds, blocking, part, only=(), skip=()):
 
 
 ANALYSIS_FIELDS = ('state', 'error', 'executed', 'targets', 'tests', 'unmapped', 'resolution',
-                   'mutants_per_class', 'restricted', 'excluded_tags', 'services')
+                   'mutants_per_class', 'restricted', 'excluded_tags', 'services',
+                   'uninstrumented', 'completion_rejections')
 
 
 def read_part(root, directory, expected, part, selected, scopes):
@@ -2395,7 +2486,8 @@ def read_part(root, directory, expected, part, selected, scopes):
             index = changed_line_index(root / 'bundles' / DIRECTORIES[module], part[module])
             result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
             result['_part_lines'] = index
-            result = attach_evidence(result, directory / module, index, restrict=True)
+            result = attach_evidence(result, directory / module, index, True,
+                                     root / 'bundles' / DIRECTORIES[module])
             if record['state'] == 'complete' and result['state'] == 'complete':
                 if type(record.get('total')) is not int or record['total'] != result['total']:
                     raise ValueError(f'{module}: report count differs from the completed part')
@@ -2585,6 +2677,7 @@ COMPLETION_FACTS = {
     'missing_artifacts': 'required artifacts or their scope metadata were not supplied',
     'sampled': 'a per-class mutant limit was applied',
     'invalid_evidence': 'recorded evidence failed validation',
+    'uninstrumented': 'PIT could not instrument a class with changed lines',
 }
 COMPLETION_JUDGEMENTS = (
     'acceptance', 'dispositioned_equivalent', 'dispositioned_out_of_lane',
@@ -2727,6 +2820,11 @@ def load_evidence(reports, censuses, index, sampled=False):
                     empty = (type(evidence.metadata.get('total')) is int
                              and evidence.metadata['total'] == 0 and path.stat().st_size == 0)
                     elements = [] if empty else ET.parse(path).getroot().findall('mutation')
+                    failures = recorded_instrumentation(evidence.metadata)
+                    if 'instrumentation_record' in evidence.metadata.get('completion_rejections', {}):
+                        elements = []
+                    else:
+                        elements = measured(elements, failures)
                     for element in elements:
                         changed, _ = classify_mutant(element, index)
                         evidence.records.append(mutant_record(element, changed == 'changed'))
