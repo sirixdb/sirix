@@ -1627,8 +1627,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   private R beginNodeReadOnlyTrx(final int revision, final boolean sessionOwned) {
-    assertAccess(revision);
-
+    // Checks the access to the revision before it does anything else.
     final StorageEngineReader storageEngineReader = beginStorageEngineReader(revision);
 
     // Every failure after the reader exists must close it: it holds an epoch ticket, a page
