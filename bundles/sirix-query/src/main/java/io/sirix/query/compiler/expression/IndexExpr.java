@@ -1,11 +1,11 @@
 package io.sirix.query.compiler.expression;
 
-import io.sirix.index.path.JsonPathText;
 import io.sirix.utils.ChildCounts;
 import io.sirix.utils.Utf8;
 
-import io.sirix.query.compiler.optimizer.walker.json.Paths;
 import io.sirix.query.function.jn.JNFun;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongArrays;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -15,6 +15,7 @@ import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
 import io.brackit.query.Tuple;
 import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.Bool;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.IntNumeric;
 import io.brackit.query.atomic.Numeric;
@@ -29,8 +30,6 @@ import io.sirix.node.SirixDeweyID;
 import java.util.Arrays;
 import java.time.Instant;
 import io.brackit.query.atomic.QNm;
-import io.brackit.query.compiler.AST;
-import io.brackit.query.compiler.XQ;
 import io.brackit.query.jdm.Expr;
 import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.Sequence;
@@ -50,18 +49,17 @@ import io.sirix.index.name.NameFilter;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.query.SirixQueryContext;
-import io.sirix.query.compiler.optimizer.walker.json.QueryPathSegment;
+import io.sirix.query.compiler.optimizer.walker.json.JsonSteps;
+import io.sirix.access.trx.node.IndexController;
+import io.sirix.index.path.PathFilter;
+import io.sirix.settings.Fixed;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonItemFactory;
 import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.query.json.JsonDBArray;
 import io.sirix.query.json.JsonDBObject;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -69,7 +67,6 @@ import java.util.Set;
 import org.jspecify.annotations.Nullable;
 
 import static java.util.Objects.requireNonNull;
-import static java.util.stream.Collectors.toSet;
 
 public final class IndexExpr implements Expr {
 
@@ -77,15 +74,19 @@ public final class IndexExpr implements Expr {
   private static final SequenceType INSTANT_REVISION_TYPE = new SequenceType(AtomicType.DATI, Cardinality.ZeroOrOne);
   private static final SequenceType INTEGER_REVISION_TYPE = new SequenceType(AtomicType.INT, Cardinality.ZeroOrOne);
 
+  /** In place of a position: the node itself is the item. */
+  private static final int THE_NODE = Integer.MAX_VALUE;
+
   private final String databaseName;
 
   private final String resourceName;
 
   private final int revision;
 
-  private final Map<IndexDef, List<Path<QNm>>> indexDefsToPaths;
-
   private final Map<String, Object> properties;
+
+  /** The steps to the indexed nodes; null for a CAS row source, which has its own properties. */
+  private final @Nullable JsonSteps steps;
 
   private final @Nullable Expr revisionOperand;
   private final @Nullable Expr fallback;
@@ -106,14 +107,12 @@ public final class IndexExpr implements Expr {
     databaseName = requiredProperty("databaseName", String.class);
     resourceName = requiredProperty("resourceName", String.class);
     revision = requiredProperty("revision", Integer.class);
-    // noinspection unchecked
-    indexDefsToPaths = properties.containsKey("casSourcePath")
-        ? Map.of()
-        : (Map<IndexDef, List<Path<QNm>>>) requiredProperty("indexDefs", Map.class);
-    negativePositionPrefix = properties.containsKey("casSourcePath")
+    steps = properties.containsKey("casSourcePath")
         ? null
-        : compileNegativePositionPrefix(
-            (Deque<QueryPathSegment>) requiredProperty("pathSegmentNamesToArrayIndexes", Deque.class));
+        : requiredProperty("steps", JsonSteps.class);
+    negativePositionPrefix = steps == null
+        ? null
+        : compileNegativePositionPrefix(steps);
   }
 
   private <T> T requiredProperty(final String name, final Class<T> type) {
@@ -133,223 +132,329 @@ public final class IndexExpr implements Expr {
 
     final var resourceSession = database.beginResourceSession(resourceName);
     final int resolvedRevision = resolveRevision((SirixQueryContext) ctx, tuple, resourceSession);
-    if (properties.containsKey("casSourcePath")) {
+    if (steps == null) {
       return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision);
     }
-    final JsonNodeReadOnlyTrx rtx;
+    final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
+    boolean retained = false;
     try {
-      rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
-    } catch (final Exception e) {
-      throw e;
-    }
-    try {
-      final var indexController = resourceSession.getRtxIndexController(resolvedRevision);
-      for (final IndexDef expected : indexDefsToPaths.keySet()) {
-        final IndexDef actual = indexController.getIndexes().getIndexDef(expected.getID(), expected.getType());
-        if (actual == null || !actual.hasSameDefinition(expected) || !supportsNumericQuery(actual)) {
-          rtx.close();
-          return requireNonNull(fallback).evaluate(ctx, tuple);
-        }
+      final var controller = resourceSession.getRtxIndexController(resolvedRevision);
+      final IndexDef expected = requiredProperty("indexDef", IndexDef.class);
+      final IndexDef actual = controller.getIndexes().getIndexDef(expected.getID(), expected.getType());
+      if (actual == null || !actual.hasSameDefinition(expected) || !supportsNumericQuery(actual)) {
+        rtx.close();
+        return requireNonNull(fallback).evaluate(ctx, tuple);
       }
-      var nodeKeys = new ArrayList<Long>();
-
-      final var indexType = requiredProperty("indexType", IndexType.class);
-      final var indexTypeToNodeKeys = new HashMap<IndexDef, List<Long>>();
-      @SuppressWarnings("unchecked")
-      final var pathSegmentNamesToArrayIndexes =
-          (Deque<QueryPathSegment>) requiredProperty("pathSegmentNamesToArrayIndexes", Deque.class);
-
       // Share omitted-count resolutions across every posting list, regardless of posting order.
       final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
-
-      for (final Map.Entry<IndexDef, List<Path<QNm>>> entrySet : indexDefsToPaths.entrySet()) {
-        final var pathStrings = entrySet.getValue().stream().map(JsonPathText::print).collect(toSet());
-
-        switch (indexType) {
-          case PATH -> {
-            final Iterator<NodeReferences> nodeReferencesIterator = indexController.openPathIndex(
-                rtx.getStorageEngineReader(), entrySet.getKey(), indexController.createPathFilter(pathStrings, rtx));
-
-            checkIfIndexNodeIsApplicable(resourceSession, rtx, pathSegmentNamesToArrayIndexes, nodeReferencesIterator,
-                nodeKeys, false, arrayLengths);
-          }
-          case CAS -> {
-            final var atomic = requiredProperty("atomic", Atomic.class);
-            final var comparisonType = requiredProperty("comparator", String.class);
-            final Atomic atomicUpperBound = (Atomic) properties.get("upperBoundAtomic");
-            final String comparisonUpperBound = (String) properties.get("upperBoundComparator");
-            final SearchMode searchMode = getSearchMode(comparisonType);
-
-            if (atomicUpperBound != null && comparisonUpperBound != null) {
-              final SearchMode searchModeUpperBound = getSearchMode(comparisonUpperBound);
-
-              if ((searchMode != SearchMode.GREATER && searchMode != SearchMode.GREATER_OR_EQUAL)
-                  || (searchModeUpperBound != SearchMode.LOWER && searchModeUpperBound != SearchMode.LOWER_OR_EQUAL)) {
-                throw new QueryException(JNFun.ERR_INVALID_ARGUMENT, new QNm("Search mode not supported."));
-              }
-
-              final var casFilter = new CASFilterRange(new HashSet<>(entrySet.getValue()), atomic, atomicUpperBound,
-                  searchMode == SearchMode.GREATER_OR_EQUAL, searchModeUpperBound == SearchMode.LOWER_OR_EQUAL,
-                  new JsonPCRCollector(rtx));
-
-              final Iterator<NodeReferences> nodeReferencesIterator =
-                  indexController.openCASIndex(rtx.getStorageEngineReader(), entrySet.getKey(), casFilter);
-
-              checkIfIndexNodeIsApplicable(resourceSession, rtx, pathSegmentNamesToArrayIndexes, nodeReferencesIterator,
-                  nodeKeys, false, arrayLengths);
-
-            } else {
-
-              final var casFilter =
-                  new CASFilter(new HashSet<>(entrySet.getValue()), atomic, searchMode, new JsonPCRCollector(rtx));
-
-              final Iterator<NodeReferences> nodeReferencesIterator =
-                  indexController.openCASIndex(rtx.getStorageEngineReader(), entrySet.getKey(), casFilter);
-
-              checkIfIndexNodeIsApplicable(resourceSession, rtx, pathSegmentNamesToArrayIndexes, nodeReferencesIterator,
-                  nodeKeys, false, arrayLengths);
-
-            }
-            indexTypeToNodeKeys.put(entrySet.getKey(), nodeKeys);
-            nodeKeys = new ArrayList<>();
-          }
-          case NAME -> {
-            final Iterator<NodeReferences> nodeReferencesIterator =
-                indexController.openNameIndex(rtx.getStorageEngineReader(), entrySet.getKey(),
-                    new NameFilter(Set.of(entrySet.getValue().get(entrySet.getValue().size() - 1).tail()), Set.of()));
-
-            checkIfIndexNodeIsApplicable(resourceSession, rtx, pathSegmentNamesToArrayIndexes, nodeReferencesIterator,
-                nodeKeys, true, arrayLengths);
-
-          }
-          default -> throw new IllegalStateException("Index type " + indexType + " not known");
-        }
-      }
-
-      final var sequence = new ArrayList<Item>();
-      final var jsonItemFactory = JsonItemFactory.INSTANCE;
-      final JsonNodeReadOnlyTrx itemTrx = new ThreadSafeJsonReadOnlyTrx(rtx);
-
-      switch (indexType) {
-        case PATH, NAME -> nodeKeys.forEach(nodeKey -> {
-          rtx.moveTo(nodeKey);
-          final Deque<Integer> arrayIndexes = pathSegmentNamesToArrayIndexes.getLast().arrayIndexes();
-          // iter#32 P2: fused OBJECT_NAMED_OBJECT (52) / OBJECT_NAMED_ARRAY (53) carry the
-          // OBJECT_KEY+nested-value pair on a single record. The legacy two-level pattern
-          // descended via moveToFirstChild to land on the OBJECT/ARRAY value; under fusion
-          // the indexed node IS already that value. Same applies for the primitive-fused
-          // OBJECT_NAMED_BOOLEAN/NUMBER/STRING/NULL (48-51) — JsonItemFactory dispatches on
-          // the fused kind and synthesises the typed atomic. Skip moveToFirstChild so we
-          // hand the cursor to the factory in its proper position.
-          final boolean isFusedRecord = rtx.getKind().isFusedAnyNamed();
-          if (arrayIndexes.isEmpty()) {
-            if (!isFusedRecord) {
-              rtx.moveToFirstChild();
-            }
-            sequence.add(jsonItemFactory.getSequence(itemTrx, jsonCollection));
-          } else if (arrayIndexes.getFirst() == Integer.MIN_VALUE) {
-            if (rtx.moveToFirstChild()) {
-              do {
-                sequence.add(jsonItemFactory.getSequence(itemTrx, jsonCollection));
-              } while (rtx.moveToRightSibling());
-            }
-          } else {
-            int index = arrayIndexes.getFirst();
-            if (index < -1) {
-              index = (int) ((long) arrayLength(rtx, arrayLengths) + index);
-              requireValidNegativeIndex(index);
-            }
-            if (moveToArrayPosition(rtx, index)) {
-              sequence.add(jsonItemFactory.getSequence(itemTrx, jsonCollection));
-            }
-          }
-        });
-        case CAS -> {
-          final LongOpenHashSet publishedKeys = new LongOpenHashSet();
-          for (final IndexDef indexDef : indexDefsToPaths.keySet()) {
-            final var predicateLeafNode = (AST) properties.get("predicateLeafNode");
-            @SuppressWarnings("unchecked")
-            final var indexDefToPredicateLevel = (Map<IndexDef, Integer>) requiredProperty("predicateLevel", Map.class);
-            final var predicateLevel = requireNonNull(indexDefToPredicateLevel.get(indexDef));
-            final var nodeKeysOfIndex = requireNonNull(indexTypeToNodeKeys.get(indexDef));
-            for (final long nodeKey : nodeKeysOfIndex) {
-              // TODO: We can skip this traversal once we store a DeweyID <=> nodeKey mapping.
-              // Then we can simply clip the DeweyID with the given path level and get the corresponding nodeKey.
-              rtx.moveTo(nodeKey);
-              if (!hasFirstFieldIdentity(rtx)) {
-                rtx.close();
-                return requireNonNull(fallback).evaluate(ctx, tuple);
-              }
-              // iter#32 fusion: the legacy CAS index emitted entries on the primitive VALUE node
-              // (STRING_VALUE etc.) whose parent was OBJECT_KEY. Under fusion the indexed entry
-              // is on the fused OBJECT_NAMED_* record itself — which already plays the OBJECT_KEY
-              // role. The first moveToParent below is the legacy "VALUE → OBJECT_KEY" step; for
-              // a fused record it would skip one level too high, so emit a synthetic stay-put.
-              final boolean indexedOnFusedPrimitive = rtx.getKind().isFusedObjectNamed();
-              if (!indexedOnFusedPrimitive) {
-                rtx.moveToParent();
-              }
-              for (int i = 1; i < predicateLevel; i++) {
-                rtx.moveToParent();
-
-                // Bare OBJECT only — the fused OBJECT_NAMED_OBJECT already collapses the
-                // OBJECT_KEY+OBJECT pair, so the extra hop is illegal under fusion.
-                if (rtx.getKind() == NodeKind.OBJECT && i + 1 < predicateLevel) {
-                  rtx.moveToParent();
-                }
-              }
-              if (predicateLeafNode != null && predicateLeafNode.getParent().getType() != XQ.ArrayAccess) {
-                // the legacy "skip OBJECT_KEY layer to its containing OBJECT"
-                // hop becomes a no-op when the predicate target is itself a fused
-                // OBJECT_NAMED_OBJECT — the named-OBJECT pair is already represented by the same
-                // record. Skip the FINAL hop to avoid over-shooting into the parent OBJECT.
-                if (rtx.getKind() != NodeKind.OBJECT_NAMED_OBJECT && rtx.getKind() != NodeKind.OBJECT_NAMED_ARRAY) {
-                  rtx.moveToParent();
-                }
-              }
-              if (publishedKeys.add(rtx.getNodeKey())) {
-                sequence.add(jsonItemFactory.getSequence(itemTrx, jsonCollection));
-              }
-            }
-          }
-        }
-        default -> throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + indexType);
-      }
-
-      if (sequence.isEmpty()) {
+      final LongArrayList keys = switch (actual.getType()) {
+        case PATH -> pathNodes(controller, actual, rtx, steps, arrayLengths);
+        case NAME -> namedNodes(controller, actual, rtx, steps, arrayLengths);
+        case CAS -> filteredItems(controller, actual, rtx, steps, arrayLengths);
+        default -> throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + actual.getType());
+      };
+      if (keys == null) {
         rtx.close();
+        return requireNonNull(fallback).evaluate(ctx, tuple);
+      }
+      final int position = actual.getType() == IndexType.CAS || steps.isName(steps.size() - 1)
+          ? THE_NODE
+          : steps.position(steps.size() - 1);
+      final Item[] items = itemsOf(keys, position, rtx, jsonCollection, arrayLengths);
+      if (items.length == 0) {
         return null;
       }
-
-      return new ItemSequence(sequence.toArray(new Item[0]));
-    } catch (final Exception e) {
-      // Close resources with proper exception suppression to avoid masking the original error
-      try {
+      retained = true;
+      // One item is its own sequence: an array gives its elements to an iteration, as in a scan.
+      return items.length == 1
+          ? items[0]
+          : new ItemSequence(items);
+    } finally {
+      if (!retained && !rtx.isClosed()) {
         rtx.close();
-      } catch (final Exception s) {
-        e.addSuppressed(s);
       }
-      throw e;
     }
   }
 
-  private static boolean hasFirstFieldIdentity(final JsonNodeReadOnlyTrx rtx) {
-    final long indexedKey = rtx.getNodeKey();
-    do {
-      final long ancestorKey = rtx.getNodeKey();
-      if (rtx.isObjectKey()) {
-        final int nameKey = rtx.getNameKey();
-        while (rtx.moveToLeftSibling()) {
-          if (rtx.isObjectKey() && rtx.getNameKey() == nameKey) {
-            rtx.moveTo(indexedKey);
-            return false;
-          }
+  /**
+   * The nodes of the path class of the steps; the arrays themselves if the last step selects
+   * elements.
+   */
+  private static LongArrayList pathNodes(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final var filter = new PathFilter(Set.of(steps.path()), new JsonPCRCollector(rtx));
+    final LongArrayList keys = keysOf(controller.openPathIndex(rtx.getStorageEngineReader(), definition, filter));
+    final int end = steps.isName(steps.size() - 1)
+        ? steps.size()
+        : steps.size() - 1;
+    if (steps.hasPosition(end)) {
+      int kept = 0;
+      for (int i = 0; i < keys.size(); i++) {
+        final long key = keys.getLong(i);
+        rtx.moveTo(key);
+        if (standsAtPositions(rtx, steps, end, arrayLengths)) {
+          keys.set(kept++, key);
         }
-        rtx.moveTo(ancestorKey);
       }
-    } while (rtx.moveToParent());
-    rtx.moveTo(indexedKey);
+      keys.size(kept);
+    }
+    return keys;
+  }
+
+  /** The nodes with the last name of the steps that belong to their path class. */
+  private static LongArrayList namedNodes(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final int end = steps.size();
+    final LongArrayList keys = keysOf(controller.openNameIndex(rtx.getStorageEngineReader(), definition,
+        new NameFilter(Set.of(steps.name(end - 1)), Set.of())));
+    // The path class of an array that is a member is the one of its elements.
+    final Path<QNm> path = steps.path();
+    final LongOpenHashSet pathClasses = new LongOpenHashSet(
+        new JsonPCRCollector(rtx).getPCRsForPaths(Set.of(path, steps.path().childArray())).getPCRs());
+    final boolean hasPosition = steps.hasPosition(end);
+    int kept = 0;
+    for (int i = 0; i < keys.size(); i++) {
+      final long key = keys.getLong(i);
+      rtx.moveTo(key);
+      if (pathClasses.contains(rtx.getPathNodeKey())
+          && (!hasPosition || standsAtPositions(rtx, steps, end, arrayLengths))) {
+        keys.set(kept++, key);
+      }
+    }
+    keys.size(kept);
+    return keys;
+  }
+
+  /** The items of a filter whose test an indexed value meets, or null if only the scan can decide. */
+  private @Nullable LongArrayList filteredItems(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final int itemSteps = requiredProperty("itemSteps", Integer.class);
+    final boolean onlyOneValue = requiredProperty("onlyOneValue", Boolean.class);
+    final Atomic literal = requiredProperty("atomic", Atomic.class);
+    final LongArrayList keys = keysOf(openCASIndex(controller, definition, rtx, steps, literal));
+    if (!holdsEveryLowerValue(controller, definition, rtx, steps, literal, keys.size())) {
+      return null;
+    }
+    // Only a field in the elements of an array can meet the test of an item more than once.
+    final LongOpenHashSet seen = steps.selectsAllElements(itemSteps)
+        ? new LongOpenHashSet()
+        : null;
+    final boolean hasPosition = steps.hasPosition(steps.size());
+    int kept = 0;
+    for (int i = 0; i < keys.size(); i++) {
+      final long key = keys.getLong(i);
+      rtx.moveTo(key);
+      if (hasPosition) {
+        // First, because a position rejects most of the postings.
+        if (!standsAtPositions(rtx, steps, steps.size(), arrayLengths)) {
+          continue;
+        }
+        rtx.moveTo(key);
+      }
+      if (!isOfTypeOf(literal, rtx.getKind())) {
+        return null;
+      }
+      long itemKey = Fixed.NULL_NODE_KEY.getStandardProperty();
+      for (int step = steps.size() - 1; step >= 0; step--) {
+        if (step == itemSteps - 1) {
+          itemKey = rtx.getNodeKey();
+        }
+        if (steps.isName(step)) {
+          if (hasEarlierNamesake(rtx)) {
+            return null;
+          }
+        } else if (onlyOneValue && step >= itemSteps && steps.position(step) == JsonSteps.ALL
+            && (rtx.hasLeftSibling() || rtx.hasRightSibling())) {
+          // A second element may have a value too, which is an error for this comparison.
+          return null;
+        }
+        if (step > 0) {
+          rtx.moveToParent();
+        }
+      }
+      if (seen == null || seen.add(itemKey)) {
+        keys.set(kept++, itemKey);
+      }
+    }
+    keys.size(kept);
+    // The values of a range come in their own order.
+    LongArrays.quickSort(keys.elements(), 0, kept);
+    return keys;
+  }
+
+  /**
+   * Whether a value of {@code kind} has the type of the literal. An index of texts has the texts of
+   * numbers and truth values too, which a scan refuses to compare; one of numbers is only used if it
+   * has all values.
+   */
+  private static boolean isOfTypeOf(final Atomic literal, final NodeKind kind) {
+    if (literal instanceof Numeric) {
+      return true;
+    }
+    return kind == (literal instanceof Bool
+        ? NodeKind.OBJECT_NAMED_BOOLEAN
+        : NodeKind.OBJECT_NAMED_STRING);
+  }
+
+  /**
+   * Whether no field can be lower than the bound without being in the index. JSON null is lower than
+   * every other value and not in the index. An index of numbers knows whether it lacks a value; for
+   * the others the number of nodes of the path class says it.
+   */
+  private boolean holdsEveryLowerValue(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final Atomic literal, final int found) {
+    final SearchMode mode = requiredProperty("comparator", SearchMode.class);
+    if (literal instanceof Numeric || (mode != SearchMode.LOWER && mode != SearchMode.LOWER_OR_EQUAL)) {
+      return true;
+    }
+    final Set<Path<QNm>> paths = Set.of(steps.path());
+    final var collector = new JsonPCRCollector(rtx);
+    long missing = -found;
+    try (final var summary = rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber())) {
+      for (final long pathClass : collector.getPCRsForPaths(paths).getPCRs()) {
+        missing += summary.getPathNodeForPathNodeKey(pathClass).getReferences();
+      }
+    }
+    if (missing == 0) {
+      return true;
+    }
+    final Iterator<NodeReferences> others = controller.openCASIndex(rtx.getStorageEngineReader(), definition,
+        new CASFilter(paths, literal, mode == SearchMode.LOWER
+            ? SearchMode.GREATER_OR_EQUAL
+            : SearchMode.GREATER, collector));
+    while (others.hasNext()) {
+      missing -= others.next().cardinality();
+    }
+    return missing == 0;
+  }
+
+  private Iterator<NodeReferences> openCASIndex(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final Atomic literal) {
+    final SearchMode mode = requiredProperty("comparator", SearchMode.class);
+    final Atomic upperBound = (Atomic) properties.get("upperBoundAtomic");
+    final Set<Path<QNm>> paths = Set.of(steps.path());
+    final var collector = new JsonPCRCollector(rtx);
+    if (upperBound == null) {
+      return controller.openCASIndex(rtx.getStorageEngineReader(), definition,
+          new CASFilter(paths, literal, mode, collector));
+    }
+    final SearchMode upperMode = requiredProperty("upperBoundComparator", SearchMode.class);
+    return controller.openCASIndex(rtx.getStorageEngineReader(), definition, new CASFilterRange(paths, literal,
+        upperBound, mode == SearchMode.GREATER_OR_EQUAL, upperMode == SearchMode.LOWER_OR_EQUAL, collector));
+  }
+
+  private static LongArrayList keysOf(final Iterator<NodeReferences> references) {
+    final LongArrayList keys = new LongArrayList();
+    int lists = 0;
+    while (references.hasNext()) {
+      final NodeReferences list = references.next();
+      keys.ensureCapacity(keys.size() + (int) list.cardinality());
+      list.forEachNodeKey(keys::add);
+      lists++;
+    }
+    if (lists > 1) {
+      LongArrays.quickSort(keys.elements(), 0, keys.size());
+    }
+    return keys;
+  }
+
+  /**
+   * Whether the node of the cursor, to which the steps before {@code end} lead, stands at the
+   * positions that they select. Leaves the cursor on one of its ancestors.
+   */
+  private static boolean standsAtPositions(final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final int end,
+      final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final int first = steps.firstPosition(end);
+    for (int step = end - 1; step >= first; step--) {
+      final int position = steps.position(step);
+      if (position != JsonSteps.ALL && !matchesArrayPosition(rtx, position, arrayLengths)) {
+        return false;
+      }
+      if (step > first) {
+        rtx.moveToParent();
+      }
+    }
     return true;
+  }
+
+  /** Whether a member before the one of the cursor has its name. Leaves the cursor on one of them. */
+  private static boolean hasEarlierNamesake(final JsonNodeReadOnlyTrx rtx) {
+    final int nameKey = rtx.getNameKey();
+    while (rtx.hasLeftSibling() && rtx.moveToLeftSibling()) {
+      if (rtx.getNameKey() == nameKey) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The items of an answer in document order (QRY-940): the nodes {@code keys}, which ascend, or
+   * their elements at {@code position}.
+   */
+  private static Item[] itemsOf(final LongArrayList keys, final int position, final JsonNodeReadOnlyTrx rtx,
+      final JsonDBCollection collection, final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final var items = new ArrayList<Item>(keys.size());
+    final ArrayList<SirixDeweyID> order =
+        keys.size() > 1 && rtx.getResourceSession().getResourceConfig().areDeweyIDsStored
+            ? new ArrayList<>(keys.size())
+            : null;
+    final JsonNodeReadOnlyTrx itemTrx = new ThreadSafeJsonReadOnlyTrx(rtx);
+    for (int i = 0; i < keys.size(); i++) {
+      rtx.moveTo(keys.getLong(i));
+      if (position == THE_NODE) {
+        addItem(items, order, rtx, itemTrx, collection);
+      } else if (position == JsonSteps.ALL) {
+        if (rtx.moveToFirstChild()) {
+          do {
+            addItem(items, order, rtx, itemTrx, collection);
+          } while (rtx.moveToRightSibling());
+        }
+      } else {
+        int index = position;
+        if (index < -1) {
+          index = (int) ((long) arrayLength(rtx, arrayLengths) + index);
+          requireValidNegativeIndex(index);
+        }
+        if (moveToArrayPosition(rtx, index)) {
+          addItem(items, order, rtx, itemTrx, collection);
+        }
+      }
+    }
+    final Item[] answer = items.toArray(new Item[0]);
+    return order == null || isAscending(order)
+        ? answer
+        : inOrder(answer, order);
+  }
+
+  private static void addItem(final List<Item> items, final @Nullable List<SirixDeweyID> order,
+      final JsonNodeReadOnlyTrx rtx, final JsonNodeReadOnlyTrx itemTrx, final JsonDBCollection collection) {
+    if (order != null) {
+      order.add(rtx.getDeweyID());
+    }
+    items.add(JsonItemFactory.INSTANCE.getSequence(itemTrx, collection));
+  }
+
+  private static boolean isAscending(final List<SirixDeweyID> order) {
+    for (int i = 1; i < order.size(); i++) {
+      if (order.get(i - 1).compareTo(order.get(i)) > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Item[] inOrder(final Item[] items, final List<SirixDeweyID> order) {
+    final int[] ranks = new int[items.length];
+    for (int i = 0; i < ranks.length; i++) {
+      ranks[i] = i;
+    }
+    IntArrays.quickSort(ranks, (left, right) -> order.get(left).compareTo(order.get(right)));
+    final Item[] ordered = new Item[items.length];
+    for (int i = 0; i < ranks.length; i++) {
+      ordered[i] = items[ranks[i]];
+    }
+    return ordered;
   }
 
   private boolean supportsNumericQuery(final IndexDef definition) {
@@ -372,8 +477,7 @@ public final class IndexExpr implements Expr {
     if (!AtomicUtil.isExactIntegerProbe(lower)) {
       return false;
     }
-    final String comparison = (String) properties.get("comparator");
-    if ("ValueCompEQ".equals(comparison) || "GeneralCompEQ".equals(comparison)) {
+    if (properties.get("comparator") == SearchMode.EQUAL) {
       return true;
     }
     return definition.hasCompleteNumericCoverage() && (upper == null || AtomicUtil.isExactIntegerProbe(upper));
@@ -530,17 +634,6 @@ public final class IndexExpr implements Expr {
     return false;
   }
 
-  private SearchMode getSearchMode(String comparisonType) {
-    return switch (comparisonType) {
-      case "ValueCompGT", "GeneralCompGT" -> SearchMode.GREATER;
-      case "ValueCompLT", "GeneralCompLT" -> SearchMode.LOWER;
-      case "ValueCompEQ", "GeneralCompEQ" -> SearchMode.EQUAL;
-      case "ValueCompGE", "GeneralCompGE" -> SearchMode.GREATER_OR_EQUAL;
-      case "ValueCompLE", "GeneralCompLE" -> SearchMode.LOWER_OR_EQUAL;
-      case null, default -> throw new IllegalStateException("Unexpected value: " + comparisonType);
-    };
-  }
-
   private static boolean moveToArrayPosition(final JsonNodeReadOnlyTrx rtx, final int index) {
     if (index == -1) {
       return rtx.moveToLastChild();
@@ -552,8 +645,12 @@ public final class IndexExpr implements Expr {
     return found;
   }
 
-  private static int arrayLength(final JsonNodeReadOnlyTrx rtx, final Long2IntOpenHashMap lengths) {
-    if (rtx.getResourceSession().getResourceConfig().storeChildCount()) {
+  /**
+   * The number of elements of the array of the cursor; {@code lengths} is null if the array stores
+   * it.
+   */
+  private static int arrayLength(final JsonNodeReadOnlyTrx rtx, final @Nullable Long2IntOpenHashMap lengths) {
+    if (lengths == null) {
       return (int) rtx.getChildCount();
     }
     final long key = rtx.getNodeKey();
@@ -565,17 +662,11 @@ public final class IndexExpr implements Expr {
     return length;
   }
 
-  private static boolean matchesArrayPosition(final JsonNodeReadOnlyTrx rtx, int index, final boolean terminal,
-      final Long2IntOpenHashMap arrayLengths) {
-    if (terminal) {
-      if (index < -1) {
-        index = (int) ((long) arrayLength(rtx, arrayLengths) + index);
-        if (index < 0) {
-          return false;
-        }
-      }
-      return moveToArrayPosition(rtx, index);
-    }
+  /**
+   * Whether the element of the cursor has the position. Leaves the cursor on an element of its array.
+   */
+  private static boolean matchesArrayPosition(final JsonNodeReadOnlyTrx rtx, int index,
+      final @Nullable Long2IntOpenHashMap arrayLengths) {
     boolean fromEnd = index < 0;
     if (index < -1) {
       final long elementKey = rtx.getNodeKey();
@@ -611,39 +702,22 @@ public final class IndexExpr implements Expr {
     }
   }
 
-  private static @Nullable NegativePositionPrefix compileNegativePositionPrefix(
-      final Deque<QueryPathSegment> segments) {
-    int size = 0;
-    int prefixSize = 0;
-    for (final QueryPathSegment segment : segments) {
-      if (segment.pathSegmentName() != null) {
-        size++;
-      }
-      final var indexes = segment.arrayIndexes().descendingIterator();
-      while (indexes.hasNext()) {
-        final int index = indexes.next();
-        size++;
-        if (index < 0 && index != Integer.MIN_VALUE) {
-          prefixSize = size;
-        }
-      }
+  /** The steps up to the last position that is counted from the end. */
+  private static @Nullable NegativePositionPrefix compileNegativePositionPrefix(final JsonSteps steps) {
+    int size = steps.size();
+    while (size > 0 && (steps.position(size - 1) >= 0 || steps.position(size - 1) == JsonSteps.ALL)) {
+      size--;
     }
-    if (prefixSize == 0) {
+    if (size == 0) {
       return null;
     }
-    final byte[][] fields = new byte[prefixSize][];
-    final int[] positions = new int[prefixSize];
-    int step = 0;
-    for (final QueryPathSegment segment : segments) {
-      if (step == prefixSize) {
-        break;
-      }
-      if (segment.pathSegmentName() != null) {
-        fields[step++] = Utf8.encodeAny(segment.pathSegmentName());
-      }
-      final var indexes = segment.arrayIndexes().descendingIterator();
-      while (step < prefixSize && indexes.hasNext()) {
-        positions[step++] = indexes.next();
+    final byte[][] fields = new byte[size][];
+    final int[] positions = new int[size];
+    for (int step = 0; step < size; step++) {
+      if (steps.isName(step)) {
+        fields[step] = Utf8.encodeAny(steps.name(step).stringValue());
+      } else {
+        positions[step] = steps.position(step);
       }
     }
     return new NegativePositionPrefix(fields, positions);
@@ -671,7 +745,7 @@ public final class IndexExpr implements Expr {
   }
 
   private static void validateNegativeBounds(final JsonNodeReadOnlyTrx rtx, final byte[][] fields,
-      final int[] positions, final int step, final Long2IntOpenHashMap lengths) {
+      final int[] positions, final int step, final @Nullable Long2IntOpenHashMap lengths) {
     if (step == positions.length) {
       return;
     }
@@ -705,7 +779,7 @@ public final class IndexExpr implements Expr {
   }
 
   private static void validateSelectedArrayBounds(final JsonNodeReadOnlyTrx rtx, final byte[][] fields,
-      final int[] positions, final int step, final Long2IntOpenHashMap lengths) {
+      final int[] positions, final int step, final @Nullable Long2IntOpenHashMap lengths) {
     final int position = positions[step];
     if (position == -1) {
       if (!rtx.moveToLastChild()) {
@@ -736,157 +810,6 @@ public final class IndexExpr implements Expr {
         validateNegativeBounds(rtx, fields, positions, step + 1, lengths);
       }
     }
-  }
-
-  private void checkIfIndexNodeIsApplicable(JsonResourceSession resourceSession, JsonNodeReadOnlyTrx rtx,
-      Deque<QueryPathSegment> pathSegmentNamesToArrayIndexes, Iterator<NodeReferences> nodeReferencesIterator,
-      List<Long> nodeKeys, boolean checkPathBecauseOfFieldNameChecks, Long2IntOpenHashMap arrayLengths) {
-    final long numberOfArrayIndexes = getNumberOfArrayIndexes(pathSegmentNamesToArrayIndexes);
-    try (final var pathSummary = resourceSession.openPathSummary(rtx.getRevisionNumber())) {
-      nodeReferencesIterator.forEachRemaining(currentNodeReferences -> {
-        final var currNodeKeys = new LongLinkedOpenHashSet((int) currentNodeReferences.cardinality());
-        currentNodeReferences.forEachNodeKey(currNodeKeys::add);
-        // if array numberOfArrayIndexes are given (only some might be specified we have to drop false
-        // positive nodes
-        if (numberOfArrayIndexes != 0 || checkPathBecauseOfFieldNameChecks) {
-          final var nodeKeyIter = currentNodeReferences.nodeKeyIterator();
-          while (nodeKeyIter.hasNext()) {
-            final var nodeKey = nodeKeyIter.next();
-            final var currentPathSegmentNamesToArrayIndexes = new ArrayDeque<QueryPathSegment>();
-            pathSegmentNamesToArrayIndexes.forEach(pathSegmentNameToArrayIndex -> {
-              final var currentIndexes = new ArrayDeque<>(pathSegmentNameToArrayIndex.arrayIndexes());
-              currentPathSegmentNamesToArrayIndexes.addLast(
-                  new QueryPathSegment(pathSegmentNameToArrayIndex.pathSegmentName(), currentIndexes));
-            });
-
-            rtx.moveTo(nodeKey);
-            // Fused OBJECT_NAMED_* records play the OBJECT_KEY role — their pathNodeKey lives
-            // on the fused node itself. Only move to parent for legacy unfused primitives,
-            // where the indexed node is a VALUE whose parent is the OBJECT_KEY.
-            if (!rtx.isObjectKey()
-                && (rtx.isStringValue() || rtx.isNumberValue() || rtx.isBooleanValue() || rtx.isNullValue())) {
-              rtx.moveToParent();
-            }
-
-            final var pathNodeKey = rtx.getPathNodeKey();
-            pathSummary.moveTo(pathNodeKey);
-            final var path = pathSummary.getPath();
-
-            if (checkPathBecauseOfFieldNameChecks) {
-              if (Paths.isPathNodeNotAQueryResult(pathSegmentNamesToArrayIndexes, pathSummary, pathNodeKey)) {
-                currNodeKeys.remove(nodeKey);
-                continue;
-              }
-            }
-
-            assert path != null;
-            final var steps = path.steps();
-
-            // OBJECT_NAMED_ARRAY anchors its pathNodeKey at the
-            // {@code __array__/ARRAY} layer (so child fields nest correctly), but its OWN
-            // identity is the OBJECT_KEY-layer field (e.g. "tada"). The path summary path
-            // therefore ends with a trailing {@code []}; the query segment's name ("tada")
-            // matches the FIELD step before that trailing {@code []}. Skip the trailing
-            // {@code []} when walking back so the segment pointers line up.
-            int startIdx = steps.size() - 1;
-            if (rtx.getKind() == NodeKind.OBJECT_NAMED_ARRAY && startIdx >= 1
-                && steps.get(startIdx).getAxis() == Path.Axis.CHILD_ARRAY) {
-              startIdx--;
-            }
-            outer: for (int i = startIdx; i >= 0; i--) {
-              final var step = steps.get(i);
-
-              final int currentIndex = i;
-
-              if (step.getAxis() == Path.Axis.CHILD_ARRAY) {
-                int j = i - 1;
-                // nested child arrays
-                while (j >= 0 && steps.get(j).getAxis() == Path.Axis.CHILD_ARRAY) {
-                  j--;
-                  i--;
-                }
-
-                final Deque<Integer> tempIndexes;
-
-                final var lastSegment = currentPathSegmentNamesToArrayIndexes.peekLast();
-                if (lastSegment == null) {
-                  currNodeKeys.remove(nodeKey);
-                  break outer;
-                }
-                tempIndexes = lastSegment.arrayIndexes();
-                final Deque<Integer> indexes = tempIndexes == null
-                    ? null
-                    : new ArrayDeque<>(tempIndexes);
-
-                if (indexes == null) {
-                  // no array numberOfArrayIndexes given
-                  while (j < currentIndex) {
-                    j++;
-                    rtx.moveToParent();
-                  }
-                } else {
-                  // at least some array numberOfArrayIndexes are given for the specific object key node
-                  int y = 0;
-                  for (int m = 0, length = currentIndex - j - indexes.size(); m < length; m++) {
-                    // for instance =>foo[[0]]=>bar in a path /foo/[]/[]/[]/bar meaning at least one index is not
-                    // specified
-                    y++;
-                    rtx.moveToParent();
-                  }
-                  for (int l = currentIndex, length = j + y; l > length; l--) {
-                    // remaining with array numberOfArrayIndexes specified
-                    final int index = indexes.pop();
-
-                    if (index == Integer.MIN_VALUE && l == steps.size() - 1) {
-                      continue;
-                    }
-                    // Only the terminal step selects a child; outer steps check its containing arrays.
-                    if (index != Integer.MIN_VALUE
-                        && !matchesArrayPosition(rtx, index, l == steps.size() - 1, arrayLengths)) {
-                      currNodeKeys.remove(nodeKey);
-                      break outer;
-                    }
-                    rtx.moveToParent();
-                  }
-                }
-              } else {
-                currentPathSegmentNamesToArrayIndexes.removeLast();
-              }
-
-              // OBJECT_NAMED_ARRAY collapses the ARRAY+OBJECT_KEY
-              // pair into one record. After a CHILD_ARRAY step's inner-loop landed
-              // on the ARRAY-equivalent (the fused record itself), the outer
-              // moveToParent here would skip over the OBJECT_KEY layer too — but under
-              // fusion that layer is already part of the same record. Skip ONLY for
-              // the CHILD_ARRAY follow-up, not for FIELD steps.
-              final boolean fusedSkip =
-                  step.getAxis() == Path.Axis.CHILD_ARRAY && rtx.getKind() == NodeKind.OBJECT_NAMED_ARRAY;
-              if (!fusedSkip) {
-                rtx.moveToParent();
-              }
-
-              // Legacy two-record OBJECT_KEY+OBJECT pair needs an extra moveToParent here
-              // (OBJECT layer → OBJECT_KEY layer). Under fusion the single OBJECT_NAMED_OBJECT
-              // record collapses both layers — the parent moveToParent already lands on the
-              // GRANDPARENT object, so the extra hop would over-shoot. Restrict the extra hop
-              // to bare OBJECT records only.
-              if (rtx.getKind() == NodeKind.OBJECT && i - 1 > 0
-                  && steps.get(i - 1).getAxis() == Path.Axis.CHILD_OBJECT_FIELD) {
-                rtx.moveToParent();
-              }
-            }
-          }
-        }
-        nodeKeys.addAll(currNodeKeys);
-      });
-    }
-  }
-
-  private long getNumberOfArrayIndexes(Deque<QueryPathSegment> pathSegmentNamesToArrayIndexes) {
-    return pathSegmentNamesToArrayIndexes.stream()
-                                         .map(QueryPathSegment::arrayIndexes)
-                                         .filter(arrayIndexes -> !arrayIndexes.isEmpty())
-                                         .count();
   }
 
   @Override

@@ -72,6 +72,13 @@ final class QryRows {
 
   /** The items of {@code result} as sorted texts; none for an empty sequence. */
   static List<String> texts(final @Nullable Sequence result) {
+    final List<String> rows = unsortedTexts(result);
+    Collections.sort(rows);
+    return rows;
+  }
+
+  /** The items of {@code result} as texts in their order; none for an empty sequence. */
+  static List<String> unsortedTexts(final @Nullable Sequence result) {
     final List<String> rows = new ArrayList<>();
     if (result == null) {
       return rows;
@@ -85,7 +92,6 @@ final class QryRows {
         rows.add(text.toString());
       }
     }
-    Collections.sort(rows);
     return rows;
   }
 }

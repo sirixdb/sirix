@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A CAS, PATH or NAME index
+  gives the items that the same path or filter gives without it. The served forms, null, errors, the order of the
+  answer and the permitted work are stated.
 - Amend [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns). A slab of any permitted size is stored in
   full, a string with half a surrogate pair is refused, and so are string bytes that are not UTF-8. The form of a
   slab does not change.

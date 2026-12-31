@@ -1,0 +1,175 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.query.budget;
+
+import io.brackit.query.Query;
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBCollection;
+import io.sirix.query.json.JsonDBStore;
+import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.invocation.Invocation;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import static io.brackit.query.util.path.Path.parse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
+
+/**
+ * QRY-940: the moves of the cursor, the cursors and the path summaries that a lookup in an index
+ * needs, never elapsed time. The document has 1,000 records; a scan moves the cursor several
+ * thousand times. Before the routes were made exact, they needed two to seven times as many moves
+ * and one path summary each.
+ */
+@Isolated
+@Verifies("QRY-940")
+final class IndexRouteWorkBudgetTest {
+
+  private static final int RECORDS = 1_000;
+
+  /** What the indexes serve; the numbers are results, moves and opened path summaries. */
+  private static final String BUDGETS = """
+      CAS  | [].id[?$$.v eq 7]                   | 1    | 4    | 0
+      CAS  | [].a.b[?$$.c eq 7]                  | 100  | 600  | 0
+      CAS  | [].a.b[?$$.c gt 7 and $$.c lt 9]    | 100  | 600  | 0
+      CAS  | [].a[?$$.s eq 's7']                 | 100  | 600  | 0
+      CAS  | [].a[?$$.s lt 's1']                 | 100  | 600  | 1
+      CAS  | [5].a.b[?$$.c eq 5]                 | 1    | 906  | 0
+      CAS  | [].a.o[0][?$$.p eq 7]               | 100  | 1200 | 0
+      PATH | [].a.b.c                            | 1000 | 1000 | 0
+      PATH | [].a.t                              | 1000 | 1000 | 0
+      PATH | [].a.t[]                            | 2000 | 5000 | 0
+      PATH | [].a.t[1]                           | 1000 | 3000 | 0
+      PATH | [7].a.b                             | 1    | 9980 | 0
+      NAME | [].a.b.c                            | 1000 | 2000 | 0
+      NAME | [].a.t                              | 1000 | 2000 | 0
+      NAME | [7].a.b                             | 1    | 9980 | 0
+      """;
+
+  @TempDir
+  Path directory;
+
+  @ParameterizedTest(name = "{0}: {1}")
+  @CsvSource(delimiter = '|', textBlock = BUDGETS)
+  @SuppressWarnings("unchecked")
+  void aLookupMovesTheCursorOnlyForItsPostings(final String index, final String path, final int results,
+      final int moves, final int summaries) {
+    create(index);
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final var realCollection = store.lookup("d");
+      final var realDatabase = realCollection.getDatabase();
+      final var realSession = realDatabase.beginResourceSession("r");
+      final JsonResourceSession session = mock(JsonResourceSession.class, delegatesTo(realSession));
+      final Database<JsonResourceSession> database = mock(Database.class, delegatesTo(realDatabase));
+      doReturn(session).when(database).beginResourceSession("r");
+      final JsonDBCollection collection = mock(JsonDBCollection.class, delegatesTo(realCollection));
+      doReturn(database).when(collection).getDatabase();
+      final JsonDBStore observedStore = mock(JsonDBStore.class, delegatesTo(store));
+      doReturn(collection).when(observedStore).lookup("d");
+      final List<JsonNodeReadOnlyTrx> cursors = new ArrayList<>();
+      doAnswer(call -> {
+        final JsonNodeReadOnlyTrx cursor = mock(JsonNodeReadOnlyTrx.class,
+            delegatesTo(realSession.beginNodeReadOnlyTrx(call.getArgument(0, Integer.class))));
+        doReturn(session).when(cursor).getResourceSession();
+        cursors.add(cursor);
+        return cursor;
+      }).when(session).beginNodeReadOnlyTrx(anyInt());
+      final List<Integer> opened = new ArrayList<>();
+      doAnswer(call -> {
+        opened.add(call.getArgument(0, Integer.class));
+        return realSession.openPathSummary(call.getArgument(0, Integer.class));
+      }).when(session).openPathSummary(anyInt());
+      try (var context = SirixQueryContext.createWithJsonStore(observedStore);
+          var chain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(observedStore)) {
+        final Query query = new Query(chain, "count(jn:doc('d','r')" + path + ")");
+        // The first evaluation resolves the path classes, which stay for the revision.
+        assertEquals(results, Integer.parseInt(query.evaluate(context).toString()));
+        cursors.clear();
+        opened.clear();
+        clearInvocations(session);
+        assertEquals(results, Integer.parseInt(query.evaluate(context).toString()));
+        assertEquals(1, cursors.size(), "cursors");
+        final long counted = mockingDetails(cursors.getFirst()).getInvocations()
+                                                               .stream()
+                                                               .filter(IndexRouteWorkBudgetTest::isMove)
+                                                               .count();
+        assertTrue(counted > 0 && counted <= moves, () -> counted + " moves instead of " + moves);
+        assertTrue(opened.size() <= summaries, () -> opened.size() + " path summaries instead of " + summaries);
+      }
+    }
+  }
+
+  private static boolean isMove(final Invocation call) {
+    return call.getMethod().getName().startsWith("moveTo");
+  }
+
+  private void create(final String index) {
+    final Path databasePath = directory.resolve("d");
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try (var database = Databases.openJsonDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").storeDiffs(false).build());
+      try (var session = database.beginResourceSession("r"); var writer = session.beginNodeTrx()) {
+        final StringBuilder json = new StringBuilder(80_000).append('[');
+        for (int i = 0; i < RECORDS; i++) {
+          json.append(i == 0
+              ? ""
+              : ",")
+              .append("{\"id\":{\"v\":")
+              .append(i)
+              .append("},\"a\":{\"b\":{\"c\":")
+              .append(i % 10)
+              .append("},\"s\":\"s")
+              .append(i % 10)
+              .append("\",\"t\":[1,2],\"o\":[{\"p\":")
+              .append(i % 10)
+              .append("}]}}");
+        }
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()),
+            JsonNodeTrx.Commit.NO);
+        session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(definitions(index), writer);
+        writer.commit();
+      }
+    }
+  }
+
+  private static Set<IndexDef> definitions(final String index) {
+    return switch (index) {
+      case "CAS" -> Set.of(IndexDefs.createCASIdxDef(false, Type.INR,
+          // Without the numbers in "t": an index with a value that is no number leaves its filters to a scan.
+          Set.of(parse("/[]/id/v", PathParser.Type.JSON), parse("/[]/a/b/c", PathParser.Type.JSON),
+              parse("/[]/a/o/[]/p", PathParser.Type.JSON)),
+          0, IndexDef.DbType.JSON), IndexDefs.createCASIdxDef(false, Type.STR, Set.of(), 1, IndexDef.DbType.JSON));
+      case "PATH" -> Set.of(IndexDefs.createPathIdxDef(Set.of(), 0, IndexDef.DbType.JSON));
+      default -> Set.of(IndexDefs.createNameIdxDef(0, IndexDef.DbType.JSON));
+    };
+  }
+}

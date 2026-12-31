@@ -1014,6 +1014,59 @@ The position MUST be the one the element has in the revision of the item. Asking
 elements of an array in document order, or in the reverse order, MUST take a number of cursor moves
 linear in the number of elements.
 
+## Requirements — index routes
+
+### QRY-940 — An index gives what the scan gives
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
+- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and *Repeated names* below. Both could be closed by leaving more queries to the scan: the
+  first for every resource without DeweyIDs, the second for every path route.
+
+The optimizer MAY answer a path expression over a stored document, or a filter over one, from a CAS, PATH
+or NAME index. The answer MUST hold the items that the same query gives without the index, each as often,
+in every revision that has the index, for every versioning type.
+
+**Steps.** Such an expression is a chain of steps from `jn:doc` or `jn:open`: a member name, all elements
+of an array (`[]`) or one position of it. The variable of a `let` stands for its chain. The variable of a
+`for` does not: it is another item for each tuple. A step whose name or position is not a literal, and a
+`let` variable behind a `group by`, end the attempt.
+
+**Filters.** A CAS index serves `[?p op v]` and `[?p op v and p op w]`, where `p` is a chain of steps from
+`$$` that ends in a name, `v` and `w` are literals and `op` is `eq`, `lt`, `le`, `gt`, `ge` or its general
+form. With `and`, both sides MUST have the same `p`, the first a lower and the second an upper bound. Any
+other comparison, `ne` and `!=` with it, MUST be left to the scan. If `p` steps over all elements of an
+array, one element can meet the first bound and another one the second; general comparisons with two
+bounds are then left to the scan.
+
+**The item of an indexed value.** A member and its value are one node, and so are an array and the place
+it takes. Each step of a chain therefore is one move from a node to its parent, whatever the kinds of the
+nodes are. An indexed value belongs to the item as many moves above it as `p` has steps.
+
+**Errors.** Where the scan ends with an error because of an item that does not belong to the answer, for
+instance a text compared with a number, the index MAY answer without it (XQuery 3.1, 2.3.4). It MUST NOT
+answer with an item whose own test raises an error: it leaves the query to the scan. A negative position
+outside of its array MUST raise an error. If two items cause an error, either MAY be reported.
+
+**Null.** JSON null is lower than every other value (JSONiq 1.0, value comparisons), and no CAS index has it.
+An index of numbers records that it lacks a value, and its filters are left to the scan. For texts and truth
+values, a filter with an upper bound alone MUST be left to the scan unless the index has as many entries of
+the path class as the path summary counts nodes.
+
+**Order.** The items MUST come in document order if the resource stores DeweyIDs. If it does not, they
+MUST come by ascending node key. This is document order unless a node was inserted in front of an older
+one. A query that needs the order in such a document asks for it.
+
+**Repeated names.** If an object has a name twice, the first member counts. A CAS route MUST find this and
+leave the query to the scan. PATH and NAME routes give both members: to find it they would have to walk
+the members in front of each result, which is the work of the scan. JSONiq has no such objects.
+
+**Work.** For each posting the route MUST NOT move the cursor more often than once for each step between
+the indexed node and the first position that has to be checked, plus the moves that a position or the
+search for a repeated name needs.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -1072,6 +1125,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
 | QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
+| QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexRouteWorkBudgetTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java
