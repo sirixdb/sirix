@@ -14,7 +14,8 @@ Text of white space only, such as the indentation between elements, is content t
 unless the caller asks for `dropWhitespaceOnlyText`. That option leaves out whole texts of white
 space only and never touches the ends of another text.
 
-**This default is a proposal and waits for the maintainer's decision.** Both behaviours are built.
+**The maintainer decided this default on 31 December 2026.** The option stays, so both behaviours are
+built.
 
 What other systems do when nothing is said. The pages were read through a search engine on
 2026-12-30, not opened one by one; versions may differ.
@@ -61,7 +62,7 @@ that a space was there.
 An XML answer over REST used to be indented always. It is now exact, and `prettyPrint` asks for the
 indented form, as it does for JSON
 ([REST-226](../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest)).
-**This too is a proposal and waits for the maintainer's decision.** It changes the look of an answer
+**This is a proposal and waits for the maintainer's decision.** It changes the look of an answer
 for a client that did not ask for anything. The price of the other one: a client that reads a
 document and stores it again adds white space to it with every round, because a reader cannot tell
 the server's indentation from the document's own.

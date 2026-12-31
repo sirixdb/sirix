@@ -43,7 +43,7 @@
   every character and the comments and processing instructions outside the root element; until now it
   cut the ends of texts, dropped texts of white space only and stopped at the end of the root. The
   option `dropWhitespaceOnlyText` leaves out texts of white space only. A copy of a document node
-  holds all of its children. That indentation is kept by default waits for the maintainer's decision.
+  holds all of its children. The maintainer decided on 2026-12-31 that indentation is kept by default.
   An indented document stores more records than before; the form of a record does not change.
 - Add [REST-226](REST-api.md#rest-226--the-content-of-an-xml-document-over-rest). The REST routes store
   and answer the content of an XML document as JAPI-318 and JAPI-319 say, and take
