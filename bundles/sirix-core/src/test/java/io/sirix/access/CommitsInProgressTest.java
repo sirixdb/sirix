@@ -102,6 +102,10 @@ final class CommitsInProgressTest {
     waiting.setDaemon(true);
     waiting.start();
     assertTrue(waits.await(30, TimeUnit.SECONDS));
+    // It sleeps until then, and takes no processor from the commits it yields to.
+    while (waiting.getState() != Thread.State.WAITING) {
+      Thread.onSpinWait();
+    }
     commits.release(found);
     waiting.join(TimeUnit.SECONDS.toMillis(30));
     assertEquals(Thread.State.TERMINATED, waiting.getState());

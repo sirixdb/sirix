@@ -10,8 +10,6 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
-import java.util.Collections;
-import java.util.List;
 import java.util.concurrent.Executor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -37,8 +35,8 @@ final class BoundedParallelPassAllocationBudgetTest {
   void aPassAllocatesTheSameForAnyNumberOfElements() {
     ZeroAllocationBudget.checkLane(Lane.NO_TOP_TIER);
     final ThreadMXBean counter = ZeroAllocationBudget.counter();
-    final List<String> few = Collections.nCopies(8, "page");
-    final List<String> many = Collections.nCopies(8 * 1024, "page");
+    final int few = 8;
+    final int many = 8 * 1024;
     for (int round = 0; round < 50; round++) {
       bytesOf(counter, few);
       bytesOf(counter, many);
@@ -49,14 +47,16 @@ final class BoundedParallelPassAllocationBudgetTest {
     assertEquals(51L * (8 + 8 * 1024), visited);
   }
 
-  private long bytesOf(final ThreadMXBean counter, final List<String> elements) {
+  private long bytesOf(final ThreadMXBean counter, final int elements) {
     final long before = counter.getCurrentThreadAllocatedBytes();
-    final BoundedParallelPass<String> pass = new BoundedParallelPass<>(elements, this::visit);
+    final BoundedParallelPass pass = new BoundedParallelPass(elements, this::visit);
     pass.run(NO_HELPER, 3);
     return counter.getCurrentThreadAllocatedBytes() - before;
   }
 
-  private void visit(final String element) {
-    visited += element.length() >> 2;
+  private void visit(final int element) {
+    visited += element >= 0
+        ? 1
+        : 0;
   }
 }

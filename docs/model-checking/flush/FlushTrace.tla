@@ -12,7 +12,7 @@ S == Log[l].event.state
 \* The next flush resets the state of the task before it is submitted.
 Same(t) == t = S.task \/ (S.task = "idle" /\ t \in {"completed", "cancelled"})
 Checked == permit' = S.permit /\ running' = S.running /\ Same(task')
-Is(name, A) == A /\ act' = name
+Is(name, A) == Kept(A) /\ act' = name
 E(event, B) == l <= Len(Log) /\ Log[l].event.name = event /\ l' = l + 1 /\ B /\ Checked
 
 Observed ==
@@ -23,13 +23,17 @@ Observed ==
   \/ E("JoinFails", Is("Join", Join /\ failed'))
   \/ E("SerializerDies", Is("SerializerDies", SerializerDies))
   \/ E("OtherStarts", Is("OtherStarts", OtherStarts))
-  \/ E("Reported", (Is("TimeOut", TimeOut) \/ Is("Cancel", Cancel) \/ Is("GivePermitBack", GivePermitBack)))
+  \/ E("Reported", (Is("TimeOut", TimeOut) \/ Is("Cancel", Cancel) \/ Is("GivePermitBack", GivePermitBack)
+                    \/ (f = "end" /\ UNCHANGED vars /\ act' = "-")))
+  \/ E("Stands", Stand /\ act' = "Stand")
+  \/ E("GoesOn", GoOn /\ act' = "GoOn")
   \/ E("Ended", Is("End", End))
-  \/ E("EndRefused", UNCHANGED vars /\ act' = "-" /\ f = "end" /\ running)
+  \/ E("EndRefused", UNCHANGED vars /\ act' = "-" /\ f = "end" /\ (running \/ window = "taken"))
 Silent ==
   /\ l <= Len(Log) /\ l' = l
   /\ \/ Is("Submit", Submit /\ f' = "insert") \/ Is("Finish", Finish) \/ Is("SubmitWindow", SubmitWindow)
      \/ Is("TakeWindow", TakeWindow) \/ Is("DoWindow", DoWindow) \/ Is("FinishTask", FinishTask)
+     \/ Is("TimeOut", TimeOut) \/ Is("GiveUp", GiveUp)
      \/ (failed /\ Is("AcquireStart", AcquireStart))
 TSpec == Init /\ l = 1 /\ act = "-" /\ TLCSet(1, 1) /\ [][Observed \/ Silent]_tvars
 

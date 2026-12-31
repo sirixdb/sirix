@@ -26,7 +26,7 @@
   {
     "id": "MC-2",
     "title": "A second hardening takes an acknowledged revision back and lets it be overwritten",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
       "TXN-703",
@@ -115,7 +115,7 @@
   {
     "id": "MC-6",
     "title": "A lost serializer thread keeps the writer and its permit for ever",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
       "TXN-504",
@@ -156,7 +156,7 @@
   {
     "id": "KNOWN-1",
     "title": "A background commit waits for ever for a lost pool thread; a failed submission before it does the same",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": true,
     "requirements": [
       "TXN-703"

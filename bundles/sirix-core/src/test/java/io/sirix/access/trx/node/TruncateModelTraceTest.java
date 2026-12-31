@@ -9,6 +9,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.RevisionRootPageCacheKey;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionFileData;
@@ -176,6 +177,7 @@ final class TruncateModelTraceTest {
     truncate(1);
     answer("r1");
     close("r1");
+    truncate(1);
     answer("r2");
     close("r2");
     ModelTrace.write("truncate", "open-reader", events);
@@ -201,9 +203,12 @@ final class TruncateModelTraceTest {
       closeNow("r1");
     }, thread("r1"));
     assertTrue(paused.await(20, TimeUnit.SECONDS), "the reader stops");
-    truncate(1);
+    final boolean done = truncate(1);
     goOn.countDown();
     late.get(20, TimeUnit.SECONDS);
+    if (!done) {
+      truncate(1);
+    }
     commits(1);
     open("r2", 2);
     answer("r2");
@@ -246,12 +251,18 @@ final class TruncateModelTraceTest {
     }
   }
 
-  private void truncate(final int revision) {
+  /** Returns whether the truncation happened; an open reader of what it removes makes it refuse. */
+  private boolean truncate(final int revision) {
     try (final StorageEngineWriter writer = session.beginStorageEngineWriter()) {
       truncating = true;
       writer.truncateTo(FIRST + revision);
       truncating = false;
       emit("TruncClear", "writer", revision);
+      return true;
+    } catch (final SirixRevisionInUseException refused) {
+      truncating = false;
+      emit("Refused", "writer", revision);
+      return false;
     }
   }
 

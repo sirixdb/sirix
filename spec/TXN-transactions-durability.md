@@ -724,7 +724,7 @@ reset, interrupted consumption and set exhaustion with first-close-only reader f
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`awaitPendingAsyncFlush`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`close`
-- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`stalledFlushRetainsNodeOwnershipUntilWorkerExitAndRetry`, `lateConcurrentCloseRetainsOwnerUntilPermitRelease` **Planned:** WorkerOwnershipConformance: stalled worker, interrupted wait, failed cleanup and retry; assert no successor admission or use-after-free before exit.
+- **Verified by:** [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`stalledFlushRetainsNodeOwnershipUntilWorkerExitAndRetry`, `lateConcurrentCloseRetainsOwnerUntilPermitRelease`; [CommitThreadLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java):`aDeadSerializerDoesNotKeepTheWriter` **Planned:** WorkerOwnershipConformance: stalled worker, interrupted wait, failed cleanup and retry; assert no successor admission or use-after-free before exit.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Node close now fences scheduler/storage work before exactly-once admission release, retaining unfinished owners for retry. See NodeTransactionAbortLifecycleTest; the outcome API is TXN-705.
 
@@ -1308,7 +1308,7 @@ An abandoned persistent async-flush tail MUST become unreachable and be repaired
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`; [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`hardenAndPublish`
-- **Verified by:** [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`inlineDoubleFailureReleasesSlotAndRetainsPrimary`; [SuccessorOfHardeningCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SuccessorOfHardeningCommitTest.java): writes of the successor while its predecessor hardens **Planned:** AsyncPipelineConformance: barrier-observed successor overlap; successor-construction plus inline-hardening double failure; submission rejection; assert balanced slot and original cause.
+- **Verified by:** [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java); [AsyncCommitFrontierOrderingTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/AsyncCommitFrontierOrderingTest.java); [NodeTransactionAbortLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/NodeTransactionAbortLifecycleTest.java):`inlineDoubleFailureReleasesSlotAndRetainsPrimary`; [SuccessorOfHardeningCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SuccessorOfHardeningCommitTest.java): writes of the successor while its predecessor hardens; [CommitThreadLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java) **Planned:** AsyncPipelineConformance: barrier-observed successor overlap; successor-construction plus inline-hardening double failure; submission rejection; assert balanced slot and original cause.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Successor setup/submission fallbacks now fence and retire the predecessor while preserving the first failure and releasing the async slot once. NodeTransactionAbortLifecycleTest covers double failures; DatabaseNotificationLifecycleTest covers delivery without blocking successor mutation.
 
@@ -1587,9 +1587,9 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [BackgroundCommit.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/BackgroundCommit.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`asyncCommitInternal`, `acquireAsyncCommitSlot`, `backgroundCommitFailed`, `awaitPendingAsyncCommit`, `closeInMemory`; [BoundedParallelPass.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/BoundedParallelPass.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`parallelSerializationOfKeyValuePages`, `requireQuiescentSerialization`
-- **Verified by:** [BackgroundCommitFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitFailureConformanceTest.java); [BackgroundCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitTest.java); [BoundedParallelPassTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassTest.java); [BoundedParallelPassAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassAllocationBudgetTest.java): a pass allocates the same for 8 and for 8,192 pages
+- **Verified by:** [BackgroundCommitFailureConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitFailureConformanceTest.java); [BackgroundCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/BackgroundCommitTest.java); [BoundedParallelPassTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassTest.java); [BoundedParallelPassAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassAllocationBudgetTest.java): a pass allocates the same for 8 and for 8,192 pages; [CommitThreadLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java):`aLateHardeningDoesNotTakeAnAcknowledgedRevisionBack`, `aCommitAfterAFailedSubmissionEnds`
 - **Evidence class:** code+test (local execution of the mapped classes)
-- **Gap/note:** The page writes of `KEEP_OPEN_ASYNC_FLUSH` run in a pool of their own whose waits were bounded before; a worker of that pool that dies there still costs the whole stall time before the writer learns of it. The maintenance of a projection inside a commit still uses fork/join tasks of its own, which have the weakness of clause 6. The time limit is a choice: see the note behind clause 6.
+- **Gap/note:** The model of the pipeline is [Pipeline.tla](../docs/model-checking/pipeline/Pipeline.tla); its configurations `MC_repaired*` describe clauses 1 to 5. The page writes of `KEEP_OPEN_ASYNC_FLUSH` follow TXN-708. The maintenance of a projection inside a commit still uses fork/join tasks of its own, which have the weakness of clause 6. The time limit is a choice: see the note behind clause 6.
 
 The *background part* of a pipelined commit is everything that another thread does for it: the page serialization that is shared with the common pool in phase one, and the hardening, publication and cleanup in phase two. Whatever ends the background part, every call that waits for it MUST return in bounded time, and the outcome it reports MUST be one of TXN-305, TXN-307 and TXN-705.
 
@@ -1629,6 +1629,28 @@ is the fault that this requirement removes.
 
 A pipelined commit costs the calling thread no more than before: no wait, no clock and no lock is added where the
 background part has ended by itself.
+
+### TXN-708 — A background flush depends on no serializer thread
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [BoundedParallelPass.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/BoundedParallelPass.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`executeSnapshotWrite`, `startSnapshotWindow`, `requireQuiescentSerialization`
+- **Verified by:** [CommitThreadLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java):`aDeadSerializerDoesNotKeepTheWriter`; [FlushSerializerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushSerializerLossTest.java); [FlushSerializerFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushSerializerFailureTest.java); [BoundedParallelPassTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassTest.java)
+- **Evidence class:** code+test (local execution of the mapped classes)
+- **Gap/note:** The model of the flush is [Flush.tla](../docs/model-checking/flush/Flush.tla); its configuration `MC_repaired` describes clause 1. The thread that writes the flush can die as well before it takes the flush; the writer then learns of it after the stall time (TXN-702) and can be closed.
+
+One thread writes the flush of a writer (`KEEP_OPEN_ASYNC_FLUSH`, TXN-702); the threads of a second pool, the *serializers*, encode the pages for it in advance.
+
+1. **A page that no serializer has taken** is encoded by the writing thread. Whatever the pool of the
+   serializers does with the work it is offered (refuse it, drop it, lose the thread that was to take it), the flush
+   MUST end with every page written, and the transaction goes on.
+2. **A failure** of any thread in the encoding of a page is the failure of the flush. It MUST be reported only
+   after every serializer has left the pages, and no further page is encoded for that flush.
+3. **A serializer that stands still inside a page** is given up after the stall time of the flush
+   (`sirix.asyncFlush.stallTimeoutMillis`, 120 seconds). The flush then has failed. Until that serializer has left, rollback and
+   close MUST refuse in bounded time and keep the ownership (TXN-504); after that they succeed and the next
+   writer is admitted.
 
 ### TXN-801 — Pre-commit hooks
 
@@ -2493,6 +2515,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-705 | See [requirement mapping](#txn-705--unknown-durability-outcome-and-no-fsync-retry). | partial |
 | TXN-706 | See [requirement mapping](#txn-706--a-failing-disk-costs-no-committed-revision). | partial |
 | TXN-707 | See [requirement mapping](#txn-707--a-commit-in-the-background-ends-in-bounded-time). | partial |
+| TXN-708 | See [requirement mapping](#txn-708--a-background-flush-depends-on-no-serializer-thread). | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |

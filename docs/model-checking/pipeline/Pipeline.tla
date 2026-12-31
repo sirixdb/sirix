@@ -21,7 +21,10 @@ CONSTANTS
   EarlyWaits,      \* repair of finding 8: it does so only when the revision before it is durable
   Claimed,         \* repair of finding 2: whoever hardens claims the task first
   SecondAsync,     \* whether the writer after the pipeline commits in the background too
-  Helped           \* repair of the known hang: a waiting thread hardens a task itself that nobody claimed
+  Helped,          \* a waiting thread hardens a task itself that nobody claimed, and gives up on a thread that is lost inside
+  CanStand,        \* a pool thread can stand still inside the hardening
+  CanDieInside,    \* a pool thread can end inside the hardening without giving the permit back
+  GoesOn           \* a thread that stands still goes on some time
 
 Rev == 1..MaxRev
 \* The writer after the pipeline commits revision Next1 by an ordinary commit.
@@ -48,10 +51,13 @@ VARIABLES
   sealed,     \* [Rev -> rows that the pages of the revision hold]
   accepted,   \* rows that the caller was told are in
   over,       \* whether an early page landed on the pages of another revision
+  lost,       \* "no", "stands", "dead", "over": what became of the pool thread inside the hardening
+  given,      \* the revisions whose background part was given up
   nStart, nDeath, nFail
 
 vars == <<upc, cur, permit, task, claim, worker, hard, closed, durable, head, fence, needRec, released, runs,
-          log, sealed, accepted, over, nStart, nDeath, nFail>>
+          log, sealed, accepted, over, lost, given, nStart, nDeath, nFail>>
+inside == <<lost, given>>
 faults == <<nStart, nDeath, nFail>>
 rows == <<log, sealed, accepted, over>>
 Idle == [rev |-> 0, step |-> "idle", back |-> ""]
@@ -63,7 +69,7 @@ Init ==
   /\ closed = {} /\ durable = 0 /\ head = 0 /\ fence = 0 /\ needRec = FALSE
   /\ released = [r \in Rev |-> 0] /\ runs = [r \in Rev |-> 0]
   /\ log = [r \in AllRev |-> 0] /\ sealed = [r \in AllRev |-> 0] /\ accepted = 0 /\ over = FALSE
-  /\ nStart = 0 /\ nDeath = 0 /\ nFail = 0
+  /\ lost = "no" /\ given = {} /\ nStart = 0 /\ nDeath = 0 /\ nFail = 0
 
 Goto(p) == upc' = p
 
@@ -117,7 +123,7 @@ Foreground ==
   /\ upc = "foreground"
   /\ IF Claimed /\ claim[cur]
      THEN Goto("next") /\ UNCHANGED <<hard, claim, runs>>      \* the pool has it: submitted after all
-     ELSE /\ hard' = [hard EXCEPT ![User] = [rev |-> cur, step |-> "catalogue", back |-> "await-close"]]
+     ELSE /\ hard' = [hard EXCEPT ![User] = [rev |-> cur, step |-> "before", back |-> "await-close"]]
           /\ claim' = [claim EXCEPT ![cur] = TRUE] /\ runs' = [runs EXCEPT ![cur] = @ + 1]
           /\ Goto("hardening")
   /\ UNCHANGED <<cur, permit, task, worker, closed, durable, head, fence, needRec, released, rows, faults>>
@@ -128,7 +134,7 @@ Help ==
   /\ \E x \in Rev :
        /\ task[x] = "queued" /\ ~claim[x] /\ claim' = [claim EXCEPT ![x] = TRUE]
        /\ runs' = [runs EXCEPT ![x] = @ + 1]
-       /\ hard' = [hard EXCEPT ![User] = [rev |-> x, step |-> "catalogue", back |-> upc]]
+       /\ hard' = [hard EXCEPT ![User] = [rev |-> x, step |-> "before", back |-> upc]]
   /\ Goto("hardening")
   /\ UNCHANGED <<cur, permit, task, worker, closed, durable, head, fence, needRec, released, rows, faults>>
 
@@ -173,12 +179,17 @@ Take ==
           THEN task' = [task EXCEPT ![r] = "done"] /\ UNCHANGED <<hard, claim, runs>>
           ELSE /\ task' = [task EXCEPT ![r] = "taken"] /\ claim' = [claim EXCEPT ![r] = TRUE]
                /\ runs' = [runs EXCEPT ![r] = @ + 1]
-               /\ hard' = [hard EXCEPT ![Pool] = [rev |-> r, step |-> "catalogue", back |-> ""]]
+               /\ hard' = [hard EXCEPT ![Pool] = [rev |-> r, step |-> "before", back |-> ""]]
   /\ UNCHANGED <<upc, cur, permit, worker, closed, durable, head, fence, needRec, released, rows, faults>>
 
 Step(w, s) == hard' = [hard EXCEPT ![w].step = s]
 Unchanged(w) == UNCHANGED <<upc, cur, permit, task, claim, worker, released, runs, rows, nStart, nDeath>>
 
+\* Up to here a failure is known: nothing of the revision was forced.
+StartHardening(w) ==
+  /\ hard[w].step = "before"
+  /\ Step(w, IF hard[w].rev \in given THEN "close" ELSE "catalogue")
+  /\ UNCHANGED <<closed, durable, head, fence, needRec, nFail>> /\ Unchanged(w)
 \* hardenCommit up to the return of writeUberPageReference: any failure leaves the outcome unknown.
 Harden(w) ==
   LET r == hard[w].rev IN
@@ -222,15 +233,47 @@ OtherStartsWorker ==
   /\ OtherWork /\ worker = "none" /\ worker' = "up"
   /\ UNCHANGED <<upc, cur, permit, task, claim, hard, closed, durable, head, fence, needRec, released, runs, rows, faults>>
 
+(* A pool thread that is lost inside the hardening: TXN-707 clause 3.                                *)
+Steady == UNCHANGED <<cur, task, claim, worker, head, durable, runs, rows, faults>>
+LoseInside ==
+  /\ hard[Pool].step # "idle" /\ lost = "no"
+  /\ \/ CanStand /\ lost' = "stands"
+     \/ CanDieInside /\ lost' = "dead"
+  /\ Steady /\ UNCHANGED <<upc, permit, hard, closed, fence, needRec, released, given>>
+GoOn ==
+  /\ lost = "stands" /\ lost' = "over"
+  /\ Steady /\ UNCHANGED <<upc, permit, hard, closed, fence, needRec, released, given>>
+\* What is known of the revision depends on the step that the thread had reached. The caller takes the
+\* place of a dead thread; behind one that stands still the close refuses until it has left.
+GiveUp ==
+  LET r == hard[Pool].rev IN
+  /\ Helped /\ upc \in {"await", "await-close"} /\ permit = 0 /\ lost \in {"stands", "dead"} /\ r \notin given
+  /\ given' = given \cup {r}
+  /\ IF hard[Pool].step = "catalogue" THEN fence' = r /\ needRec' = TRUE ELSE UNCHANGED <<fence, needRec>>
+  /\ IF lost = "dead"
+     THEN /\ closed' = closed \cup {r} /\ permit' = permit + 1 /\ released' = [released EXCEPT ![r] = @ + 1]
+          /\ hard' = [hard EXCEPT ![Pool] = Idle] /\ Goto("await-close") /\ lost' = "over"
+     ELSE UNCHANGED <<closed, permit, released, hard, lost>> /\ Goto("given-up")
+  /\ Steady
+\* The writer is terminal; its close works as soon as the thread has left.
+CloseGivenUp ==
+  /\ upc = "given-up" /\ permit > 0 /\ Goto("closed")
+  /\ Steady /\ UNCHANGED <<permit, hard, closed, fence, needRec, released, inside>>
+
 UserStep == Write \/ Acquire \/ Phase1 \/ Submit \/ Foreground \/ Next1 \/ Help \/ CloseTrx \/ NewWriter
             \/ SecondSubmit \/ SecondWait \/ SecondCommit
-HardenStep(w) == Harden(w) \/ Publish(w) \/ CloseWriter(w) \/ Release(w)
+Kept(A) == A /\ UNCHANGED inside
+UserCall == Kept(UserStep) \/ GiveUp \/ CloseGivenUp
+Runs(w) == w = Pool => lost \notin {"stands", "dead"}
+HardenStep(w) == Runs(w) /\ Kept(StartHardening(w) \/ Harden(w) \/ Publish(w) \/ CloseWriter(w) \/ Release(w))
 Finished == upc \in {"end", "refused"} /\ UNCHANGED vars
-Next == UserStep \/ WriteEarly \/ HardenStep(User) \/ HardenStep(Pool) \/ Take \/ WorkerDies \/ OtherStartsWorker \/ Finished
+Pools == Kept(Take \/ WorkerDies \/ OtherStartsWorker)
+Next == UserCall \/ Kept(WriteEarly) \/ HardenStep(User) \/ HardenStep(Pool) \/ Pools \/ LoseInside \/ GoOn \/ Finished
 
 \* A running thread goes on; a live worker takes what is stored. Nothing is promised about faults or
 \* about other work in the process.
-Fairness == WF_vars(UserStep) /\ WF_vars(HardenStep(User)) /\ WF_vars(HardenStep(Pool)) /\ WF_vars(Take)
+Fairness == /\ WF_vars(UserCall) /\ WF_vars(HardenStep(User)) /\ WF_vars(HardenStep(Pool))
+            /\ WF_vars(Kept(Take)) /\ WF_vars(GoesOn /\ GoOn)
 Spec == Init /\ [][Next]_vars /\ Fairness
 
 -----------------------------------------------------------------------------
@@ -240,18 +283,23 @@ ReleasedOnce == permit \in 0..1 /\ \A r \in Rev : released[r] <= 1
 HardenedOnce == \A r \in Rev : runs[r] <= 1
 \* TXN-307, TXN-705: the outcome of an acknowledged revision is never unknown.
 KnownStaysKnown == fence # 0 => fence > durable
-\* TXN-705: without a failure of the disk nothing fences the resource.
-NoFenceWithoutFailure == nFail = 0 => fence = 0
+\* TXN-705: without a failure of the disk or a lost thread nothing fences the resource.
+NoFenceWithoutFailure == nFail = 0 /\ given = {} => fence = 0
 \* TXN-203: what readers see is durable; TXN-204: the head does not go back.
 PublishedIsDurable == head <= durable
 HeadMonotonic == [][head' >= head]_vars
 \* TXN-302: a revision whose commit is through holds every row that the caller was told is in.
+\* A writer that ends with a failure reports that its uncommitted rows are lost.
 RECURSIVE Sum(_, _)
 Sum(f, n) == IF n = 0 THEN 0 ELSE f[n] + Sum(f, n - 1)
-RowsKept == upc \in {"closed", "end"} /\ nFail = 0 =>
+RowsKept == upc \in {"closed", "end"} /\ nFail = 0 /\ given = {} =>
               Sum(sealed, MaxRev + 1) + (IF cur = MaxRev + 1 THEN log[cur] ELSE 0) = accepted
 \* TXN-703, TXN-204: no page of a revision is written over.
 NoPageOver == ~over
 \* Progress: the program ends; no call waits for ever.
 Ends == <>(upc \in {"end", "refused"})
+\* No call waits for ever, even if a thread stands still inside the hardening for good.
+Returns == <>(upc \in {"end", "refused", "given-up"})
+\* TXN-707: a revision whose part was given up in front of its commit point is never published.
+GivenUpStaysAway == [][\A r \in given : durable < r => durable' < r \/ upc \in {"second"}]_vars
 =============================================================================

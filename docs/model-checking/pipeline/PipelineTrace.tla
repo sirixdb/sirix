@@ -15,10 +15,10 @@ S == Log[l].event.state
 W == IF S.who = "pool" THEN Pool ELSE User
 \* A hardening that runs may have written the beacons already.
 Newest == LET mine == {hard'[w].rev : w \in {x \in {User, Pool} : hard'[x].step \in {"catalogue"}}}
-          IN {durable'} \cup {x \in mine \cup (IF upc' = "second" THEN {durable' + 1} ELSE {}) : x > durable'}
+          IN {durable'} \cup {x \in mine \cup given' \cup (IF upc' = "second" THEN {durable' + 1} ELSE {}) : x > durable'}
 Checked == /\ permit' = S.permit /\ head' = S.head /\ (fence' # 0) = S.fenced /\ S.beacon \in Newest
 
-Is(name, A) == A /\ act' = name
+Is(name, A) == Kept(A) /\ act' = name
 At(name, P) == P /\ UNCHANGED vars /\ act' = "-"
 E(event, B) == l <= Len(Log) /\ Log[l].event.name = event /\ l' = l + 1 /\ B /\ Checked
 
@@ -26,22 +26,29 @@ Observed ==
   \/ E("Write", Is("Write", Write))
   \/ E("Phase1", Is("Phase1", Phase1))
   \/ E("StartFails", Is("Submit", Submit /\ upc' = "foreground"))
-  \/ E("Foreground", Is("Foreground", Foreground))
+  \/ E("Foreground", Is("Foreground", Foreground) \/ Is("Help", Help))
   \/ E("Take", Is("Take", Take))
-  \/ E("HardenFailed", Is("Harden", Harden(W) /\ hard'[W].step = "close"))
+  \/ E("HardenFailed", Is("Harden", Harden(W) /\ hard'[W].step = "close") \/ At("HardenFailed", hard[W].step = "close"))
+  \/ E("Stands", LoseInside /\ lost' = "stands" /\ act' = "LoseInside")
+  \/ E("GivenUp", GiveUp /\ act' = "GiveUp")
+  \/ E("CloseRefused", UNCHANGED vars /\ act' = "-" /\ upc = "given-up" /\ permit = 0)
+  \/ E("GoesOn", GoOn /\ act' = "GoOn")
   \/ E("Published", Is("Publish", Publish(W)) \/ At("Published", hard[W].step = "close"))
   \/ E("WriterClosed", Is("CloseWriter", CloseWriter(W)) \/ At("WriterClosed", hard[W].step \in {"release", "idle"}))
   \/ E("WorkerDies", Is("WorkerDies", WorkerDies))
   \/ E("OtherStartsWorker", Is("OtherStartsWorker", OtherStartsWorker))
-  \/ E("Closed", Is("CloseTrx", CloseTrx))
+  \/ E("Closed", Is("CloseTrx", CloseTrx) \/ (CloseGivenUp /\ act' = "CloseGivenUp"))
   \/ E("NewWriter", Is("NewWriter", NewWriter /\ upc' # "refused"))
   \/ E("Refused", Is("NewWriter", NewWriter /\ upc' = "refused"))
   \/ E("SecondCommit", Is("SecondCommit", SecondCommit /\ upc' = "end"))
 Silent ==
   /\ l <= Len(Log) /\ l' = l
   /\ \/ Is("Acquire", Acquire) \/ Is("Submit", Submit /\ upc' = "next") \/ Is("Next1", Next1)
+     \* A task whose part the writer has taken over: the pool drops it, and no code reports that.
+     \/ Is("Take", Take /\ hard' = hard)
      \/ \E w \in {User, Pool} :
-          \/ Is("Harden", Harden(w) /\ (hard'[w].step = "publish" \/ (hard[w].rev \in closed /\ S.fenced)))
+          \/ Is("StartHardening", StartHardening(w))
+          \/ Is("Harden", Harden(w) /\ (hard'[w].step = "publish" \/ S.fenced))
           \/ Is("Publish", Publish(w)) \/ Is("CloseWriter", CloseWriter(w)) \/ Is("Release", Release(w))
 \* A writer whose hardening failed ends without another commit.
 TInit == Init /\ l = 1 /\ act = "-"

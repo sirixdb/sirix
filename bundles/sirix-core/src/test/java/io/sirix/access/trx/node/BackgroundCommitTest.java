@@ -146,7 +146,15 @@ final class BackgroundCommitTest {
           ? 2
           : 1);
       store.close(store.wtx);
-      store.assertReopened(outcome, 2);
+      store.assertNoWriterHoldsAFile();
+      int candidate = 2;
+      if (outcome == Outcome.NOT_COMMITTED) {
+        // The numbers go to the next writers, and nothing of the lost revision answers for them.
+        store.assertNextWriterCommits(1);
+        store.assertNextWriterCommits(2);
+        candidate = 4;
+      }
+      store.assertReopened(outcome, candidate);
     }
   }
 }

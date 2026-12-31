@@ -8,14 +8,13 @@ import sys
 # Actions without a counterpart in the present code: proposed repairs.
 REPAIRS = {
     "commit": {"RecoverRecords", "TruncAlign", "TruncAlignForce"},
-    "pipeline": {"Help"},
 }
 
 root, work, models = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3:]
 
 
-# The end of a finite program, which lets TLC tell it from a deadlock.
-GHOSTS = {"Finished"}
+# The end of a finite program, which lets TLC tell it from a deadlock, and what only wraps an action.
+GHOSTS = {"Finished", "Kept"}
 
 
 def definition(text, name):

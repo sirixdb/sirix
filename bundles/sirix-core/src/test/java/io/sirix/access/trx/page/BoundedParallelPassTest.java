@@ -22,11 +22,11 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,30 +36,29 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The page serialization that a commit shares with a pool ends whatever the pool does (TXN-707
- * clause 6).
+ * The page serialization that a commit or a flush shares with a pool ends whatever the pool does
+ * (TXN-707 clause 6, TXN-708).
  */
 @Isolated
 @Timeout(value = 120, threadMode = ThreadMode.SEPARATE_THREAD)
 @Verifies("TXN-707")
+@Verifies("TXN-708")
 final class BoundedParallelPassTest {
 
   private static final Executor THREADS = task -> Thread.ofPlatform().daemon().start(task);
+
+  private static final long STALL_NANOS = TimeUnit.SECONDS.toNanos(60);
 
   @AfterEach
   void restore() {
     System.clearProperty(CommitStallTime.PROPERTY);
   }
 
-  private static List<Integer> numbers(final int size) {
-    return IntStream.range(0, size).boxed().toList();
-  }
-
   @Property(tries = 200)
   void everyElementIsHandedOutOnce(@ForAll @IntRange(max = 300) final int size,
       @ForAll @IntRange(max = 6) final int helpers) {
     final AtomicIntegerArray seen = new AtomicIntegerArray(size);
-    final BoundedParallelPass<Integer> pass = new BoundedParallelPass<>(numbers(size), seen::incrementAndGet);
+    final BoundedParallelPass pass = new BoundedParallelPass(size, seen::incrementAndGet);
     pass.run(THREADS, helpers);
     for (int index = 0; index < size; index++) {
       assertEquals(1, seen.get(index));
@@ -71,7 +70,7 @@ final class BoundedParallelPassTest {
   @ValueSource(ints = {0, 1, 2, 5})
   void noMoreHelpersAreAskedForThanThereAreElementsToShare(final int size) {
     final AtomicInteger asked = new AtomicInteger();
-    new BoundedParallelPass<>(numbers(size), _ -> {
+    new BoundedParallelPass(size, _ -> {
     }).run(_ -> asked.incrementAndGet(), 3);
     assertEquals(Math.clamp(size - 1L, 0, 3), asked.get());
   }
@@ -81,7 +80,7 @@ final class BoundedParallelPassTest {
   void aHelperThatIsNeverRunIsNotWaitedForAndFindsTheDoorClosed() {
     final List<Runnable> kept = new ArrayList<>();
     final AtomicInteger done = new AtomicInteger();
-    final BoundedParallelPass<Integer> pass = new BoundedParallelPass<>(numbers(10), _ -> done.incrementAndGet());
+    final BoundedParallelPass pass = new BoundedParallelPass(10, _ -> done.incrementAndGet());
     pass.run(kept::add, 4);
     assertEquals(10, done.get());
     assertEquals(4, kept.size());
@@ -96,7 +95,7 @@ final class BoundedParallelPassTest {
     for (final Throwable refusal : new Throwable[] {new RejectedExecutionException(), new OutOfMemoryError()}) {
       asked.set(0);
       final AtomicInteger done = new AtomicInteger();
-      new BoundedParallelPass<>(numbers(10), _ -> done.incrementAndGet()).run(task -> {
+      new BoundedParallelPass(10, _ -> done.incrementAndGet()).run(task -> {
         if (asked.incrementAndGet() == 2) {
           if (refusal instanceof final Error error) {
             throw error;
@@ -122,7 +121,7 @@ final class BoundedParallelPassTest {
       final AtomicInteger inside = new AtomicInteger();
       final CountDownLatch bothInside = new CountDownLatch(2);
       final AtomicBoolean failed = new AtomicBoolean();
-      final BoundedParallelPass<Integer> pass = new BoundedParallelPass<>(numbers(1000), _ -> {
+      final BoundedParallelPass pass = new BoundedParallelPass(1000, _ -> {
         inside.incrementAndGet();
         try {
           bothInside.countDown();
@@ -157,7 +156,7 @@ final class BoundedParallelPassTest {
   @Test
   void aFailureEndsThePass() {
     final AtomicInteger started = new AtomicInteger();
-    assertThrows(IllegalStateException.class, () -> new BoundedParallelPass<>(numbers(100), number -> {
+    assertThrows(IllegalStateException.class, () -> new BoundedParallelPass(100, number -> {
       started.incrementAndGet();
       if (number == 3) {
         throw new IllegalStateException();
@@ -174,7 +173,7 @@ final class BoundedParallelPassTest {
     final CountDownLatch helperInside = new CountDownLatch(1);
     final CountDownLatch release = new CountDownLatch(1);
     final AtomicReference<Thread> helper = new AtomicReference<>();
-    final BoundedParallelPass<Integer> pass = new BoundedParallelPass<>(numbers(50), _ -> {
+    final BoundedParallelPass pass = new BoundedParallelPass(50, _ -> {
       try {
         if (Thread.currentThread() == caller) {
           helperInside.await();
@@ -196,6 +195,115 @@ final class BoundedParallelPassTest {
     assertTrue(pass.isQuiescent());
   }
 
+  @Test
+  void aSizeBelowZeroIsRefused() {
+    assertThrows(IllegalArgumentException.class, () -> new BoundedParallelPass(-1, _ -> {
+    }));
+  }
+
+  /** While the caller does something else, the helpers can do everything. */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2, 5})
+  void helpersThatBeginEarlyDoTheWorkOfTheCaller(final int size) {
+    final AtomicInteger asked = new AtomicInteger();
+    final AtomicIntegerArray seen = new AtomicIntegerArray(size);
+    final BoundedParallelPass pass = new BoundedParallelPass(size, seen::incrementAndGet);
+    pass.start(helper -> {
+      asked.incrementAndGet();
+      helper.run();
+    }, 3);
+    assertEquals(Math.min(size, 3), asked.get());
+    for (int index = 0; index < size; index++) {
+      assertEquals(1, seen.get(index));
+    }
+    assertFalse(pass.isQuiescent(), "a helper could still enter");
+    pass.finish(STALL_NANOS);
+    for (int index = 0; index < size; index++) {
+      assertEquals(1, seen.get(index));
+    }
+    assertTrue(pass.isQuiescent());
+  }
+
+  /** The failure of a helper is not lost while the caller does something else. */
+  @Test
+  void aFailureBeforeTheCallerFinishesIsReportedByItsFinish() {
+    final AtomicInteger started = new AtomicInteger();
+    final IllegalStateException injected = new IllegalStateException();
+    final BoundedParallelPass pass = new BoundedParallelPass(10, _ -> {
+      started.incrementAndGet();
+      throw injected;
+    });
+    pass.start(Runnable::run, 2);
+    assertSame(injected, assertThrows(IllegalStateException.class, () -> pass.finish(STALL_NANOS)));
+    assertEquals(1, started.get());
+  }
+
+  /**
+   * An abandoned pass starts no further element, not even one of a helper that comes late, and its
+   * end finds nobody inside.
+   */
+  @Test
+  void anAbandonedPassWaitsForTheHelperInsideAndTakesNothingMore() throws Exception {
+    final AtomicInteger started = new AtomicInteger();
+    final AtomicBoolean left = new AtomicBoolean();
+    final CountDownLatch inside = new CountDownLatch(1);
+    final CountDownLatch abandoned = new CountDownLatch(1);
+    final BoundedParallelPass pass = new BoundedParallelPass(10, _ -> {
+      started.incrementAndGet();
+      inside.countDown();
+      try {
+        abandoned.await();
+        Thread.sleep(50L);
+      } catch (final InterruptedException interrupted) {
+        throw new AssertionError(interrupted);
+      }
+      left.set(true);
+      throw new IllegalStateException("nobody asks for it");
+    });
+    final List<Runnable> late = new ArrayList<>();
+    pass.start(helper -> {
+      if (late.isEmpty()) {
+        THREADS.execute(helper);
+      }
+      late.add(helper);
+    }, 2);
+    inside.await();
+    abandoned.countDown();
+    pass.abandon(STALL_NANOS);
+    assertTrue(left.get(), "the helper was inside");
+    assertTrue(pass.isQuiescent());
+    late.getLast().run();
+    assertEquals(1, started.get());
+  }
+
+  @Test
+  void aPassThatHasEndedCannotBeAbandonedAgain() {
+    final AtomicInteger done = new AtomicInteger();
+    final BoundedParallelPass pass = new BoundedParallelPass(3, _ -> done.incrementAndGet());
+    pass.finish(STALL_NANOS);
+    pass.abandon(STALL_NANOS);
+    assertTrue(pass.isQuiescent());
+    assertEquals(3, done.get());
+  }
+
+  /** The caller sleeps up to the end of the stall time; every helper that leaves wakes it. */
+  @Test
+  @Timeout(value = 20, threadMode = ThreadMode.SEPARATE_THREAD)
+  void aHelperThatLeavesWakesTheCaller() throws Exception {
+    final Thread caller = Thread.currentThread();
+    final CountDownLatch inside = new CountDownLatch(3);
+    final BoundedParallelPass pass = new BoundedParallelPass(3, _ -> {
+      inside.countDown();
+      while (caller.getState() != Thread.State.TIMED_WAITING) {
+        Thread.onSpinWait();
+      }
+    });
+    pass.start(THREADS, 3);
+    inside.await();
+    pass.finish(TimeUnit.DAYS.toNanos(1));
+    assertTrue(pass.isQuiescent());
+  }
+
   /** Helpers that leave one by one are progress, and an interrupt does not end the wait. */
   @Test
   void slowHelpersAreWaitedForAndAnInterruptIsKept() {
@@ -204,7 +312,7 @@ final class BoundedParallelPassTest {
     final CountDownLatch helpersInside = new CountDownLatch(3);
     final AtomicInteger done = new AtomicInteger();
     final AtomicInteger order = new AtomicInteger();
-    new BoundedParallelPass<>(numbers(4), _ -> {
+    new BoundedParallelPass(4, _ -> {
       try {
         if (Thread.currentThread() == caller) {
           helpersInside.await();

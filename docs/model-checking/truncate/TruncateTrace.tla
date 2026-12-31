@@ -19,6 +19,7 @@ Observed ==
   \/ E("Revert", Is("Revert", Revert))
   \/ E("Evict", Is("Evict", Evict))
   \/ E("TruncBeacons", Is("TruncBeacons", TruncBeacons))
+  \/ E("Refused", Is("TruncRefused", TruncRefused) /\ target = S.value)
   \/ E("TruncCut", Is("TruncCut", TruncCut))
   \/ E("TruncClear", Is("TruncClear", TruncClear) /\ target = S.value)
   \/ E("Admit", Is("Admit", Admit(S.who)) /\ r'[S.who].rev = S.value)
@@ -27,12 +28,13 @@ Observed ==
   \/ E("Opened", UNCHANGED vars /\ act' = "-" /\ r[S.who].pc \in {"page", "pageput", "open"})
   \/ E("Answer", UNCHANGED vars /\ act' = "-"
                  /\ \/ r[S.who].pc = "open" /\ r[S.who].got = S.value
-                    \/ r[S.who].pc = "error" /\ S.value = -2)
-  \/ E("Close", Is("Close", Close(S.who)))
+                    \/ r[S.who].pc \in {"error", "closed"} /\ S.value = -2)
+  \/ E("Close", Is("Close", Close(S.who)) \/ (r[S.who].pc = "closed" /\ UNCHANGED vars /\ act' = "-"))
 Silent ==
   /\ l <= Len(Log) /\ l' = l
-  /\ \/ Is("TruncPublish", TruncPublish)
-     \/ \E t \in Readers : \/ Is("Root", Root(t)) /\ r'[t].pc # "rootput"
+  /\ \/ Is("TruncPublish", TruncPublish) \/ Is("TruncFence", TruncFence)
+     \/ \E t \in Readers : \/ Is("Register", Register(t)) \/ Is("SessionCloses", SessionCloses(t))
+                           \/ Is("Root", Root(t)) /\ r'[t].pc # "rootput"
                            \/ Is("RootPut", RootPut(t)) \/ Is("Page", Page(t)) \/ Is("PagePut", PagePut(t))
 TSpec == Init /\ l = 1 /\ act = "-" /\ TLCSet(1, 1) /\ [][Observed \/ Silent]_tvars
 

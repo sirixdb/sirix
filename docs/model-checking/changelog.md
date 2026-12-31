@@ -11,6 +11,9 @@ The [README](README.md) has the results. Verdicts are those of TLC on the versio
 | `pipeline` | a queue that still holds a task gets no new thread | the source of `ForkJoinPool` and the test that hung | found the second trigger of the known hang |
 | `pipeline` | the repair `Helped` | `Claimed` alone leaves the hang | the pair ends every wait in the model |
 | `truncate` | a commit fills the caches and builds on the page that the cache holds | recorded executions | found that removed content is stored for good |
+| `pipeline`, `flush` | a thread stands still or dies inside its work and is given up (`CanStand`, `CanDieInside`); the hardening has a first step whose failure is known | TXN-707 clause 3 and TXN-708 clause 3 promise an outcome for it | no violation; without the fence, or with a close that does not wait, one |
+| `pipeline` | a waiting call may run the part in a trace; a failed hardening may be visible before its event | executions of the repaired code | explained |
+| `pipeline` | in a trace the pool drops a task whose part the writer has taken over; no code reports that step | the execution `stands-before` | all 13 executions of `pipeline` and `flush` explained |
 | `flush` | the coordinator may claim the task although the submission failed | reading `cancelEnqueuedAsyncSnapshotWrite` | none |
 
 Configurations: `MC` is the present code without the faults that break it; `MC_hunt_*` and `MC_live_*`

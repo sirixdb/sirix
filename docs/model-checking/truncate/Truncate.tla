@@ -4,7 +4,7 @@
 (* Code: AbstractResourceSession (beginNodeReadOnlyTrx, assertAccess, setLastCommittedUberPage),     *)
 (* NodeStorageEngineReader.loadRevRoot, RevisionRootPageCache.get, ShardedPageCache                  *)
 (* (getOrLoadAndGuard), NodeStorageEngineWriter.truncateStorageToUnderCommitLock,                    *)
-(* FileChannelWriter.truncateTo, AbstractNodeTrxImpl.revertTo.                                       *)
+(* FileChannelWriter.truncateTo, AbstractNodeTrxImpl.revertTo, TruncationFence.                      *)
 (* A revision has one root and one page. The content is the identity of the commit that wrote it.    *)
 (* Page addresses are used again after a truncation: the page of revision r always lies at r.        *)
 EXTENDS Integers, FiniteSets, Sequences, TLC
@@ -32,10 +32,10 @@ VARIABLES
   copied,     \* whether each revert so far copied what the resource promised
   built,      \* whether each commit so far continued the content that the resource promised
   target, att, nTrunc,
-  r           \* [Readers -> [pc, rev, want, got, opens, inc, held]]; held: its session is open
+  r           \* [Readers -> [pc, rev, want, got, opens, inc, held, adm]]; held: registered as open
 
 vars == <<wpc, head, file, hist, inc, rootC, pageC, base, copied, built, target, att, nTrunc, r>>
-Closed == [pc |-> "closed", rev |-> 0, want |-> None, got |-> None, opens |-> 0, inc |-> 0, held |-> FALSE]
+Closed == [pc |-> "closed", rev |-> 0, want |-> None, got |-> None, opens |-> 0, inc |-> 0, held |-> FALSE, adm |-> <<-1, FALSE>>]
 
 Empty == [i \in Inc |-> [x \in Rev |-> None]]
 
@@ -50,11 +50,19 @@ W == <<wpc, head, file, hist, inc, base, copied, built, target, att, nTrunc>>
 
 -----------------------------------------------------------------------------
 (* A reader: check of the revision, root through the cache, page through the cache.                  *)
+\* TruncationFence.admission: another one with each attempt to truncate, and again when it ends.
+Admission == <<nTrunc, wpc = "run">>
 Blocked(x) == Fenced /\ wpc # "run" /\ x > target
 Admit(t) ==
   /\ r[t].pc = "closed" /\ r[t].opens < MaxOpens
   /\ \E x \in 0..head : ~Blocked(x) /\ r' = [r EXCEPT ![t] = [pc |-> "root", rev |-> x, want |-> hist[x], got |-> None, opens |-> @.opens + 1,
-                                                 inc |-> inc, held |-> TRUE]]
+                                                 inc |-> inc, held |-> ~Fenced, adm |-> Admission]]
+  /\ UNCHANGED <<W, rootC, pageC>>
+\* The open reader is entered in the map of its session and looks at the admission again; if that is another
+\* one it closes itself and starts over.
+Register(t) ==
+  /\ Fenced /\ ~r[t].held /\ r[t].pc \in {"page", "open"}
+  /\ r' = IF r[t].adm = Admission THEN [r EXCEPT ![t].held = TRUE] ELSE [r EXCEPT ![t].pc = "closed"]
   /\ UNCHANGED <<W, rootC, pageC>>
 \* A hit, or a read of the file whose result enters the cache in a later step.
 Root(t) ==
@@ -84,7 +92,8 @@ Close(t) ==
   /\ UNCHANGED <<W, rootC, pageC>>
 \* Another thread closes the session while this one loads: nothing holds the revision, the load goes on.
 SessionCloses(t) ==
-  /\ r[t].held /\ r[t].pc \in {"root", "rootput", "page", "pageput"} /\ r' = [r EXCEPT ![t].held = FALSE]
+  /\ r[t].held /\ r[t].pc \in {"root", "rootput", "page", "pageput"}
+  /\ r' = [r EXCEPT ![t].held = FALSE, ![t].adm = <<-1, FALSE>>]
   /\ UNCHANGED <<W, rootC, pageC>>
 
 (* The writer.                                                                                       *)
@@ -116,10 +125,18 @@ Revert ==
 Evict ==
   /\ wpc = "run" /\ rootC' = Empty /\ pageC' = Empty /\ UNCHANGED <<W, r>>
 Conflict(x) == \E t \in Readers : r[t].held /\ r[t].rev > x
+Truncates == wpc = "run" /\ head > 0 /\ nTrunc < MaxTrunc /\ (\E x \in 0..(head - 1) : target' = x) /\ nTrunc' = nTrunc + 1
+\* beginRemoval: the admission is replaced first, the readers are looked at second.
+TruncFence ==
+  /\ Fenced /\ Truncates /\ wpc' = "check"
+  /\ UNCHANGED <<head, file, hist, inc, base, copied, built, att, rootC, pageC, r>>
+TruncRefused ==
+  /\ wpc = "check" /\ Conflict(target) /\ wpc' = "run"
+  /\ UNCHANGED <<head, file, hist, inc, base, copied, built, target, att, nTrunc, rootC, pageC, r>>
 TruncBeacons ==
-  /\ wpc = "run" /\ head > 0 /\ nTrunc < MaxTrunc
-  /\ \E x \in 0..(head - 1) : (Fenced => ~Conflict(x)) /\ target' = x
-  /\ nTrunc' = nTrunc + 1 /\ wpc' = "publish"
+  /\ \/ ~Fenced /\ Truncates
+     \/ wpc = "check" /\ ~Conflict(target) /\ UNCHANGED <<target, nTrunc>>
+  /\ wpc' = "publish"
   /\ UNCHANGED <<head, file, hist, inc, base, copied, built, att, rootC, pageC, r>>
 TruncPublish ==
   /\ wpc = "publish" /\ head' = target /\ wpc' = "cut"
@@ -136,17 +153,17 @@ TruncClear ==
   /\ base' = IF UseAfterCut THEN base ELSE [rev |-> target, c |-> file[target]]
   /\ UNCHANGED <<head, file, hist, copied, built, target, att, nTrunc, r>>
 
-Writer == Commit \/ Revert \/ Evict \/ TruncBeacons \/ TruncPublish \/ TruncCut \/ TruncClear
-Reader(t) == Admit(t) \/ Root(t) \/ RootPut(t) \/ Page(t) \/ PagePut(t) \/ Close(t) \/ SessionCloses(t)
+Writer == Commit \/ Revert \/ Evict \/ TruncFence \/ TruncRefused \/ TruncBeacons \/ TruncPublish \/ TruncCut \/ TruncClear
+Reader(t) == Admit(t) \/ Register(t) \/ Root(t) \/ RootPut(t) \/ Page(t) \/ PagePut(t) \/ Close(t) \/ SessionCloses(t)
 Next == Writer \/ \E t \in Readers : Reader(t)
-Spec == Init /\ [][Next]_vars /\ WF_vars(TruncPublish \/ TruncCut \/ TruncClear)
+Spec == Init /\ [][Next]_vars /\ WF_vars(TruncRefused \/ (wpc = "check" /\ TruncBeacons) \/ TruncPublish \/ TruncCut \/ TruncClear)
              /\ \A t \in Readers : WF_vars(Root(t) \/ RootPut(t) \/ Page(t) \/ PagePut(t) \/ Close(t))
 
 -----------------------------------------------------------------------------
 \* VER-101, TXN-201: a reader that got its revision reads what that revision held when it was admitted.
 AnswerIsRight == \A t \in Readers : r[t].held /\ r[t].pc = "open" => r[t].got = r[t].want
 \* TXN-201: an admitted reader of a revision that is still there does not fail.
-KeptIsReadable == \A t \in Readers : r[t].held /\ r[t].pc = "error" => hist[r[t].rev] # r[t].want
+KeptIsReadable == \A t \in Readers : r[t].pc = "error" /\ (r[t].held \/ r[t].adm = Admission) => hist[r[t].rev] # r[t].want
 \* TXN-404, last sentence: nothing in memory answers for a revision under a freed number.
 CachesAreCurrent ==
   wpc = "run" => \A x \in Rev : /\ rootC[inc][x] # None /\ x <= head => rootC[inc][x] = hist[x]

@@ -7,6 +7,7 @@ import ch.qos.logback.core.UnsynchronizedAppenderBase;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.page.CommitStallTime;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.DurabilityFence;
@@ -34,6 +35,7 @@ import java.util.concurrent.ForkJoinPool.ForkJoinWorkerThreadFactory;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,12 +54,16 @@ final class PipelineModelTraceTest {
   private static final int BACKGROUND_COMMITS = 3;
 
   @ParameterizedTest
-  @ValueSource(strings = {"ordinary", "start-fails", "start-fails-overlap", "worker-dies", "force-fails"})
+  @ValueSource(strings = {"ordinary", "start-fails", "start-fails-overlap", "worker-dies", "force-fails",
+      "stands-before", "stands-hardening"})
   void trace(final String name, @TempDir final Path root) throws Exception {
     OwnJvm.run(root, 60,
         OwnJvm.command(Child.class,
             List.of("-Djava.util.concurrent.ForkJoinPool.common.threadFactory=" + FaultyThreads.class.getName(),
-                "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2"),
+                "-Djava.util.concurrent.ForkJoinPool.common.parallelism=2",
+                "-D" + CommitStallTime.PROPERTY + "=" + (name.startsWith("stands")
+                    ? 1_500
+                    : 30_000)),
             name, root.toRealPath().resolve("db").toString()));
   }
 
@@ -111,6 +117,10 @@ final class PipelineModelTraceTest {
 
     private static boolean writerIsOpen;
 
+    private static final AtomicBoolean STANDS = new AtomicBoolean();
+
+    private static final CountDownLatch RELEASE = new CountDownLatch(1);
+
     private Child() {}
 
     /** Appends one event with what the session, the writer and the file hold now. */
@@ -132,7 +142,7 @@ final class PipelineModelTraceTest {
     public static void main(final String[] arguments) throws Exception {
       final String name = arguments[0];
       final Path store = Path.of(arguments[1]);
-      FaultyThreads.next = name.equals("ordinary") || name.equals("force-fails")
+      FaultyThreads.next = name.equals("ordinary") || name.equals("force-fails") || name.startsWith("stands")
           ? ""
           : "none";
       Databases.createJsonDatabase(new DatabaseConfiguration(store));
@@ -189,11 +199,14 @@ final class PipelineModelTraceTest {
                   : "Foreground");
               if (!pool && hardened.getCount() > 0) {
                 emit("OtherStartsWorker");
-                Thread.ofPlatform().start(() -> ForkJoinPool.commonPool().execute(() -> {
-                }));
-                await(hardened);
+                final CountDownLatch used = new CountDownLatch(1);
+                Thread.ofPlatform().start(() -> ForkJoinPool.commonPool().execute(used::countDown));
+                await(used);
+                awaitTheQueuedTask(hardened);
               }
+              standStillOnce(pool && name.equals("stands-before"));
             }
+            case "hardened" -> standStillOnce(pool && name.equals("stands-hardening"));
             case "after-publication" -> {
               published[0] = true;
               emit(writerIsOpen
@@ -220,9 +233,6 @@ final class PipelineModelTraceTest {
         permit = (Semaphore) field.get(writer);
         writerIsOpen = true;
         session = opened;
-        if (name.equals("worker-dies")) {
-          helpWhenTheWriterWaits();
-        }
         try {
           int value = 0;
           while (submissions[0] < BACKGROUND_COMMITS) {
@@ -232,8 +242,20 @@ final class PipelineModelTraceTest {
           emit("Write");
         } catch (final RuntimeException | Error reported) {
           System.out.println("reported: " + reported);
+          if (name.startsWith("stands")) {
+            emit("GivenUp");
+          }
         }
         end(writer);
+        if (!writer.isClosed()) {
+          emit("CloseRefused");
+          emit("GoesOn");
+          RELEASE.countDown();
+          while (!writer.isClosed()) {
+            TimeUnit.MILLISECONDS.sleep(20);
+            end(writer);
+          }
+        }
         writerIsOpen = false;
         emit("Closed");
         final JsonNodeTrx second;
@@ -262,17 +284,19 @@ final class PipelineModelTraceTest {
       Runtime.getRuntime().halt(0);
     }
 
-    /** Another part of the process uses the pool as soon as the writer waits for the dead thread. */
-    private static void helpWhenTheWriterWaits() {
-      final Thread writer = Thread.currentThread();
-      Thread.ofPlatform().daemon().start(() -> {
-        while (!FaultyThreads.next.equals("up") || writer.getState() != Thread.State.WAITING) {
-          Thread.onSpinWait();
-        }
-        emit("OtherStartsWorker");
-        ForkJoinPool.commonPool().execute(() -> {
-        });
-      });
+    /** Until a pool thread stands behind its hardening or the pool has nothing left to run. */
+    private static void awaitTheQueuedTask(final CountDownLatch hardened) {
+      final ForkJoinPool pool = ForkJoinPool.commonPool();
+      while (hardened.getCount() > 0 && (pool.hasQueuedSubmissions() || !pool.isQuiescent())) {
+        Thread.onSpinWait();
+      }
+    }
+
+    private static void standStillOnce(final boolean stands) {
+      if (stands && STANDS.compareAndSet(false, true)) {
+        emit("Stands");
+        await(RELEASE);
+      }
     }
 
     private static void end(final JsonNodeTrx writer) {
