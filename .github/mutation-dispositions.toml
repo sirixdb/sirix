@@ -4871,3 +4871,76 @@ bits to the upper word. TemporalAggregatePacking.fieldAt masks such a field to 0
 it starts behind the end of the chunk, but it starts where the column ends, and the length of the part
 was checked before. Answer, refusals and allocation are the same, and at this single width the mutant
 makes one extra constant-time step, the load of an empty field from the chunk already read."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "descend"
+descriptor = "(JLjava/util/List;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: a node begins with its identity and two links, and one load gives all three where they fit
+into 64 bits. headBits <= 64 becomes < 64, which differs only for a head of exactly 64 bits; the mutant then
+loads the identity alone and the link afterwards, as for wider heads, and both give the same values. The
+link starts inside the head, and the fields of the asked vectors, read before it, start behind the head, so
+no other chunk is read. At this single width the mutant makes one extra constant-time step for a
+node, the load of the link from a chunk already read."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "locate"
+descriptor = "([BJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [164]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-604: a part of up to 2,048 bytes is one chunk. bytes <= CHUNK_BYTES becomes <, which differs only
+for a part of exactly 2,048 bytes; the mutant then takes the count from chunkCount(2048) - 1, which is
+the same 0. No chunk is read, and at this single length the mutant makes one extra constant-time step,
+the division in chunkCount."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "vector"
+descriptor = "(JI)Lio/sirix/index/aggregate/TemporalAggregateParts$Vector;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [28]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: the start and the size of a vector lie next to each other, and one load gives both where
+they fit into 64 bits. startWidth + sizeWidth <= 64 becomes < 64, which differs only for a sum of exactly 64;
+the mutant then loads the size and, unless it is 0, the start, as for wider pairs, and gets the same two
+values. Both fields start at or behind the start of the one load, inside its 64 bits. At this single width
+the mutant makes one extra constant-time step for a vector, a second load."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "<init>"
+descriptor = "(II[Z[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.IncrementsMutator"
+indexes = [51]
+description = "Changed increment from 1 to -1"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: withExtrema counts the lanes that keep extrema and is read in two places, both of which only
+compare it with 0. Counting down gives 0 for no such lane and a negative number for 1 to 16 lanes, so
+both comparisons have the same result for every declaration. The layout, the bytes and the work are
+the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: beyond says by how many bytes a word of lengths would pass the end of the lengths. beyond <= 0
+becomes < 0, which differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals
+start, so the mutant loads the same word and shifts it by 0. The result is the same after one load
+in either form."""
