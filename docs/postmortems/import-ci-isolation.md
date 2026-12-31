@@ -17,8 +17,7 @@
 - Correction: constrain cleanup evidence to the owned paths; await one completed check per reader
   and assert each result. Assert document-order ties in common-word matching. Assert revision
   numbers and old/new document contents for file imports and identity in the two matching cases.
-  Remove duplicate root unmatched-list collection (the shared callee already refreshes it) and
-  unnamed-null path resolution (null has no primitive index membership). Remove REST dispositions
+  Remove duplicate root unmatched-list collection (the shared callee already refreshes it). Remove REST dispositions
   for the deleted writer `use` scopes. Record three exact per-mutant equivalence arguments for
   unreachable equality inputs and uniform proposal-score scaling.
 - Why tests missed it: focused runs had no unrelated handles; thread scheduling often started
@@ -27,6 +26,10 @@
   changing global cache configuration. ProjectionIndexStressTest checks reader completion.
   ImportConformanceTest, TreeMatcherTest, ImportIdentityConformanceTest and
   SimilarPairsPropertyTest execute the import and matching contracts with independent examples.
+- A wrong first repair: a surviving mutant in the path resolution of a moved `null` was taken for dead code, and the
+  resolution was removed, because a `null` has no index entry. But it also tells a numeric CAS index that its path no
+  longer holds only numbers, and queries answer from the index only while it does. The resolution is back, and
+  JsonMoveNumericCoverageTest compares a moved `null` with an inserted one (JAPI-313).
 - Lesson: [test scope and matching coverage](../LESSONS.md) (fragment `import-ci-isolation.md`).
 - Vision check: this preserves the [queryable history and stable identity](../../STRATEGY.md#vision)
   contract without adding a default or changing stored data. The import work and allocation budgets

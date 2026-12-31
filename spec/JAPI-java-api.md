@@ -502,7 +502,7 @@ Words that very many nodes share may be left out when partners are looked for. W
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [EditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/EditScript.java):`apply`, `placeChildren`; [XmlEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/XmlEditScript.java); [JsonEditScript.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/json/JsonEditScript.java); [TreeSnapshot.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/TreeSnapshot.java); [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`; [FMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/FMSEImport.java); [JsonFMSEImport.java](../bundles/sirix-core/src/main/java/io/sirix/diff/service/JsonFMSEImport.java)
-- **Verified by:** [ImportExactnessPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportExactnessPropertyTest.java); [ImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportConformanceTest.java); [ImportCommitFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ImportCommitFailureTest.java) and [its counterpart for a session that stays open](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportCommitFailureTest.java) (XML); [ImportCloseFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ImportCloseFailureTest.java) (rule 6); [XmlPrefixRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPrefixRenameTest.java)
+- **Verified by:** [ImportExactnessPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportExactnessPropertyTest.java); [ImportIndexPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportIndexPropertyTest.java) (indexes); [ImportConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportConformanceTest.java); [ImportCommitFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/io/ImportCommitFailureTest.java) and [its counterpart for a session that stays open](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportCommitFailureTest.java) (XML); [ImportCloseFailureTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ImportCloseFailureTest.java) (rule 6); [XmlPrefixRenameTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlPrefixRenameTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane. Until 2026-12-29 an XML import that matched by an id attribute never ended, and an XML import lost or misplaced comments, processing instructions, namespace declarations and prefixes, or failed ([write-up](../docs/postmortems/import-with-id-never-ends.md)). A failed commit of `xn:import` left its writer open ([write-up](../docs/postmortems/import-failure-keeps-writer-open.md)); for `jn:import` rule 5 is verified by [JsonNewVersionFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/JsonNewVersionFailureTest.java).
 
@@ -583,14 +583,15 @@ constructor or its import fails, the database MUST be gone.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`notifySubtreeIndexChange`
-- **Verified by:** [JsonMoveIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonMoveIndexTest.java); [ImportIndexPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportIndexPropertyTest.java)
+- **Verified by:** [JsonMoveIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonMoveIndexTest.java); [JsonMoveNumericCoverageTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonMoveNumericCoverageTest.java) (numeric CAS index); [ImportIndexPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/importing/ImportIndexPropertyTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
 After `moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` or `moveSubtreeToRightSibling` in a JSON resource, the
 NAME, PATH and CAS index MUST hold exactly the entries they would hold if they were built from the document as it is
 now: each node of the moved subtree under its new path, and none under the path it had. This includes a value that is
-or becomes a child of the document root, which has no path of its own.
+or becomes a child of the document root, which has no path of its own. A numeric CAS index MUST count a moved value that
+is not a number, `null` included, as it counts an inserted one: it no longer claims that its paths hold only numbers.
 
 ## Replacement rationale (informative)
 

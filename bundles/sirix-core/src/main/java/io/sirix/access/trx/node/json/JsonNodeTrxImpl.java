@@ -3272,7 +3272,8 @@ final class JsonNodeTrxImpl extends
       } else if (currentNode instanceof ArrayNode arrayNode) {
         pathNodeKey = arrayNode.getPathNodeKey();
       } else if (currentNode.getKind() == NodeKind.STRING_VALUE || currentNode.getKind() == NodeKind.NUMBER_VALUE
-          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE) {
+          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE || currentNode.getKind() == NodeKind.NULL_VALUE) {
+        // A null has no entry, but a numeric CAS index has to learn that its path holds one.
         final long nodeKey = currentNode.getNodeKey();
         moveToParent();
         // The path an insertion and a removal use: a value below the document root has path 0.
