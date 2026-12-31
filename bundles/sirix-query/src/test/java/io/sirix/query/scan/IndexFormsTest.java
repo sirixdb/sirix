@@ -46,7 +46,7 @@ final class IndexFormsTest {
        {"k":{"v":1,"w":"a","l":[{"x":2},{"x":3}],"r":1,"r":2}}]""";
 
   private static final String OBJECT = """
-      {"k":{"v":1,"w":"a"},"o":[{"v":1}],"k":{"v":2,"w":"b"}}""";
+      {"k":{"v":1,"w":"a"},"o":[{"v":1}],"k":{"v":2,"w":"b"},"r":{"l":[1,2],"l":[3]}}""";
 
   @TempDir
   Path directory;
@@ -102,8 +102,10 @@ final class IndexFormsTest {
       PATH | A[1].k.l[-3].x                                       | error err:FORG0006
       PATH | A[1].k.l[-2]                                         | error err:FORG0006
       PATH | A[].k.l[-2]                                          | error err:FORG0006
-      PATH | count(let $d := O return jn:doc('d','a',$d.o[].v)[]) | 3
-      PATH | let $d := O return jn:doc('nowhere','a',$d.o[].v)[].k.v | error No valid arguments specified!
+      PATH | count(let $d := A[2] return jn:doc('d','a',$d.k.v)[]) | 3
+      PATH | let $d := A[2] return jn:doc('nowhere','a',$d.k.v)[].k.v | error No valid arguments specified!
+      PATH | O.r.l[-2]                                            | 1
+      PATH | O.r.l[-3]                                            | error err:FORG0006
       PATH | A[-9].k.nowhere                                      | error err:FORG0006
       PATH | A[1].k.l[-1].x                                       | 1
       PATH | O.k.v                                                | 1 2

@@ -136,14 +136,16 @@ public final class IndexExpr implements Expr {
       return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision);
     }
     final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
-    Item[] items = null;
+    final Item[] items;
     try {
       items = lookup(resourceSession.getRtxIndexController(resolvedRevision), rtx, steps, jsonCollection);
-    } finally {
+    } catch (final RuntimeException | Error failure) {
+      rtx.close();
+      throw failure;
+    }
+    if (items == null || items.length == 0) {
       // The items read with the cursor; without one, nobody needs it.
-      if (items == null || items.length == 0) {
-        rtx.close();
-      }
+      rtx.close();
     }
     if (items == null) {
       return requireNonNull(fallback).evaluate(ctx, tuple);
@@ -424,7 +426,10 @@ public final class IndexExpr implements Expr {
         int index = position;
         if (index < -1) {
           index = (int) ((long) arrayLength(rtx, arrayLengths) + index);
-          requireValidNegativeIndex(index);
+          if (index < 0) {
+            // A shorter array of a repeated name. The scan reads only the first one, which is long enough.
+            continue;
+          }
         }
         if (moveToArrayPosition(rtx, index)) {
           addItem(items, order, rtx, itemTrx, collection);

@@ -21,6 +21,9 @@
   the index. A filter such as `[?$$.u lt true()]` gave no item without the index and the `false` ones with it. It is
   left to the scan until the library is right; `eq` still uses the index. The random filters of the property test
   compared numbers and texts only, so `IndexFormsTest` has truth values as well.
+- Repeated name: `D.a.k[-2]` over `{"a":{"k":[1,2],"k":[1]}}` was an error with an index and `1` without. The check
+  of positions from the end reads the first member of a name, as the scan does; the lookup also met the second one,
+  whose array is shorter. It passes over such an array now. `IndexFormsTest` has the case.
 - Growth: the first repair let the list of node keys grow to its exact size for each entry of the index, so a range
   over many values copied the list once for each value. `IndexKeysTest` bounds the memory of such a lookup.
 - Regression test: `IndexAnswersPropertyTest` fails on its first document without the repair, and `IndexAnswersTest`

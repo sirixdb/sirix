@@ -147,6 +147,25 @@ final class IndexRouteWorkBudgetTest {
   }
 
   @Test
+  @DisplayName("an answer that comes in another order is put in order, not read again by a scan")
+  void anAnswerOutOfOrderIsNotScanned() {
+    create("PATH", true);
+    try (var database = Databases.openJsonDatabase(directory.resolve("d"));
+        var session = database.beginResourceSession("r");
+        var writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":{\"b\":{\"c\":1}}}"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    final Work work = work("count(D[].a.b.c)");
+    assertEquals(Integer.toString(RECORDS + 1), work.answer);
+    final long moves = work.calls(IndexRouteWorkBudgetTest::isMove);
+    assertTrue(moves <= RECORDS + 1, () -> moves + " moves");
+  }
+
+  @Test
   @DisplayName("one result has no order, so its DeweyID is not read; more have")
   void oneResultNeedsNoOrder() {
     create("PATH", true);

@@ -65,7 +65,7 @@ final class ParkedIndexLeavesTest {
           final int pages = StorageEpochTestSupport.liveLogEntries(wtx);
           final int leaves = StorageEpochTestSupport.indexLeavesInMemory(wtx);
           final int epochs = StorageEpochTestSupport.rotatedEpochs(wtx);
-          changeText(wtx, random);
+          changeText(wtx, random, 1);
           final boolean isFlushed = StorageEpochTestSupport.rotatedEpochs(wtx) > epochs;
           assertEquals(pages >= BOUND || leaves >= BOUND, isFlushed, () -> pages + " pages and " + leaves + " leaves");
           flushes += isFlushed
@@ -101,7 +101,7 @@ final class ParkedIndexLeavesTest {
       final JsonNodeTrx wtx = (JsonNodeTrx) trx;
       final Random random = new Random(5);
       toFirstRecord(wtx);
-      for (int record = 0; record < 60; record++) {
+      for (int record = 0; record < 900; record++) {
         final long key = wtx.getNodeKey();
         if (record % 3 == 0) {
           wtx.moveToRightSibling();
@@ -110,7 +110,8 @@ final class ParkedIndexLeavesTest {
           wtx.remove();
           wtx.moveTo(next);
         } else {
-          changeText(wtx, random);
+          // Long texts: leaves split, and the commit puts the nodes above them in order.
+          changeText(wtx, random, 60);
           wtx.moveTo(key);
           wtx.moveToRightSibling();
         }
@@ -157,8 +158,12 @@ final class ParkedIndexLeavesTest {
     assertTrue(wtx.moveToFirstChild());
   }
 
-  private static void changeText(final JsonNodeTrx wtx, final Random random) {
+  private static void changeText(final JsonNodeTrx wtx, final Random random, final int words) {
     assertTrue(wtx.moveToFirstChild() && wtx.moveToRightSibling());
-    wtx.setStringValue(Long.toHexString(random.nextLong()));
+    final StringBuilder text = new StringBuilder(words * 17);
+    for (int word = 0; word < words; word++) {
+      text.append(Long.toHexString(random.nextLong())).append(' ');
+    }
+    wtx.setStringValue(text.toString());
   }
 }

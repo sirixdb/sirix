@@ -88,6 +88,9 @@ final class TransactionIntentLogParkedLeavesTest {
     assertEquals(5, log.parkedHOTLeafCount());
     assertEquals(0, log.parkableHOTLeafCount());
     assertEquals(5, spilled.size(), "a leaf that leaves again takes its old place");
+
+    leafOf(references[2]).close();
+    assertTrue(log.namesReleasedHOTLeafEntry(references[2]), "a pinned leaf that is closed and not parked is gone");
   }
 
   @Test
@@ -131,12 +134,18 @@ final class TransactionIntentLogParkedLeavesTest {
   @DisplayName("after the end of a transaction nothing is known of its leaves")
   void anEmptiedLogKnowsNoLeaf() {
     log.setLeafStore(store());
+    final PageReference[] committed = new PageReference[3];
     for (int i = 0; i < 3; i++) {
       final HOTLeafPage leaf = leaf(i);
-      put(leaf, leaf);
+      committed[i] = put(leaf, leaf);
     }
     log.parkHOTLeaves();
     assertEquals(3, log.parkedHOTLeafCount());
+    for (int i = 0; i < 3; i++) {
+      // The commit gave each leaf its place in the store, so the log may use their numbers again.
+      assertTrue(
+          PageReference.completeTransactionLogReference(committed[i].transactionLogReference(), 4_096L * (i + 1)));
+    }
     log.clear();
     assertEquals(0, log.parkedHOTLeafCount());
     assertEquals(0, log.parkableHOTLeafCount());
@@ -152,6 +161,7 @@ final class TransactionIntentLogParkedLeavesTest {
     log.parkHOTLeaves();
     assertEquals(2, log.parkedHOTLeafCount());
     assertFalse(log.isParkedHOTLeaf(references[0]));
+    assertEquals(0, references[0].getLogKey(), "the number of a leaf that was parked before");
     assertSame(read, leafOf(references[0]));
     assertArrayEquals(key(12), leafOf(references[2]).getKey(0));
     read.releaseGuard();
