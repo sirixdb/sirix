@@ -585,6 +585,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private final int revision;
 
   /**
+   * TXN-404: a truncation frees revision numbers and ends the incarnation in which they were read.
+   */
+  private final long incarnationId;
+
+  /**
    * QRY-801: the revision a source that names none reads. Set by the store-bound cache or the compile
    * chain before the executor is published; the most recent revision otherwise.
    */
@@ -608,6 +613,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** The revision this executor is pinned to; its caches are only valid for that revision. */
   public int getRevision() {
     return revision;
+  }
+
+  /**
+   * Whether what this executor remembers holds for {@code revision}: it is pinned to that number and
+   * no truncation has given the number to another commit since. {@code spec: TXN-404}
+   *
+   * @param revision the revision a query reads
+   * @return whether this executor may serve it
+   */
+  public boolean answersFor(final int revision) {
+    return this.revision == revision && incarnationId == session.getResourceConfig().getIncarnationId();
   }
 
   private final int threads;
@@ -1199,6 +1215,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       throw new IllegalArgumentException("threads must be positive: " + threads);
     }
     this.revision = revision;
+    this.incarnationId = session.getResourceConfig().getIncarnationId();
     this.threads = threads;
     this.wtx = wtx;
     this.executionLifecycle = executionLifecycle;

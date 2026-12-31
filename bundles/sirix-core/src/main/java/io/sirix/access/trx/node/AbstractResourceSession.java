@@ -9,6 +9,7 @@ import io.sirix.access.ResourceAccessScope;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntConsumer;
+import java.util.function.IntPredicate;
 import java.util.function.Consumer;
 
 import com.github.benmanes.caffeine.cache.Cache;
@@ -450,6 +451,29 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   private final AtomicReference<ObjectPool<StorageEngineReader>> pool;
 
   /**
+   * One truncation, in the order they happened. Every handle of the resource walks this chain from
+   * the last one it has seen, so that a truncation through one handle also ends what the others keep.
+   * {@code spec: TXN-404}
+   */
+  private static final class HistoryCut {
+    private final int lastKeptRevision;
+
+    private volatile @Nullable HistoryCut next;
+
+    private HistoryCut(final int lastKeptRevision) {
+      this.lastKeptRevision = lastKeptRevision;
+    }
+  }
+
+  /**
+   * The newest truncation, shared by every handle; only the holder of the write permit replaces it.
+   */
+  private final AtomicReference<HistoryCut> latestHistoryCut;
+
+  /** The last truncation this handle has followed; guarded by this session. */
+  private HistoryCut followedHistoryCut;
+
+  /**
    * The sorted revisions of every catalogue file of this resource, once any of its sessions has
    * listed {@code indexes/}, extended by every file their writers serialize since. See
    * {@link #resolveIndexCatalogueRevision}.
@@ -545,6 +569,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     trxIDCounter = new AtomicInteger();
     commitLock = new ReentrantLock(false);
     sharedTrxMap = new ConcurrentHashMap<>();
+    followedHistoryCut = new HistoryCut(Integer.MAX_VALUE);
+    latestHistoryCut = new AtomicReference<>(followedHistoryCut);
 
     this.writeLock = requireNonNull(writeLock);
 
@@ -623,6 +649,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     storageEngineReaderMap = new ConcurrentHashMap<>();
     storageEngineWriterMap = new ConcurrentHashMap<>();
     sharedTrxMap = new ConcurrentHashMap<>();
+    latestHistoryCut = sharedSession.latestHistoryCut;
+    followedHistoryCut = latestHistoryCut.get();
     pool = new AtomicReference<>();
     if (sharedSession.pool.get() != null) {
       createStorageEnginePool();
@@ -1143,13 +1171,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
-  public final boolean leaveHistoryInDoubtIfBarrierFailed() {
+  public final void leaveHistoryInDoubt(final Throwable cause) {
     final DurabilityFence fence = durabilityFence();
-    if (fence == null || fence.failedBarrier() == null) {
-      return false;
+    if (fence != null) {
+      fence.leaveHistoryInDoubt(lastCommittedUberPage.get(), cause);
     }
-    fence.leaveHistoryInDoubt(lastCommittedUberPage.get());
-    return true;
   }
 
   @Override
@@ -1789,14 +1815,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     // The writeLock is shared across ALL ResourceSession instances for the same resource
     // (via WriteLocksRegistry), so we cannot detect orphaned locks by checking only this
     // session's transaction maps - another session may legitimately hold the lock.
-    try {
-      if (!writeLock.tryAcquire(5, TimeUnit.SECONDS)) {
-        throw new SirixUsageException(
-            "No read-write transaction available, please close the running read-write transaction first.");
-      }
-    } catch (final InterruptedException e) {
-      throw new SirixThreadedException(e);
-    }
+    awaitWriterPermit(5, "No read-write transaction available, please close the running read-write transaction first.");
 
     LOGGER.trace("Lock: lock acquired (beginNodeTrx)");
 
@@ -1855,6 +1874,33 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         LOGGER.trace("Lock: lock released (beginNodeTrx failed)");
       }
     }
+  }
+
+  /**
+   * Wait for the resource's writer permit, which the caller then owns. Must be called without any
+   * lock: the permit's owner needs the session monitor to commit and to close (TXN-105).
+   *
+   * @param seconds how long to wait at most
+   * @param refusal the message of the refusal after that time
+   * @throws SirixUsageException if another writer still holds the permit after {@code seconds}
+   * @throws IllegalStateException if this session closed in the meantime
+   * @throws SirixThreadedException if the thread is interrupted; its interrupt status is clear then,
+   *         so that it can still close this session
+   */
+  private void awaitWriterPermit(final long seconds, final String refusal) {
+    assert !Thread.holdsLock(this);
+    try {
+      if (writeLock.tryAcquire(seconds, TimeUnit.SECONDS)) {
+        return;
+      }
+    } catch (final InterruptedException e) {
+      throw new SirixThreadedException(e);
+    }
+    synchronized (this) {
+      assertNotClosing();
+      assertNotClosed();
+    }
+    throw new SirixUsageException(refusal);
   }
 
   /**
@@ -2117,12 +2163,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public boolean hasRunningNodeWriteTrx() {
     assertNotClosed();
-    if (writeLock.tryAcquire()) {
-      writeLock.release();
-      return false;
-    }
-
-    return true;
+    // Taking the permit to find out would delay a writer and mislead another caller of this method.
+    return writeLock.availablePermits() == 0;
   }
 
   /**
@@ -2316,6 +2358,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public synchronized PathSummaryReader openPathSummary(final int revision) {
     assertAccess(revision);
+    followHistoryCuts();
 
     final StorageEngineReader storageEngineReader;
 
@@ -2399,13 +2442,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
 
     // Make sure not to exceed available number of write transactions.
-    try {
-      if (!writeLock.tryAcquire(20, TimeUnit.SECONDS)) {
-        throw new SirixUsageException("No write transaction available, please close the write transaction first.");
-      }
-    } catch (final InterruptedException e) {
-      throw new SirixThreadedException(e);
-    }
+    awaitWriterPermit(20, "No write transaction available, please close the write transaction first.");
 
     LOGGER.debug("Lock: lock acquired (beginStorageEngineWriter)");
 
@@ -2604,17 +2641,53 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public synchronized R getOrCreateSharedReadOnlyTrx(final int revision) {
     assertNotClosed();
+    followHistoryCuts();
     final var key = new SharedTrxKey(Thread.currentThread().threadId(), revision);
     // Shared by every query that reads this revision on this thread, so it outlives any one of them.
     return sharedTrxMap.computeIfAbsent(key, k -> ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision)));
   }
 
   @Override
+  public final void endRevisionsAfter(final int revision) {
+    checkArgument(revision >= 0, "revision must be >= 0!");
+    final HistoryCut cut = new HistoryCut(revision);
+    latestHistoryCut.getAndSet(cut).next = cut;
+  }
+
+  /**
+   * Ends the readers this handle keeps by a revision number that a truncation has freed since: the
+   * shared read-only transactions and the pooled readers. Without a truncation this is one field
+   * read.
+   */
+  private void followHistoryCuts() {
+    HistoryCut next = followedHistoryCut.next;
+    if (next == null) {
+      return;
+    }
+    int lastKept = Integer.MAX_VALUE;
+    for (; next != null; next = next.next) {
+      lastKept = Math.min(lastKept, next.lastKeptRevision);
+      followedHistoryCut = next;
+    }
+    final int kept = lastKept;
+    closeSharedReadOnlyTrxsWhere(revision -> revision > kept);
+    final ObjectPool<StorageEngineReader> stale = pool.getAndSet(null);
+    if (stale != null) {
+      createStorageEnginePool();
+      stale.close();
+    }
+  }
+
+  @Override
   public void closeSharedReadOnlyTrxs(final int revision) {
+    closeSharedReadOnlyTrxsWhere(shared -> shared == revision);
+  }
+
+  private void closeSharedReadOnlyTrxsWhere(final IntPredicate ended) {
     final var iterator = sharedTrxMap.entrySet().iterator();
     while (iterator.hasNext()) {
       final var entry = iterator.next();
-      if (entry.getKey().revision() == revision) {
+      if (ended.test(entry.getKey().revision())) {
         entry.getValue().close();
         iterator.remove();
       }

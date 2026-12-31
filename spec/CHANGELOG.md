@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) and TXN-705 clause 1. A truncation has
+  three outcomes: not happened, in doubt from the first beacon write to the last, or happened, whatever fails after
+  it. In each the process answers for every revision as a new process does.
+- Add [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time). Whatever
+  ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
+  outcome, the writer refuses further writes, and its close works.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-275 and
   [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails).
   Reset discards prior fragment checksums, refusal of an unreserved projection key leaves the value page
@@ -209,6 +215,19 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Add [TXN-105](TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit), referenced
+  from TXN-102: a call that waits for the writer permit holds no lock another call needs, waiting
+  writers get their turn in the order they began to wait, a wait that times out or is interrupted
+  leaves nothing behind, a writer waiting on a session that closes is told so, and asking whether a
+  writer runs does not take the permit. The bounds of 5 s and 20 s stay.
+- Add [REST-226](REST-api.md#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else): a
+  request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
+  thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
+- Add [TXN-620](TXN-transactions-durability.md#txn-620--derived-maintenance-yields-to-commits-in-progress):
+  before each durable step of a publication, a fold or a rewind, the derived-index maintainer waits
+  for the commits of its database that are in progress at that moment, and for no later one. It does
+  not wait when a full batch of revisions is pending, when it is paused or closed, or when a caller
+  waits for the derived resource. A commit announces itself in constant work and never waits.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every
