@@ -95,7 +95,8 @@ public final class ScanCASIndex extends AbstractScanIndex {
         ? controller.createCASFilter(Set.of(paths.split(";")), key, mode, new JsonPCRCollector(rtx))
         : controller.createCASFilter(Set.of(), key, mode, new JsonPCRCollector(rtx));
 
-    return getSequence(document, controller.openCASIndex(document.getTrx().getStorageEngineReader(), indexDef, filter));
+    return getSequence(document,
+        () -> controller.openCASIndex(document.getTrx().getStorageEngineReader(), indexDef, filter));
   }
 
 }

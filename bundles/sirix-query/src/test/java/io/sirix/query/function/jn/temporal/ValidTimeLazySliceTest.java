@@ -25,6 +25,7 @@ import io.brackit.query.sequence.ItemSequence;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.query.json.JsonDBItem;
 import java.time.Instant;
@@ -421,9 +422,10 @@ final class ValidTimeLazySliceTest {
       final JsonDBItem doc = store.lookup("slice").getDocument("indexed");
       final int revision = doc.getTrx().getRevisionNumber();
       final long arrayKey = doc.getNodeKey();
-      doc.getTrx().moveToFirstChild();
-      doc.getTrx().moveToRightSibling();
-      final long second = doc.getTrx().getNodeKey();
+      final JsonNodeReadOnlyTrx reader = doc.getTrx();
+      reader.moveToFirstChild();
+      reader.moveToRightSibling();
+      final long second = reader.getNodeKey();
       final JsonNodeTrx writer =
           doc.getResourceSession().getNodeTrx().orElseGet(doc.getResourceSession()::beginNodeTrx);
       writer.moveTo(arrayKey);

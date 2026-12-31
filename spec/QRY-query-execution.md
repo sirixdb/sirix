@@ -309,9 +309,9 @@ stored form.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** sirix `SirixVectorizedExecutor` `loadFields`, `loadFieldsTypedGroups`, `loadArrayElements`, `arrayContainsAt`, `evalCompiled`, `CompiledPredicate.requireDecided`; `SirixTranslator` `withGenericCall`
-- **Verified by:** `MembershipBehindAggregatesTest` (sum, avg, min, max, both counts, groupings by one and two fields; elements that are no strings), `GroupingAndMembershipPropertyTest`.
+- **Verified by:** `MembershipBehindAggregatesTest` (sum, avg, min, max, both counts, groupings by one and two fields; elements that are no strings), `ArrayContainsScopeDifferentialTest.anElementTheInterpreterCannotCompareIsItsError`, `GroupingAndMembershipPropertyTest`.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** The other comparisons of the route (`$r.f eq "x"`, `$r.f gt 1`) still read a value of another type as missing, where the interpreter raises an error (`XPTY0004`, `FOTY0012`), and `where $r.f` selects only `true`, where the interpreter takes the effective boolean value of a number or a text (QRY-201). A maintainer decides whether queries that answer today shall raise that error.
+- **Gap/note:** The other comparisons of the route (`$r.f eq "x"`, `$r.f gt 1`) still read a value of another type as missing, where the interpreter raises an error (`XPTY0004`, `FOTY0012`), and `where $r.f` selects only `true`, where the interpreter takes the effective boolean value of a number or a text (QRY-201). A maintainer decides whether queries that answer today shall raise that error. For the membership test this follows QRY-201: a `count` over `[3, "L"]` counted the record before and raises `XPTY0004` now. Counting such records in every result instead would keep those answers, and would break QRY-201.
 
 `some $g in $r.f[] satisfies $g eq "L"` MUST select the same records for `count`, `sum`, `avg`, `min`, `max`
 and `group by`, and these MUST be the records the interpreter selects.
@@ -925,6 +925,49 @@ result window (REST-219), and be refused by the read-only MCP tool, whose list a
 A query answered by the index MUST NOT read a record that its postings exclude, and MUST NOT read the
 bounds of a record whose interval the index holds exactly.
 
+## Requirements — items and their cursor
+
+### QRY-930 — An answer about an item does not depend on what was asked before
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `getTrx` of [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java) and [StructuredDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/StructuredDBItem.java); [AbstractScanIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/scan/AbstractScanIndex.java) of `jn:` and `xn:`; [LevelOrder.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/LevelOrder.java)
+- **Verified by:** [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [XmlSequencePassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/index/XmlSequencePassesTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `sdb:level-order` gives the right siblings of its start node first; whether it should is not decided here.
+
+The items of a query that belong to one transaction share its cursor. A function that is given an item
+MUST answer for that item, whichever items were read, compared or navigated before: the transaction an
+item hands out stands on the item, unless the transaction is closed.
+
+A sequence that a function returns MUST give the same items on every pass over it, as long as no update
+lies between the passes. A pass opens what it uses up, such as an axis or the iterator of an index.
+
+Placing the cursor MUST NOT open a transaction or allocate.
+
+### QRY-931 — The path of an item names its place
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [JsonItemPaths.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonItemPaths.java); [GetPath.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetPath.java)
+- **Verified by:** [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [JsonItemPathsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonItemPathsTest.java) (cursor moves); [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [GetPathTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/GetPathTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. A query that asks for the elements of an array in no order at all still counts from the start of the array or from the element asked last, whichever is nearer. Choice: an array ends its path with `/[]`, as named arrays already did, so that the text without its numbers is the path an index definition uses. Ending it with the array's own name or position would be shorter, but `/a` would then be the array where a definition says `/a/[]`. The path a revision diff reports is not changed.
+
+`sdb:path` of a JSON item MUST be the steps from the root of its document to the item, in order:
+
+| Step | Text |
+|---|---|
+| the member with the name `n` of an object | `/n`, with the spelling of CONF-116 for the empty name |
+| the element at position `p` of an array, counted from 0 | `/[p]` |
+| the item itself, if it is an array | a last `/[]` |
+
+Hence the root array has the path `/[]`, its first element `/[0]`, and an array at position 4 of the
+member `t` the path `/t/[4]/[]`. Every element has a path, whatever its kind. The path is empty for a
+document, for the root of a document that is no array, and in a resource without a path summary.
+
+The position MUST be the one the element has in the revision of the item. Asking for the paths of all
+elements of an array in document order, or in the reverse order, MUST take a number of cursor moves
+linear in the number of elements.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -980,6 +1023,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
+| QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
+| QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

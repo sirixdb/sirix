@@ -267,6 +267,10 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   @Override
   public JsonNodeReadOnlyTrx getTrx() {
+    // All items of a query share one cursor; the one asked last has moved it (QRY-930).
+    if (!rtx.isClosed()) {
+      moveRtx();
+    }
     return rtx;
   }
 

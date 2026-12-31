@@ -85,13 +85,8 @@ final class SirixValidTimeScanExpr implements Expr, Reference {
         || !to.equals(config.getNormalizedValidToPath())) {
       return null;
     }
-    final long saved = source.getTrx().getNodeKey();
-    try {
-      if (!source.getTrx().moveTo(source.getNodeKey()) || source.getTrx().getParentKey() != 0) {
-        return null;
-      }
-    } finally {
-      source.getTrx().moveTo(saved);
+    if (source.getTrx().getParentKey() != 0) {
+      return null;
     }
     final Item value = point.evaluateToItem(ctx, tuple);
     return value instanceof DateTime dateTime && dateTime.getTimezone() != null

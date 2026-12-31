@@ -36,6 +36,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonDBObject;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.json.JsonItemPaths;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.query.node.XmlDBStore;
@@ -121,6 +122,12 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   private final IdentityHashMap<JsonResourceSession, RevisionMemo> revisionMemos = new IdentityHashMap<>();
   private final DerivedAggregateReaders aggregateReaders = new DerivedAggregateReaders();
+  private final JsonItemPaths jsonItemPaths = new JsonItemPaths();
+
+  /** The paths of stored JSON items as this query asks for them. */
+  public JsonItemPaths jsonItemPaths() {
+    return jsonItemPaths;
+  }
 
   /** Borrow an exact snapshot for one aggregate evaluation; the context owns its lifetime. */
   public @Nullable StorageEngineReader borrowDerivedAggregateReader(final StorageEngineReader source) {

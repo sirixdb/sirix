@@ -324,8 +324,9 @@ final class ValidTimeMutableSliceTest {
     assertArrayEquals(sorted, keys);
     final List<Long> actual = new ArrayList<>();
     for (final long key : keys) {
-      document.getTrx().moveTo(key);
-      actual.add(id(new JsonDBObject(document.getTrx(), document.getCollection())));
+      final JsonNodeReadOnlyTrx reader = document.getTrx();
+      reader.moveTo(key);
+      actual.add(id(new JsonDBObject(reader, document.getCollection())));
     }
     assertEquals(expected, actual);
   }
