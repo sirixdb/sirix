@@ -114,6 +114,8 @@ final class FailedQueryReaderReleaseTest {
         Arguments.of("item history", "(count(sdb:item-history(jn:doc('$json','r'))), 1 idiv 0)", "err:FOAR0001"),
         Arguments.of("temporal look-ahead", "for $v in jn:all-times(jn:doc('$json','r')) return 1 idiv (2 - $v.a)",
             "err:FOAR0001"),
+        // A diff opens a reader for each of its two revisions.
+        Arguments.of("diff", "(jn:diff('$json','r',1,3), 1 idiv 0)", "err:FOAR0001"),
         // Update application.
         Arguments.of("failed apply",
             "let $d := jn:doc('$json','r') return (insert json {'z':1} into $d, insert json 9 into $d.arr at position 99)",

@@ -2,7 +2,6 @@ package io.sirix.rest.crud
 
 import io.sirix.access.Databases
 import io.sirix.api.Database
-import io.sirix.api.NodeCursor
 import io.sirix.api.ResourceSession
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.Route
@@ -10,8 +9,14 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import java.nio.file.Path
 
-abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
-        private val location: Path){
+/**
+ * Answers HEAD with the status, `Content-Type` and `ETag` of the GET of the same request (REST-203,
+ * REST-205), from the readers GET uses and in GET's order, so that a request with two faults gets the
+ * same refusal. It serializes nothing and evaluates no query: what only that can find out is the one
+ * difference, besides `diffAgainst`, which HEAD refuses (REST-301).
+ */
+abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val location: Path) {
+
     suspend fun handle(ctx: RoutingContext): Route {
         val databaseName = ctx.pathParam("database")
         val resource = ctx.pathParam("resource")
@@ -25,62 +30,73 @@ abstract class AbstractHeadHandler< T : ResourceSession<*, *>> (
 
         require(ctx.queryParam("diffAgainst").isEmpty()) { "HEAD does not support diffAgainst" }
         DiffReadHandler.rejectWithoutDiff(ctx)
-        ctx.vertx().executeBlocking<Unit> {
-            head(databaseName, ctx, resource)
-        }.coAwait()
+        // ordered = false, as for GET: a read does not wait for the other blocking work of the server.
+        ctx.vertx().executeBlocking({ head(databaseName, ctx, resource) }, false).coAwait()
 
         return ctx.currentRoute()!!
     }
-    fun head(databaseName: String, ctx: RoutingContext, resource: String) {
+
+    private fun head(databaseName: String, ctx: RoutingContext, resource: String) {
         // REST-203: same nodeId contract as GET. Parse before any I/O; a malformed value is a 400.
         val nodeId: Long? = ctx.queryParam("nodeId").getOrNull(0)?.let { requireLongParam("nodeId", it) }
 
-        // Check if database exists first
-        val dbPath = location.resolve(databaseName)
-        if (!Databases.existsDatabase(dbPath)) {
-            ctx.response().setStatusCode(404).end()
-            return
+        val isQuery = !ctx.queryParam("query").getOrNull(0).isNullOrEmpty()
+        val snapshot = if (isQuery) {
+            IfMatchHeader.of(ctx.request())
+            snapshotOf(ctx, null)
+        } else {
+            null
         }
-        val revision = ctx.queryParam("revision").getOrNull(0)
-        val revisionTimestamp = ctx.queryParam("revision-timestamp").getOrNull(0)
+        val databasePath = location.resolve(databaseName)
+        snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
-        val database = openDatabase(location.resolve(databaseName))
-
-        database.use {
-            // Check if resource exists - return 404 if not
-            if (!database.existsResource(resource)) {
-                ctx.response().setStatusCode(404).end()
-                return
-            }
-
-            val manager = database.beginResourceSession(resource)
-
-            manager.use {
-                ctx.response().putHeader(HttpHeaders.ETAG, eTagOf(manager, revision, revisionTimestamp, nodeId))
+        openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }.use { database ->
+            snapshot?.requireRecordedResourcesExist(database)
+            // Closing the database closes the session.
+            val manager = database.beginSessionOrNotFound(resource)
+            if (isQuery) {
+                requireQueryContext(ctx, manager, snapshot, nodeId)
+                // REST-205: a query result carries no token.
+                ctx.response().putHeader(HttpHeaders.CONTENT_TYPE, contentType)
+            } else {
+                val revisions = Revisions.toSerialize(ctx, manager)
+                if (nodeId != null) {
+                    requireNodeInEveryRevision(manager, revisions, nodeId)
+                }
+                requireServableBody(ctx, manager, revisions, nodeId)
+                requireReadable(manager, revisions)
+                putReadHeaders(ctx, contentType, manager, revisions)
             }
         }
 
         ctx.response().end()
     }
 
-    /**
-     * REST-205: the token of the revision actually served, the one a revision number, a timestamp
-     * or the default selection resolved to. It does not depend on the resource's hash configuration.
-     * A `nodeId` selects no other token, but it must exist in that revision, as for GET.
-     */
-    private fun eTagOf(manager: T, revision: String?, revisionTimestamp: String?, nodeId: Long?): String {
-        // The two single-revision selectors HEAD declares, `revision` and `revision-timestamp`, go
-        // through the resolver GET uses for them: a revision outside [1, most recent] and a
-        // timestamp in another zone must resolve, or be refused, identically on both, or HEAD hands
-        // out the token of a revision GET never serves. HEAD declares and resolves no other
-        // selector; the range selectors GET honours (start-revision/end-revision and their
-        // timestamp forms) are https://github.com/sirixdb/sirix/issues/1659.
-        val revisionNumber = Revisions.getRevisionNumber(revision, revisionTimestamp, manager)[0]
-        if (nodeId != null) {
-            manager.beginNodeReadOnlyTrx(revisionNumber).use { rtx -> (rtx as NodeCursor).moveToOrNotFound(nodeId) }
+    /** Refuses what GET refuses before it evaluates the query, whose text is not read here. */
+    private fun requireQueryContext(ctx: RoutingContext, manager: T, snapshot: QuerySnapshot?, nodeId: Long?) {
+        val selected = Revisions.ofQueryContext(ctx, manager)
+        val context = if (snapshot != null && isContextRevisionImplicit(ctx)) {
+            intArrayOf(snapshot.revisionFor(manager))
+        } else {
+            selected
         }
-        return ConditionalToken.entityTag(manager.resourceConfig, revisionNumber)
+        queryCommitTimestamp(ctx, null)
+        if (nodeId != null) {
+            requireNodeInEveryRevision(manager, context, nodeId)
+        } else {
+            requireReadable(manager, context)
+        }
     }
 
+    /** The media type GET serves the resource in. */
+    protected abstract val contentType: String
+
     abstract fun openDatabase(dbFile: Path): Database<T>
+
+    /**
+     * Refuses a parameter that shapes the body and that GET would refuse, with the reader GET uses.
+     *
+     * @throws IllegalArgumentException (400) naming the parameter
+     */
+    protected abstract fun requireServableBody(ctx: RoutingContext, manager: T, revisions: IntArray, nodeId: Long?)
 }

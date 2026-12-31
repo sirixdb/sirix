@@ -7,10 +7,18 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.CommittedWriter
-import io.sirix.access.trx.node.json.objectvalue.*
+import io.sirix.access.trx.node.json.objectvalue.ArrayValue
+import io.sirix.access.trx.node.json.objectvalue.BooleanValue
+import io.sirix.access.trx.node.json.objectvalue.NullValue
+import io.sirix.access.trx.node.json.objectvalue.NumberValue
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue
+import io.sirix.access.trx.node.json.objectvalue.StringValue
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
+import io.sirix.rest.crud.beginSessionOrNotFound
+import io.sirix.rest.crud.openDatabaseOrNotFound
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.rest.crud.json.JsonInsertionMode.Companion.getInsertionModeByName
 import io.sirix.service.json.JsonNumber
@@ -20,7 +28,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Path
 import java.time.Instant
-import java.util.*
+import java.util.Locale
 import io.sirix.rest.crud.moveToOrNotFound
 
 
@@ -308,14 +316,14 @@ class JsonUpdate(location: Path) :
             val dbFile = location.resolve(databaseName)
 
             var body: Buffer? = null
-            val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
+            val database = openDatabaseOrNotFound(dbFile) { Databases.openJsonDatabase(dbFile, sirixDBUser) }
 
             database.use {
-                val manager = database.beginResourceSession(resPathName)
+                val manager = database.beginSessionOrNotFound(resPathName)
 
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
-                    val commitTimestamp = getCommitTimestamp(ctx)
+                    val commitTimestamp = getCommitTimestamp(ctx, manager.resourceConfig)
                     // The insertion mode is part of the request's shape: an absent or unknown one is
                     // refused before the writer is admitted and before the precondition is read.
                     if (insertionMode == null) {

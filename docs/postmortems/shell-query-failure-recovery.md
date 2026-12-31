@@ -187,9 +187,10 @@ creating a database ([write-up](xml-store-resource-name.md), #1471). A failure w
 
 ## Follow-up: read transactions of a failed query
 
-- Invariant ([QRY-802](../../spec/QRY-query-execution.md#qry-802--a-failed-query-releases-the-read-transactions-it-opened)):
-  a failed query releases every read transaction it opened before the next prompt, and leaves
-  cross-query holders and earlier queries' transactions alone.
+- Invariant: failed-query reader ownership follows
+  [QRY-802](../../spec/QRY-query-execution.md#qry-802--a-failed-query-releases-the-read-transactions-it-opened);
+  release timing and readers that outlast the wait follow
+  [QRY-806](../../spec/QRY-query-execution.md#qry-806--the-release-of-a-failed-query-waits-a-bounded-time).
 - Symptom: the prompt already came back at once, but each failure left its readers open until the
   shell ended: 20 runs of `for $i in (1,0) return jn:doc('db','r').a idiv $i` left 40. Each keeps
   its revision's epoch ticket. Issue #1430 had asked for no leaked read transaction as well.

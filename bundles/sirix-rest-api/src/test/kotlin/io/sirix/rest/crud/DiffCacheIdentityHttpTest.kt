@@ -778,12 +778,18 @@ class DiffCacheIdentityHttpTest {
     private suspend fun diff(
         client: WebClient, port: Int, includeData: Boolean, filter: String = "", observation: String? = null
     ): JsonObject {
-        val request = client.get(port, "127.0.0.1",
-            "/database/resource/diff?first-revision=1&second-revision=2&include-data=$includeData$filter")
-        if (observation != null) request.putHeader("X-Test-Observation", observation)
-        val response = request.send().coAwait()
-        assertEquals(200, response.statusCode(), response.bodyAsString())
-        return requireNotNull(response.bodyAsJsonObject())
+        // A response can arrive before post-response cache publication and handle release finish.
+        // Explicit observations remain owned (and awaited) by their caller.
+        val completion = if (observation == null) DiffReadObservation.binding().observe("completed") else null
+        return completion.use {
+            val request = client.get(port, "127.0.0.1",
+                "/database/resource/diff?first-revision=1&second-revision=2&include-data=$includeData$filter")
+                .putHeader("X-Test-Observation", observation ?: "completed")
+            val response = request.send().coAwait()
+            assertEquals(200, response.statusCode(), response.bodyAsString())
+            if (completion != null) withContext(Dispatchers.IO) { completion.awaitFinished() }
+            requireNotNull(response.bodyAsJsonObject())
+        }
     }
 
     private fun assertNewTimeline(document: JsonObject) {

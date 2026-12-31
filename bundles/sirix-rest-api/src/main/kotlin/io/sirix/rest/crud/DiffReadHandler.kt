@@ -20,6 +20,14 @@ import kotlin.concurrent.withLock
 
 /** REST-301: the opt-in diff metadata mode on the existing resource GET route. */
 internal class DiffReadHandler(private val location: Path, private val accumulationLimit: Long) {
+    /** The validated question. The new revision stays unresolved until a session is open. */
+    private class Request(
+        val database: String, val resource: String, val oldRevision: Int, val newRevision: String?,
+        val newTimestamp: String?, val nodeId: Long, val oldSide: Boolean,
+        val first: Long, val firstOld: Boolean, val last: Long, val lastOld: Boolean,
+        val maxLevel: Long, val budget: Int, val runMin: Int, val pretty: Boolean
+    )
+
     suspend fun handle(ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?) {
         require(ctx.request().method() == HttpMethod.GET) { "diffAgainst is supported on GET only" }
         val oldRevision = requireIntParam("diffAgainst", ctx.queryParam("diffAgainst").first())
@@ -50,29 +58,30 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         }
         val maxLevel = ctx.queryParam("maxLevel").firstOrNull()?.let { requireLongParam("maxLevel", it) }
             ?: Long.MAX_VALUE
-        val budget = ctx.queryParam("changeBudget").firstOrNull()?.let { requireIntParam("changeBudget", it) } ?: 5000
-        val runMin = ctx.queryParam("runMin").firstOrNull()?.let { requireIntParam("runMin", it) } ?: 8
+        val budget = ctx.queryParam(CHANGE_BUDGET_PARAMETER).firstOrNull()?.let { requireIntParam(CHANGE_BUDGET_PARAMETER, it) }
+            ?: CHANGE_BUDGET
+        val runMin = ctx.queryParam(RUN_MIN_PARAMETER).firstOrNull()?.let { requireIntParam(RUN_MIN_PARAMETER, it) } ?: RUN_MIN
         require(maxLevel >= 1) { "maxLevel must be at least 1" }
         require(budget >= 4) { "changeBudget must be at least 4" }
         require(runMin >= 0) { "runMin must be non-negative" }
-        val newRevision = ctx.queryParam("revision").firstOrNull()
-        val newTimestamp = ctx.queryParam("revision-timestamp").firstOrNull()
-        val pretty = ctx.queryParam("prettyPrint").isNotEmpty()
-        val cancelled = AtomicBoolean()
+        respond(ctx, observer, Request(
+            database, resource, oldRevision, ctx.queryParam("revision").firstOrNull(),
+            ctx.queryParam("revision-timestamp").firstOrNull(), nodeId, rootSide == "old",
+            first ?: -1L, firstSide == "old", last ?: -1L, lastSide == "old", maxLevel, budget, runMin,
+            ctx.queryParam("prettyPrint").isNotEmpty()
+        ))
+    }
+
+    private suspend fun respond(ctx: RoutingContext, observer: DiffReadWork.Observer?, request: Request) {
+        val cancelled = cancelledOnClose(ctx, observer)
         val work = DiffReadWork(cancelled::get, observer)
-        // The close notification runs on the event loop even while comparison is
-        // on the IO pool. Both revision readers remain owned by this request.
-        ctx.response().closeHandler {
-            cancelled.set(true)
-            observer?.httpClosed()
-        }
 
         try {
             val body = withContext(Dispatchers.IO) {
                 observer?.workerStarted()
                 try {
-                    read(database, resource, nodeId, rootSide, oldRevision, newRevision, newTimestamp,
-                        first, firstSide == "old", last, lastSide == "old", maxLevel, budget, runMin, pretty, work)
+                    work.check()
+                    read(request, work)
                 } finally {
                     observer?.workerFinished()
                 }
@@ -103,15 +112,14 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         }
     }
 
-    private fun read(
-        database: String, resource: String, nodeId: Long, rootSide: String, oldRevision: Int,
-        newRevision: String?, newTimestamp: String?, first: Long?, firstOld: Boolean, last: Long?, lastOld: Boolean, maxLevel: Long,
-        budget: Int, runMin: Int, pretty: Boolean, work: DiffReadWork
-    ): Result {
+    private fun read(request: Request, work: DiffReadWork): Result {
+        val database = request.database
+        val resource = request.resource
+        val oldRevision = request.oldRevision
         val path = location.resolve(database)
         if (!Databases.existsDatabase(path)) throw HttpException(404, "Database not found")
         require(Databases.getDatabaseType(path) == DatabaseType.JSON) {
-            "diffAgainst supports JSON resources only"
+            "Diffs support JSON resources only"
         }
         return Databases.openJsonDatabase(path).use { db ->
             if (!db.existsResource(resource)) throw HttpException(404, "Resource not found")
@@ -119,7 +127,7 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                 val lock = (session as InternalResourceSession<*, *>).commitLock
                 for (attempt in 0..1) {
                     val incarnation = lock.withLock { session.resourceConfig.incarnationId }
-                    val revision = Revisions.getRevisionNumber(newRevision, newTimestamp, session)[0]
+                    val revision = Revisions.getRevisionNumber(request.newRevision, request.newTimestamp, session)[0]
                     require(oldRevision < revision) { "diffAgainst must be less than the new revision" }
                     val old = session.beginNodeReadOnlyTrx(oldRevision)
                     work.readerOpened()
@@ -127,18 +135,18 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                         val new = session.beginNodeReadOnlyTrx(revision)
                         work.readerOpened()
                         try {
-                            if (nodeId != 0L) {
-                                val selected = if (rootSide == "old") old else new
-                                work.position(nodeId, selected)
-                                selected.moveToOrNotFound(nodeId)
+                            if (request.nodeId != 0L) {
+                                val selected = if (request.oldSide) old else new
+                                work.position(request.nodeId, selected)
+                                selected.moveToOrNotFound(request.nodeId)
                             }
                             val source = DiffReadSource.select(session.resourceConfig, database, resource,
                                 incarnation, oldRevision, revision, accumulationLimit, work)
                             val output = ResponseOutput()
                             DiffReadSerializer(
-                                old, new, database, resource, nodeId, rootSide == "old",
-                                first ?: -1, firstOld, last ?: -1, lastOld,
-                                maxLevel, budget, runMin, pretty, output, work, source?.candidates
+                                old, new, database, resource, request.nodeId, request.oldSide,
+                                request.first, request.firstOld, request.last, request.lastOld, request.maxLevel,
+                                request.budget, request.runMin, request.pretty, output, work, source?.candidates
                             ).serialize()
                             Result(output.buffer, source?.name ?: "computed")
                         } finally {
@@ -162,11 +170,30 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
     }
 
     companion object {
+        private const val CHANGE_BUDGET_PARAMETER = "changeBudget"
+        private const val CHANGE_BUDGET = 5000
+        private const val RUN_MIN_PARAMETER = "runMin"
+        private const val RUN_MIN = 8
         private val REFUSED = arrayOf(
             "query", "maxChildren", "numberOfNodes", "nextTopLevelNodes",
             "start-revision", "end-revision", "start-revision-timestamp", "end-revision-timestamp"
         )
-        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
+        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER)
+
+        /**
+         * REST-310: a flag that turns true once the client of [ctx] is gone. The notification runs on the
+         * event loop, also while the request computes on another thread. Vert.x reports a close only to a
+         * handler installed before it, so a client that left during authentication is asked for here.
+         */
+        fun cancelledOnClose(ctx: RoutingContext, observer: DiffReadWork.Observer?): AtomicBoolean {
+            val cancelled = AtomicBoolean()
+            val onClose = {
+                if (cancelled.compareAndSet(false, true)) observer?.httpClosed()
+            }
+            ctx.response().closeHandler { onClose() }
+            if (ctx.response().closed()) onClose()
+            return cancelled
+        }
 
         fun rejectWithoutDiff(ctx: RoutingContext) {
             for (parameter in DIFF_ONLY) {
