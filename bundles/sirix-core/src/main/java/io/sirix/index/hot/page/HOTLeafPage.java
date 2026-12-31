@@ -5176,7 +5176,23 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   @Override
   public void setLastCacheKey(final PageReference cacheKey) {
+    // The admission is recorded before the key: a reader that still sees no admission sees a page
+    // whose mapping is not published yet. One volatile write in the life of a page.
+    if (cacheKey != null && !admittedToACache) {
+      admittedToACache = true;
+    }
     this.lastCacheKey = cacheKey;
+  }
+
+  /**
+   * Whether a cache has admitted this instance at any time. Never taken back: a removal forgets the
+   * key, not the admission. Volatile for the reason {@link #lastCacheKey} is.
+   */
+  private volatile boolean admittedToACache;
+
+  @Override
+  public boolean neverCached() {
+    return !admittedToACache;
   }
 
   @Override

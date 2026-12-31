@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
+  that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
+  commit walked the whole HOT leaf cache for every leaf that a split had made.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
   has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
   again, which took a third of the 40 minutes and more.

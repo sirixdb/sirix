@@ -1409,6 +1409,11 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
    * under a NEW reference (copy-on-write moves the root reference's key) remembers just the latest
    * one, so a mismatch has to fall back to the exact scan. Getting that backwards would free a page
    * the cache is still handing to readers.
+   *
+   * <p>
+   * A page that no cache ever admitted is in none (MEM-205), and that is the page a write transaction
+   * asks about most: every half of a leaf split, when the split's leaf is retired. It gets its answer
+   * without the scan. A page that was admitted once and remembers no key is still scanned for.
    */
   @Override
   public boolean containsPage(V page) {
@@ -1419,7 +1424,24 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     if (remembered != null && map.get(remembered) == page) {
       return true;
     }
+    if (remembered == null && page.neverCached()) {
+      return false;
+    }
+    membershipWalks.increment();
     return map.containsValue(page);
+  }
+
+  /** Walks over every entry that {@link #containsPage} made; a walk costs one visit per cached page. */
+  private final LongAdder membershipWalks = new LongAdder();
+
+  /**
+   * How often {@link #containsPage} had to walk every entry of this cache to give its answer
+   * (MEM-205). A work counter for tests and diagnosis.
+   *
+   * @return the number of walks since this cache was created
+   */
+  public long membershipWalks() {
+    return membershipWalks.sum();
   }
 
   @Override

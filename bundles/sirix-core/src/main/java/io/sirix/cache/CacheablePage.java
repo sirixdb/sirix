@@ -112,6 +112,27 @@ public interface CacheablePage {
   }
 
   /**
+   * Whether no cache has ever admitted this instance (MEM-205).
+   *
+   * <p>
+   * {@code true} is conclusive and needs no invariant about keys: an instance that was never handed
+   * to a cache is in none, whatever was removed, evicted or re-cached since. It lets the cache answer
+   * "do you hold this page?" for a page that a write transaction made itself — the halves of a leaf
+   * split — without walking its entries. An implementation that answers {@code true} must record its
+   * first admission in {@link #setLastCacheKey(PageReference)} before it records the key, with a
+   * volatile write, and must never take the record back.
+   *
+   * <p>
+   * {@code false} says nothing: the page was admitted at some time, or its type does not record
+   * admissions. The caller then needs the exact answer.
+   *
+   * @return {@code true} only if this instance records its admissions and has none
+   */
+  default boolean neverCached() {
+    return false;
+  }
+
+  /**
    * Whether evicting this page would recycle a page frame of size class {@code classIdx} — what slot
    * relief asks for (MEM-103: a slot shortfall evicts frames of the requesting class only).
    */
