@@ -197,7 +197,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx copySubtreeAsRightSibling(XmlNodeReadOnlyTrx rtx);
 
   /**
-   * Replaces the current node with its subtree by the content of {@code reader}, as one change that
+   * Replaces the current node and its subtree with the content of {@code reader}, as one change that
    * no commit splits. The cursor ends on the first new node, including a left text neighbour joined
    * with the content. Empty content removes the target and leaves the cursor as {@link #remove()}
    * does.
@@ -212,7 +212,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
   XmlNodeTrx replaceNode(XMLEventReader reader);
 
   /**
-   * Replaces the current node with its subtree by a copy of the node {@code rtx} is on and its
+   * Replaces the current node and its subtree with a copy of the node {@code rtx} is on and its
    * subtree, as one change that no commit splits. The cursor ends on the new node; a text that joins
    * the text before it is that text.
    *
@@ -472,10 +472,10 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction located at the first imported element, after any leading comments
+   *         or processing instructions
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if the document would get a second root element or the cursor is on
-   *         the document node and siblings are asked for
+   * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader);
@@ -488,10 +488,10 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction located at the first imported element, after any leading comments
+   *         or processing instructions
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
-   * @throws IllegalStateException if the document would get a second root element or the cursor is on
-   *         the document node and siblings are asked for
+   * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
    */
   XmlNodeTrx insertSubtreeAsFirstChild(XMLEventReader reader, Commit commit);
@@ -503,7 +503,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction located at the first imported element, after any leading comments
+   *         or processing instructions
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
@@ -519,7 +520,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction located at the first imported element, after any leading comments
+   *         or processing instructions
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
@@ -534,7 +536,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction located at the first imported element, after any leading comments
+   *         or processing instructions
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
@@ -550,7 +553,8 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the root of the subtree which has been inserted
+   * @return the current transaction located at the first imported element, after any leading comments
+   *         or processing instructions
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
