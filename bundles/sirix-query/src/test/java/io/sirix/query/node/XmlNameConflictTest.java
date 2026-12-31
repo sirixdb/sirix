@@ -4,6 +4,7 @@
 package io.sirix.query.node;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,6 +15,7 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Kind;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
@@ -88,6 +90,90 @@ final class XmlNameConflictTest {
         writer.rollback();
       }
       assertAttributes(collection.getDocument().getFirstChild());
+    }
+  }
+
+  @ParameterizedTest
+  @Verifies("TXN-921")
+  @ValueSource(strings = {"rename", "replace", "replace-kind"})
+  void aConflictLeavesAWriterOnTheDocumentUsable(final String operation) {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      final XmlDBCollection collection = store.create("data", new DocumentParser("<r a='one' b='two'/>"));
+      final XmlDBNode root = collection.getDocument().getFirstChild();
+      final XmlDBNode source = root.getAttribute(new QNm("b"));
+      final XmlDBNode target = root.getAttribute(new QNm("a"));
+      try (final XmlNodeTrx writer = root.getTrx().getResourceSession().beginNodeTrx(1)) {
+        writer.moveToFirstChild();
+        writer.moveToAttribute(0);
+        writer.setValue("pending");
+        writer.moveToDocumentRoot();
+        assertThrows(QueryException.class, () -> conflict(operation, target, source));
+        assertTrue(writer.isDocumentRoot());
+        writer.commit();
+      }
+      final XmlDBNode changed = collection.getDocument().getFirstChild();
+      assertEquals("pending", changed.getAttribute(new QNm("a")).getValue().stringValue());
+      assertEquals("two", changed.getAttribute(new QNm("b")).getValue().stringValue());
+    }
+  }
+
+  @ParameterizedTest
+  @Verifies("TXN-921")
+  @ValueSource(strings = {"rename", "replace", "replace-kind"})
+  void aConflictLeavesNoWriterThatTheCallOpened(final String operation) {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      final XmlDBCollection collection = store.create("data", new DocumentParser("<r a='one' b='two'/>"));
+      final XmlDBNode root = collection.getDocument().getFirstChild();
+      final XmlDBNode source = root.getAttribute(new QNm("b"));
+      final XmlDBNode target = root.getAttribute(new QNm("a"));
+      final XmlResourceSession session = root.getTrx().getResourceSession();
+      assertThrows(QueryException.class, () -> conflict(operation, target, source));
+      assertFalse(session.hasRunningNodeWriteTrx());
+      try (final XmlNodeTrx next = session.beginNodeTrx()) {
+        next.moveToFirstChild();
+        next.moveToAttribute(0);
+        next.setValue("later");
+        next.commit();
+      }
+      assertEquals(2, session.getMostRecentRevisionNumber());
+      assertEquals("later",
+          collection.getDocument().getFirstChild().getAttribute(new QNm("a")).getValue().stringValue());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"node", "node-read-wrapper", "kind", "kind-read-wrapper"})
+  void aReplacementReturnsTheNewAttribute(final String operation) {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build()) {
+      final XmlDBCollection collection = store.create("data", new DocumentParser("<r a='one'><s c='three'/></r>"));
+      final XmlDBNode root = collection.getDocument().getFirstChild();
+      final XmlDBNode source = root.getFirstChild().getAttribute(new QNm("c"));
+      try (final XmlNodeTrx writer = root.getTrx().getResourceSession().beginNodeTrx()) {
+        writer.moveToFirstChild();
+        writer.moveToAttribute(0);
+        final XmlDBNode target = operation.endsWith("read-wrapper")
+            ? root.getAttribute(new QNm("a"))
+            : new XmlDBNode(writer, collection);
+        final XmlDBNode replacement = operation.startsWith("node")
+            ? target.replaceWith(source)
+            : target.replaceWith(Kind.ATTRIBUTE, new QNm("c"), new Str("three"));
+        assertEquals(Kind.ATTRIBUTE, replacement.getKind());
+        assertEquals(new QNm("c"), replacement.getName());
+        assertEquals("three", replacement.getValue().stringValue());
+        writer.commit();
+      }
+      final XmlDBNode changed = collection.getDocument().getFirstChild();
+      assertEquals(1, changed.getTrx().getAttributeCount());
+      assertEquals("three", changed.getAttribute(new QNm("c")).getValue().stringValue());
+    }
+  }
+
+  private static void conflict(final String operation, final XmlDBNode target, final XmlDBNode source) {
+    switch (operation) {
+      case "rename" -> target.setName(new QNm("b"));
+      case "replace" -> target.replaceWith(source);
+      case "replace-kind" -> target.replaceWith(Kind.ATTRIBUTE, new QNm("b"), new Str("replacement"));
+      default -> throw new AssertionError(operation);
     }
   }
 
