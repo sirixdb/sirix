@@ -472,8 +472,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the first imported element, after any leading comments
-   *         or processing instructions
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
@@ -488,8 +487,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the first imported element, after any leading comments
-   *         or processing instructions
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element
    * @throws NullPointerException if {@code reader} or {@code insert} is {@code null}
@@ -503,8 +501,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the first imported element, after any leading comments
-   *         or processing instructions
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
@@ -520,8 +517,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the first imported element, after any leading comments
-   *         or processing instructions
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
@@ -536,8 +532,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createStringReader(String)},
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
-   * @return the current transaction located at the first imported element, after any leading comments
-   *         or processing instructions
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for
@@ -553,8 +548,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    *        {@link XmlShredder#createFileReader(java.io.FileInputStream)} or
    *        {@link XmlShredder#createQueueReader(java.util.Queue)}
    * @param commit determines if a commit should be done implicitly or not
-   * @return the current transaction located at the first imported element, after any leading comments
-   *         or processing instructions
+   * @return the current transaction; cursor placement follows {@code spec: JAPI-315}
    * @throws SirixException if an I/O error occurs or another sirix internal error occurs
    * @throws IllegalStateException if the document would get a second root element or the cursor is on
    *         the document node and siblings are asked for

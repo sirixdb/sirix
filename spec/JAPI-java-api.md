@@ -646,7 +646,7 @@ Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchan
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
-`insertSubtreeAs…`, `XmlShredder` and the calls of `XmlDBNode` that take a node or a parser MUST put every node of the content at the place the call names, together and in the order of the content, whatever the kind of the first node is. `insertSubtreeAs…` leaves the cursor on the first element of the content. A call of `XmlDBNode` returns the first node of the content. With a text next to another text, the two become one text, and that text is the first node.
+`insertSubtreeAs…`, `XmlShredder` and the calls of `XmlDBNode` that take a node or a parser MUST put every node of the content at the place the call names, together and in the order of the content, whatever the kind of the first node is. When the content contains an element, `insertSubtreeAs…` leaves the cursor on its first element. A call of `XmlDBNode` returns the first node of the content. With a text next to another text, the two become one text, and that text is the first node.
 
 **Publication.** Only when a text follows the insertion point does the content insertion open
 an atomic publication scope. It keeps that text separate until all items are placed, then joins
@@ -711,7 +711,7 @@ What a load stores is the content of the document by the [XML Information Set](h
 
 **How much is read.** From a reader that starts at the start of a document the load MUST read to its end. A document that is not well-formed after its root element therefore fails and stores nothing. From a reader that starts elsewhere the load takes the items before the next element, that element, and stops behind its end tag, so a caller can load one element out of a longer stream.
 
-**Position.** The items of one load MUST be stored in document order: as the first children of the current node, directly before it, or directly after it. [JAPI-315](#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place) says more about the place, and [JAPI-304](#japi-304--an-xml-document-has-at-most-one-root-element) when an element is refused there. Nothing can be loaded beside the document node. After the call the cursor stands on the loaded element.
+**Position.** The items of one load MUST be stored in document order: as the first children of the current node, directly before it, or directly after it. [JAPI-315](#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place) says more about the place and resulting cursor position, and [JAPI-304](#japi-304--an-xml-document-has-at-most-one-root-element) when an element is refused there. Nothing can be loaded beside the document node.
 
 **The option.** `XmlShredder.dropWhitespaceOnlyText(XMLEventReader)` MUST return a reader that leaves out every run that consists only of white space (space, tab, CR, LF), and nothing else: every other text keeps its ends. A run below an element with `xml:space="preserve"` MUST be kept until an inner `xml:space="default"` (XML 1.0, 2.10). The run decides, not the parts in which the parser reports it. The other ways in offer the same choice under the name `dropWhitespaceOnlyText`, and its absence MUST mean that the text is kept.
 
