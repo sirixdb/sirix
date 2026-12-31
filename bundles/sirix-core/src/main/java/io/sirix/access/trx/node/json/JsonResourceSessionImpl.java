@@ -146,14 +146,11 @@ public final class JsonResourceSessionImpl extends AbstractResourceSession<JsonN
       pathSummaryWriter = null;
     }
 
-    // Synchronize commit and other public methods if needed.
-    final var lock = !autoCommitDelay.isZero()
-        ? new TransactionExecutionLock()
-        : null;
     final var resourceConfig = getResourceConfig();
-    return new JsonNodeTrxImpl(this.databaseName, this, nodeReadOnlyTrx, pathSummaryWriter, maxNodeCount, lock,
-        autoCommitDelay, new JsonNodeHashing(resourceConfig, nodeReadOnlyTrx, storageEngineWriter), nodeFactory,
-        afterCommitState, new RecordToRevisionsIndex(storageEngineWriter));
+    return new JsonNodeTrxImpl(this.databaseName, this, nodeReadOnlyTrx, pathSummaryWriter, maxNodeCount,
+        new TransactionExecutionLock(), autoCommitDelay,
+        new JsonNodeHashing(resourceConfig, nodeReadOnlyTrx, storageEngineWriter), nodeFactory, afterCommitState,
+        new RecordToRevisionsIndex(storageEngineWriter));
   }
 
   @SuppressWarnings("unchecked")

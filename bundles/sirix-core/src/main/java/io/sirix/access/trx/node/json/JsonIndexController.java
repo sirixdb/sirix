@@ -124,6 +124,12 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
 
   @Override
   public JsonIndexController createIndexes(final Set<IndexDef> indexDefs, final JsonNodeTrx nodeWriteTrx) {
+    // One change: a close waits for the whole build (TXN-506).
+    nodeWriteTrx.runLocked(() -> buildIndexes(indexDefs, nodeWriteTrx));
+    return this;
+  }
+
+  private void buildIndexes(final Set<IndexDef> indexDefs, final JsonNodeTrx nodeWriteTrx) {
     // Validate before createIndexBuilders catalogues any definition or the shared traversal writes a
     // single index page. Unsupported lifecycle mixes therefore fail atomically at the API boundary.
     validateNewIndexDefinitions(indexDefs, nodeWriteTrx);
@@ -172,8 +178,6 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
 
     // Create index listeners for upcoming changes.
     createIndexListeners(indexDefs, nodeWriteTrx);
-
-    return this;
   }
 
   /**
@@ -229,6 +233,14 @@ public final class JsonIndexController extends AbstractIndexController<JsonNodeR
    */
   private ProjectionBulkLoad[] armProjectionIndexesAtLoadStart(final Set<IndexDef> indexDefs,
       final JsonNodeTrx nodeWriteTrx, final long expectedRows) {
+    final ProjectionBulkLoad[][] armed = new ProjectionBulkLoad[1][];
+    requireNonNull(nodeWriteTrx).runLocked(
+        () -> armed[0] = armProjectionIndexes(indexDefs, nodeWriteTrx, expectedRows));
+    return armed[0];
+  }
+
+  private ProjectionBulkLoad[] armProjectionIndexes(final Set<IndexDef> indexDefs, final JsonNodeTrx nodeWriteTrx,
+      final long expectedRows) {
     requireNonNull(indexDefs);
     requireNonNull(nodeWriteTrx);
     for (final IndexDef indexDef : indexDefs) {

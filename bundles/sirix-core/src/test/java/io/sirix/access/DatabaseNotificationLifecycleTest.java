@@ -2,6 +2,7 @@ package io.sirix.access;
 
 import io.brackit.query.atomic.QNm;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.access.trx.node.TransactionExecutionLock;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
@@ -176,7 +177,8 @@ final class DatabaseNotificationLifecycleTest {
         setValue(writer, 7);
       }
       final int revision = writer.getRevisionNumber();
-      final ReentrantLock execution = (ReentrantLock) field(AbstractNodeTrxImpl.class, "executionLock").get(writer);
+      final TransactionExecutionLock execution =
+          (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(writer);
       final AutoCloseable hold;
       if (operation.equals("resource-create")) {
         hold = MutationGate.acquireDatabase(fixture.path);
@@ -430,9 +432,9 @@ final class DatabaseNotificationLifecycleTest {
         blocker.runLocked(() -> {
           closer.set(start(fixture.firstDatabase::close, closed));
           try {
-            final ReentrantLock execution =
-                (ReentrantLock) field(AbstractNodeTrxImpl.class, "executionLock").get(blocker);
-            while (!execution.hasQueuedThread(closer.get())) {
+            final TransactionExecutionLock execution =
+                (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(blocker);
+            while (!execution.isAwaited()) {
               if (closed.isDone()) {
                 closed.get(10, TimeUnit.SECONDS);
                 throw new AssertionError("Handle close returned before its blocked writer cleanup");
@@ -909,9 +911,9 @@ final class DatabaseNotificationLifecycleTest {
       blocker.runLocked(() -> {
         closer.set(start(fixture.firstDatabase::close, closed));
         try {
-          final ReentrantLock execution =
-              (ReentrantLock) field(AbstractNodeTrxImpl.class, "executionLock").get(blocker);
-          while (!execution.hasQueuedThread(closer.get())) {
+          final TransactionExecutionLock execution =
+              (TransactionExecutionLock) field(AbstractNodeTrxImpl.class, "lock").get(blocker);
+          while (!execution.isAwaited()) {
             if (closed.isDone()) {
               closed.get(10, TimeUnit.SECONDS);
               throw new AssertionError("Handle close skipped its blocked writer owner");

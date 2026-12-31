@@ -296,10 +296,16 @@ public final class JacksonJsonShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    if (ldjsonMode) {
-      insertLdjsonContent();
-    } else {
-      insertNewContent();
+    // One change, however many records follow; a close that waits goes first between two (TXN-506).
+    internalWtx.beginChange();
+    try {
+      if (ldjsonMode) {
+        insertLdjsonContent();
+      } else {
+        insertNewContent();
+      }
+    } finally {
+      internalWtx.endChange();
     }
     commit.commit(wtx);
     return revision;
@@ -383,6 +389,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
       }
 
       while (token != null) {
+        internalWtx.letWaitingGoFirst();
         token = switch (token) {
           case START_OBJECT -> processBeginObject();
           case FIELD_NAME -> processName();

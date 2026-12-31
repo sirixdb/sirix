@@ -5,6 +5,7 @@ import com.google.gson.stream.JsonToken;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.NullValue;
@@ -26,6 +27,7 @@ import io.sirix.settings.Fixed;
 import io.sirix.utils.LogWrapper;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import javax.xml.stream.XMLStreamReader;
@@ -159,7 +161,20 @@ public final class JsonShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    // One change, however many records follow; a close that waits goes first between two (TXN-506).
+    final InternalNodeTrx<?> writer = wtx instanceof final InternalNodeTrx<?> internal
+        ? internal
+        : null;
+    if (writer != null) {
+      writer.beginChange();
+    }
+    try {
+      insertNewContent(writer);
+    } finally {
+      if (writer != null) {
+        writer.endChange();
+      }
+    }
     commit.commit(wtx);
     return revision;
   }
@@ -169,7 +184,7 @@ public final class JsonShredder implements Callable<Long> {
    *
    * @throws SirixException if something went wrong while inserting
    */
-  private void insertNewContent() {
+  private void insertNewContent(final @Nullable InternalNodeTrx<?> writer) {
     try {
       level = 0;
       boolean endReached = false;
@@ -178,6 +193,9 @@ public final class JsonShredder implements Callable<Long> {
       // Iterate over all nodes.
       while (reader.peek() != JsonToken.END_DOCUMENT && !endReached) {
         final var nextToken = reader.peek();
+        if (writer != null) {
+          writer.letWaitingGoFirst();
+        }
 
         switch (nextToken) {
           case BEGIN_OBJECT -> insertedRootNodeKey = processBeginObject(insertedRootNodeKey);

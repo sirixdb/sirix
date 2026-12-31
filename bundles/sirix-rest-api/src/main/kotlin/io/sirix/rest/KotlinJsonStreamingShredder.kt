@@ -442,6 +442,18 @@ class KotlinJsonStreamingShredder(
         var pendingKeyValue: KeyValue? = null
         var pendingEndEventType: JsonEventType? = null
 
+        // The events that are ready form one change (TXN-506). It ends before this coroutine waits for the
+        // producer, so a close never waits for the network, and a close that waits goes first between two.
+        val internalTrx = wtx as InternalJsonNodeTrx
+        var inChange = false
+
+        fun endChange() {
+            if (inChange) {
+                inChange = false
+                internalTrx.endChange()
+            }
+        }
+
         fun firstParentKind(): JsonEventType? = parentKind.firstOrNull()
 
         try {
@@ -458,6 +470,7 @@ class KotlinJsonStreamingShredder(
                 } else if (tryResult.isClosed) {
                     break
                 } else {
+                    endChange()
                     if (paused.get()) {
                         resumeCount?.incrementAndGet()
                         processedSinceResume = 0
@@ -466,6 +479,13 @@ class KotlinJsonStreamingShredder(
                     }
                     val received = channel.receiveCatching()
                     if (received.isClosed) break else received.getOrThrow()
+                }
+
+                if (inChange) {
+                    internalTrx.letWaitingGoFirst()
+                } else {
+                    internalTrx.beginChange()
+                    inChange = true
                 }
 
                 when (event) {
@@ -612,6 +632,8 @@ class KotlinJsonStreamingShredder(
         } catch (e: ClosedReceiveChannelException) {
             // Channel closed - either normally or due to error
             // The actual error is captured in consumerError/producerError and thrown in call()
+        } finally {
+            endChange()
         }
     }
 

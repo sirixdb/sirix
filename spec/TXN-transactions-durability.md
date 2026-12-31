@@ -540,7 +540,37 @@ A writer MUST NOT release its write permit or free worker-accessible memory unti
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
 - **Gap/note:** Session close uses internal abort for dirty JSON/XML writers, fences workers and retains unfinished dependencies for retry. See NodeTransactionAbortLifecycleTest. Unknown-outcome teardown and its evidence are owned by [TXN-705](#txn-705--unknown-durability-outcome-and-no-fsync-retry).
 
-Session close MUST safely discard known uncommitted dirty work without committing it, using rollback or an internal abort path. It MUST preserve known committed N under TXN-307 and MUST NOT roll back, retry fsync or claim absence for an unknown candidate under TXN-705. Uncommitted tails, unknown outcomes and incomplete repair MUST retain recovery responsibility; worker fences MUST precede owner release.
+Session close MUST safely discard known uncommitted dirty work without committing it, using rollback or an internal abort path. It MUST preserve known committed N under TXN-307 and MUST NOT roll back, retry fsync or claim absence for an unknown candidate under TXN-705. Uncommitted tails, unknown outcomes and incomplete repair MUST retain recovery responsibility; worker fences MUST precede owner release. A close beside a writer that is still working follows [TXN-506](#txn-506--a-close-waits-for-the-change-in-progress).
+
+### TXN-506 — A close waits for the change in progress
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TransactionExecutionLock.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/TransactionExecutionLock.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`
+- **Verified by:** [TransactionExecutionLockTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TransactionExecutionLockTest.java); [SessionCloseDuringWriteTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringWriteTest.java); [SessionCloseDuringLongChangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringLongChangeTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A caller that writes through the `StorageEngineWriter` of a transaction instead of its own methods has to do so inside `runLocked`. Nothing checks it.
+
+A change is a call that modifies the document, its indexes or the transaction: one insert, update or
+removal, the insertion of a subtree, a bulk load, the creation or removal of indexes, a commit, a
+rollback, and everything inside one `runLocked` call or between the start and the end of an XML atomic
+operation. A session, a transaction or a database can be closed by another thread than the writer's.
+
+1. The close MUST NOT free or reuse memory of the writer while one of its changes runs.
+2. The close MUST wait for the change that runs, and for no longer than the close timeout
+   (`sirix.notifications.closeTimeoutMillis`, 5 seconds by default). When that time is over it MUST fail,
+   MUST have freed nothing of the writer and MUST NOT have ended it; the close can be repeated. A subtree
+   insertion, a bulk import, an index build or a commit that takes longer than the timeout therefore
+   refuses the close.
+3. The close MUST NOT wait for a writer that is idle: between two changes a writer holds nothing. A close
+   that waits MUST have its turn before a change that begins later. A shredder that loads a document
+   record by record, and the streaming import of the REST server, MUST let a close or a timed commit that
+   waits go first between two records. After a close the load fails as clause 4 says.
+4. After the close the next change MUST throw `IllegalStateException` and MUST write nothing. The
+   uncommitted work is discarded (TXN-505) and the last committed revision stays as it was.
+5. The order of the close and a change is taken once for the outermost change: once for a subtree or a
+   load, not for each record of it. It allocates nothing.
 
 ### TXN-601 — Marker identity
 
@@ -2123,6 +2153,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-503 | See [requirement mapping](#txn-503--independent-cleanup). | partial |
 | TXN-504 | See [requirement mapping](#txn-504--worker-ownership-fence). | partial |
 | TXN-505 | See [requirement mapping](#txn-505--session-abort). | designed |
+| TXN-506 | See [requirement mapping](#txn-506--a-close-waits-for-the-change-in-progress). | partial |
 | TXN-601 | See [requirement mapping](#txn-601--marker-identity). | partial |
 | TXN-602 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java); [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable`; [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java):`lostRecoveryMarkerLeavesCommittedStateAndWriterAdmissionIntact` **Planned:** MarkerLossCrashConformance: stale-forward SECONDARY then second crash. | designed |
 | TXN-603 | See [requirement mapping](#txn-603--marker-removal). | partial |

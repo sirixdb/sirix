@@ -25,6 +25,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -36,6 +37,7 @@ import io.sirix.service.ShredderCommit;
 import io.sirix.service.ShredderTarget;
 import io.sirix.settings.Constants;
 import io.sirix.utils.LogWrapper;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import javax.xml.namespace.QName;
@@ -199,7 +201,20 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    // One change, however many records follow; a close that waits goes first between two (TXN-506).
+    final InternalNodeTrx<?> writer = wtx instanceof final InternalNodeTrx<?> internal
+        ? internal
+        : null;
+    if (writer != null) {
+      writer.beginChange();
+    }
+    try {
+      insertNewContent(writer);
+    } finally {
+      if (writer != null) {
+        writer.endChange();
+      }
+    }
     commit.commit(wtx);
     return revision;
   }
@@ -209,7 +224,7 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    *
    * @throws SirixException if something went wrong while inserting
    */
-  private void insertNewContent() {
+  private void insertNewContent(final @Nullable InternalNodeTrx<?> writer) {
     try {
       boolean firstElement = true;
       int level = 0;
@@ -221,6 +236,9 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
       // Iterate over all nodes.
       while (reader.hasNext() && !endElemReached) {
         final XMLEvent event = reader.nextEvent();
+        if (writer != null) {
+          writer.letWaitingGoFirst();
+        }
 
         switch (event.getEventType()) {
           case XMLStreamConstants.START_ELEMENT:
