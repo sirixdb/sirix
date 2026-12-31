@@ -7,7 +7,6 @@ import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
-import net.jqwik.api.Example;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Label;
 import net.jqwik.api.Property;
@@ -16,6 +15,8 @@ import net.jqwik.api.Provide;
 import java.lang.foreign.MemorySegment;
 import java.util.Arrays;
 import java.util.Random;
+
+import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -123,13 +124,16 @@ final class SirixLZ77PrefixDecodeTest {
     return SirixLZ77Codec.decodePrefix(bytes, bytes.length, new byte[16], wanted);
   }
 
-  @Example
+  @Test
   @Verifies("QRY-208")
   void whatIsNoFrameIsRefused() {
     assertTrue(decodes(2, 0xFD, 5, 0x50, 1, 2, 3, 4, 5), "control: five literals");
     assertFalse(decodes(2, 0xFC, 5, 0x50, 1, 2, 3, 4, 5), "another marker");
     assertFalse(decodes(6, 0xFD, 5, 0x50, 1, 2, 3, 4, 5), "a body shorter than what is wanted");
     assertFalse(decodes(0, 0xFD), "no length");
+    assertTrue(decodes(0, 0xFD, 0), "control: the frame of an empty body");
+    assertTrue(decodes(1, 0xFD, 0x80, 0x80, 0x80, 0x80, 0x01, 0x10, 9),
+        "control: a body of 256 MiB, of which one byte");
     assertFalse(decodes(0, 0xFD, 0x80), "a length that is cut off");
     assertFalse(decodes(1, 0xFD, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0x10, 1), "a length of more than 32 bits");
     assertFalse(decodes(1, 0xFD, 5), "no token");
@@ -141,7 +145,7 @@ final class SirixLZ77PrefixDecodeTest {
     assertFalse(decodes(16, 0xFD, 40, 0x1F, 1, 1, 0), "a match length that is cut off");
   }
 
-  @Example
+  @Test
   void lengthsOutsideTheArraysAreAProgrammingError() {
     assertThrows(IndexOutOfBoundsException.class, () -> SirixLZ77Codec.decodePrefix(new byte[4], 5, new byte[4], 1));
     assertThrows(IndexOutOfBoundsException.class, () -> SirixLZ77Codec.decodePrefix(new byte[4], 4, new byte[4], 5));

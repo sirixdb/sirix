@@ -59,6 +59,7 @@ final class WhereOrderTest {
     assertEquals(or(CALL, and(A, CALL)), WhereOrder.ofInterpreter(or(CALL, and(CALL, A)), true));
     assertEquals(not(and(A, CALL)), WhereOrder.ofInterpreter(not(and(CALL, A)), true));
     assertEquals(and(C, or(A, CALL)), WhereOrder.ofInterpreter(and(or(A, CALL), C), true));
+    assertEquals(and(C, or(CALL, and(A, CALL))), WhereOrder.ofInterpreter(and(or(CALL, and(CALL, A)), C), true));
     assertEquals(and(CALL, not(MEMBER)), WhereOrder.ofInterpreter(and(not(MEMBER), CALL), true));
     assertEquals(and(not(A), and(CALL, MEMBER).equals(A)
         ? A
@@ -105,5 +106,14 @@ final class WhereOrderTest {
     assertEquals("a", WhereOrder.scannedField(and(A, B, C), "a", List.of("a", "b", "c")));
     assertEquals("b", WhereOrder.scannedField(and(or(A, C), B), "b", List.of("a", "b", "c")), "no match needs a or c");
     assertEquals("b", WhereOrder.scannedField(and(or(A, C), B, CALL), "t", List.of("a", "c", "t", "b")));
+  }
+
+  @Test
+  void thePreferredFieldIsKeptWhereAnotherOneLeavesAsMuch() {
+    final PredicateNode eitherWay = and(C, or(and(A, B), and(B, A)));
+    assertEquals(List.of(C, B), WhereOrder.evaluatedWithout(eitherWay, "a"));
+    assertEquals(List.of(C, A), WhereOrder.evaluatedWithout(eitherWay, "b"));
+    assertEquals("b", WhereOrder.scannedField(eitherWay, "b", List.of("a", "b")));
+    assertEquals("a", WhereOrder.scannedField(eitherWay, "a", List.of("b", "a")));
   }
 }

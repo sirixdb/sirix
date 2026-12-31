@@ -86,8 +86,8 @@ final class IndexUpdatesPropertyTest {
         } catch (final QueryException e) {
           outcomes.add(QryRows.ERROR + e.getCode());
         } catch (final ClassCastException e) {
-          // The compiler casts the record of a renamed member; that this is no object is no matter of an
-          // index.
+          // The library casts the target of `delete json` and `replace json value of`; that this is no
+          // object is no matter of an index.
           outcomes.add(QryRows.ERROR + "no object");
         }
       }

@@ -37,7 +37,6 @@ public final class IndexBuilder {
     final long nodeKey = rtx.getNodeKey();
     rtx.moveToDocumentRoot();
 
-    final Runnable flushIfDue = flushOf(rtx);
     var axis = new NonStructuralWrapperAxis(new DescendantAxis(rtx));
     while (axis.hasNext()) {
       axis.nextLong();
@@ -45,9 +44,8 @@ public final class IndexBuilder {
       for (final XmlNodeVisitor builder : builders) {
         rtx.acceptVisitor(builder);
       }
-      flushIfDue.run();
     }
-    finish(builders, flushIfDue);
+    finish(builders, flushOf(rtx));
     rtx.moveTo(nodeKey);
   }
 
@@ -80,8 +78,9 @@ public final class IndexBuilder {
   }
 
   /**
-   * What the build asks so that its pages stay within the bound of the transaction (TXN-711). A
-   * builder that writes during the traversal changes pages for each node it visits.
+   * What the build asks so that its pages stay within the bound of the transaction (TXN-711). The
+   * JSON traversal asks for each node too, as the builder of a valid-time index writes there; each
+   * builder of an XML index writes at its end only.
    */
   private static Runnable flushOf(final NodeReadOnlyTrx rtx) {
     return rtx instanceof final InternalNodeTrx<?> wtx

@@ -9,8 +9,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -113,6 +117,23 @@ final class ValueKindsOfNamesTest {
     withoutNames.noteValueKinds(directory(NodeKind.OBJECT_NAMED_STRING), 1);
     assertFalse(withoutNames.knowsValueKinds());
     assertFalse(withoutNames.holdsOnlyTextOrNull(NAME));
+
+    final RegionTable emptyNames = new RegionTable();
+    emptyNames.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, new byte[0]);
+    emptyNames.noteValueKinds(directory(NodeKind.OBJECT_NAMED_STRING), 1);
+    assertFalse(emptyNames.knowsValueKinds());
+  }
+
+  /** The column has more numbers than its names; none of them is a name of the page. */
+  @Test
+  void aNumberBehindTheNamesIsNoName() {
+    final RegionTable table = named(NAME, OTHER, NAME);
+    final MemorySegment column = table.payload(RegionTable.KIND_OBJECT_KEY_NAMEKEY);
+    for (long offset = 0; offset + Integer.BYTES <= column.byteSize(); offset++) {
+      final int number = column.get(ValueLayout.JAVA_INT_UNALIGNED.withOrder(ByteOrder.LITTLE_ENDIAN), offset);
+      assertEquals(number == NAME || number == OTHER, ObjectKeyNameKeyRegion.isNameIn(column, number, -1L),
+          "the number at byte " + offset);
+    }
   }
 
   @Test

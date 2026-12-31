@@ -67,10 +67,7 @@ final class SlotKindsScratch {
     if (codec != CODEC_LZ77 || populatedSlots < 0 || populatedSlots > Constants.NDP_NODE_COUNT) {
       return;
     }
-    final int bytes = (int) Math.min(Math.min(encodedBytes, window.length), source.remaining());
-    if (bytes <= 0) {
-      return;
-    }
+    final int bytes = (int) Math.max(0, Math.min(Math.min(encodedBytes, window.length), source.remaining()));
     source.read(window, 0, bytes);
     if (SirixLZ77Codec.decodePrefix(window, bytes, directory, populatedSlots * PageLayout.COMPACT_DIR_ENTRY_SIZE)) {
       slots = populatedSlots;

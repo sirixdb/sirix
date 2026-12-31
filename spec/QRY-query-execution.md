@@ -326,7 +326,7 @@ and `group by`, and these MUST be the records the interpreter selects.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** sirix `WhereRules`, `WhereOrder`; `SirixVectorizedExecutor` `loadFields`, `evalCompiled`, `collectColumns`, `requireDecided`, `requireDecidableElsewhere`, `countPageFromStringRegion`, `anyColumnMissesArrays`; `CheapFirstConjunctStage`; `SirixTranslator`, `TextComparisonExpr`; `DecNumericJsonDBItem.booleanValue`; `RegionTable.holdsOnlyTextOrNull`, `ObjectKeyNameKeyRegion.namesOfOtherValues`, `SlotKindsScratch`, `SirixLZ77Codec.decodePrefix`
-- **Verified by:** `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `WhereConditionWorkBudgetTest`; `ValueKindsAllocationBudgetTest`; `ValueKindsOnReadTest`; `ValueKindsOfNamesTest`; `SirixLZ77PrefixDecodeTest`.
+- **Verified by:** `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `TextComparisonExprTest`; `CheapFirstConjunctTest`; `WhereConditionWorkBudgetTest`; `ValueKindsAllocationBudgetTest`; `ValueKindsOnReadTest`; `SlotKindsOfAPageTest`; `ValueKindsOfNamesTest`; `SirixLZ77PrefixDecodeTest`.
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** The interpreter answers `false` for `eq` with a text on the left and a number on the right, where the language asks for `XPTY0004`; the comparison belongs to Brackit. The route gives the same answer as the interpreter for it. A record that holds one member name twice is outside this requirement.
 
@@ -1180,7 +1180,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-204 | `RegionPredicatedAggregateDifferentialTest` rows N1–N3 | proposed |
 | QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableTest`; `CompressedTextRoutesTest`; `CompressedFieldTextReadTest`; `GroupTableAllocationBudgetTest` | partial |
 | QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
-| QRY-208 | jqwik `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `WhereConditionWorkBudgetTest`; `ValueKindsAllocationBudgetTest`; `ValueKindsOnReadTest`; `ValueKindsOfNamesTest`; jqwik `SirixLZ77PrefixDecodeTest` | partial |
+| QRY-208 | jqwik `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `TextComparisonExprTest`; `CheapFirstConjunctTest`; `WhereConditionWorkBudgetTest`; `ValueKindsAllocationBudgetTest`; `ValueKindsOnReadTest`; `SlotKindsOfAPageTest`; `ValueKindsOfNamesTest`; jqwik `SirixLZ77PrefixDecodeTest` | partial |
 | QRY-209 | `PageSkipRegistryTest`; `WhereConditionTest`; jqwik `WhereConditionPropertyTest` | implemented |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |
