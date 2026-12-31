@@ -25,19 +25,37 @@
   a reader that goes on and with one that never comes back, and the wrong answer
   (`-Dsirix.sessionClose.rounds=80000` for the long search). Before the fix they fail at closes 22, 0, 6
   and, in the long search, 15,120; fixed, 80,000 closes pass.
+  `RecordPageGuardOwnershipTest` closes a reader at chosen points on one thread, and checks for each way
+  to a page that its guard is given back.
 - Lesson: [Lessons](../LESSONS.md) via [the fragment](../lessons.d/session-close-lost-page-guards.md).
 
 ## What the fix costs and what it does not promise
 
 A thread now takes the guard out of its field with one atomic exchange and gives back what it got, so
 one of the two threads gets it and never both. The reader stores the guard of a *new page* with the same
-exchange and then looks at the close latch once. A move within a page is unchanged.
+exchange and then looks at the close latch once. The close sets the latch, then takes the guard with an
+exchange. Both exchanges are ordered, so at least one thread sees the other. A move within a page is
+unchanged.
 
-Counted for one read of a number on another page that is in memory, on the same JVM with the compiler
-made repeatable (`-Xbatch -XX:-TieredCompilation`): 1,733 instructions, 1,737 before; 199.75 bytes
-allocated, as before. A first version that closed the guard under the page's monitor needed some 65
-more and was dropped. The storage reader now takes the guard of the next page before it gives the old
-one back, which saves the second exchange.
+Counted on one JVM with the compiler made repeatable (`-Xbatch -XX:-TieredCompilation`), for all repairs
+of this branch together; "main" is `266721b0`:
+
+| Operation, all pages in memory | Instructions: main | now | Bytes allocated: main | now |
+|---|---|---|---|---|
+| read of a number on the page the cursor is on | 654 | 654 | 40.00 | 40.00 |
+| read of a number on another page | 1,737 | 1,733 | 199.75 | 199.75 |
+| navigation, per move | 504 | 504 | 0 | 0 |
+| scan with `DescendantAxis`, per node | 826.5 | 826.5 | 0.49 | 0.49 |
+| lookup in a CAS index, one hit | 15,372 | 15,367 | 3,720 | 3,720 |
+| insert and commit of one number, 3 runs each | 11.21 to 11.29 million | 11.25 to 11.30 million | 391,481 to 391,634 | 391,644 to 391,685 |
+
+The instructions of a commit are equal within the spread of the runs. Its bytes are some 50 higher (0.013 %)
+when compiled, and that is the compiler's choice, not an object of the repair: interpreted, both versions
+allocate 392,876 to 392,920 bytes, and without escape analysis the repaired one is not above main.
+
+A first version that closed the guard under the page's monitor needed some 65 instructions more for each
+change of the page and was dropped. The storage reader now takes the guard of the next page before it gives
+the old one back, which saves the second exchange.
 
 A read that is running while its own session is closed can still lose its page before it ends, and its
 answer is then worth nothing. JAPI-103 says so now. The alternative is to leave the guard with the thread
