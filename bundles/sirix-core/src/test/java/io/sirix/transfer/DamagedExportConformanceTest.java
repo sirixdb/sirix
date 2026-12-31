@@ -208,6 +208,7 @@ class DamagedExportConformanceTest {
       history that keeps too much    | "keep":1                    | "keep":2
       history that goes back         | "keep":1,"add":[2]          | "keep":1,"add":[0]
       revision twice in a history    | "keep":1,"add":[2]          | "keep":1,"add":[2,2]
+      last kept revision once more   | "keep":1,"add":[2]          | "keep":1,"add":[1]
       unknown setting                | "compression":              | "zip":true,"compression":
       missing setting                | "pathSummary":true,         |
       unknown versioning             | "revisioningClass":"        | "revisioningClass":"X
@@ -486,6 +487,27 @@ class DamagedExportConformanceTest {
 
   private static long key(final String line) {
     return Long.parseLong(line.substring(line.indexOf(':') + 1, line.indexOf(',')));
+  }
+
+  /** VER-207: also across the kept and the added part. The place ends at the entry, not at the revision's end. */
+  @Test
+  void aHistoryThatListsARevisionTwiceIsRefusedAtItsEntry() throws IOException {
+    int entry = line("{\"revision\":2");
+    while (!lines.get(entry).contains("\"keep\":1,\"add\":[2]")) {
+      entry++;
+    }
+    for (final String again : List.of("\"add\":[1]", "\"add\":[2,2]")) {
+      final List<String> changed = new ArrayList<>(lines);
+      changed.set(entry, changed.get(entry).replace("\"add\":[2]", again));
+
+      final ExportRefusedException refusal = refuse(sealed(changed));
+
+      final String key = changed.get(entry).replaceAll("\\{\"history\":(\\d+),.*", "$1");
+      assertTrue(message(refusal).startsWith(
+          "Revision 2 cannot be imported: The history of node " + key + " does not ascend ("), message(refusal));
+      // A reader looks one line ahead.
+      assertEquals(entry + 2, refusal.lastLine(), again);
+    }
   }
 
   @Test
