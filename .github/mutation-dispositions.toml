@@ -3827,3 +3827,157 @@ records use the structural sibling/child generators instead. Thus no admissible 
 reaches the guard with a zero final division. The two comparisons execute the same branch and the
 same encoding and refusal operations, with identical persisted bytes, work and allocation. The
 protected helper is internal to the two node transaction implementations."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Sums"
+method = "addRow"
+descriptor = "([JJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [25]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: with <= for < the loop over the lanes of a row runs once more, for the lane behind the last. It
+reads bit `lanes` of asked and of askedSums and nothing else: the second condition tests its bit before it
+reads summed[lane]. PointReader.point is the only source of both masks and takes them from its arguments
+& declaredLanes, which has the bits below `lanes` only; a declaration has at most 16 lanes
+(TemporalAggregateSpec), so bit `lanes` exists and is 0 in both. Neither condition holds, nothing is read
+and nothing is added. The answer, the work on every declared lane and the allocation are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Sums"
+method = "addRow"
+descriptor = "([JJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [65]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: with | for & the sum of a row is added for every lane with a sum, also for one whose sum was not
+asked. addWide adds two words with a carry and cannot fail, whatever the row holds for that lane.
+PointReader.point is the only caller chain (totalsOrChunk) and ends every read in which a declared lane
+lacks a bit of asked & askedSums with Sums.keep(asked, askedSums), which sets both sum words of every lane
+without its bit in askedSums to 0, before validate and before any word is read into the answer. A lane
+whose sum was not asked exists only in such a read. The answer is the same; the mutant does two additions
+more for each such lane and part, which no counter of the package counts."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "(Ljava/lang/foreign/MemorySegment;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-601: `beyond` is start + 8 - fixed, the bytes by which a word of lengths that starts at `start` would
+pass the lengths. With < for <= the case beyond == 0 takes the other arm: wordAt(bytes, fixed - 8) >>>
+(0 << 3). There start equals fixed - 8, so both arms load the same eight bytes and the shift is by 0 bits.
+The same word, the same single load."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-601: as for the reader of a lent chunk. `beyond` is start + 8 - fixed; with < for <= the case
+beyond == 0 takes the other arm, wordAt(bytes, fixed - 8) >>> (0 << 3), and start equals fixed - 8 there:
+both arms load the same eight bytes of the array and the shift is by 0 bits."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+method = "fieldAt"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [75]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-604: the mutant refuses bitOffset == 0 in the branch for a field that starts in the last seven bytes
+of a chunk. A field at bit 0 starts in byte 0, and the branch before it takes every field whose first byte
+is below size - 7. The method is for a chunk of eight bytes or more, as its comment says, and its callers
+(TemporalAggregateParts.totals and countThrough, which totals calls) refuse a part of fewer than eight
+bytes before they read a field; with eight bytes or more, byte 0 is below size - 7 and the mutated
+comparison is never reached with bitOffset == 0. TemporalAggregatePackingTest reads every field of chunks
+of 8 to 19 bytes in both forms."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+method = "fieldAt"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [108]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-604: the mutant loads the last word of the chunk also where the first byte of the field is the byte
+behind the chunk (first == size). The check before lets that pass only for bitOffset == 8 * size with a
+width of 0. The load is inside the chunk (last = size - 8, the chunk has eight bytes or more), its shift
+(first - last << 3) is by 64 bits, which shifts by none, and the word is then masked with
+HeapBits.maskFor(0), which is 0: the result is 0 as without the load. One load more for a field of no bits
+that starts at the end of the chunk."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "<init>"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateSpec;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [189]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: declaredLanes becomes all 64 bits for every declaration, which has at most 16 lanes
+(TemporalAggregateSpec). It is read in PointReader.point only: as the mask of the three arguments, and in
+(asked & askedSums) != declaredLanes. A bit at or above `lanes` in asked, askedSums or askedExtrema is
+never read: every loop tests the bits below `lanes`, and askedExtrema has its own mask. The comparison
+decides whether Sums.keep runs. With all 64 bits it also runs where every declared lane was asked by a
+mask of exactly the declared lanes; keep then finds the bit of every lane set and changes nothing. With
+all 64 bits given by the caller both forms skip it. The same answer; one loop over the lanes more in the
+first case."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "<init>"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateSpec;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [200]
+description = "Replaced Shift Left with Shift Right"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: (1L >> lanes) - 1 is 0 for a declaration without lanes, as before, and all 64 bits for one with
+lanes. That is the value of the mutant of the condition in the line before, with the same proof:
+declaredLanes is read in PointReader.point only, bits at or above `lanes` are never read, and Sums.keep
+runs once more where it changes nothing."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "<init>"
+descriptor = "(II[Z[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.IncrementsMutator"
+indexes = [51]
+description = "Changed increment from 1 to -1"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-601: withExtrema counts the lanes with extrema, and the mutant counts them downwards. The
+constructor reads it twice, both times as withExtrema != 0, which holds for a count of -n exactly where it
+holds for n. The same layout."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Builder"
+method = "mergeOpened"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateParts$Part;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-601: `difference` is the scratch in which a row of prefixes becomes the difference to the row before
+it. It is written and read only in the branch previous != null, which the first row of a part never takes.
+A part of one endpoint therefore never uses it, and the original gives it the object `current` to save one
+allocation. With >= for > such a part gets a Sums of its own that nothing writes or reads. The merged
+endpoints, sums and the stored part are the same; the mutant allocates one object of 8 * (1 + 3 * lanes)
+bytes more in a merge of a part with one endpoint."""
