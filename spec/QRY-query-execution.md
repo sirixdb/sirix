@@ -281,7 +281,7 @@ give `xs:integer` 0 for `sum` and `count` (N3).
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** sirix `ScanResult.GroupByResult`, `SirixVectorizedExecutor` `parallelGroupByCount`, `typedGroupKeyCounts`, `encodeTypedGroupKey`, `requireDenseGroupField`; `SirixTranslator` `withGenericCall`
-- **Verified by:** `GroupByManyValuesTest` (4,095 to 9,000 values, texts with a common beginning, compressed texts, distinct counts, joins, several fields), `GroupingAndMembershipPropertyTest` (random documents and revisions, all versioning types, against the interpreter), `MembershipBehindAggregatesTest`, `TypedGroupByDifferentialTest`; allocation: `GroupTableAllocationBudgetTest`.
+- **Verified by:** `GroupByManyValuesTest` (4,095 to 9,000 values, texts with a common beginning, compressed texts, distinct counts, joins, several fields), `GroupingAndMembershipPropertyTest` (random documents and revisions, all versioning types, against the interpreter), `MembershipBehindAggregatesTest`, `TypedGroupByDifferentialTest`; the table alone against a map, and the spread of its keys: `GroupTableTest`; allocation: `GroupTableAllocationBudgetTest`.
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Groupings whose numeric keys the interpreter merges depending on their order (integers beside integral doubles from 2^53 on, decimals that collide with the double of another key, a stored -0.0) still end in an error of the route and not in the interpreter's answer, as `TypedGroupByDifferentialTest` fixes it. The result caches of an executor keep whole group results as long as the executor lives.
 
@@ -999,7 +999,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-202 | `RegionPredicatedAggregateDifferentialTest` rows E1–E9 | proposed |
 | QRY-203 | `RegionPredicatedAggregateDifferentialTest` rows T1–T8 | proposed |
 | QRY-204 | `RegionPredicatedAggregateDifferentialTest` rows N1–N3 | proposed |
-| QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableAllocationBudgetTest` | partial |
+| QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableTest`; `GroupTableAllocationBudgetTest` | partial |
 | QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |

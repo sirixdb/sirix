@@ -241,8 +241,7 @@ public final class ScanResult {
         final int last = off + len - 8;
         h = (long) LONG_LE.get(buf, last);
         for (int i = off; i < last; i += 8) {
-          h = (h ^ (long) LONG_LE.get(buf, i)) * HASH_MULTIPLIER;
-          h ^= h >>> 32;
+          h = (h ^ (h >>> 32)) * HASH_MULTIPLIER ^ (long) LONG_LE.get(buf, i);
         }
       } else {
         // Short-value path: pack up to 7 bytes into a long via a single
@@ -253,7 +252,7 @@ public final class ScanResult {
           h = (h << 8) | (buf[off + i] & 0xFFL);
       }
       // A product carries a difference upwards only: fold the upper half down before each one, or two
-      // keys that differ in the last byte of a word share a slot.
+      // keys that differ in the last byte of a word share a slot. Once: a second fold undoes the first.
       h ^= h >>> 32;
       return (int) ((h * HASH_MULTIPLIER) >>> 32);
     }

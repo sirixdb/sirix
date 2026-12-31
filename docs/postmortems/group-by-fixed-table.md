@@ -12,5 +12,9 @@
 - Regression test: `GroupByManyValuesTest`. On the code before, 4,097 and 9,000 values and 5,000 addresses with a
   common beginning ran into the time limit of 60 seconds; 4,095 and 4,096 passed. `GroupTableAllocationBudgetTest`
   bounds the memory.
+- Follow-up: the hash of the first repair folded its upper half down once at the end of its loop and once more after
+  it. The second fold undoes the first, so texts of eight bytes and more that differ in the last bytes of a word
+  only shared one slot: 1 of 4,096 slots used, where random keys use 2,589. `GroupTableTest` compares the table with
+  a map and the spread of eight families of keys with random slots.
 - Lesson: a comment that names a limit of a neighbour is a bug report
   ([lesson](../lessons.d/groupings-and-membership.md)).
