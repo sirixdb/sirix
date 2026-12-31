@@ -21,9 +21,13 @@
   lane (1.31.1 against 1.30.2).
 - Fix: the lane's Java agent, which PIT hands on to its minions, raises the limit to 100 billion
   operations at the one constructor every limit passes through; PIT's limit on memory stays. The
-  agent also records each class PIT cannot instrument. The reporter reads that record and PIT's log,
+  agent also records each class PIT cannot instrument. The reporter reads only that record,
   leaves out the statuses of such a class, and reports the module as *not measured* with the class
   and the reason. A process in which the agent cannot make its changes does not start.
+  Each process creates the record even when no class failed. Its absence withholds all statuses
+  and completion judgments. The judge also retains validated failure metadata from the part's
+  results: previously it retained only the state and error, so losing the original record could
+  let raw statuses reappear and drive disposition judgments.
 - Regression test: `FrameOperationLimitTest` measures a generated class above both limits with real
   PIT in both releases: killed with the agent, not covered without it.
   `test_pr_mutation_uninstrumented.py` holds the verdict.

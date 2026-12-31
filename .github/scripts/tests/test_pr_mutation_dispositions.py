@@ -179,7 +179,7 @@ class Lane:
     def run(self, mutants, head=None, base=None, changed=(11,), exit_code=0, baz_changed=(),
             census=(), stream=(), report=True, timed_out=False, stream_unreadable=False,
             report_bytes=None, census_unreadable=False, targets=('a.Foo',), generated=(),
-            only=(), skip=(), log_text=None, record=None):
+            only=(), skip=(), log_text=None, record=''):
         dispositions = self.root / mutation.DISPOSITIONS_FILE
         if head is None:
             dispositions.unlink(missing_ok=True)
