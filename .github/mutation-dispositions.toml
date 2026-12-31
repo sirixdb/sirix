@@ -4079,15 +4079,17 @@ class = "io.sirix.access.trx.page.ResourceShapes"
 method = "read"
 descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/io/Reader;Lio/sirix/access/ResourceConfiguration;)Lio/sirix/page/row/ShapeTable;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [81]
+indexes = [97]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The two differ only for a table that was read with as many shapes as the newest one in memory and is not
 that table. Every page of a shape table adds at least one shape to the one before it, so two tables of
 one history never have the same size, and tables of a history that was cut off are forgotten at the
-truncation. The table with the size of the newest one is the newest one, and kept(head) has returned it
-before."""
+truncation. The table with the size of the newest one is the newest one. kept(head) has returned it before, or
+another table has taken its place there; then the table that was read has the same segments and takes its
+shapes from the newest one or from the table that those came from, and so does every table after it,
+whichever of the two is remembered."""
 
 [[mutant]]
 class = "io.sirix.page.row.RowPage"

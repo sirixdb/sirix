@@ -156,7 +156,6 @@ public final class ShapeTablePage implements Page {
       bytes[segment] = readCount(source, "shape bytes of a segment", MAX_SHAPE_BYTES);
     }
     final int own = readCount(source, SHAPES_OF_A_SEGMENT, ShapeTable.MAX_SHAPES);
-    requireSegment(own, source.remaining());
     final int length = (int) source.remaining();
     final MemorySegment shapeBytes = length <= SMALL_BYTES
         ? MemorySegment.ofArray(new byte[length])

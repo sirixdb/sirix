@@ -14,6 +14,7 @@ import io.sirix.page.DocumentPageForms.Guess;
 import io.sirix.page.row.RowPageDecoder;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowRecordFixture;
+import io.sirix.page.row.RowSizeBound;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeTable;
@@ -468,6 +469,63 @@ final class RowFormChoiceConformanceTest {
       } finally {
         choice.release();
       }
+    }
+  }
+
+  /** A page has to pay for the shapes that the table does not have, but not one that is spilled (FMT-265). */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theAnswerIsCertainOnlyIfTheNewShapesArePaidFor(final boolean spilled) {
+    try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a text")))) {
+      final ShapeAppender own = new ShapeAppender(ShapeTable.EMPTY);
+      final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, own).length;
+      final long bytes = image + (spilled
+          ? 0
+          : own.page().shapeBytes().length);
+      final DocumentPageForms forms = new DocumentPageForms(() -> new ShapeAppender(ShapeTable.EMPTY), new Guess());
+      page.setDocumentPageForms(spilled
+          ? forms.ofSpilledPages(ShapeTable.EMPTY)
+          : forms);
+      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      assertNotNull(choice);
+      try {
+        assertFalse(choice.isCertain(Math.ceilDiv(bytes * 10, 9L) - 1));
+        assertTrue(choice.isCertain(Math.ceilDiv(bytes * 10, 9L)));
+      } finally {
+        choice.release();
+      }
+    }
+  }
+
+  /** A thread has one choice for all of its pages. What the slotted form told of one page is not true of the next. */
+  @Test
+  void theLeastSizeOfThePageBeforeIsNotUsed() {
+    final Guess guess = new Guess();
+    final DocumentPageForms forms = new DocumentPageForms(() -> new ShapeAppender(ShapeTable.EMPTY), guess);
+    final Random random = new Random(3);
+    final long[] numbers = random.longs(1_000).toArray();
+    final int[] paths = new int[1_000];
+    Arrays.fill(paths, 1);
+    final byte[] tags = new byte[1_000];
+    Arrays.fill(tags, (byte) 3);
+    try (final KeyValueLeafPage large = pageOf(text(RowRecordFixture.text("a text")));
+        final KeyValueLeafPage small = pageOf(text(RowRecordFixture.text("a text")))) {
+      large.setDocumentPageForms(forms);
+      small.setDocumentPageForms(forms);
+      guess.learn(1, false);
+      final RowFormChoice first = RowFormChoice.begin(large, RowPageFixture.CONFIG, false);
+      assertNotNull(first);
+      final RowSizeBound bound = first.bound();
+      assertNotNull(bound);
+      bound.addNumbers(numbers, paths, tags, numbers.length);
+      assertFalse(first.takesRows(1_000), "the numbers alone have 8,000 bytes");
+      first.release();
+      guess.learn(1, true);
+      final RowFormChoice second = RowFormChoice.begin(small, RowPageFixture.CONFIG, false);
+      assertNotNull(second);
+      assertNull(second.bound());
+      assertTrue(second.takesRows(1_000));
+      second.release();
     }
   }
 

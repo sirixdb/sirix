@@ -107,6 +107,24 @@ final class RowPageReaderConformanceTest {
     return String.valueOf(assertThrows(SirixIOException.class, () -> page.openRows(table)).getMessage());
   }
 
+  /** Whoever asks for the slotted form gets a page like any other: its header has the records and the end of its heap. */
+  @Test
+  void aPageThatIsPutIntoSlotsSaysHowManyRecordsItHas() {
+    for (int seed = 0; seed < 20; seed++) {
+      final List<RowRecordFixture> records = RowPageFixture.random(new Random(seed), 3);
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      try (final KeyValueLeafPage slotted = RowPageFixture.page(3, 1, records);
+          final KeyValueLeafPage page = RowPageReaderPropertyTest.open(
+              RowPageRoundTrip.encode(RowPageFixture.CONFIG, slotted, shapes), shapes.table())) {
+        final MemorySegment frame = page.getSlottedPage();
+        assertEquals(records.size(), PageLayout.getPopulatedCount(frame));
+        assertEquals(records.size(), page.getCachedPopulatedCount());
+        assertEquals(PageLayout.getHeapEnd(slotted.getSlottedPage()), PageLayout.getHeapEnd(frame));
+        assertEquals(PageLayout.getHeapUsed(slotted.getSlottedPage()), PageLayout.getHeapUsed(frame));
+      }
+    }
+  }
+
   @Test
   void aSlotIsARowAMarkerAnOverflowPageOrNothing() {
     final long[] links = {4, -1, -1, -1, -1};
