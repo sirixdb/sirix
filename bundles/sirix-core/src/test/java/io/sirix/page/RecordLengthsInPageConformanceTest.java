@@ -219,10 +219,10 @@ final class RecordLengthsInPageConformanceTest {
   }
 
   @Test
-  @DisplayName("the level of a path is not above the largest path number")
+  @DisplayName("the level of a path is from 1 to the largest path number")
   void levelOfAPath() {
     final Path database = createJson(false);
-    for (final int wrong : new int[] {1_000, Integer.MAX_VALUE, -1, Integer.MIN_VALUE}) {
+    for (final int wrong : new int[] {1_000, Integer.MAX_VALUE, 0, -1, Integer.MIN_VALUE}) {
       Databases.clearGlobalCaches();
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
           final JsonResourceSession session = db.beginResourceSession(RESOURCE);
@@ -237,6 +237,23 @@ final class RecordLengthsInPageConformanceTest {
         assertTrue(summary.moveTo(path));
         assertRefused("level", summary::getPath);
       }
+    }
+  }
+
+  @Test
+  @DisplayName("a path whose level is the largest path number is read")
+  void deepestPath() {
+    final Path database = createJson("{\"a\":{\"b\":{\"c\":1}}}", false);
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+      final StorageEngineReader reader = transaction.getStorageEngineReader();
+      clearSummaries(reader);
+      final PathSummaryReader summary = PathSummaryReader.getInstance(reader, session);
+      assertEquals(3, summary.getMaxNodeKey());
+      assertTrue(summary.moveTo(3));
+      assertEquals(3, summary.getLevel());
+      assertEquals("/a/b/c", summary.getPath().toString());
     }
   }
 

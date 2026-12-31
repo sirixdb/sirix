@@ -964,8 +964,8 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     final long nodeKey = getNodeKey();
     moveTo(node.getNodeKey());
     final int level = node.getLevel();
-    // A path has one number per level, so its level is never above the largest number (FMT-246).
-    if (level < 0 || level > getMaxNodeKey()) {
+    // A path has at least one step and one number per level, so its level is never above the largest number (FMT-246).
+    if (level < 1 || level > getMaxNodeKey()) {
       throw new IllegalStateException("Corrupt path summary: path " + node.getNodeKey() + " has the level " + level
           + ", the largest path number is " + getMaxNodeKey());
     }

@@ -2087,7 +2087,7 @@ was refused MUST be refused again when it is repeated.
 
 A path summary names two numbers that no bytes stand behind: the largest path number of its page and the level of a
 path. A reader sizes tables by them, so it MUST refuse a largest path number that is negative or that its
-levels cannot address, and a level that is negative or above the largest path number.
+levels cannot address, and a level below 1 or above the largest path number.
 
 **Acceptance criteria.** For the commit message, the user name, the maximum node keys, the levels, the
 number of live-key bitmaps and the size of one, require a refusal by name for the largest int32, for

@@ -14,12 +14,14 @@ import net.jqwik.api.constraints.IntRange;
 import net.jqwik.api.constraints.Size;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.math.BigInteger;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -140,6 +142,192 @@ final class StoredRecordLengthsConformanceTest {
     }
   }
 
+  @Test
+  @DisplayName("a DeweyID without a byte in front of its length is refused")
+  void deweyIdWithoutBytes() {
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment page = page(arena, new byte[0], 0, new byte[0], 5);
+      assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
+      page.set(ValueLayout.JAVA_SHORT_UNALIGNED, PageLayout.HEAP_START + (long) HEAP_OFFSET, (short) 7);
+      assertEquals("Corrupt record 3077 of page 3: 7 as the size of its DeweyID, with 0 bytes left", refusal(page));
+    }
+  }
+
+  @Test
+  @DisplayName("a refusal says what is wrong with the record")
+  void refusals() {
+    final Kind text = KINDS.getFirst();
+    assertEquals("5 as the size of its value, with 3 bytes left", refusal(record(text, 2, new byte[] {0, 10, 1, 2, 3}), 5));
+    assertEquals("it ends in front of or inside the size of its value", refusal(record(text, 2, new byte[0]), 5));
+    assertEquals("it ends in front of or inside the size of its value", refusal(record(text, 0, new byte[0]), 5));
+    assertEquals("it ends inside its offset table", refusal(Arrays.copyOf(record(text, 0, new byte[0]), 6), 5));
+    final Kind number = KINDS.get(6);
+    assertEquals("it ends in front of its number", refusal(record(number, 0, new byte[0]), 5));
+    try (final Arena arena = Arena.ofConfined()) {
+      final byte[] record = record(text, 0, new byte[] {0, 0});
+      final MemorySegment page = page(arena, record, text.kind().getId(), new byte[] {1, 2, 3}, 5);
+      page.set(ValueLayout.JAVA_SHORT_UNALIGNED, PageLayout.HEAP_START + (long) HEAP_OFFSET + record.length + 3,
+          (short) 300);
+      assertEquals("Corrupt record 3077 of page 3: 300 as the size of its DeweyID, with " + (record.length + 3)
+          + " bytes left", refusal(page));
+    }
+  }
+
+  @Test
+  @DisplayName("a length written with more bytes than it needs is read as that length")
+  void paddedLength() {
+    // 5 as a zigzag number is 10; nine groups of seven bits.
+    final byte[] payload = {0, (byte) 0x8A, -128, -128, -128, -128, -128, -128, -128, 0, 1, 2, 3, 4, 5};
+    assertPage(true, record(KINDS.getFirst(), 1, payload), NodeKind.STRING_VALUE, null, 70);
+    assertPage(false, record(KINDS.getFirst(), 1, Arrays.copyOf(payload, payload.length - 1)), NodeKind.STRING_VALUE,
+        null, 70);
+  }
+
+  @Test
+  @DisplayName("only the slots of the bitmap are records, whatever the heap looks like")
+  void theHeapIsNoDirectory() {
+    try (final Arena arena = Arena.ofConfined()) {
+      final Kind text = KINDS.getFirst();
+      final byte[] record = record(text, 0, new byte[] {0, 2, 65});
+      final MemorySegment page = page(arena, record, text.kind().getId(), null, 0);
+      // As the directory entry of a text that is shorter than its offset table.
+      PageLayout.setDirEntry(page, 9, 1, 3, text.kind().getId());
+      final long damaged = PageLayout.getDirEntry(page, 9);
+      PageLayout.clearDirEntry(page, 9);
+      for (long offset = PageLayout.HEAP_START + 64L; offset < page.byteSize(); offset += Long.BYTES) {
+        page.set(ValueLayout.JAVA_LONG_UNALIGNED, offset, damaged);
+      }
+      assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
+    }
+  }
+
+  @Test
+  @DisplayName("the refusal names the slot of the record, at whichever rank it stands")
+  void theDamagedRecordIsNamed() {
+    final int[] slots = {3, 4, 63, 64, 130, 131, 191, 192, 1_022, 1_023};
+    final Kind text = KINDS.getFirst();
+    final byte[] intact = record(text, 1, new byte[] {0, 4, 65, 66});
+    final byte[] damaged = record(text, 1, new byte[] {0, 6, 65, 66});
+    final short[] ranks = new short[slots.length];
+    for (int rank = 0; rank < slots.length; rank++) {
+      ranks[rank] = (short) slots[rank];
+    }
+    for (int wrong = 0; wrong < slots.length; wrong++) {
+      try (final Arena arena = Arena.ofConfined()) {
+        // The last record ends with the memory of the page.
+        final MemorySegment page = arena.allocate(PageLayout.HEAP_START + (long) intact.length * slots.length);
+        PageLayout.initializePage(page, PAGE_KEY, 1, (byte) 0, false);
+        for (int rank = 0; rank < slots.length; rank++) {
+          MemorySegment.copy(rank == wrong
+              ? damaged
+              : intact, 0, page, ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + (long) intact.length * rank, intact.length);
+          PageLayout.setDirEntry(page, slots[rank], intact.length * rank, intact.length, text.kind().getId());
+          PageLayout.markSlotPopulated(page, slots[rank]);
+        }
+        final String refusal = "Corrupt record " + (3 * 1_024 + slots[wrong])
+            + " of page 3: 3 as the size of its value, with 2 bytes left";
+        assertEquals(refusal, refusal(page));
+        assertEquals(refusal, assertThrows(SirixIOException.class,
+            () -> StoredRecordLengths.requireInChunk(page, ranks, 0, slots.length, PAGE_KEY)).getMessage());
+        for (int from = 0; from < slots.length; from++) {
+          final int first = from;
+          final Executable check = () -> decoded(page, first, slots.length, intact);
+          if (first <= wrong) {
+            assertEquals(refusal, assertThrows(SirixIOException.class, check).getMessage());
+          } else {
+            assertDoesNotThrow(check);
+          }
+        }
+        final int behind = wrong;
+        assertDoesNotThrow(() -> decoded(page, 0, behind, intact));
+      }
+    }
+  }
+
+  @Test
+  @DisplayName("one load decides a value below 8,192 bytes, a number below 128 and a list of keys of eight bytes")
+  void oneLoadDecides() {
+    final Kind text = KINDS.getFirst();
+    for (int length = 0; length < 8_192; length++) {
+      final ByteArrayOutputStream payload = new ByteArrayOutputStream();
+      payload.write(1);
+      varint(payload, 2L * length);
+      payload.writeBytes(new byte[length]);
+      assertLoads(0, text, payload.toByteArray());
+    }
+    for (final Kind number : KINDS.subList(6, 8)) {
+      for (int length = 0; length < 128; length++) {
+        for (final int tag : new int[] {4, 5}) {
+          final byte[] payload = new byte[2 + length];
+          payload[0] = (byte) tag;
+          payload[1] = (byte) length;
+          assertLoads(0, number, payload);
+        }
+      }
+      for (final int tag : new int[] {0, 1, 2, 3}) {
+        assertLoads(0, number, new byte[] {(byte) tag, -1, -1, -1, -1});
+        assertLoads(0, number, new byte[] {(byte) tag});
+      }
+    }
+    final Kind element = KINDS.getLast();
+    // Keys of one byte, and keys of two: the count, the keys, and an empty list behind them.
+    for (int keys = 0; keys <= 6; keys++) {
+      final byte[] payload = new byte[keys + 2];
+      Arrays.fill(payload, 1, keys + 1, (byte) 0x7F);
+      payload[0] = (byte) (2 * keys);
+      assertLoads(0, element, payload);
+    }
+    for (int keys = 1; keys <= 3; keys++) {
+      final byte[] payload = new byte[2 * keys + 2];
+      for (int key = 0; key < keys; key++) {
+        payload[1 + 2 * key] = (byte) 0xFF;
+        payload[2 + 2 * key] = 1;
+      }
+      payload[0] = (byte) (2 * keys);
+      assertLoads(0, element, payload);
+    }
+    // What the load cannot answer: a longer list, one of namespaces, longer lengths.
+    assertLoads(1, element, new byte[] {14, 1, 2, 3, 4, 5, 6, 7, 0});
+    assertLoads(1, element, new byte[] {2, 1, 2, 1});
+    assertLoads(1, text, longValue(8_192));
+  }
+
+  private static byte[] longValue(final int length) {
+    final ByteArrayOutputStream payload = new ByteArrayOutputStream();
+    payload.write(0);
+    varint(payload, 2L * length);
+    payload.writeBytes(new byte[length]);
+    return payload.toByteArray();
+  }
+
+  /** An intact record behind another one, where eight bytes behind the start of its payload just fit in the page. */
+  private static void assertLoads(final int longer, final Kind kind, final byte[] payload) {
+    final byte[] record = record(kind, 2, payload);
+    assertTrue(intact(kind, record));
+    for (final byte neighbour : new byte[] {0, -1}) {
+      try (final Arena arena = Arena.ofConfined()) {
+        final long start = PageLayout.HEAP_START + (long) HEAP_OFFSET + record.length - payload.length;
+        final MemorySegment page = arena.allocate(start + Math.max(payload.length, Long.BYTES));
+        PageLayout.initializePage(page, PAGE_KEY, 1, (byte) 0, false);
+        page.asSlice(PageLayout.HEAP_START).fill(neighbour);
+        MemorySegment.copy(record, 0, page, ValueLayout.JAVA_BYTE, PageLayout.HEAP_START + (long) HEAP_OFFSET,
+            record.length);
+        PageLayout.setDirEntry(page, 9, HEAP_OFFSET, record.length, kind.kind().getId());
+        PageLayout.markSlotPopulated(page, 9);
+        assertEquals(longer, decoded(page, record), () -> kind + " with " + payload.length + " bytes");
+      }
+    }
+  }
+
+  private static String refusal(final byte[] record, final int slot) {
+    try (final Arena arena = Arena.ofConfined()) {
+      final String refusal = refusal(page(arena, record, record[0], null, slot));
+      final String named = "Corrupt record " + (PAGE_KEY * 1_024 + slot) + " of page 3: ";
+      assertTrue(refusal.startsWith(named), refusal);
+      return refusal.substring(named.length());
+    }
+  }
+
   private static void assertPage(final boolean intact, final byte[] record, final NodeKind kind, final byte[] deweyId,
       final int slot) {
     try (final Arena arena = Arena.ofConfined()) {
@@ -165,7 +353,17 @@ final class StoredRecordLengthsConformanceTest {
   }
 
   /** The same check with what a decode knows of the record: its template and its length. */
-  private static void decoded(final MemorySegment page, final byte[] record) {
+  private static int decoded(final MemorySegment page, final byte[] record) {
+    return decoded(page, PageLayout.HEAP_START + HEAP_OFFSET, 0, 1, record);
+  }
+
+  /** The records of a page, all of the length of this one and with its offsets, from one rank to another. */
+  private static int decoded(final MemorySegment page, final int from, final int to, final byte[] record) {
+    return decoded(page, PageLayout.HEAP_START + (long) from * record.length, from, to, record);
+  }
+
+  private static int decoded(final MemorySegment page, final long firstBase, final int from, final int to,
+      final byte[] record) {
     final int offsets = NodeFieldLayout.fieldCountForKind(record[0]);
     final byte[] templates = new byte[3 + 2 + offsets];
     // The template of the record stands behind one that no record has.
@@ -173,8 +371,12 @@ final class StoredRecordLengthsConformanceTest {
     templates[3] = record[0];
     templates[4] = (byte) offsets;
     System.arraycopy(record, 1, templates, 5, offsets);
-    StoredRecordLengths.requireInDecoded(page, PageLayout.HEAP_START + HEAP_OFFSET, templates, new int[] {0, 3},
-        new byte[] {1}, new int[] {record.length}, 0, 1, PAGE_KEY);
+    final byte[] templateIds = new byte[to];
+    Arrays.fill(templateIds, (byte) 1);
+    final int[] lengths = new int[to];
+    Arrays.fill(lengths, record.length);
+    return StoredRecordLengths.requireInDecoded(page, firstBase, templates, new int[] {0, 3}, templateIds, lengths,
+        from, to, PAGE_KEY);
   }
 
   private static String refusal(final MemorySegment page) {

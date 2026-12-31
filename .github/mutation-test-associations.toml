@@ -764,7 +764,7 @@ tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryReader"
-tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest"]
+tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.index.path.summary.PathSummaryReaderDescendantCountTest", "io.sirix.index.path.summary.LargestPathNumberConformanceTest", "io.sirix.page.RecordLengthsInPageConformanceTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
@@ -934,7 +934,7 @@ tests = ["io.sirix.query.json.ValidTimeFreshAllocationTest", "io.sirix.query.fun
 # FMT-220: a chunked-body frame refuses the reserved codec ID; its tests live in the chunked package.
 [[association]]
 class = "io.sirix.page.LazyChunkedBody"
-tests = ["io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.chunked.ChunkedBodySabotageTest"]
+tests = ["io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.chunked.ChunkedBodySabotageTest", "io.sirix.page.RecordLengthsInPageConformanceTest"]
 
 # FMT-222: the refusal of the reserved incompat bit is asserted beside the reserved extension tags.
 [[association]]
@@ -1337,7 +1337,7 @@ tests = ["io.sirix.format.UnknownReferenceSlotConformanceTest", "io.sirix.budget
 
 [[association]]
 class = "io.sirix.page.PageKind"
-tests = ["io.sirix.page.PageSectionDiagCountersTest", "io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.access.trx.page.FinalCommitEmptyPipelineTest", "io.sirix.page.HOTLeafSectionsPropertyTest", "io.sirix.page.HOTLeafLayoutConformanceTest", "io.sirix.page.HOTLeafEnvelopeTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest", "io.sirix.page.MetadataPageLengthsConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest", "io.sirix.page.StructuralKeyColumnPageTest", "io.sirix.index.hot.HOTExtractionDistancePropertyTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.page.OlderFragmentChecksumsWireTest"]
+tests = ["io.sirix.page.PageSectionDiagCountersTest", "io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.access.LastRevertRevisionConformanceTest", "io.sirix.page.HOTLeafPageNativeWireTest", "io.sirix.page.ProjectionOverflowEncodingTest", "io.sirix.io.filechannel.HOTCompactFragmentReadTest", "io.sirix.io.filechannel.HOTCompactFragmentBatchReadTest", "io.sirix.page.PageKindOverflowFrameBoundsTest", "io.sirix.budget.OverflowPayloadDecodeWorkBudgetTest", "io.sirix.page.DerivedElisionSectionTest", "io.sirix.page.CompactImageOwnershipTest", "io.sirix.cache.RegionInstallEvictionGuardTest", "io.sirix.page.KeyValueLeafPageRegionDerivationCloseRaceTest", "io.sirix.page.ReservedFormatIdsConformanceTest", "io.sirix.page.chunked.ReservedCodecIdRecordPageTest", "io.sirix.page.ReservedIdentifiersConformanceTest", "io.sirix.access.trx.page.FinalCommitEmptyPipelineTest", "io.sirix.page.HOTLeafSectionsPropertyTest", "io.sirix.page.HOTLeafLayoutConformanceTest", "io.sirix.page.HOTLeafEnvelopeTest", "io.sirix.page.CompactReferenceBlockTest", "io.sirix.page.CompactReferenceBlockStrictTest", "io.sirix.page.MetadataPageLengthsConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.page.OverflowSlotSidecarWireTest", "io.sirix.page.StructuralKeyColumnPageTest", "io.sirix.index.hot.HOTExtractionDistancePropertyTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.page.RecordLengthsInPageConformanceTest"]
 
 # VER-207, VER-208 and TXN-406 are public behaviour over whole histories with reverts; their tests
 # are named after the behaviour, not after the classes that share it.
@@ -1644,3 +1644,8 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
 tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+
+# FMT-246: the lengths of the records of a page are compared when the page is decoded.
+[[association]]
+class = "io.sirix.page.StoredRecordLengths"
+tests = ["io.sirix.page.RecordLengthsInPageConformanceTest"]

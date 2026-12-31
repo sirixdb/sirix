@@ -123,13 +123,15 @@ final class StoredRecordLengths {
    * @param from the rank of the first record
    * @param to the rank behind the last one
    * @param pageKey the key of the page, for the refusal
+   * @return the number of records that needed more than the one load
    * @throws SirixIOException if a length goes beyond its record
    */
-  static void requireInDecoded(final MemorySegment page, final long firstBase, final byte[] templates,
+  static int requireInDecoded(final MemorySegment page, final long firstBase, final byte[] templates,
       final int[] templateOffsets, final byte[] templateIds, final int[] lengths, final int from, final int to,
       final long pageKey) {
     final long lastWord = page.byteSize() - Long.BYTES;
     long end = firstBase;
+    int longer = 0;
     for (int entry = from; entry < to; entry++) {
       final long base = end;
       end += lengths[entry];
@@ -142,10 +144,12 @@ final class StoredRecordLengths {
       final long payload = base + FIELDS[kindId] + (templates[template + 2 + PAYLOAD[kindId]] & 0xFF);
       if (payload >= end || payload > lastWord
           || !fits(page.get(LE.LONG, payload), (int) (end - payload), form)) {
+        longer++;
         requireInRecord(page, base, (int) (end - base), kindId, false,
             (pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slotOfRank(page, entry));
       }
     }
+    return longer;
   }
 
   /**
@@ -210,7 +214,7 @@ final class StoredRecordLengths {
     long end = base + length;
     if (deweyIds) {
       end -= PageLayout.DEWEY_ID_TRAILER_SIZE;
-      final long deweyId = end <= base
+      final long deweyId = end < base
           ? 0L
           : Short.toUnsignedInt(memory.get(ValueLayout.JAVA_SHORT_UNALIGNED, end));
       if (end - deweyId < base) {
@@ -223,7 +227,7 @@ final class StoredRecordLengths {
       return;
     }
     final long fields = base + FIELDS[kindId];
-    if (fields >= end) {
+    if (fields > end) {
       throw new SirixIOException(record(nodeKey) + ": it ends inside its offset table");
     }
     final long payload = fields + (memory.get(ValueLayout.JAVA_BYTE, base + 1 + PAYLOAD[kindId]) & 0xFF);
