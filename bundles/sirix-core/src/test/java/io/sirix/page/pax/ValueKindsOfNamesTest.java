@@ -15,8 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Whether every member of a page under one name is a text or null (QRY-208): what a page has to prove
- * before the summary of its texts may stand for all its values.
+ * Whether every member of a page under one name is a text or null (QRY-208): what a page has to
+ * prove before the summary of its texts may stand for all its values.
  */
 @Verifies("QRY-208")
 final class ValueKindsOfNamesTest {
@@ -88,7 +88,8 @@ final class ValueKindsOfNamesTest {
         proven++;
       }
     }
-    assertTrue(proven >= 63, "only the names that share a bit with it may lose their proof, but " + proven + " have one");
+    assertTrue(proven >= 63,
+        "only the names that share a bit with it may lose their proof, but " + proven + " have one");
   }
 
   @Test

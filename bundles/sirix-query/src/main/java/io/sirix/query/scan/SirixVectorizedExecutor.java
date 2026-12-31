@@ -4723,8 +4723,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /**
    * Clone of {@link #loadFields} that ADDITIONALLY fills a typed view of every field. The legacy
    * {@link EvalScratch} fills keep their exact historical semantics (numbers truncate to long, null
-   * and complex values keep a kind of their own) because the predicate evaluator depends on them;
-   * the typed view is what the group-key encoder consumes.
+   * and complex values keep a kind of their own) because the predicate evaluator depends on them; the
+   * typed view is what the group-key encoder consumes.
    */
   private static void loadFieldsTypedGroups(final JsonNodeReadOnlyTrx rtx, final CompiledPredicate cp,
       final EvalScratch scratch, final TypedGroupScratch typed) {
@@ -6660,14 +6660,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     boolean[] fieldNeedsElements;
 
     /**
-     * Per field, the kinds of value that the column kernels decide as {@link #evalCompiled} does; a page
-     * with any other one is decided row by row.
+     * Per field, the kinds of value that the column kernels decide as {@link #evalCompiled} does; a
+     * page with any other one is decided row by row.
      */
     int[] fieldColumnKinds;
 
     /**
-     * Set by a worker that met a record only the interpreter can decide (QRY-208). Read after the workers have
-     * joined, by {@link #requireDecided()}: a refusal is a matter of the whole query, never of a row.
+     * Set by a worker that met a record only the interpreter can decide (QRY-208). Read after the
+     * workers have joined, by {@link #requireDecided()}: a refusal is a matter of the whole query,
+     * never of a row.
      */
     private volatile boolean undecided;
 
@@ -6905,7 +6906,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  /** Which kinds of value each field's conditions leave to the column kernels; see {@link WhereRules}. */
+  /**
+   * Which kinds of value each field's conditions leave to the column kernels; see {@link WhereRules}.
+   */
   private static void markColumnKinds(final CompiledPredicate cp, final ArrayList<Integer> fieldIdx) {
     cp.fieldColumnKinds = new int[cp.fieldNames.length];
     Arrays.fill(cp.fieldColumnKinds, WhereRules.EVERY_KIND);
@@ -8382,8 +8385,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     final long committedAtMicros =
         workerTrx().getStorageEngineReader().getActualRevisionRootPage().getRevisionTimestampMicros();
-    final int[] cached = PageSkipRegistry.handleFor(projectionRegistryKey)
-                                         .pagesOf(anchorNameKey, revision, committedAtMicros);
+    final int[] cached =
+        PageSkipRegistry.handleFor(projectionRegistryKey).pagesOf(anchorNameKey, revision, committedAtMicros);
     if (cached != null) {
       return new PageScanSchedule(cached, totalPages);
     }
@@ -9549,10 +9552,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether one of {@code fields} holds an array in a record while its column holds one value for each
-   * record. The builder looks a member up by the path of the field, and an array member has the path of
-   * its array layer, so the column has nothing there and does not say so: the record would count as one
-   * without the field, where the interpreter raises an error (QRY-208).
+   * Whether one of {@code fields} holds an array in a record while its column holds one value for
+   * each record. The builder looks a member up by the path of the field, and an array member has the
+   * path of its array layer, so the column has nothing there and does not say so: the record would
+   * count as one without the field, where the interpreter raises an error (QRY-208).
    */
   private boolean anyColumnMissesArrays(final ProjectionIndexRegistry.Handle handle, final String[] sourcePath,
       final String[] fields) {
@@ -10093,11 +10096,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Prove that no condition is an error on a record without the scanned field (QRY-208). The scan does
-   * not visit such a record, the interpreter does, and evaluates there what {@link WhereOrder} lists.
-   * Nothing is listed for a conjunction that begins with the scanned field, and nothing is to prove for a
-   * field that every record holds; otherwise each condition is counted by itself, which refuses at the
-   * first value it cannot decide. The counts are kept with those of the other predicates.
+   * Prove that no condition is an error on a record without the scanned field (QRY-208). The scan
+   * does not visit such a record, the interpreter does, and evaluates there what {@link WhereOrder}
+   * lists. Nothing is listed for a conjunction that begins with the scanned field, and nothing is to
+   * prove for a field that every record holds; otherwise each condition is counted by itself, which
+   * refuses at the first value it cannot decide. The counts are kept with those of the other
+   * predicates.
    */
   private void requireDecidableElsewhere(final String[] sourcePath, final CompiledPredicate cp) throws Exception {
     if (cp.ops.length <= 1) {
@@ -11466,8 +11470,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     boolean hasDecimalRows;
     /**
      * Whether the CURRENT page loaded a value that the column kernels do not decide as the record
-     * evaluator does: a null, a value of another type than the literal's, an array or an object. The page
-     * is then decided row by row.
+     * evaluator does: a null, a value of another type than the literal's, an array or an object. The
+     * page is then decided row by row.
      */
     boolean hasOtherKinds;
     /** One record's values for the row-by-row evaluation of such a page. */
@@ -29004,9 +29008,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether the columns of the leaves from {@code first} on hold every value their fields have on this
-   * page. The leaves start with the anchor and not with the condition the interpreter evaluates first,
-   * so a leaf that rules every record out must not hide a value of another type behind it (QRY-208).
+   * Whether the columns of the leaves from {@code first} on hold every value their fields have on
+   * this page. The leaves start with the anchor and not with the condition the interpreter evaluates
+   * first, so a leaf that rules every record out must not hide a value of another type behind it
+   * (QRY-208).
    */
   private static boolean laterFusedColumnsAreComplete(final RegionsOnlyPage page, final FusedLeaf[] leaves,
       final int first, final MemorySegment nameKeys, final RegionHeaderScratch scratch) {
@@ -29175,8 +29180,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // One AND and one popcount per 64 rows, the negation folded into the AND rather than run as
     // a pass of its own. Its return value counts only what survives THIS leaf, so the total is
     // taken from the accumulator once every leaf has been applied.
-    BooleanRegionSimd.andInto(scratch.fusedBits, bh.valueBitsOffset, bh.tagStart[tag] + lead, m, acc,
-        !leaf.wantTrue());
+    BooleanRegionSimd.andInto(scratch.fusedBits, bh.valueBitsOffset, bh.tagStart[tag] + lead, m, acc, !leaf.wantTrue());
     return true;
   }
 
@@ -29369,7 +29373,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     // occurrence of the field on this page that is not null, which equals no text. A number, a truth
     // value, an array or an object there is an error instead (QRY-208), so the kinds of the page's
     // values, which are read together with the sketch, have to rule those out. That each text is in the
-    // column is a property of the WRITER, not of anything checked here: the completeness oracle that would verify it (resolveStringTag, which the
+    // column is a property of the WRITER, not of anything checked here: the completeness oracle that
+    // would verify it (resolveStringTag, which the
     // fragmented arm in countOwnedStringMatches runs BEFORE its sketch check) needs the string
     // column's header, and the whole point of consulting the sketch here is to answer without
     // reading that column at all — a page ruled out this way is never fetched with its dictionary.

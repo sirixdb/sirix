@@ -127,8 +127,7 @@ public enum PageKind {
 
     /** Fixed bytes of a chunked body before its chunk table, and bytes of one entry of that table. */
     private static final int META_FRAME_HEAD_BYTES = 2 * Integer.BYTES + Byte.BYTES + Long.BYTES + Byte.BYTES;
-    private static final int CHUNK_TABLE_ENTRY_BYTES =
-        2 * Short.BYTES + 2 * Integer.BYTES + Byte.BYTES + Long.BYTES;
+    private static final int CHUNK_TABLE_ENTRY_BYTES = 2 * Short.BYTES + 2 * Integer.BYTES + Byte.BYTES + Long.BYTES;
 
     /** Every envelope bit this record-page reader understands. */
     private static final byte ALLOWED_FLAGS =
@@ -9692,8 +9691,8 @@ public enum PageKind {
   }
 
   /**
-   * Take the kinds of a record page's values from the front of its image, which may end anywhere behind
-   * the page header (QRY-208).
+   * Take the kinds of a record page's values from the front of its image, which may end anywhere
+   * behind the page header (QRY-208).
    *
    * @param source positioned at the page envelope (kind byte already consumed)
    */

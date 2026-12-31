@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The front of an encoded body, decoded without the rest (QRY-208): the same bytes the whole decoder
- * gives, and a refusal instead of an exception for bytes that are cut off or damaged.
+ * The front of an encoded body, decoded without the rest (QRY-208): the same bytes the whole
+ * decoder gives, and a refusal instead of an exception for bytes that are cut off or damaged.
  */
 final class SirixLZ77PrefixDecodeTest {
 
@@ -143,9 +143,7 @@ final class SirixLZ77PrefixDecodeTest {
 
   @Example
   void lengthsOutsideTheArraysAreAProgrammingError() {
-    assertThrows(IndexOutOfBoundsException.class,
-        () -> SirixLZ77Codec.decodePrefix(new byte[4], 5, new byte[4], 1));
-    assertThrows(IndexOutOfBoundsException.class,
-        () -> SirixLZ77Codec.decodePrefix(new byte[4], 4, new byte[4], 5));
+    assertThrows(IndexOutOfBoundsException.class, () -> SirixLZ77Codec.decodePrefix(new byte[4], 5, new byte[4], 1));
+    assertThrows(IndexOutOfBoundsException.class, () -> SirixLZ77Codec.decodePrefix(new byte[4], 4, new byte[4], 5));
   }
 }

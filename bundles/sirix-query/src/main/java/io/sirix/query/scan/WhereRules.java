@@ -6,8 +6,8 @@ package io.sirix.query.scan;
 import java.math.BigDecimal;
 
 /**
- * What a condition of a {@code where} clause answers for a value that is not of the type its literal
- * asks for (QRY-208). Pure functions over primitives: they run per record.
+ * What a condition of a {@code where} clause answers for a value that is not of the type its
+ * literal asks for (QRY-208). Pure functions over primitives: they run per record.
  */
 final class WhereRules {
 
@@ -50,8 +50,8 @@ final class WhereRules {
   }
 
   /**
-   * {@code v op literal} for a value the literal's own type does not cover: a missing value compares to
-   * nothing, null is below every number and every text, and everything else is an error.
+   * {@code v op literal} for a value the literal's own type does not cover: a missing value compares
+   * to nothing, null is below every number and every text, and everything else is an error.
    */
   static byte compareOther(final byte kind, final int operator) {
     return switch (kind) {

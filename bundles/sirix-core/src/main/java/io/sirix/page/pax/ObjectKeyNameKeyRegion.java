@@ -157,7 +157,9 @@ public final class ObjectKeyNameKeyRegion {
         : -1L;
   }
 
-  /** Whether {@code names}, a result of {@link #namesOfOtherValues}, has the field {@code fieldKey}. */
+  /**
+   * Whether {@code names}, a result of {@link #namesOfOtherValues}, has the field {@code fieldKey}.
+   */
   public static boolean isNameIn(final MemorySegment payload, final int fieldKey, final long names) {
     final int numUnique = payload.get(ValueLayout.JAVA_BYTE, 0) & 0xFF;
     for (int name = 0; name < numUnique; name++) {

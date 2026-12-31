@@ -143,8 +143,8 @@ public final class PagePersister {
   }
 
   /**
-   * Take the kinds of a record page's values from the front of its image, for the next page this thread
-   * reads by {@link #deserializeRegionTableAt}.
+   * Take the kinds of a record page's values from the front of its image, for the next page this
+   * thread reads by {@link #deserializeRegionTableAt}.
    *
    * @param image positioned at the page's first byte; it may end anywhere behind the page header
    */

@@ -52,12 +52,12 @@ final class WhereConditionPropertyTest {
 
   /** What a store has beside the records, each of which can answer a condition by itself. */
   enum Aids {
-    NONE,
-    STATISTICS,
-    PROJECTION
+    NONE, STATISTICS, PROJECTION
   }
 
-  /** What one member of the records holds: a type, how often it is missing, null, or something else. */
+  /**
+   * What one member of the records holds: a type, how often it is missing, null, or something else.
+   */
   record Column(List<String> plain, int missing, int nulls, int odd) {
 
     String value(final int choice, final int other) {
@@ -150,10 +150,7 @@ final class WhereConditionPropertyTest {
   }
 
   private static Arbitrary<String> joined(final String operator, final int depth) {
-    return condition(depth).list()
-                           .ofMinSize(2)
-                           .ofMaxSize(3)
-                           .map(parts -> "(" + String.join(operator, parts) + ")");
+    return condition(depth).list().ofMinSize(2).ofMaxSize(3).map(parts -> "(" + String.join(operator, parts) + ")");
   }
 
   /** A projection index with one column for each field, of the type most of its values have. */
@@ -214,8 +211,7 @@ final class WhereConditionPropertyTest {
       for (int i = 0; i < queries.size(); i++) {
         if (i != conditions.size()) {
           final String text = queries.get(i);
-          assertEquals(QryRows.interpreter(fixture, text), answers.get(i),
-              () -> versioning + " " + aids + ": " + text);
+          assertEquals(QryRows.interpreter(fixture, text), answers.get(i), () -> versioning + " " + aids + ": " + text);
         }
       }
     } finally {

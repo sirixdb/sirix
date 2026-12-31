@@ -83,7 +83,8 @@ final class WhereRulesTest {
       final boolean number = kind == WhereRules.LONG || kind == WhereRules.DOUBLE || kind == WhereRules.DECIMAL;
       assertTrue(WhereRules.contains(WhereRules.EVERY_KIND, kind), "kind " + kind);
       assertEquals(missing || number, WhereRules.contains(WhereRules.NUMERIC_KINDS, kind), "kind " + kind);
-      assertEquals(missing || kind == WhereRules.TEXT, WhereRules.contains(WhereRules.TEXT_KINDS, kind), "kind " + kind);
+      assertEquals(missing || kind == WhereRules.TEXT, WhereRules.contains(WhereRules.TEXT_KINDS, kind),
+          "kind " + kind);
       assertEquals(missing || kind == WhereRules.BOOLEAN, WhereRules.contains(WhereRules.BOOLEAN_KINDS, kind),
           "kind " + kind);
     }

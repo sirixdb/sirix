@@ -9,10 +9,10 @@ import java.util.List;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The order in which the interpreter evaluates the conditions of a {@code where} clause, and what it
- * evaluates on a record that lacks one field (QRY-208). A condition can raise an error, so a route
- * that visits only the records holding one field has to know which conditions the interpreter still
- * evaluates on the others.
+ * The order in which the interpreter evaluates the conditions of a {@code where} clause, and what
+ * it evaluates on a record that lacks one field (QRY-208). A condition can raise an error, so a
+ * route that visits only the records holding one field has to know which conditions the interpreter
+ * still evaluates on the others.
  */
 final class WhereOrder {
 
@@ -23,9 +23,7 @@ final class WhereOrder {
 
   /** What a condition answers on a record that lacks one field. */
   private enum Answer {
-    FALSE,
-    TRUE,
-    OPEN
+    FALSE, TRUE, OPEN
   }
 
   private WhereOrder() {}
@@ -149,7 +147,10 @@ final class WhereOrder {
     };
   }
 
-  /** {@code ending} decides the junction and ends its evaluation; without it and an open one it is {@code neutral}. */
+  /**
+   * {@code ending} decides the junction and ends its evaluation; without it and an open one it is
+   * {@code neutral}.
+   */
   private static Answer junction(final List<PredicateNode> children, final Answer ending, final Answer neutral,
       final @Nullable String missing, final List<PredicateNode> evaluated) {
     Answer result = neutral;

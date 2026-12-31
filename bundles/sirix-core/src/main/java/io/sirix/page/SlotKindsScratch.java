@@ -8,22 +8,25 @@ import io.sirix.page.pax.RegionTable;
 import io.sirix.settings.Constants;
 
 /**
- * Reads the slot directory from the front of a record page's encoded body without decoding the body:
- * the kinds of the values are there, and in no column (QRY-208). One per thread, reused for each page.
+ * Reads the slot directory from the front of a record page's encoded body without decoding the
+ * body: the kinds of the values are there, and in no column (QRY-208). One per thread, reused for
+ * each page.
  */
 final class SlotKindsScratch {
 
   /** The region whose negative answer is worth nothing without the kinds. */
   private static final int SKETCH = RegionTable.maskOf(RegionTable.KIND_STRING_DICT_SKETCH);
 
-  /** The body codec that can be decoded from its front; pages of the others have their kinds unknown. */
+  /**
+   * The body codec that can be decoded from its front; pages of the others have their kinds unknown.
+   */
   private static final int CODEC_LZ77 = 3;
 
   private static final int MAX_DIRECTORY_BYTES = Constants.NDP_NODE_COUNT * PageLayout.COMPACT_DIR_ENTRY_SIZE;
 
   /**
-   * Encoded bytes that always suffice for a directory: literals are the least dense form, with one byte
-   * of length for 255 of them, and a page has few literal runs shorter than a match.
+   * Encoded bytes that always suffice for a directory: literals are the least dense form, with one
+   * byte of length for 255 of them, and a page has few literal runs shorter than a match.
    */
   private static final int WINDOW_BYTES = MAX_DIRECTORY_BYTES + MAX_DIRECTORY_BYTES / 8;
 

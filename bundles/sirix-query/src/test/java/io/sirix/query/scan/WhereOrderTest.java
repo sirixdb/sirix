@@ -14,8 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Rules 4 and 6 of QRY-208: the order of the conditions, and what is evaluated on a record without the
- * scanned field.
+ * Rules 4 and 6 of QRY-208: the order of the conditions, and what is evaluated on a record without
+ * the scanned field.
  */
 @Verifies("QRY-208")
 final class WhereOrderTest {
@@ -103,8 +103,7 @@ final class WhereOrderTest {
   void theScanGoesByTheFieldThatLeavesLeastToProve() {
     assertEquals("a", WhereOrder.scannedField(and(A, B, C), "c", List.of("a", "b", "c")));
     assertEquals("a", WhereOrder.scannedField(and(A, B, C), "a", List.of("a", "b", "c")));
-    assertEquals("b", WhereOrder.scannedField(and(or(A, C), B), "b", List.of("a", "b", "c")),
-        "no match needs a or c");
+    assertEquals("b", WhereOrder.scannedField(and(or(A, C), B), "b", List.of("a", "b", "c")), "no match needs a or c");
     assertEquals("b", WhereOrder.scannedField(and(or(A, C), B, CALL), "t", List.of("a", "c", "t", "b")));
   }
 }

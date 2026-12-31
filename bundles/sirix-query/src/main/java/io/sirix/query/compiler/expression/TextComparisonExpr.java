@@ -20,7 +20,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * {@code ne} and {@code !=} (QRY-208): a text and a number, or a text and a truth value, do not
- * compare, so they are an error like under every other operator. The library answers that they differ.
+ * compare, so they are an error like under every other operator. The library answers that they
+ * differ.
  */
 public final class TextComparisonExpr extends VCmpExpr {
 

@@ -23,8 +23,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * QRY-208's rule 7 in counted work: deciding every value as the interpreter does costs a query that the
- * route answers no page, and a page is still left out by its text summary where its values allow it.
+ * QRY-208's rule 7 in counted work: deciding every value as the interpreter does costs a query that
+ * the route answers no page, and a page is still left out by its text summary where its values
+ * allow it.
  */
 @Isolated
 @Verifies("QRY-208")
@@ -40,9 +41,9 @@ final class WhereConditionWorkBudgetTest {
       "one page left out by the summary of its texts", SirixVectorizedExecutor::regionSketchSkips);
   private static final WorkCounter BY_COLUMN = WorkCounter.alwaysOn("where.pagesByColumn",
       "one page decided from its columns without its records", SirixVectorizedExecutor::regionOnlyPagesServed);
-  private static final WorkCounter BY_RECORD =
-      WorkCounter.alwaysOn("where.pagesByRecord", "one page whose columns could not decide, so its records were read",
-          () -> SirixVectorizedExecutor.regionOnlyPageFallbacks() + SirixVectorizedExecutor.regionOnlyPagesUnavailable());
+  private static final WorkCounter BY_RECORD = WorkCounter.alwaysOn("where.pagesByRecord",
+      "one page whose columns could not decide, so its records were read",
+      () -> SirixVectorizedExecutor.regionOnlyPageFallbacks() + SirixVectorizedExecutor.regionOnlyPagesUnavailable());
 
   private QryFixture fixture;
 
@@ -61,7 +62,10 @@ final class WhereConditionWorkBudgetTest {
     for (int i = 0; i < RECORDS; i++) {
       json.append(i == 0
           ? "{\"n\":"
-          : ",{\"n\":").append(i).append(",\"t\":").append(i == ODD_RECORD
+          : ",{\"n\":")
+          .append(i)
+          .append(",\"t\":")
+          .append(i == ODD_RECORD
               ? oddText
               : i % 5 == 0
                   ? "null"
@@ -129,18 +133,18 @@ final class WhereConditionWorkBudgetTest {
   }
 
   /**
-   * A condition that the interpreter evaluates on records the scan does not visit is counted once in a
-   * revision, from the columns; the next query with it finds the count.
+   * A condition that the interpreter evaluates on records the scan does not visit is counted once in
+   * a revision, from the columns; the next query with it finds the count.
    */
   @Test
   void aConditionIsProvenOnceForARevision() throws Exception {
     final long pages = store("\"t1\"");
     try (OpenStore open = new OpenStore()) {
       // Every match has "some", so the scan goes by it; the records without it have an "n" to compare.
-      final String first = "sum(for $r in " + fixture.src(RES)
-          + " where ($r.some eq 4 or ($r.n lt 3000 and $r.some eq 5)) return $r.n)";
-      final String second = "sum(for $r in " + fixture.src(RES)
-          + " where ($r.some eq 7 or ($r.n lt 3000 and $r.some eq 8)) return $r.n)";
+      final String first =
+          "sum(for $r in " + fixture.src(RES) + " where ($r.some eq 4 or ($r.n lt 3000 and $r.some eq 5)) return $r.n)";
+      final String second =
+          "sum(for $r in " + fixture.src(RES) + " where ($r.some eq 7 or ($r.n lt 3000 and $r.some eq 8)) return $r.n)";
 
       final WorkReport proven = open.work(first);
       proven.assertAtMost(BY_COLUMN, pages, "proving a condition more than once");

@@ -276,8 +276,8 @@ public final class RegionTable implements AutoCloseable {
   }
 
   /**
-   * Take the kinds of this page's values, which no column has for all of them (QRY-208). Without a name
-   * column nothing is known afterwards either.
+   * Take the kinds of this page's values, which no column has for all of them (QRY-208). Without a
+   * name column nothing is known afterwards either.
    *
    * @param directory the slot directory, see {@link ObjectKeyNameKeyRegion#namesOfOtherValues}
    * @param slots how many slots it describes

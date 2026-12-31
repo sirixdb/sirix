@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Verifies("QRY-208")
 final class ValueKindsOnReadTest {
 
-  private static final int SKETCH = RegionTable.maskOf(RegionTable.KIND_STRING_DICT_SKETCH)
-      | RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY);
+  private static final int SKETCH =
+      RegionTable.maskOf(RegionTable.KIND_STRING_DICT_SKETCH) | RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY);
   private static final int NAMES = RegionTable.maskOf(RegionTable.KIND_OBJECT_KEY_NAMEKEY);
   private static final int RECORDS = 900;
 
@@ -71,19 +71,26 @@ final class ValueKindsOnReadTest {
     for (int i = 0; i < RECORDS; i++) {
       json.append(i == 0
           ? ""
-          : ",").append("{\"text\":\"t").append(i % 7).append("\",\"mixed\":").append(i % 9 == 4
+          : ",")
+          .append("{\"text\":\"t")
+          .append(i % 7)
+          .append("\",\"mixed\":")
+          .append(i % 9 == 4
               ? "1"
-              : "\"m\"").append(",\"open\":").append(i % 5 == 0
-                  ? "null"
-                  : "\"o\"").append('}');
+              : "\"m\"")
+          .append(",\"open\":")
+          .append(i % 5 == 0
+              ? "null"
+              : "\"o\"")
+          .append('}');
     }
     final boolean chunkedBefore =
         ChunkedBodyConfig.setEnabledForTesting(way == Way.WHOLE_CHUNKED || way == Way.BOUNDED_CHUNKED);
     try (var database = Databases.openJsonDatabase(directory)) {
-      database.createResource(ResourceConfiguration.newBuilder("r")
-                                                   .verifyChecksumsOnRead(way != Way.BOUNDED
-                                                       && way != Way.BOUNDED_CHUNKED)
-                                                   .build());
+      database.createResource(
+          ResourceConfiguration.newBuilder("r")
+                               .verifyChecksumsOnRead(way != Way.BOUNDED && way != Way.BOUNDED_CHUNKED)
+                               .build());
       try (var session = database.beginResourceSession("r"); var wtx = session.beginNodeTrx()) {
         wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()));
         wtx.commit();

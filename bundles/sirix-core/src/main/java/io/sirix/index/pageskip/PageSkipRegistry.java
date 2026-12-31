@@ -13,32 +13,27 @@ import java.util.concurrent.ConcurrentMap;
 /**
  * Per-resource "nameKey → pages-containing-nameKey" page-skip index.
  *
- * <p>Analytical scans that anchor on a single JSON field currently iterate
- * every leaf page in the resource, fetch each page, and call
- * {@code KeyValueLeafPage.getObjectKeySlotsForNameKey(anchorNameKey)},
- * bailing when the slot list is empty. At 100M records (~100K pages) any
- * non-universal field lives on a fraction of pages; the wasted fetches
- * dominate.
+ * <p>
+ * Analytical scans that anchor on a single JSON field currently iterate every leaf page in the
+ * resource, fetch each page, and call
+ * {@code KeyValueLeafPage.getObjectKeySlotsForNameKey(anchorNameKey)}, bailing when the slot list
+ * is empty. At 100M records (~100K pages) any non-universal field lives on a fraction of pages; the
+ * wasted fetches dominate.
  *
- * <h2>Build strategy — opportunistic, zero install cost</h2>
- * A 100K-page eager build would itself fetch every page once, negating
- * the benefit on the first query. Instead the registry is
- * <em>populated as a side-effect of the first scan that anchors on a
- * given nameKey</em>. That scan has to fetch every page anyway to
- * produce its result; it emits the set of pages where
- * {@code anchorNameKey} matched via
- * {@link Handle#record(int, int, long, RoaringBitmap)}. Every
- * subsequent scan of the same revision anchored on the same nameKey reads the bitmap
- * in O(#matching pages) and skips the rest.
+ * <h2>Build strategy — opportunistic, zero install cost</h2> A 100K-page eager build would itself
+ * fetch every page once, negating the benefit on the first query. Instead the registry is
+ * <em>populated as a side-effect of the first scan that anchors on a given nameKey</em>. That scan
+ * has to fetch every page anyway to produce its result; it emits the set of pages where
+ * {@code anchorNameKey} matched via {@link Handle#record(int, int, long, RoaringBitmap)}. Every
+ * subsequent scan of the same revision anchored on the same nameKey reads the bitmap in O(#matching
+ * pages) and skips the rest.
  *
- * <h2>One revision</h2>
- * A bitmap belongs to one revision (QRY-209). A commit that gives a field to a record on an existing
- * page changes no page count, so the number of pages does not tell two revisions apart. The commit
- * time is part of the key as well: after a truncation, or when a resource is created again under the
- * same name, another revision can have the same number.
+ * <h2>One revision</h2> A bitmap belongs to one revision (QRY-209). A commit that gives a field to
+ * a record on an existing page changes no page count, so the number of pages does not tell two
+ * revisions apart. The commit time is part of the key as well: after a truncation, or when a
+ * resource is created again under the same name, another revision can have the same number.
  *
- * <h2>Thread-safety</h2>
- * Backed by a {@link ConcurrentHashMap} of resource-key → per-resource
+ * <h2>Thread-safety</h2> Backed by a {@link ConcurrentHashMap} of resource-key → per-resource
  * handle. First writer wins; once published a bitmap is immutable.
  */
 public final class PageSkipRegistry {
@@ -98,28 +93,29 @@ public final class PageSkipRegistry {
 
   private static final ConcurrentMap<String, Handle> REGISTRY = new ConcurrentHashMap<>();
 
-  private PageSkipRegistry() {
-  }
+  private PageSkipRegistry() {}
 
   /**
-   * @return the handle for {@code resourceKey}, creating it on first
-   *         access. The handle outlives any specific revision; every
-   *         bitmap in it is bound to the one it was read from.
+   * @return the handle for {@code resourceKey}, creating it on first access. The handle outlives any
+   *         specific revision; every bitmap in it is bound to the one it was read from.
    */
   public static Handle handleFor(final String resourceKey) {
-    if (resourceKey == null) return null;
+    if (resourceKey == null)
+      return null;
     return REGISTRY.computeIfAbsent(resourceKey, k -> new Handle());
   }
 
   /** @return the installed handle without creating one. */
   public static Handle lookup(final String resourceKey) {
-    if (resourceKey == null) return null;
+    if (resourceKey == null)
+      return null;
     return REGISTRY.get(resourceKey);
   }
 
   /** Remove the handle for {@code resourceKey}. */
   public static void uninstall(final String resourceKey) {
-    if (resourceKey == null) return;
+    if (resourceKey == null)
+      return;
     REGISTRY.remove(resourceKey);
   }
 

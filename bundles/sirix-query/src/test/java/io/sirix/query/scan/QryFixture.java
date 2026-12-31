@@ -72,7 +72,10 @@ public final class QryFixture {
     this(dir, db, versioning, storage, pathSummary, null);
   }
 
-  /** @param pathStatistics whether resources are stored with statistics, or {@code null} for the default */
+  /**
+   * @param pathStatistics whether resources are stored with statistics, or {@code null} for the
+   *        default
+   */
   public QryFixture(final Path dir, final String db, final VersioningType versioning, final StorageType storage,
       final boolean pathSummary, final @Nullable Boolean pathStatistics) {
     this.dir = Objects.requireNonNull(dir);

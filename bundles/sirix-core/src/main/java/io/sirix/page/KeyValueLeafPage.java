@@ -3440,8 +3440,8 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Read the kinds of this page's values if a read of these regions needs them and {@code regions} does
-   * not have them yet. They stay with the thread until {@link #noteValueKinds}, so that a caller
+   * Read the kinds of this page's values if a read of these regions needs them and {@code regions}
+   * does not have them yet. They stay with the thread until {@link #noteValueKinds}, so that a caller
    * without a guard can first check that the page was not closed meanwhile.
    *
    * @return whether there is something to note

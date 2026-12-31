@@ -2375,7 +2375,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         cached.ensureRegionsFor(regionKindMask);
         final RegionTable derived = cached.getRegionTable();
         if (derived != null && !derived.isEmpty() && satisfies(derived, regionKindMask)) {
-          final RegionsOnlyPage served = serveFromCached(cached, indexLogKey.getRecordPageKey(), derived, regionKindMask);
+          final RegionsOnlyPage served =
+              serveFromCached(cached, indexLogKey.getRecordPageKey(), derived, regionKindMask);
           if (served != null) {
             return served;
           }

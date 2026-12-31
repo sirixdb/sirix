@@ -736,12 +736,13 @@ public final class SirixLZ77Codec {
   }
 
   /**
-   * Decode only the first {@code wanted} bytes of a frame, for a reader that needs the front of a body
-   * and not the body. A match reaches backwards only, so nothing behind those bytes is looked at.
+   * Decode only the first {@code wanted} bytes of a frame, for a reader that needs the front of a
+   * body and not the body. A match reaches backwards only, so nothing behind those bytes is looked
+   * at.
    *
    * <p>
-   * The frame may be cut off behind {@code inputLen}, and it may be corrupt: whatever keeps the wanted
-   * bytes from being produced is a {@code false}, never an exception.
+   * The frame may be cut off behind {@code inputLen}, and it may be corrupt: whatever keeps the
+   * wanted bytes from being produced is a {@code false}, never an exception.
    *
    * @param output receives the bytes, from its first one
    * @return whether {@code output} holds the first {@code wanted} bytes of the frame

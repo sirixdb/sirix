@@ -25,9 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * The table of QRY-208, one cell at a time, and the ways of answering in which a value that is not of
- * the literal's type could go unnoticed. The expected answers are written down; the interpreter has to
- * give them as well.
+ * The table of QRY-208, one cell at a time, and the ways of answering in which a value that is not
+ * of the literal's type could go unnoticed. The expected answers are written down; the interpreter
+ * has to give them as well.
  */
 @Verifies("QRY-208")
 final class WhereConditionTest {
@@ -85,14 +85,11 @@ final class WhereConditionTest {
 
   /** The seven differences this requirement came from. */
   @ParameterizedTest
-  @CsvSource(delimiter = '|', quoteCharacter = '"', value = {
-      "1,2,0          | $r.v          | 2",
-      "1,2,0          | not($r.v)     | 1",
-      "[1]            | $r.v          | error err:FOTY0012",
-      "\"'a','b'\"    | $r.v gt 3     | error err:XPTY0004",
-      "1,2.5,3        | $r.v ne 1     | 2",
-      "1,'x',null     | $r.v eq 'x'   | error err:XPTY0004",
-      "1,'x',null     | $r.v ne 1     | error err:XPTY0004"})
+  @CsvSource(delimiter = '|', quoteCharacter = '"',
+      value = {"1,2,0          | $r.v          | 2", "1,2,0          | not($r.v)     | 1",
+          "[1]            | $r.v          | error err:FOTY0012", "\"'a','b'\"    | $r.v gt 3     | error err:XPTY0004",
+          "1,2.5,3        | $r.v ne 1     | 2", "1,'x',null     | $r.v eq 'x'   | error err:XPTY0004",
+          "1,'x',null     | $r.v ne 1     | error err:XPTY0004"})
   void theDifferencesAreGone(final String values, final String condition, final String expected) throws Exception {
     store(records(values.replace('\'', '"').split(",")));
 
@@ -101,28 +98,28 @@ final class WhereConditionTest {
 
   /** One value per row of the table, one condition per column. */
   @ParameterizedTest
-  @CsvSource(delimiter = '|', quoteCharacter = '"', nullValues = "-", value = {
-      "-          | $r.v eq 1 | 0", "-          | $r.v ne 1 | 0", "-          | $r.v lt 1 | 0",
-      "-          | $r.v ne 'x' | 0", "-          | $r.v | 0", "-          | contains($r.v, 'x') | 0",
-      "null       | $r.v eq 1 | 0", "null       | $r.v ne 1 | 1", "null       | $r.v lt 1 | 1",
-      "null       | $r.v le 1 | 1", "null       | $r.v gt 1 | 0", "null       | $r.v ge 1 | 0",
-      "null       | $r.v eq 'x' | 0", "null       | $r.v ne 'x' | 1", "null       | $r.v lt 'x' | 1",
-      "null       | $r.v le 'x' | 1", "null       | $r.v gt 'x' | 0", "null       | $r.v ge 'x' | 0",
-      "null       | $r.v | 0", "null       | contains($r.v, 'x') | error err:XPTY0004",
-      "true       | $r.v eq 1 | error err:XPTY0004", "false      | $r.v ne 1 | error err:XPTY0004",
-      "true       | $r.v eq 'x' | error err:XPTY0004", "true       | $r.v ne 'x' | error err:XPTY0004",
-      "true       | $r.v | 1", "false      | $r.v | 0", "true       | contains($r.v, 'x') | error err:XPTY0004",
-      "7          | $r.v eq 'x' | error err:XPTY0004", "7          | $r.v ne 'x' | error err:XPTY0004",
-      "2.5        | $r.v lt 'x' | error err:XPTY0004", "7          | $r.v | 1", "0          | $r.v | 0",
-      "0.0        | $r.v | 0", "0.25       | $r.v | 1", "-0.25      | not($r.v) | 0", "1e-3       | $r.v | 1",
-      "4294967296.5 | $r.v | 1", "7          | contains($r.v, 'x') | error err:XPTY0004",
-      "'x'        | $r.v ne 1 | error err:XPTY0004", "'x'        | $r.v lt 1 | error err:XPTY0004",
-      "'x'        | $r.v ge 1 | error err:XPTY0004", "'x'        | 1 eq $r.v | error err:XPTY0004",
-      "'x'        | 1 ne $r.v | error err:XPTY0004", "'x'        | $r.v != 1 | error err:XPTY0004",
-      "'x'        | $r.v | 1", "''         | $r.v | 0", "'xy'       | contains($r.v, 'x') | 1",
-      "[]         | $r.v eq 1 | error err:FOTY0012", "[1]        | $r.v ne 'x' | error err:FOTY0012",
-      "{}         | $r.v | error err:FOTY0012", "{}         | $r.v lt 1 | error err:FOTY0012",
-      "['x']      | contains($r.v, 'x') | error err:FOTY0012", "{}         | not($r.v eq 1) | error err:FOTY0012"})
+  @CsvSource(delimiter = '|', quoteCharacter = '"', nullValues = "-",
+      value = {"-          | $r.v eq 1 | 0", "-          | $r.v ne 1 | 0", "-          | $r.v lt 1 | 0",
+          "-          | $r.v ne 'x' | 0", "-          | $r.v | 0", "-          | contains($r.v, 'x') | 0",
+          "null       | $r.v eq 1 | 0", "null       | $r.v ne 1 | 1", "null       | $r.v lt 1 | 1",
+          "null       | $r.v le 1 | 1", "null       | $r.v gt 1 | 0", "null       | $r.v ge 1 | 0",
+          "null       | $r.v eq 'x' | 0", "null       | $r.v ne 'x' | 1", "null       | $r.v lt 'x' | 1",
+          "null       | $r.v le 'x' | 1", "null       | $r.v gt 'x' | 0", "null       | $r.v ge 'x' | 0",
+          "null       | $r.v | 0", "null       | contains($r.v, 'x') | error err:XPTY0004",
+          "true       | $r.v eq 1 | error err:XPTY0004", "false      | $r.v ne 1 | error err:XPTY0004",
+          "true       | $r.v eq 'x' | error err:XPTY0004", "true       | $r.v ne 'x' | error err:XPTY0004",
+          "true       | $r.v | 1", "false      | $r.v | 0", "true       | contains($r.v, 'x') | error err:XPTY0004",
+          "7          | $r.v eq 'x' | error err:XPTY0004", "7          | $r.v ne 'x' | error err:XPTY0004",
+          "2.5        | $r.v lt 'x' | error err:XPTY0004", "7          | $r.v | 1", "0          | $r.v | 0",
+          "0.0        | $r.v | 0", "0.25       | $r.v | 1", "-0.25      | not($r.v) | 0", "1e-3       | $r.v | 1",
+          "4294967296.5 | $r.v | 1", "7          | contains($r.v, 'x') | error err:XPTY0004",
+          "'x'        | $r.v ne 1 | error err:XPTY0004", "'x'        | $r.v lt 1 | error err:XPTY0004",
+          "'x'        | $r.v ge 1 | error err:XPTY0004", "'x'        | 1 eq $r.v | error err:XPTY0004",
+          "'x'        | 1 ne $r.v | error err:XPTY0004", "'x'        | $r.v != 1 | error err:XPTY0004",
+          "'x'        | $r.v | 1", "''         | $r.v | 0", "'xy'       | contains($r.v, 'x') | 1",
+          "[]         | $r.v eq 1 | error err:FOTY0012", "[1]        | $r.v ne 'x' | error err:FOTY0012",
+          "{}         | $r.v | error err:FOTY0012", "{}         | $r.v lt 1 | error err:FOTY0012",
+          "['x']      | contains($r.v, 'x') | error err:FOTY0012", "{}         | not($r.v eq 1) | error err:FOTY0012"})
   void everyCellOfTheTable(final String value, final String condition, final String expected) throws Exception {
     store(records(value == null
         ? ""
@@ -142,12 +139,12 @@ final class WhereConditionTest {
   }
 
   /**
-   * The page whose texts lack the literal could be left out by its summary; the last one holds something
-   * else as well.
+   * The page whose texts lack the literal could be left out by its summary; the last one holds
+   * something else as well.
    */
   @ParameterizedTest
-  @CsvSource({"3, error err:XPTY0004", "true, error err:XPTY0004", "[1], error err:FOTY0012",
-      "{}, error err:FOTY0012", "null, 0"})
+  @CsvSource({"3, error err:XPTY0004", "true, error err:XPTY0004", "[1], error err:FOTY0012", "{}, error err:FOTY0012",
+      "null, 0"})
   void aPageIsNotLeftOutForItsTextsAlone(final String oddOne, final String expected) throws Exception {
     store(many("\"usual\"", oddOne));
 
@@ -155,7 +152,9 @@ final class WhereConditionTest {
     assertCount(expected, "$r.v eq 'absent' and $r.n gt 0");
   }
 
-  /** The minimum and the maximum of a page could decide for all its values; one of them is no number. */
+  /**
+   * The minimum and the maximum of a page could decide for all its values; one of them is no number.
+   */
   @ParameterizedTest
   @CsvSource({"\"x\", error err:XPTY0004", "false, error err:XPTY0004", "[1], error err:FOTY0012", "null, 0"})
   void aPageIsNotDecidedByItsBoundsAlone(final String oddOne, final String expected) throws Exception {
@@ -288,11 +287,13 @@ final class WhereConditionTest {
     store(many("\"x\"", "\"y\""), VersioningType.SLIDING_SNAPSHOT, false);
     final String all = fixture.src(RES);
 
-    assertEquals(List.of(List.of("error err:XPTY0004"), List.of(Integer.toString(MANY * (MANY + 1) / 2)),
-        List.of(Integer.toString(MANY))),
-        QryRows.wiredOnOneStore(fixture, List.of("sum(for $r in " + all + " where $r.v gt 1 return $r.n)",
-            "sum(for $r in " + all + " where $r.v ne 'z' return $r.n)",
-            "count(for $r in " + all + " where $r.v ne 'z' return $r)")));
+    assertEquals(
+        List.of(List.of("error err:XPTY0004"), List.of(Integer.toString(MANY * (MANY + 1) / 2)),
+            List.of(Integer.toString(MANY))),
+        QryRows.wiredOnOneStore(fixture,
+            List.of("sum(for $r in " + all + " where $r.v gt 1 return $r.n)",
+                "sum(for $r in " + all + " where $r.v ne 'z' return $r.n)",
+                "count(for $r in " + all + " where $r.v ne 'z' return $r)")));
   }
 
   /** An open write transaction has values that no revision has, and pages that still change. */
