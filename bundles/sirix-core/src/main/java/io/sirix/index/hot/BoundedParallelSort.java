@@ -29,7 +29,7 @@ final class BoundedParallelSort {
   /** More parts than threads, so that an uneven split leaves no thread idle. */
   private static final int PARTS_PER_THREAD = 4;
 
-  /** From this size on a range is split. */
+  /** So many values of a range vote for the value that splits it. */
   private static final int SAMPLE = 9;
 
   private BoundedParallelSort() {
@@ -40,7 +40,9 @@ final class BoundedParallelSort {
    * Sorts an array with the help of the common pool.
    *
    * @param values the array
-   * @param order a total order that several threads may ask at the same time
+   * @param order a total order that several threads may ask at the same time. Values that it holds
+   *        for equal are sorted, but at more cost than by a quicksort that sets them aside; an index
+   *        has none.
    */
   static void sort(final int[] values, final IntComparator order) {
     sort(values, order, ForkJoinPool.commonPool(), ForkJoinPool.getCommonPoolParallelism());
@@ -82,44 +84,49 @@ final class BoundedParallelSort {
    * it.
    */
   private static int split(final int[] values, final int from, final int to, final IntComparator order) {
-    if (to - from < SAMPLE) {
+    final int step = (to - from) / SAMPLE;
+    if (step == 0) {
       return to; // too few to split: the part behind stays empty
     }
     // The median of three medians of three, as in the quicksort of fastutil.
-    final int step = (to - from) / SAMPLE;
-    final int median = median(median(values[from], values[from + step], values[from + 2 * step], order),
-        median(values[from + 3 * step], values[from + 4 * step], values[from + 5 * step], order),
-        median(values[from + 6 * step], values[from + 7 * step], values[to - 1], order), order);
-    int left = from - 1;
-    int right = to;
-    while (true) {
-      do {
+    final int median =
+        median(medianOfThree(values, from, step, order), medianOfThree(values, from + 3 * step, step, order),
+            medianOfThree(values, from + 6 * step, step, order), order);
+    int left = from;
+    int right = to - 1;
+    while (left <= right) {
+      while (order.compare(values[left], median) < 0) {
         left++;
-      } while (order.compare(values[left], median) < 0);
-      do {
-        right--;
-      } while (order.compare(values[right], median) > 0);
-      if (left >= right) {
-        return right + 1;
       }
-      final int value = values[left];
-      values[left] = values[right];
-      values[right] = value;
+      while (order.compare(values[right], median) > 0) {
+        right--;
+      }
+      if (left <= right) {
+        final int value = values[left];
+        values[left++] = values[right];
+        values[right--] = value;
+      }
     }
+    return left;
+  }
+
+  private static int medianOfThree(final int[] values, final int from, final int step, final IntComparator order) {
+    return median(values[from], values[from + step], values[from + 2 * step], order);
   }
 
   private static int median(final int a, final int b, final int c, final IntComparator order) {
-    if (order.compare(a, b) < 0) {
-      return order.compare(b, c) < 0
-          ? b
-          : order.compare(a, c) < 0
-              ? c
-              : a;
-    }
-    return order.compare(a, c) < 0
+    return last(first(a, b, order), first(last(a, b, order), c, order), order);
+  }
+
+  private static int first(final int a, final int b, final IntComparator order) {
+    return order.compare(a, b) < 0
         ? a
-        : order.compare(b, c) < 0
-            ? c
-            : b;
+        : b;
+  }
+
+  private static int last(final int a, final int b, final IntComparator order) {
+    return order.compare(a, b) < 0
+        ? b
+        : a;
   }
 }

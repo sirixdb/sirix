@@ -134,7 +134,8 @@ writes the flush starts the pass, writes the window before it, and then takes wh
 that writes the flush has not taken it when a call waits for it, that call writes the flush itself, 50 milliseconds after it began to wait.
 
 A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
-each splits the ranges of the one before in two, and the last one sorts them. `IntArrays.parallelQuickSort` joins the parts it
+each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one
+quicksort, and on average the largest is no more than the share of one thread (`BoundedParallelSortTest`). `IntArrays.parallelQuickSort` joins the parts it
 has forked and would wait forever for a lost one. No other work of a commit joins tasks of a pool.
 
 Choices that could be made differently:
