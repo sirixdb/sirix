@@ -25,10 +25,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-313: a removal leaves the cursor on the former right sibling, else on the former left one,
+ * JAPI-317: a removal leaves the cursor on the former right sibling, else on the former left one,
  * else on the former parent, whatever the transaction did to the node before.
  */
-@Verifies("JAPI-313")
+@Verifies("JAPI-317")
 final class XmlRemoveCursorTest {
 
   private static final String DOCUMENT =

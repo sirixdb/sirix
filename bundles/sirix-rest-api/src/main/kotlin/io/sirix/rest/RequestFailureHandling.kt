@@ -3,6 +3,7 @@ package io.sirix.rest
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
+import io.sirix.exception.SecondRootElementException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.vertx.core.Handler
 import io.vertx.core.http.HttpHeaders
@@ -117,10 +118,15 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
+    // JAPI-304: the content of the request would be a second root element. Other illegal states are
+    // faults of the server and stay a 500.
+    val secondRootElement =
+        generateSequence(failure) { it.cause }.filterIsInstance<SecondRootElementException>().firstOrNull()
     val resolvedStatus = when {
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
         preconditionFailure != null -> preconditionFailure.statusCode
         httpFailure != null -> httpFailure.statusCode
+        secondRootElement != null -> HttpResponseStatus.BAD_REQUEST.code()
         // A query evaluation/type error (err:XPTY..., err:XQDY..., FO...) is a CLIENT
         // error: the query came from the request. Masking it as a generic 500 hid the
         // actionable message (e.g. "array() expected" for an object-rooted resource).
@@ -137,6 +143,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     val safeMessage = when {
         preconditionFailure != null -> preconditionFailure.message ?: "Precondition failed"
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
+        secondRootElement != null -> secondRootElement.message ?: "Bad request"
         failure is QueryException -> failure.message ?: "Query error"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
         resolvedStatus == 404 -> "Not found"

@@ -40,6 +40,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
 import io.sirix.axis.PostOrderAxis;
+import io.sirix.exception.SecondRootElementException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
@@ -452,7 +453,7 @@ final class XmlNodeTrxImpl extends
         // JAPI-304: an element that comes from below another one comes from below the root element.
         if (node.getKind() == NodeKind.ELEMENT && getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()
             && originalParentKey != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
-          throw new IllegalStateException(
+          throw new SecondRootElementException(
               "The document already has a root element, a second one cannot be moved there!");
         }
         checkAccessAndCommit();
@@ -814,7 +815,7 @@ final class XmlNodeTrxImpl extends
     }
     moveTo(nodeKey);
     if (child) {
-      throw new IllegalStateException("The document already has a root element, a second one cannot be inserted!");
+      throw new SecondRootElementException("The document already has a root element, a second one cannot be inserted!");
     }
   }
 
@@ -1689,7 +1690,7 @@ final class XmlNodeTrxImpl extends
         moveToParent();
       } else {
         final StructNode node = nodeReadOnlyTrx.getStructuralNode();
-        // JAPI-313: read before the removal. A change of this node leaves the cursor on the record the
+        // JAPI-317: read before the removal. A change of this node leaves the cursor on the record the
         // writer reuses, and the removal binds that object to other nodes.
         final long rightSiblingKey = node.getRightSiblingKey();
         final long leftSiblingKey = node.getLeftSiblingKey();

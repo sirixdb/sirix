@@ -409,12 +409,12 @@ The document node MUST have at most one element among its children: in every com
 
 1. **Rule.** Whether an element may become a child of the document node depends on the document at that moment and on nothing else: it is accepted when the document node has no element child, and refused when it has one. The position the caller names and the comments and processing instructions beside it MUST NOT change the answer. A document that holds only comments and processing instructions has no root element, so one can be inserted at any place among them.
 2. **Scope.** The rule holds for every operation that makes an element a child of the document node: `insertElementAsFirstChild`, `insertElementAsLeftSibling`, `insertElementAsRightSibling`, the imports `insertSubtreeAs…` and `XmlShredder`, the copies `copySubtreeAs…`, the moves `moveSubtreeTo…`, both forms of `replaceNode`, the difference import `FMSE`, and the calls of `XmlDBNode` that take a node, a parser or a node kind. A rename MUST keep the kind of the node, so it cannot make a second root element. Moving the root element itself among the comments and processing instructions beside it is no second root element and stays allowed.
-3. **Refusal.** The refusal MUST be an `IllegalStateException`. (No move puts any node at the first place below the document node; that refusal is a `SirixUsageException`, as before.) A refused single-node insert, copy or move MUST leave the document, the indexes, the path summary and the cursor as they were, and MUST leave the transaction able to edit and to commit. A refused single-node insert or move MUST NOT count as a modification and MUST NOT cause an automatic commit. `insertSubtreeAs…` leaves the transaction rollback-only after every failure, as [TXN-308](TXN-transactions-durability.md#txn-308--atomic-operation-guard) has it.
+3. **Refusal.** The refusal MUST be a `SecondRootElementException`, which is an `IllegalStateException`. (No move puts any node at the first place below the document node; that refusal is a `SirixUsageException`, as before.) A refused single-node insert, copy or move MUST leave the document, the indexes, the path summary and the cursor as they were, and MUST leave the transaction able to edit and to commit. A refused single-node insert or move MUST NOT count as a modification and MUST NOT cause an automatic commit. `insertSubtreeAs…` leaves the transaction rollback-only after every failure, as [TXN-308](TXN-transactions-durability.md#txn-308--atomic-operation-guard) has it.
 4. **Replacing the root element.** A replacement MUST remove the old root element before it inserts the new one, so the document has no second root element at any moment. [JAPI-314](#japi-314--an-xml-replacement-is-one-change) says what a replacement promises.
 5. **Release.** A call on an `XmlDBNode` of a read transaction opens a writer when the resource has none. If the call fails, for whatever reason, it MUST roll back and close that writer, so that the resource can be written again.
 6. **Cost.** The rule reads the document node and its children, and only for an element whose parent is the document node. An element below another node MUST NOT cause a read or an allocation for it.
 
-**Choices.** (a) The rule asks the document instead of keeping a count of root elements in the transaction. A count would answer without a read, but it would have to follow every insert, move, removal, rollback and `revertTo`, and a mistake in one of them would let a second root element through or refuse the first one. The price of asking is one walk over the top-level nodes for each element that is inserted there, which is one element for most documents. (b) A document with comments but without a root element is accepted as a state between two edits and in a revision, because documents are built and taken apart step by step and removing the root element was always allowed. Refusing to commit such a document would need a check in every commit and would break callers that commit an empty resource first. (c) The refusal is an `IllegalStateException`, as it was for imports and copies beside the root element, and not a `SirixException`; callers that already handle it keep working. (d) The rule is about elements. A text beside the root element is not well-formed XML either, but it is still accepted.
+**Choices.** (a) The rule asks the document instead of keeping a count of root elements in the transaction. A count would answer without a read, but it would have to follow every insert, move, removal, rollback and `revertTo`, and a mistake in one of them would let a second root element through or refuse the first one. The price of asking is one walk over the top-level nodes for each element that is inserted there, which is one element for most documents. (b) A document with comments but without a root element is accepted as a state between two edits and in a revision, because documents are built and taken apart step by step and removing the root element was always allowed. Refusing to commit such a document would need a check in every commit and would break callers that commit an empty resource first. (c) The refusal is an `IllegalStateException`, as it was for imports and copies beside the root element, and not a `SirixException`; callers that already handle it keep working. Its own type tells it apart from other illegal states, which the REST server needs for its answer. (d) The rule is about elements. A text beside the root element is not well-formed XML either, but it is still accepted.
 
 ### JAPI-305 — Stored DeweyIDs follow the document
 
@@ -556,18 +556,6 @@ constructor or its import fails, the database MUST be gone.
 
 `moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST throw when the node to move does not exist, is the current node, is an ancestor of the current node, or cannot stand at the place asked for. The document root has no siblings, so a move beside it is refused in XML and JSON alike. A refused move MUST leave the document, its indexes and its path summary as they were, MUST leave the cursor on the node it was on, and MUST leave the transaction able to edit and to commit.
 
-### JAPI-313 — The cursor after an XML removal
-
-- **Level:** MUST
-- **Status:** partial
-- **Since:** 1.0
-- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`remove`
-- **Verified by:** [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java)
-- **Evidence class:** code+test (CI verification pending)
-- **Gap/note:** Partial only until the test has passed in a default CI lane.
-
-`remove` of a structural node MUST leave the cursor on the former right sibling. Without one, or when it was a text merged into the left sibling, the cursor MUST be on the former left sibling, and without that one on the former parent. The same holds when the transaction changed the name or the value of the node before it removed it. A cursor on another node lets the next insert or replacement edit the wrong place.
-
 ### JAPI-314 — An XML replacement is one change
 
 - **Level:** MUST
@@ -581,7 +569,7 @@ constructor or its import fails, the database MUST be gone.
 Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchange the node under the cursor, with its subtree, for the new nodes, and change nothing else.
 
 1. **Result.** The new nodes MUST stand where the replaced node stood, in the order of the content, whatever kinds the replaced node, its neighbours and the content have. No part of the replaced node stays, a text included. Where the exchange puts a text next to a text, the two MUST become one text. While pending updates of a query are applied, that waits for their common normalization.
-2. **Cursor.** The cursor ends, and `replaceWith` returns, the first new node. If the content starts with a text that became one with the left neighbour, that neighbour is the first new node. Content without a node removes the target; the cursor then stands where a removal leaves it ([JAPI-313](#japi-313--the-cursor-after-an-xml-removal)).
+2. **Cursor.** The cursor ends, and `replaceWith` returns, the first new node. If the content starts with a text that became one with the left neighbour, that neighbour is the first new node. Content without a node removes the target; the cursor then stands where a removal leaves it ([JAPI-317](#japi-317--the-cursor-after-an-xml-removal)).
 3. **Refusal.** A replacement that cannot be stored is refused with an `IllegalStateException`: an element for a node beside the root element, a text for the first node of a document, an attribute or a namespace for a node of any other kind and the other way round. The document node cannot be replaced (`SirixUsageException`). When the kind of the new node is known, which it is for `replaceNode(XmlNodeReadOnlyTrx)` and for `replaceWith` with a node or a node kind, the refusal MUST come before anything changes: the document and the cursor stay as they were and the transaction can go on.
 4. **Failure.** The removal and the insertion MUST be in one publication scope ([TXN-308](TXN-transactions-durability.md#txn-308--atomic-operation-guard)): no automatic and no explicit commit publishes a state between them. If the content fails after the removal, for whatever reason, the transaction MUST be rollback-only. A failed replacement is therefore in no revision.
 5. **Neighbours.** The nodes beside the replaced one MUST keep their node keys, except that a text on its right joins a text that now stands before it.
@@ -613,6 +601,18 @@ Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchan
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
 Where a removal, a move or a replacement takes a node from between two texts, the left text takes the value of both and the right text ends. The value of the right text MUST then leave every value index and the path statistics, as if that text had been removed, and the left text MUST be in them with the joined value only. An index MUST NOT name a node that the document does not have.
+
+### JAPI-317 — The cursor after an XML removal
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`remove`
+- **Verified by:** [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the test has passed in a default CI lane.
+
+`remove` of a structural node MUST leave the cursor on the former right sibling. Without one, or when it was a text merged into the left sibling, the cursor MUST be on the former left sibling, and without that one on the former parent. The same holds when the transaction changed the name or the value of the node before it removed it. A cursor on another node lets the next insert or replacement edit the wrong place.
 
 ## Replacement rationale (informative)
 
@@ -663,7 +663,7 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-308 | See [JAPI-308 verification](#japi-308--a-new-version-keeps-the-identity-of-its-fields). | partial |
 | JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |
 | JAPI-312 | See [JAPI-312 verification](#japi-312--a-refused-move-changes-nothing). | partial |
-| JAPI-313 | [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java) | partial |
 | JAPI-314 | See [JAPI-314 verification](#japi-314--an-xml-replacement-is-one-change). | partial |
 | JAPI-315 | See [JAPI-315 verification](#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place). | partial |
 | JAPI-316 | See [JAPI-316 verification](#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes). | partial |
+| JAPI-317 | [XmlRemoveCursorTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRemoveCursorTest.java) | partial |

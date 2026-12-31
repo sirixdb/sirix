@@ -40,7 +40,7 @@
 ## Repair
 
 `remove` reads the three keys before it changes anything
-([JAPI-313](../../spec/JAPI-java-api.md#japi-313--the-cursor-after-an-xml-removal)).
+([JAPI-317](../../spec/JAPI-java-api.md#japi-317--the-cursor-after-an-xml-removal)).
 
 The rule stands in the three inserts and in the one move that can put an element at the top level.
 It asks the document. Imports and copies insert through these calls and have no rule of their own any

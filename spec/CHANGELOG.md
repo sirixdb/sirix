@@ -15,7 +15,7 @@
 - Add [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place):
   the content of an XML import stands at the asked place whatever its first node is. No stored byte
   changes.
-- Add [JAPI-313](JAPI-java-api.md#japi-313--the-cursor-after-an-xml-removal): the node the cursor is on
+- Add [JAPI-317](JAPI-java-api.md#japi-317--the-cursor-after-an-xml-removal): the node the cursor is on
   after the removal of an XML node, also when the transaction changed that node before. No stored byte
   changes.
 - Add [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element): an XML
@@ -23,6 +23,7 @@
   depends on the document, not on the position the caller names, for single nodes, moves, copies,
   imports and replacements alike. A refused element changes nothing, a replaced root element goes
   before the new one comes, and a failed call of the node API releases its writer.
+  [REST-209](REST-api.md#rest-209--error-status-and-safe-response) answers such a refusal with 400.
   [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact) refers to it for the place of a
   copied element. No stored byte changes.
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
