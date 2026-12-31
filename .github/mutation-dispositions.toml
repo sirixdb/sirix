@@ -4028,3 +4028,31 @@ orphaned and closes it. The containers of the local cache come from the log and 
 open page that arrives here is guarded by somebody else and already orphaned: retire() sets a mark that is
 set and declines to free. The last release frees the page with or without the call, which
 RecordPageGuardOwnershipTest checks. The call stays for a log whose own teardown failed before the mark."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+method = "fieldAt"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [75]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: a lent chunk has eight bytes or more, and a field that starts in its first bytes was answered
+before. Behind that answer bitOffset < 0 becomes <= 0, which differs only for the offset 0. That offset
+starts in byte 0, and byte 0 lies before the last seven bytes of every chunk of eight, so it never comes
+here. Answers, refusals and work are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregatePacking"
+method = "fieldAt"
+descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [108]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: only a field of no bits starts at the end of its chunk; a wider one was refused before.
+first < size becomes <=, which differs only there. The mutant then loads the last word of the chunk, and
+the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
+makes one extra constant-time step."""
