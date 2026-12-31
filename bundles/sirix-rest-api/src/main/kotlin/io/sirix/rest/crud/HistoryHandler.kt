@@ -46,6 +46,9 @@ class HistoryHandler(private val location: Path, private val authz: Authorizatio
                     val endRevision = ctx.queryParam("endRevision")
 
 
+                    require(numberOfRevisions.isEmpty() || startRevision.isEmpty() && endRevision.isEmpty()) {
+                        "revisions and startRevision/endRevision select revisions in different ways: give one of them"
+                    }
                     // Bare toInt() turned malformed params into generic 500s — they are 400s.
                     val historyList = if (numberOfRevisions.isEmpty()) {
                         if (startRevision.isEmpty() && endRevision.isEmpty()) {

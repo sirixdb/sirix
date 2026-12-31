@@ -535,6 +535,18 @@ constructor or its import fails, the database MUST be gone.
 
 `moveSubtreeToFirstChild`, `moveSubtreeToLeftSibling` and `moveSubtreeToRightSibling` MUST throw when the node to move does not exist, is the current node, is an ancestor of the current node, or cannot stand at the place asked for. The document root has no siblings, so a move beside it is refused in XML and JSON alike. A refused move MUST leave the document, its indexes and its path summary as they were, MUST leave the cursor on the node it was on, and MUST leave the transaction able to edit and to commit.
 
+### JAPI-313 — A serializer starts at the node it is given
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/AbstractSerializer.java):`serializeRevision`; [JsonLimitedSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonLimitedSerializer.java):`call`; [JsonRecordSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/serialize/JsonRecordSerializer.java):`serializeWithParentWrapper`
+- **Verified by:** [AbsentNodeSerializationTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/AbsentNodeSerializationTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The serializers wrote the whole document, and with a limit nothing, for a start node the revision does not hold ([write-up](../docs/postmortems/2026-12-rest-refusals.md)). Before a refusal in a series of revisions, the revisions in front of it and the head of the refused one may already be written; checking all of them first would open every revision twice. The cursor of a record page (`JsonRecordSerializer.startNodeKey`) is no start node: behind a cursor that is not there no record follows, and the page is empty.
+
+A JSON or XML serializer that is given a start node MUST write that node and its subtree. When a selected revision does not hold the node, the call MUST throw an `IllegalArgumentException` and MUST NOT write any node of that revision. A borrowed cursor MUST be given back on the node it was on.
+
 ## Replacement rationale (informative)
 
 [XQuery Update Facility 1.0 §2.4.3](https://www.w3.org/TR/xquery-update-10/#id-replace)
@@ -583,3 +595,4 @@ JSON type changes; it is a Sirix node-key/diff contract, not a claim that XDM de
 | JAPI-308 | See [JAPI-308 verification](#japi-308--a-new-version-keeps-the-identity-of-its-fields). | partial |
 | JAPI-311 | [TakenDatabaseNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/TakenDatabaseNameTest.java); [TakenShredderTargetTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/TakenShredderTargetTest.java) | partial |
 | JAPI-312 | See [JAPI-312 verification](#japi-312--a-refused-move-changes-nothing). | partial |
+| JAPI-313 | See [JAPI-313 verification](#japi-313--a-serializer-starts-at-the-node-it-is-given). | partial |

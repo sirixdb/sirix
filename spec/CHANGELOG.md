@@ -2,6 +2,14 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [REST-227](REST-api.md#rest-227--a-body-or-a-format-the-route-cannot-take),
+  [REST-228](REST-api.md#rest-228--the-plan-accompanies-the-result),
+  [REST-229](REST-api.md#rest-229--logout-takes-what-login-issued) and
+  [JAPI-313](JAPI-java-api.md#japi-313--a-serializer-starts-at-the-node-it-is-given), and amend REST-203,
+  REST-207, REST-212, REST-223 and REST-224. A request the server cannot read or serve is told so
+  with 400, 406 or 415 instead of 500, 404 or an answer about something else. No stored byte
+  changes its form.
+
 - Add [REST-312](REST-api.md#rest-312--one-diff-route-the-revision-pair-and-the-form-of-the-answer) and
   amend REST-203, REST-208, REST-224, REST-301, REST-307, REST-309 and REST-311. The diff route serves both
   the flat list and, with `format=tree`, the tree; the resource read no longer knows `diffAgainst`.

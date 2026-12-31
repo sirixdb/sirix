@@ -1,14 +1,17 @@
 package io.sirix.rest.crud.json
 
+import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.RoutingContext
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.api.json.JsonNodeReadOnlyTrx
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.rest.crud.PermissionCheckingQuery
 import io.sirix.rest.crud.QuerySerializer
+import io.sirix.rest.crud.queryBody
 import io.sirix.rest.crud.QuerySnapshot
 import io.sirix.rest.crud.xml.XmlSessionDBStore
 import io.sirix.query.SirixCompileChain
@@ -47,7 +50,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
     ): Buffer {
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
-        val jsonBody = routingContext.body().asJsonObject()
+        val jsonBody = queryBody(routingContext)
         val includeNodeIdentity = routingContext.queryParam("nodeIdentity").firstOrNull()?.toBoolean()
             ?: (jsonBody?.getValue("nodeIdentity") == true)
         val includePlan = routingContext.queryParam("plan").firstOrNull()?.toBoolean()
@@ -57,21 +60,13 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             ?: jsonBody?.getString("planStage")
             ?: "optimized"
 
-        var permissionCheckingQuery: PermissionCheckingQuery? = null
-
-        createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
+        val plan = createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
+            val user = routingContext.get<User>("user")!!
             if (startResultSeqIndex == null) {
                 val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
-                val unpagedQuery = PermissionCheckingQuery(
-                    sirixCompileChain,
-                    query,
-                    keycloak,
-                    routingContext.get("user")!!,
-                    authz
-                )
-                permissionCheckingQuery = unpagedQuery
-                unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
+                PermissionCheckingQuery(sirixCompileChain, query, keycloak, user, authz)
+                    .prettyPrint().serialize(queryCtx, serializer)
             } else {
                 val more = QuerySerializer.serializePaginated(
                     sirixCompileChain,
@@ -81,62 +76,49 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     endResultSeqIndex,
                     keycloak,
                     authz,
-                    routingContext.get("user")!!,
+                    user,
                     JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
                 ) { serializer, startItem -> serializer.serialize(startItem) }
                 routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
             }
+            if (includePlan) planOf(sirixCompileChain, planStageStr.lowercase()) else null
         }
 
         routingContext.response().setStatusCode(200)
             .putHeader(HttpHeaders.CONTENT_TYPE, "application/json")
 
-        // If plan is requested, wrap results with plan information
-        if (includePlan && permissionCheckingQuery != null) {
-            val compileChain = permissionCheckingQuery.compileChain
-            if (compileChain != null) {
-                val planJson: String? = if (planStageStr.lowercase() == "candidates" && compileChain is SirixCompileChain) {
-                    // Return parsed + optimized + all candidate plans from the Mesh
-                    val optimizedAST = compileChain.optimizedAST
-                    val mesh = compileChain.mesh
-                    if (optimizedAST != null) {
-                        val sb = StringBuilder(8192)
-                        sb.append("{\"parsed\": ")
-                        val parsedAST = compileChain.parsedAST
-                        sb.append(if (parsedAST != null) QueryPlanSerializer.serialize(parsedAST) else "null")
-                        sb.append(", \"optimized\": ")
-                        sb.append(QueryPlanSerializer.serialize(optimizedAST))
-                        sb.append(", \"candidates\": ")
-                        if (mesh != null && mesh.classCount() > 0) {
-                            sb.append(QueryPlanSerializer.serializeWithCandidates(optimizedAST, mesh))
-                        } else {
-                            sb.append("{\"chosenPlan\": null, \"candidates\": []}")
-                        }
-                        sb.append("}")
-                        sb.toString()
-                    } else {
-                        null
-                    }
-                } else {
-                    val planStage = when (planStageStr.lowercase()) {
-                        "parsed" -> CompileChain.PlanStage.PARSED
-                        "both" -> CompileChain.PlanStage.BOTH
-                        else -> CompileChain.PlanStage.OPTIMIZED
-                    }
-                    compileChain.getPlanAsJSON(planStage)
-                }
-
-                val resultBuilder = StringBuilder()
-                resultBuilder.append("{\"results\":")
-                resultBuilder.append(stringBuilder.toString())
-                resultBuilder.append(",\"plan\":")
-                resultBuilder.append(planJson ?: "null")
-                resultBuilder.append("}")
-                return Buffer.buffer(resultBuilder.toString())
-            }
+        if (!includePlan) {
+            return Buffer.buffer(stringBuilder.toString())
         }
+        return Buffer.buffer("{\"results\":").appendString(stringBuilder.toString())
+            .appendString(",\"plan\":").appendString(plan ?: "null").appendString("}")
+    }
 
-        return Buffer.buffer(stringBuilder.toString())
+    /** The plan [chain] compiled the query to, as JSON, at the [stage] a request names in lower case. */
+    private fun planOf(chain: SirixCompileChain, stage: String): String? {
+        if (stage != "candidates") {
+            return chain.getPlanAsJSON(
+                when (stage) {
+                    "parsed" -> CompileChain.PlanStage.PARSED
+                    "both" -> CompileChain.PlanStage.BOTH
+                    else -> CompileChain.PlanStage.OPTIMIZED
+                }
+            )
+        }
+        // The parsed and the optimized plan with every candidate of the Mesh.
+        val optimizedAST = chain.optimizedAST ?: return null
+        val mesh = chain.mesh
+        val plan = StringBuilder(8192).append("{\"parsed\": ")
+        val parsedAST = chain.parsedAST
+        plan.append(if (parsedAST != null) QueryPlanSerializer.serialize(parsedAST) else "null")
+            .append(", \"optimized\": ").append(QueryPlanSerializer.serialize(optimizedAST))
+            .append(", \"candidates\": ")
+        if (mesh != null && mesh.classCount() > 0) {
+            plan.append(QueryPlanSerializer.serializeWithCandidates(optimizedAST, mesh))
+        } else {
+            plan.append("{\"chosenPlan\": null, \"candidates\": []}")
+        }
+        return plan.append("}").toString()
     }
 
     /**
@@ -286,6 +268,8 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             return JsonSerializeHelper().serialize(serializer, out, ctx, manager, revisions)
         }
     }
+
+    override val format = DatabaseType.JSON
 
     override fun openDatabase(dbFile: Path): Database<JsonResourceSession> {
         return Databases.openJsonDatabase(dbFile)

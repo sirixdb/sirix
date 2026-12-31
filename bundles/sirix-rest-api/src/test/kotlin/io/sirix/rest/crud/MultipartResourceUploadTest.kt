@@ -330,7 +330,7 @@ class MultipartResourceUploadTest {
             post("", part(xml, "first"), part(xml, "second"))
         }
         if (malformed) {
-            assertTrue(response.statusCode() >= 400, "a malformed upload must fail: ${response.statusCode()}")
+            assertEquals(400, response.statusCode(), response.bodyAsString())
             assertEquals(emptySet<String>(), resources(xml), "a failed import must leave no resource")
         } else {
             assertEquals(201, response.statusCode(), response.bodyAsString())
@@ -349,7 +349,7 @@ class MultipartResourceUploadTest {
         // An unsupported declared encoding fails before a reader exists to close the input.
         val document = "<?xml version=\"1.0\" encoding=\"invalid-encoding\"?><broken/>"
         val response = post("", Part("broken", document, "application/xml"))
-        assertTrue(response.statusCode() >= 400, "an unreadable XML declaration must fail: ${response.statusCode()}")
+        assertEquals(400, response.statusCode(), response.bodyAsString())
         assertEquals(emptySet<String>(), resources(true), "reader acquisition failure must leave no resource")
         assertUploadsReleased(uploadsBefore)
         awaitEmpty({ uploadDescriptors() - descriptorsBefore }, 5, "reader acquisition must release its input")
@@ -431,7 +431,7 @@ class MultipartResourceUploadTest {
         val before = stagedUploads()
         val malformed = Part("broken", if (xml) "<broken" else "{broken", DescendantCountRestSupport.contentType(xml))
         val response = post("", part(xml, "first"), malformed)
-        assertTrue(response.statusCode() >= 400, "a malformed upload must fail: ${response.statusCode()}")
+        assertEquals(400, response.statusCode(), response.bodyAsString())
         val remaining = resources(xml)
         assertFalse(remaining.contains("broken"), "the failing file must leave no resource behind")
         // The decoded part order decides whether "first" was imported before the failure; either
@@ -457,7 +457,7 @@ class MultipartResourceUploadTest {
     fun incompleteOrTrailingJsonIsRefused(document: String) = runBlocking {
         val before = stagedUploads()
         val response = post("", Part("broken", document, "application/json"))
-        assertTrue(response.statusCode() >= 400, "invalid document must fail: ${response.statusCode()}")
+        assertEquals(400, response.statusCode(), response.bodyAsString())
         assertEquals(emptySet<String>(), resources(false), "no prefix may remain as a resource")
         assertUploadsReleased(before)
     }
@@ -470,7 +470,7 @@ class MultipartResourceUploadTest {
         // compatibility mode may accept these bytes, but they are not valid uploaded documents.
         val before = stagedUploads()
         val response = post("", Part("broken", document, "application/json"))
-        assertTrue(response.statusCode() >= 400, "nonstandard JSON must fail: ${response.statusCode()}")
+        assertEquals(400, response.statusCode(), response.bodyAsString())
         assertEquals(emptySet<String>(), resources(false), "invalid syntax must leave no resource")
         assertUploadsReleased(before)
     }
@@ -481,7 +481,7 @@ class MultipartResourceUploadTest {
     fun incompleteOrTrailingXmlIsRefused(document: String) = runBlocking {
         val before = stagedUploads()
         val response = post("", Part("broken", document, "application/xml"))
-        assertTrue(response.statusCode() >= 400, "invalid document must fail: ${response.statusCode()}")
+        assertEquals(400, response.statusCode(), response.bodyAsString())
         assertEquals(emptySet<String>(), resources(true), "no prefix may remain as a resource")
         assertUploadsReleased(before)
     }

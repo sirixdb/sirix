@@ -59,8 +59,9 @@ internal class OfflineIdentityProvider private constructor(private val http: Htt
             "/certs" -> json(request, 200, JsonObject().put("keys", JsonArray().add(verificationKey())))
             "/token" -> withForm(request) { form -> grant(request, form) }
             "/revoke" -> withForm(request) { form ->
-                revoked += form.getValue("token")
-                request.response().end()
+                val token = form.getValue("token")
+                if (token != IRREVOCABLE) revoked += token
+                request.response().setStatusCode(if (token == IRREVOCABLE) 503 else 200).end()
             }
             else -> request.response().setStatusCode(404).end()
         }
@@ -103,6 +104,9 @@ internal class OfflineIdentityProvider private constructor(private val http: Htt
 
     companion object {
         const val PASSWORD = "correct"
+
+        /** A token this provider fails to revoke. */
+        const val IRREVOCABLE = "irrevocable"
         const val ALL_ROLES = "view,create,modify,delete"
         private const val HOST = "127.0.0.1"
         private const val CLIENT = "sirix"

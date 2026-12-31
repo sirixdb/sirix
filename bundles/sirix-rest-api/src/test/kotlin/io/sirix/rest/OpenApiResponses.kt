@@ -129,12 +129,8 @@ internal object OpenApiResponses {
         return if (schema == "MetadataWrappedNode") mapOf("anyOf" to listOf(requested, mapOf("type" to "null"))) else requested
     }
 
-    /**
-     * Whether the query result carries the compiled plan. `plan=true` wraps it, except under a
-     * result window, where the server ignores the plan parameters and answers the plain envelope.
-     */
-    private fun planWrapped(parameters: Map<String, String>): Boolean =
-        parameters["plan"].toBoolean() && "startresultseqindex" !in parameters
+    /** Whether the query result carries the compiled plan (REST-228). */
+    private fun planWrapped(parameters: Map<String, String>): Boolean = parameters["plan"].toBoolean()
 
     /**
      * How many revisions the request serializes, or null when the URI does not say: the timestamp
@@ -160,7 +156,8 @@ internal object OpenApiResponses {
             val root = mapOf("components" to document["components"], "allOf" to listOf(schema))
             registry.getSchema(Json.encode(root), InputFormat.JSON)
         }
-        val errors = validator.validate(json, InputFormat.JSON)
+        val errors = runCatching { validator.validate(json, InputFormat.JSON) }
+            .getOrElse { throw AssertionError("$name answers no JSON value: $json", it) }
         if (errors.isNotEmpty()) throw AssertionError("$name violates openapi.yaml: $errors in $json")
     }
 

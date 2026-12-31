@@ -3,6 +3,10 @@ package io.sirix.rest.crud.json
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
+import io.sirix.rest.crud.openDatabaseOrRefuse
+import io.sirix.rest.crud.readingBody
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.parsetools.JsonParser
 import io.vertx.ext.auth.User as VertxUser
@@ -82,7 +86,9 @@ class JsonCreate(
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            val database = Databases.openJsonDatabase(dbFile, sirixDBUser)
+            val database = openDatabaseOrRefuse(dbFile, DatabaseType.JSON, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+                Databases.openJsonDatabase(dbFile, sirixDBUser)
+            }
 
             database.use {
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
@@ -170,21 +176,23 @@ class JsonCreate(
      */
     override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
         manager.beginNodeTrx().use { wtx ->
-            JsonReader(Files.newBufferedReader(file)).use { reader ->
-                reader.setStrictness(Strictness.STRICT)
-                when (reader.peek()) {
-                    JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY ->
-                        wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
-                    JsonToken.STRING -> wtx.insertStringValueAsFirstChild(reader.nextString())
-                    JsonToken.NUMBER -> wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(reader.nextString()))
-                    JsonToken.BOOLEAN -> wtx.insertBooleanValueAsFirstChild(reader.nextBoolean())
-                    JsonToken.NULL -> {
-                        reader.nextNull()
-                        wtx.insertNullValueAsFirstChild()
+            readingBody {
+                JsonReader(Files.newBufferedReader(file)).use { reader ->
+                    reader.setStrictness(Strictness.STRICT)
+                    when (reader.peek()) {
+                        JsonToken.BEGIN_OBJECT, JsonToken.BEGIN_ARRAY ->
+                            wtx.insertSubtreeAsFirstChild(reader, JsonNodeTrx.Commit.NO)
+                        JsonToken.STRING -> wtx.insertStringValueAsFirstChild(reader.nextString())
+                        JsonToken.NUMBER -> wtx.insertNumberValueAsFirstChild(JsonNumber.stringToNumber(reader.nextString()))
+                        JsonToken.BOOLEAN -> wtx.insertBooleanValueAsFirstChild(reader.nextBoolean())
+                        JsonToken.NULL -> {
+                            reader.nextNull()
+                            wtx.insertNullValueAsFirstChild()
+                        }
+                        else -> throw IllegalArgumentException("Upload must contain one complete JSON document")
                     }
-                    else -> throw IllegalArgumentException("Upload must contain one complete JSON document")
+                    require(reader.peek() == JsonToken.END_DOCUMENT) { "Upload must contain one complete JSON document" }
                 }
-                require(reader.peek() == JsonToken.END_DOCUMENT) { "Upload must contain one complete JSON document" }
             }
             wtx.commit()
         }
@@ -244,7 +252,7 @@ class JsonCreate(
                 // Resume request AFTER handlers are attached
                 ctx.request().resume()
                 // Await the future (suspends until processing is complete)
-                future.coAwait()
+                readingBody { future.coAwait() }
             }
             // #region debug trace
             debugLog("shredder_completed")

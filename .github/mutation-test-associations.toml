@@ -141,7 +141,7 @@ tests = ["io.sirix.service.json.serialize.JsonReadTableTest", "io.sirix.io.Commi
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonLimitedSerializer"
-tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerTest", "io.sirix.service.json.serialize.JsonReadTableTest"]
+tests = ["io.sirix.io.CommitTimestampOutputTest", "io.sirix.service.json.serialize.JsonSerializerDescendantCountTest", "io.sirix.service.json.serialize.JsonSerializerTest", "io.sirix.service.json.serialize.JsonReadTableTest", "io.sirix.service.AbsentNodeSerializationTest"]
 
 [[association]]
 class = "io.sirix.service.json.serialize.JsonRecordSerializer"
@@ -161,7 +161,7 @@ tests = ["io.sirix.mcp.CommitTimestampOutputTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HistoryHandler"
-tests = ["io.sirix.rest.CommitTimestampOutputTest"]
+tests = ["io.sirix.rest.CommitTimestampOutputTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 # FMT-218 spans compact/enriched cache reads and publication across truncate/reissue.
 [[association]]
@@ -226,11 +226,11 @@ tests = ["io.sirix.rest.crud.RestHashKindParameterConformanceTest", "io.sirix.re
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlCreate"
-tests = ["io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest"]
+tests = ["io.sirix.rest.crud.XmlCreateUploadCleanupTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.PutPreconditionHttpTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonCreate"
-tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.RestReplacementCountsAndHashesTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest"]
+tests = ["io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.crud.RestReplacementCountsAndHashesTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.AuthCheckingJsonDBCollection"
@@ -242,7 +242,7 @@ tests = ["io.sirix.rest.crud.xml.XmlSessionDBStoreAuthTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.SirixVerticle"
-tests = ["io.sirix.rest.crud.ReadAuthenticationTest", "io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.ReadAuthenticationTest", "io.sirix.rest.TokenJsonObjectBodyTest", "io.sirix.rest.crud.PutResourceLifecycleTest", "io.sirix.rest.crud.MultipartResourceUploadTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.MultipartHashKindValidationTest", "io.sirix.rest.crud.RestDescendantCountsParameterConformanceTest", "io.sirix.rest.CorsExposedHeadersTest", "io.sirix.rest.crud.json.RestNameIndexCreationParameterTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.SmallFaultsHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.CreateMultipleResources"
@@ -542,7 +542,7 @@ tests = ["io.sirix.page.chunked.ChunkedPageFrameBytesTest", "io.sirix.page.KeyVa
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractHeadHandler"
-tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.DiffReadHandler"
@@ -562,7 +562,7 @@ tests = ["io.sirix.rest.crud.DiffReadSourceTest", "io.sirix.rest.crud.DiffReadHi
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonGet"
-tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryNodeIdentityTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty"]
+tests = ["io.sirix.budget.DiffReadWorkBudgetTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryNodeIdentityTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.SmallFaultsHttpTest"]
 
 # REST-219: a result window never mutates, on every query route and format.
 [[association]]
@@ -571,7 +571,7 @@ tests = ["io.sirix.rest.crud.ReadNodeKindMatrixTest", "io.sirix.rest.crud.Updati
 
 [[association]]
 class = "io.sirix.rest.crud.PermissionCheckingQuery"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.rest.crud.PermissionCheckingQueryTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QuerySerializer"
@@ -579,11 +579,11 @@ tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractGetHandler"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HandlerPreconditionsKt"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.SmallFaultsHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.SessionMutationAuthorizer"
@@ -1090,7 +1090,7 @@ tests = ["io.sirix.node.json.StringNodeTest", "io.sirix.node.LeafHashTest", "io.
 # The streaming shredder's behavior tests use the public JsonStreamingShredder name.
 [[association]]
 class = "io.sirix.rest.KotlinJsonStreamingShredder"
-tests = ["io.sirix.rest.JsonStreamingShredderTest"]
+tests = ["io.sirix.rest.JsonStreamingShredderTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 # VER-206 and REST-222 cover linked writes, revision-width changes and their serialized history.
 [[association]]
@@ -1268,15 +1268,15 @@ tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.Req
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonUpdate"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.xml.XmlUpdate"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.UpdateCommitMetadataProperty", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"
-tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.DeletePathConfinementTest"]
+tests = ["io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.RequiredPreconditionHttpTest", "io.sirix.rest.crud.DeleteNodeIdValidationTest", "io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.ConditionalWriteRaceTest", "io.sirix.rest.crud.DeletePathConfinementTest", "io.sirix.rest.crud.SmallFaultsHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonSerializeHelper"
@@ -1292,7 +1292,7 @@ tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.Conditi
 
 [[association]]
 class = "io.sirix.rest.crud.QueryWritePolicy"
-tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsAllocationBudgetTest"]
+tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsAllocationBudgetTest", "io.sirix.rest.crud.QueryWriteBoundaryTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
@@ -1365,7 +1365,7 @@ tests = ["io.sirix.access.XmlValidTimePathTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.Revisions"
-tests = ["io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
+tests = ["io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.cli.commands.XmlCreate"
@@ -1377,7 +1377,7 @@ tests = ["io.sirix.rest.crud.GetHandlerFormatTest", "io.sirix.rest.crud.ReadAnsw
 
 [[association]]
 class = "io.sirix.rest.crud.ReadResponseKt"
-tests = ["io.sirix.rest.crud.GetHandlerFormatTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest"]
+tests = ["io.sirix.rest.crud.GetHandlerFormatTest", "io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.RefusalStatusHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.json.JsonHead"
@@ -1426,3 +1426,23 @@ tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
 [[association]]
 class = "io.sirix.query.function.xml.io.Serialize"
 tests = ["io.sirix.query.function.ServerFileAccessTest"]
+
+# REST-203, REST-223, REST-226 to REST-229, JAPI-313: tested through live requests or direct serializer calls.
+[[association]]
+class = "io.sirix.rest.crud.RequestBodyKt"
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.SmallFaultsHttpTest"]
+
+# REST-203, REST-223, REST-226 to REST-229, JAPI-313: tested through live requests or direct serializer calls.
+[[association]]
+class = "io.sirix.rest.crud.json.JsonInsertionMode"
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest", "io.sirix.rest.crud.RestMethodParityTest"]
+
+# REST-203, REST-223, REST-226 to REST-229, JAPI-313: tested through live requests or direct serializer calls.
+[[association]]
+class = "io.sirix.rest.crud.xml.XmlInsertionMode"
+tests = ["io.sirix.rest.crud.RefusalStatusHttpTest"]
+
+# REST-203, REST-223, REST-226 to REST-229, JAPI-313: tested through live requests or direct serializer calls.
+[[association]]
+class = "io.sirix.service.AbstractSerializer"
+tests = ["io.sirix.service.AbsentNodeSerializationTest"]

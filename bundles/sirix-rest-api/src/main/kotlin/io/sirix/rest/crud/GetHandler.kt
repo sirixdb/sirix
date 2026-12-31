@@ -52,7 +52,7 @@ class GetHandler(
             }
         }
 
-        val jsonBody = ctx.body().asJsonObject()
+        val jsonBody = queryBody(ctx)
         val query: String? = ctx.queryParam("query").getOrElse(0) {
             jsonBody?.getString("query")
         }

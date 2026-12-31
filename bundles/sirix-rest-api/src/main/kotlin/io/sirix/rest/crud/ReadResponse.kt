@@ -23,7 +23,7 @@ import java.util.concurrent.Callable
 
 /**
  * REST-203: a resource has one format, so a read is served in it unless `Accept` names only the other
- * one. The header alone cannot choose: the full wildcard, which `fetch` sends by default, says
+ * one, which openDatabaseOrRefuse then answers 406. The header alone cannot choose: the full wildcard, which `fetch` sends by default, says
  * nothing about the format. The stored type is read only when the header leaves the format open.
  */
 internal suspend fun isReadAsXml(ctx: RoutingContext, databasePath: Path): Boolean {
@@ -41,9 +41,29 @@ internal suspend fun isReadAsXml(ctx: RoutingContext, databasePath: Path): Boole
 }
 
 /**
- * Opens the database a request addresses. A missing one answers 404; whether it is missing is asked
- * only after [open] failed, so a request that succeeds does no work for the distinction.
+ * Opens the database a request addresses. A missing one answers 404, and one that is not stored in the
+ * [requested] format [otherFormat]. Both are asked only after [open] failed, so a request that succeeds
+ * does no work for the distinction.
  */
+internal fun <D> openDatabaseOrRefuse(
+    databasePath: Path, requested: DatabaseType, otherFormat: HttpResponseStatus, open: () -> D
+): D = openDatabaseOrNotFound(databasePath) {
+    try {
+        open()
+    } catch (e: SirixUsageException) {
+        if (Databases.existsDatabase(databasePath)) {
+            val stored = Databases.getDatabaseType(databasePath)
+            if (stored != requested) {
+                throw HttpException(
+                    otherFormat.code(), "Database '${databasePath.fileName}' stores $stored resources, not $requested.", e
+                )
+            }
+        }
+        throw e
+    }
+}
+
+/** Opens a database whose format the request does not decide; a missing one answers 404. */
 internal fun <D> openDatabaseOrNotFound(databasePath: Path, open: () -> D): D = try {
     open()
 } catch (e: SirixRuntimeException) {

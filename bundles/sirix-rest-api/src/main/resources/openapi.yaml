@@ -89,7 +89,10 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404; an `Accept` that names only a format the
+    resource does not store to 406; a missing or unsupported `Content-Type`, or a
+    document in the format the database does not store, to 415; a body that cannot
+    be parsed to 400; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
     is answered 500 with five more members: `commitOutcome` (`"unknown"`),
@@ -178,8 +181,7 @@ paths:
             Database listing (no `query`, or an empty one) or query result (a
             non-empty `query`).
             With `plan=true` the JSON result is wrapped as
-            `{"results": …, "plan": …}`, except on a windowed request, which
-            answers the plain result envelope.
+            `{"results": …, "plan": …}`, also on a windowed request.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -280,11 +282,9 @@ paths:
           description: |
             Query result, or the database listing when `query` is empty, as the
             quirk in the description above says. With `plan=true` (JSON output
-            only) the result is wrapped as `{"results": …, "plan": …}`, except
-            on a windowed request: with `startResultSeqIndex` the plan
-            parameters are ignored and the response is the plain result
-            envelope. See the referenced result schemas for empty-result
-            handling.
+            only) the result, or the window of it that `startResultSeqIndex`
+            asks for, is wrapped as `{"results": …, "plan": …}`. See the
+            referenced result schemas for empty-result handling.
           headers:
             Sirix-Result-More:
               $ref: '#/components/headers/SirixResultMore'
@@ -379,27 +379,31 @@ paths:
       security: []
       description: |
         Revokes the access token and the refresh token named in the request
-        body. The body is not the object `POST /token` returned: its members
-        are nested in `principal` and spelled with a hyphen.
+        body: either the object `POST /token` returned, or a `principal` whose
+        members are spelled with a hyphen or as `POST /token` spells them.
       operationId: logout
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              type: object
-              required: [principal]
-              properties:
-                principal:
+              anyOf:
+                - title: The object `POST /token` returned
                   type: object
-                  required: [access-token, refresh-token]
+                  required: [access_token]
                   properties:
-                    access-token:
-                      type: string
-                      description: The `access_token` that `POST /token` returned.
-                    refresh-token:
-                      type: string
-                      description: The `refresh_token` that `POST /token` returned.
+                    access_token: { type: string }
+                    refresh_token: { type: string }
+                - title: The tokens in a `principal`, spelled with a hyphen or as `POST /token` spells them
+                  type: object
+                  required: [principal]
+                  properties:
+                    principal:
+                      type: object
+                      required: [access-token, refresh-token]
+                      properties:
+                        access-token: { type: string }
+                        refresh-token: { type: string }
       responses:
         '200':
           description: Tokens revoked (empty body).
@@ -542,7 +546,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [database]
@@ -598,7 +602,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
@@ -682,6 +686,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '500': { $ref: '#/components/responses/ServerError' }
     get:
@@ -690,8 +695,8 @@ paths:
       description: |
         Without `query`, or with an empty one: serializes the requested
         revision(s) of the resource, optionally restricted to a subtree
-        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (mutually exclusive
-        groups): `revision`, `revision-timestamp`,
+        (`nodeId`) and bounded by the pagination/limit parameters. Revision selection (at most one of these
+        groups, each complete; anything else is a 400): `revision`, `revision-timestamp`,
         `start-revision`+`end-revision`,
         `start-revision-timestamp`+`end-revision-timestamp`; defaults to the
         most recent revision. Selecting **more than one** revision wraps the
@@ -781,6 +786,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
@@ -894,7 +900,6 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
         '412':
           description: |
             A precondition failed: `If-None-Match: *` on an existing resource,
@@ -910,6 +915,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
@@ -1019,9 +1025,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '409': { $ref: '#/components/responses/QueryScopeConflict' }
         '410': { $ref: '#/components/responses/SnapshotGone' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
     delete:
@@ -1046,6 +1054,14 @@ paths:
       operationId: deleteResource
       parameters:
         - $ref: '#/components/parameters/nodeId'
+        - name: commitMessage
+          in: query
+          description: With `nodeId`, the message the revision records. Ignored when the whole resource is removed, which commits no revision.
+          schema: { type: string }
+        - name: commitTimestamp
+          in: query
+          description: With `nodeId`, the commit timestamp the revision records, under the rules of an update. Ignored when the whole resource is removed.
+          schema: { type: string, format: date-time }
         - name: If-Match
           in: header
           description: "The conditional-write token from a previous `ETag`. With `nodeId` it is the subtree check of that node; without one it is the resource-level check, so any revision committed after the token's refuses the delete. Optional unless the resource requires preconditions. Same forms as on update."
@@ -1148,6 +1164,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }
         '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '428': { $ref: '#/components/responses/PreconditionRequired' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1167,7 +1184,7 @@ paths:
       parameters:
         - name: revisions
           in: query
-          description: Return only the most recent N revisions.
+          description: Return only the most recent N revisions. Refused with 400 together with `startRevision` or `endRevision`.
           schema: { type: integer, format: int32 }
         - name: startRevision
           in: query
@@ -1188,6 +1205,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1314,6 +1332,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1358,6 +1377,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '406': { $ref: '#/components/responses/NotAcceptable' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1578,9 +1598,10 @@ components:
         EXPERIMENTAL (queries, JSON output only): wrap the result as
         `{"results": …, "plan": …}` with the compiled query plan. Only `true`
         enables it (case-insensitive). Ignored without `query`, where the route
-        answers its ordinary database listing or resource body, and ignored
-        together with `startResultSeqIndex` and on the XML output path, each of
-        which answers the plain result envelope. On the `POST` routes, the first
+        answers its ordinary database listing or resource body, and on the XML
+        output path, which answers the plain result envelope. A window of the
+        result (`startResultSeqIndex`) is wrapped with the plan of the whole
+        query. On the `POST` routes, the first
         URL value wins over a `plan` body member.
       schema: { type: boolean, default: false }
     planStage:
@@ -1725,18 +1746,24 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
-    NoSuchRoute:
+    NotAcceptable:
       description: |
-        No route takes this request: its `Content-Type` or `Accept` names no
-        media type the operation supports.
+        `Accept` names only a format the resource does not store, or no format
+        the route answers in. The message names the format that is available.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnsupportedMediaType:
+      description: |
+        The `Content-Type` is missing or is none the operation takes, or the
+        database stores resources of the other format. The message names the
+        format that is accepted. Nothing was written.
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     ServerError:
       description: |
-        Unexpected server-side failure (details are logged, not returned). A
-        request body that is not well-formed is answered with this too, except
-        by `/token`, `/logout` and revert, which answer 400.
+        Unexpected server-side failure (details are logged, not returned).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1844,7 +1871,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Ignored together with `startResultSeqIndex`.'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only).'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]
@@ -1891,7 +1918,7 @@ components:
 
     QueryResultWithPlan:
       type: object
-      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only); not used for a windowed request, which answers with the plain result envelope.'
+      description: 'EXPERIMENTAL: `plan=true` response wrapper (JSON output only), also for a windowed request.'
       required: [results, plan]
       properties:
         results:

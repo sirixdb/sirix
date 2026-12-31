@@ -160,8 +160,7 @@ class RestMethodParityTest {
                     }
                 }
             }
-            // The subtree delete declares neither parameter; both formats leave them out alike.
-            check("DELETE", "204, token 2, revisions 2 at clock '', 1 at created ''") { path ->
+            check("DELETE", "204, token 2, revisions 2 at given '$MESSAGE', 1 at created ''") { path ->
                 client.delete(port, HOST, "$path?nodeId=${CommitMetadataSupport.TARGET}&$both")
                     .putHeader("Accept", format.contentType).send().coAwait()
             }

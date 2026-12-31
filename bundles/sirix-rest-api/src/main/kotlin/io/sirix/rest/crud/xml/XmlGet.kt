@@ -3,6 +3,7 @@ package io.sirix.rest.crud.xml
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.RoutingContext
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.api.xml.XmlNodeReadOnlyTrx
@@ -187,6 +188,8 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         val dbNode = XmlDBNode(rtx, dbCollection)
         queryContext.contextItem = dbNode
     }
+
+    override val format = DatabaseType.XML
 
     override fun openDatabase(dbFile: Path): Database<XmlResourceSession> {
         return Databases.openXmlDatabase(dbFile)

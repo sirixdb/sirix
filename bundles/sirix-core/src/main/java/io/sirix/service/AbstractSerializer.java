@@ -57,10 +57,11 @@ public abstract class AbstractSerializer<R extends NodeReadOnlyTrx & NodeCursor,
    * A CLIENT-OWNED read cursor to serialize through, or {@code null} to open (and close) one per
    * revision as before.
    *
-   * <p>Callers that already hold an open transaction — a query engine emitting a result, a service
-   * layer that just navigated to the node it wants to write out — otherwise paid a full transaction
-   * open and close per serialize call purely to re-reach state they already had. When set, exactly
-   * ONE revision is serialized (the cursor's own): a borrowed cursor cannot time-travel, so the
+   * <p>
+   * Callers that already hold an open transaction — a query engine emitting a result, a service layer
+   * that just navigated to the node it wants to write out — otherwise paid a full transaction open
+   * and close per serialize call purely to re-reach state they already had. When set, exactly ONE
+   * revision is serialized (the cursor's own): a borrowed cursor cannot time-travel, so the
    * {@link #revisions} array is not consulted. The serializer never closes it and restores its
    * position on the way out; the client keeps ownership of the lifecycle.
    */
@@ -73,8 +74,8 @@ public abstract class AbstractSerializer<R extends NodeReadOnlyTrx & NodeCursor,
    * @param revision first revision to serialize
    * @param revisions revisions to serialize
    */
-  public AbstractSerializer(final ResourceSession<R, W> resMgr, final NodeVisitor visitor,
-      final int revision, final int... revisions) {
+  public AbstractSerializer(final ResourceSession<R, W> resMgr, final NodeVisitor visitor, final int revision,
+      final int... revisions) {
     this.visitor = visitor;
     stack = new LongArrayList();
     this.revisions = revisions == null
@@ -120,8 +121,8 @@ public abstract class AbstractSerializer<R extends NodeReadOnlyTrx & NodeCursor,
    * @param revision first revision to serialize (ignored when {@code clientTrx} is given)
    * @param revisions further revisions to serialize (ignored when {@code clientTrx} is given)
    */
-  public AbstractSerializer(final ResourceSession<R, W> resMgr, final @Nullable R clientTrx,
-      final NodeVisitor visitor, final long key, final int revision, final int... revisions) {
+  public AbstractSerializer(final ResourceSession<R, W> resMgr, final @Nullable R clientTrx, final NodeVisitor visitor,
+      final long key, final int revision, final int... revisions) {
     this.visitor = visitor;
     stack = new LongArrayList();
     this.clientTrx = clientTrx;
@@ -212,7 +213,12 @@ public abstract class AbstractSerializer<R extends NodeReadOnlyTrx & NodeCursor,
     }
     emitRevisionStartNode(rtx);
 
-    rtx.moveTo(startNodeKey);
+    // A failed move leaves the cursor where it is, at the document root: the whole document would be
+    // written for a node the revision does not hold.
+    if (!rtx.moveTo(startNodeKey)) {
+      throw new IllegalArgumentException(
+          "Node " + startNodeKey + " does not exist in revision " + rtx.getRevisionNumber());
+    }
 
     final Axis descAxis;
     if (visitor != null) {

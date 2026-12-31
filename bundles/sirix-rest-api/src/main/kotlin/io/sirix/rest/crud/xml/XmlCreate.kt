@@ -1,5 +1,10 @@
 package io.sirix.rest.crud.xml
 
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
+import io.sirix.rest.crud.openDatabaseOrRefuse
+import io.sirix.rest.crud.readingBody
+import io.sirix.rest.crud.requireDocumentEnd
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.file.OpenOptions
 import io.vertx.ext.auth.User as VertxUser
@@ -44,7 +49,9 @@ class XmlCreate(
             var body: Buffer? = null
             var created = false
             val sirixDBUser = SirixDBUser.create(ctx)
-            Databases.openXmlDatabase(dbFile, sirixDBUser).use { database ->
+            openDatabaseOrRefuse(dbFile, DatabaseType.XML, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+                Databases.openXmlDatabase(dbFile, sirixDBUser)
+            }.use { database ->
                 val hashKind = requestedHashKind(ctx)
                 val descendantCounts = requestedDescendantCounts(ctx)
                 val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
@@ -100,10 +107,11 @@ class XmlCreate(
     override fun insertUploadedResource(manager: XmlResourceSession, file: Path) {
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
-                val eventStream = XmlShredder.createFileReader(input)
+                val eventStream = readingBody { XmlShredder.createFileReader(input) }
                 try {
-                    wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
-                    while (!eventStream.nextEvent().isEndDocument) {
+                    readingBody {
+                        wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                        requireDocumentEnd(eventStream)
                     }
                 } finally {
                     eventStream.close()
@@ -140,8 +148,11 @@ class XmlCreate(
         return wtx.use {
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
-                val eventStream = XmlShredder.createFileReader(inputStream)
-                wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                val eventStream = readingBody { XmlShredder.createFileReader(inputStream) }
+                readingBody {
+                    wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
+                    requireDocumentEnd(eventStream)
+                }
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)
                 ImportedResource(wtx.revisionNumber - 1, wtx.maxNodeKey)

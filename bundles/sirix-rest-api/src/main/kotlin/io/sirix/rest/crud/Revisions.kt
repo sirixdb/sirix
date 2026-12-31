@@ -15,6 +15,12 @@ import java.time.format.DateTimeParseException
 
 class Revisions {
     companion object {
+        /** The ways to select revisions (REST-203); the members of one belong together. */
+        private val SELECTIONS = listOf(
+            listOf("revision"), listOf("revision-timestamp"), listOf("start-revision", "end-revision"),
+            listOf("start-revision-timestamp", "end-revision-timestamp")
+        )
+
         /**
          * REST-203: the revisions a read of the resource serializes, ascending and never empty. The
          * one reader of the revision selectors of GET and HEAD, so that both methods answer for the
@@ -28,6 +34,7 @@ class Revisions {
                       R : NodeCursor,
                       W : NodeTrx,
                       W : NodeCursor {
+            requireOneSelection(ctx)
             val startRevision = ctx.queryParam("start-revision").getOrNull(0)
             val endRevision = ctx.queryParam("end-revision").getOrNull(0)
             val startRevisionTimestamp = ctx.queryParam("start-revision-timestamp").getOrNull(0)
@@ -39,7 +46,7 @@ class Revisions {
                     val tspRevisions = parseTimestampRevisions(startRevisionTimestamp, endRevisionTimestamp)
                     getRevisionNumbers(manager, tspRevisions)
                 }
-                else -> ofQueryContext(ctx, manager)
+                else -> single(ctx, manager)
             }
         }
 
@@ -51,9 +58,36 @@ class Revisions {
                 where R : NodeReadOnlyTrx,
                       R : NodeCursor,
                       W : NodeTrx,
+                      W : NodeCursor {
+            requireOneSelection(ctx)
+            return single(ctx, manager)
+        }
+
+        private fun <R, W> single(ctx: RoutingContext, manager: ResourceSession<R, W>): IntArray
+                where R : NodeReadOnlyTrx,
+                      R : NodeCursor,
+                      W : NodeTrx,
                       W : NodeCursor = getRevisionNumber(
             ctx.queryParam("revision").getOrNull(0), ctx.queryParam("revision-timestamp").getOrNull(0), manager
         )
+
+        /**
+         * REST-203: a request selects its revisions in one way or not at all. A second way, or one end of a
+         * range without the other, would leave open which revisions the answer is about.
+         *
+         * @throws IllegalArgumentException (400) naming the selectors
+         */
+        private fun requireOneSelection(ctx: RoutingContext) {
+            val given = SELECTIONS.filter { selection -> selection.any { ctx.queryParam(it).isNotEmpty() } }
+            require(given.size <= 1) {
+                "${given.joinToString { it.joinToString("/") }} select revisions in different ways: give one of them"
+            }
+            given.forEach { selection ->
+                require(selection.all { ctx.queryParam(it).isNotEmpty() }) {
+                    "${selection.joinToString(" and ")} must be given together"
+                }
+            }
+        }
 
         fun <R, W> getRevisionNumber(rev: String?, revTimestamp: String?, manager: ResourceSession<R, W>): IntArray
                 where R : NodeReadOnlyTrx,

@@ -4,7 +4,6 @@ import io.sirix.access.ResourceConfiguration
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import java.nio.file.Path
-import java.time.Instant
 import io.sirix.api.NodeCursor
 import io.sirix.api.WritePrecondition.InsertionSide
 import io.vertx.core.http.HttpHeaders
@@ -20,7 +19,7 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        val body = ctx.body().asString()!!
+        val body = ctx.body().asString() ?: ""
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
@@ -38,22 +37,6 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         resFileToStore: String,
         ctx: RoutingContext
     )
-
-    /**
-     * REST-223: the instant the request's `commitTimestamp` asks this update to record, or null
-     * without one. Read before the writer is admitted, so an instant the resource cannot record is
-     * refused before anything is staged.
-     *
-     * @throws IllegalArgumentException (400) naming `commitTimestamp` if the value is malformed, in the
-     *   future or not representable, or if the resource takes no custom commit timestamps
-     */
-    protected fun getCommitTimestamp(ctx: RoutingContext, resourceConfig: ResourceConfiguration): Instant? {
-        val instant = requestedCommitTimestamp(ctx) ?: return null
-        require(resourceConfig.customCommitTimestamps()) {
-            "commitTimestamp: the resource is not configured for custom commit timestamps."
-        }
-        return instant
-    }
 
     /**
      * The target of an update in the terms of TXN-311 (REST-204): an insertion mode addresses the

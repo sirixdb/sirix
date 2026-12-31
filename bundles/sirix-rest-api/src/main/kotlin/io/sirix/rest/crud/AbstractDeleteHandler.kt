@@ -117,6 +117,8 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
         ctx.executeBlocking {
             val manager = database.beginResourceSession(resPathName)
             manager.use {
+                val commitMessage = routingCtx.queryParam("commitMessage").getOrNull(0)
+                val commitTimestamp = getCommitTimestamp(routingCtx, manager.resourceConfig)
                 val wtx = manager.beginNodeTrx()
 
                 wtx.use {
@@ -127,7 +129,7 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
                     wtx.moveToOrNotFound(nodeId)
 
                     wtx.remove()
-                    wtx.commit()
+                    wtx.commit(commitMessage, commitTimestamp)
                     // REST-205: the delete of a node publishes one surviving resource head.
                     routingCtx.response().putHeader(
                         HttpHeaders.ETAG,

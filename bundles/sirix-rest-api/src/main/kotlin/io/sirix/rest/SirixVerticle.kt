@@ -2,6 +2,8 @@ package io.sirix.rest
 
 import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.vertx.core.Future
+import io.vertx.core.Handler
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
 import io.vertx.core.http.HttpMethod
@@ -11,7 +13,7 @@ import io.vertx.core.json.JsonObject
 import io.vertx.core.net.PemKeyCertOptions
 import io.vertx.ext.auth.JWTOptions
 import io.vertx.ext.auth.authorization.AuthorizationProvider
-import io.vertx.ext.auth.impl.UserConverter
+import io.vertx.ext.auth.User
 import io.vertx.ext.auth.impl.UserImpl
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.auth.oauth2.OAuth2AuthorizationURL
@@ -61,6 +63,9 @@ class SirixVerticle : CoroutineVerticle() {
 
         /** Maximum time in milliseconds to wait for the HTTP server to close during shutdown. */
         private const val SHUTDOWN_TIMEOUT_MS = 30_000L
+
+        private const val ACCESS_TOKEN = "access_token"
+        private const val REFRESH_TOKEN = "refresh_token"
 
         /**
          * Response headers a cross-origin browser may read (`Access-Control-Expose-Headers`,
@@ -581,6 +586,18 @@ class SirixVerticle : CoroutineVerticle() {
             PathSummaryHandler(location, authz).handle(it)
         }
 
+        // REST-227: the routes above name the formats they take and give. A request that reaches one of
+        // their paths in another format is told so, instead of that the path does not exist.
+        put("/:database").handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json, application/xml"))
+        put("/:database/:resource")
+            .handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json, application/xml"))
+        post("/:database").handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "multipart/form-data"))
+        post("/:database/:resource/revert")
+            .handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json"))
+        for (route in listOf("history", "diff", "pathSummary")) {
+            get("/:database/:resource/$route").handler(otherFormat(HttpResponseStatus.NOT_ACCEPTABLE, "application/json"))
+        }
+
         // Exception with status code
         route().handler { ctx ->
             ctx.fail(HttpException(HttpResponseStatus.NOT_FOUND.code()))
@@ -589,24 +606,39 @@ class SirixVerticle : CoroutineVerticle() {
         route().failureHandler(routerFailureHandler())
     }
 
+    private fun otherFormat(status: HttpResponseStatus, supported: String) = Handler<RoutingContext> { ctx ->
+        ctx.fail(HttpException(status.code(), "${status.reasonPhrase()}: this route supports $supported."))
+    }
+
     /**
-     * Every path must TERMINATE the response: an onSuccess-only chain leaves the request hanging
-     * until the client timeout whenever a revoke fails or the body has no valid principal.
+     * REST-229. Every path must TERMINATE the response: an onSuccess-only chain leaves the request hanging
+     * until the client timeout whenever a revoke fails or the body names no token.
      */
     private fun handleLogout(rc: RoutingContext, keycloak: OAuth2Auth) {
-        val user = try {
-            UserConverter.decode(rc.body().asJsonObject())
+        val tokens = try {
+            issuedTokens(requireNotNull(rc.body().asJsonObject()))
         } catch (e: Exception) {
             rc.fail(HttpException(HttpResponseStatus.BAD_REQUEST.code(), "Invalid logout payload."))
             return
         }
-        keycloak.revoke(user, "access-token")
-            .onSuccess {
-                keycloak.revoke(user, "refresh-token")
-                    .onSuccess { rc.response().end() }
-                    .onFailure { err -> rc.fail(err) }
-            }
+        val user = User.create(tokens)
+        keycloak.revoke(user, ACCESS_TOKEN)
+            .compose { if (tokens.containsKey(REFRESH_TOKEN)) keycloak.revoke(user, REFRESH_TOKEN) else Future.succeededFuture() }
+            .onSuccess { rc.response().end() }
             .onFailure { err -> rc.fail(err) }
+    }
+
+    /**
+     * The tokens [body] names, as the object `POST /token` returned or as a `principal`, whose members
+     * may be spelled with a hyphen too.
+     */
+    private fun issuedTokens(body: JsonObject): JsonObject {
+        val names = body.getJsonObject("principal") ?: body
+        val access = names.getValue(ACCESS_TOKEN) ?: names.getValue("access-token")
+        val refresh = names.getValue(REFRESH_TOKEN) ?: names.getValue("refresh-token")
+        require(access is String && (refresh == null || refresh is String))
+        val tokens = JsonObject().put(ACCESS_TOKEN, access)
+        return if (refresh == null) tokens else tokens.put(REFRESH_TOKEN, refresh)
     }
 
     private suspend fun getToken(

@@ -244,6 +244,24 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
 * **Client errors are 400s.** Invalid query expressions (`err:` codes) and
   malformed parameters now map to 400 with the engine/validation message
   (previously masked as generic 500s).
+* **Refusals name what was wrong** ([REST-203](../spec/REST-api.md#rest-203--serialization-revision-selection),
+  [REST-227](../spec/REST-api.md#rest-227--a-body-or-a-format-the-route-cannot-take)). What a client sees differently:
+
+  | Request | Before | Now |
+  |---|---|---|
+  | two of `revision`, `revision-timestamp`, a number range, a time range | 200 for one of them | 400 |
+  | one end of a range | 200 for the most recent revision | 400 |
+  | `/history` with `revisions` and a range | 200 for `revisions` | 400 |
+  | a body that cannot be parsed | 500 | 400 |
+  | a JSON update with `nope`, or a JSON body with a second value | stored | 400 |
+  | an unsupported or missing `Content-Type` on a creation, an upload or a revert | 404 | 415 |
+  | a document in the format the database does not store | 500 | 415 |
+  | `Accept` naming only the format the resource does not store | 500 | 406 |
+  | `Accept` without JSON on `/history`, `/diff`, `/pathSummary` | 404 | 406 |
+  | `/history`, `/diff` of an absent database or resource | 500 | 404 |
+
+* **`plan=true` wraps a windowed result too** ([REST-228](../spec/REST-api.md#rest-228--the-plan-accompanies-the-result)).
+  A client that sent both and read `rest` from the top level reads it from `results` now.
 * **`descendantCount` follows the resource setting, not the node hash.**
   With full `withMetaData` the field is emitted exactly when the resource was
   created with `descendantCounts` on, and only on container nodes (objects,

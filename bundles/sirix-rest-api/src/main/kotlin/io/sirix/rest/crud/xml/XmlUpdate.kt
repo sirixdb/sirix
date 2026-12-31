@@ -1,28 +1,32 @@
 package io.sirix.rest.crud.xml
 
+import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.api.xml.XmlNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
-import io.sirix.rest.crud.openDatabaseOrNotFound
+import io.sirix.rest.crud.openDatabaseOrRefuse
+import io.sirix.rest.crud.readingBody
+import io.sirix.rest.crud.requireDocumentEnd
 import io.sirix.rest.crud.checkWritePrecondition
+import io.sirix.rest.crud.getCommitTimestamp
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
-import java.time.Instant
 import java.util.Locale
 import javax.xml.stream.XMLEventReader
 import io.sirix.rest.crud.moveToOrNotFound
 
 /**
- * The insertion modes of an XML update. A mode only stages its change; [insert] is the one place that
- * commits, so no mode can publish a revision without the commit metadata of the request (REST-223).
+ * The insertion modes of an XML update. A mode only stages its change: the handler reads the rest of the
+ * body (REST-227) and commits with the metadata of the request (REST-223).
  */
 enum class XmlInsertionMode {
     ASFIRSTCHILD {
@@ -47,13 +51,7 @@ enum class XmlInsertionMode {
     };
 
     /** Applies the change at the cursor and commits nothing. */
-    protected abstract fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader)
-
-    /** Applies the change at the cursor and publishes it as one revision. */
-    fun insert(wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?, commitTimestamp: Instant?) {
-        stage(wtx, xmlReader)
-        wtx.commit(commitMessage, commitTimestamp)
-    }
+    abstract fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader)
 
     companion object {
         fun getInsertionModeByName(name: String) = valueOf(name.uppercase(Locale.getDefault()))
@@ -74,7 +72,9 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
             var body: Buffer? = null
 
-            val database = openDatabaseOrNotFound(dbFile) { Databases.openXmlDatabase(dbFile, sirixDBUser) }
+            val database = openDatabaseOrRefuse(dbFile, DatabaseType.XML, HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE) {
+                Databases.openXmlDatabase(dbFile, sirixDBUser)
+            }
 
             database.use {
                 val manager = database.beginSessionOrNotFound(resPathName)
@@ -101,9 +101,12 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, mode.name))
                         moveToTarget(wtx, nodeId)
 
-                        val xmlReader = XmlShredder.createStringReader(resFileToStore)
-
-                        mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
+                        readingBody {
+                            val xmlReader = XmlShredder.createStringReader(resFileToStore)
+                            mode.stage(wtx, xmlReader)
+                            requireDocumentEnd(xmlReader)
+                        }
+                        wtx.commit(commitMessage, commitTimestamp)
 
                         revision = wtx.revisionNumber - 1
                         wtx.maxNodeKey

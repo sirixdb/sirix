@@ -1,5 +1,7 @@
 package io.sirix.rest.crud
 
+import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
@@ -48,7 +50,7 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
         val databasePath = location.resolve(databaseName)
         snapshot?.requireRecordedDatabaseExists(databaseName, Databases.existsDatabase(databasePath))
 
-        openDatabaseOrNotFound(databasePath) { openDatabase(databasePath) }.use { database ->
+        openDatabaseOrRefuse(databasePath, format, HttpResponseStatus.NOT_ACCEPTABLE) { openDatabase(databasePath) }.use { database ->
             snapshot?.requireRecordedResourcesExist(database)
             // Closing the database closes the session.
             val manager = database.beginSessionOrNotFound(resource)
@@ -88,6 +90,9 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
 
     /** The media type GET serves the resource in. */
     protected abstract val contentType: String
+
+    /** The format this handler reads. */
+    protected abstract val format: DatabaseType
 
     abstract fun openDatabase(dbFile: Path): Database<T>
 
