@@ -1044,6 +1044,11 @@ came in between concerns the first opening of a page only.
 - *Warm, instructions:* Supply History 1 Q6 (1.09, see below) and Q4 (1.03); ClickBench Q20 (1.04), Q31, Q36, Q38, Q39 and Q4 (1.02 each); Supply History 1 Q8 (1.02); five more by less than 1 %. Two runs of one query differ by up to 3 %.
 - *Warm, allocation:* Supply History 1 Q6, 1.01.
 
+**Counted again with the final storage base.** All 28 groups ran once more at `3e9c632fb`, on new stores. Every query has the same answer, and the sums over `main` are the same to 0.01: instructions
+0.92, 0.92 and 0.64 cold and 1.00 for all three warm (ClickBench, JSONBench, Supply History 1), first-level misses 1.02, 1.02 and 0.89 cold and 1.00, 0.99 and 1.00 warm, allocation 0.99, 0.97 and 0.70 cold and 0.96, 0.95
+and 0.88 warm. Single queries above `main` are of the same kind: cold those that come first in their process, up to 1.10; warm Supply History 1 Q6 (1.10) and Q4 (1.02) and ClickBench Q20 (1.03), and Q19, Q36, Q39, Q40 and
+Q4 with 1.02 each. In this run Q24, Q25 and Q26 allocate 1.01 cold, Q36 1.03, Supply History 1 Q8 1.14.
+
 **The first page took all shapes in front of its own.** Before `f984abcfe` the first page of rows after a start brought 0.27 MB (JSONBench) to 0.35 MB (ClickBench) of shapes into memory. A cold query on such a store allocates about 1 MB, so
 nearly all queries of the two workloads were above `main`, by 2 to 64 % in allocation and by up to 19 % in instructions, and the sum of JSONBench by 1 %. The loader takes only the shapes now that a page names, and only looks for the end of
 those in front of them (FMT-267). The counts above did not show it: they are of stores in which a cold query reads thousands of pages

@@ -13,7 +13,7 @@ disagrees with its count can be looked at first. Counted with callgrind at `3e9c
 
 - A load of the generated contracts takes 6.6 % more instructions. Its texts are all different, so shapes and columns are made and little is saved; the store is smaller, and every later commit cheaper.
   The loads of Supply History 1 and JSONBench are 12.9 % and 5.9 % cheaper.
-- The first query of a process on row pages takes up to 11 % more instructions, until the code is compiled. Warm, six queries of ClickBench take 2 to 4 % more and three of Supply History 1 2, 3 and 9 % (Q8, Q4, Q6), Q6 for the smaller leaves of
+- The first query of a process on row pages takes up to 11 % more instructions, until the code is compiled. Warm, six queries of ClickBench take 2 to 4 % more and three of Supply History 1 2, 3 and 9 to 10 % (Q8, Q4, Q6), Q6 for the smaller leaves of
   the aggregate tree. See [Scans](ROW_FORM_BUILD.md#scans).
 
 ## Sizes of whole stores
