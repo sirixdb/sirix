@@ -7,7 +7,6 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.function.io.IOFun;
 import io.brackit.query.jdm.Function;
 import io.brackit.query.jdm.Sequence;
-import io.brackit.query.module.Functions;
 import io.brackit.query.module.StaticContext;
 import io.sirix.access.ResourceAccessScope;
 import java.util.Map;
@@ -36,8 +35,8 @@ public final class ServerFileAccess {
    * {@code bit:eval} creates alike. Called once, from the class initialization that predefines
    * Sirix's functions.
    */
-  public static void guard() {
-    for (final Map.Entry<QNm, Function[]> predefined : new Functions().getPredefinedFunctions().entrySet()) {
+  public static void guard(final Map<QNm, Function[]> functions) {
+    for (final Map.Entry<QNm, Function[]> predefined : functions.entrySet()) {
       final QNm name = predefined.getKey();
       if (IOFun.IO_NSURI.equals(name.getNamespaceURI()) || LOAD.equals(name)) {
         final Function[] overloads = predefined.getValue();

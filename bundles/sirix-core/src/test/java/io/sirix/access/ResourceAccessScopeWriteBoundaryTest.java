@@ -533,6 +533,8 @@ final class ResourceAccessScopeWriteBoundaryTest {
   @DisplayName("a policy that knows only writes refuses every kind of change")
   void aPolicyThatKnowsOnlyWritesRefusesEveryKindOfChange() {
     final Path database = createDatabase();
+    final Path empty = temporary.resolve("empty");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(empty)));
     final ResourceAccessScope.Policy policy = new RecordingPolicy() {
       @Override
       public void checkDatabase(final Path path, final boolean write) {
@@ -550,6 +552,7 @@ final class ResourceAccessScopeWriteBoundaryTest {
     };
     ResourceAccessScope.where(policy).run(() -> {
       assertThrows(Refusal.class, () -> Databases.removeDatabase(database));
+      assertThrows(Refusal.class, () -> Databases.removeDatabase(empty));
       assertThrows(Refusal.class,
           () -> Databases.createJsonDatabase(new DatabaseConfiguration(temporary.resolve("other"))));
       try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
@@ -564,6 +567,7 @@ final class ResourceAccessScopeWriteBoundaryTest {
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
       assertEquals(1, db.listResources().size());
     }
+    assertTrue(Databases.existsDatabase(empty));
     assertFalse(Databases.existsDatabase(temporary.resolve("other")));
   }
 
@@ -582,5 +586,19 @@ final class ResourceAccessScopeWriteBoundaryTest {
         assertEquals(List.of("resource xml/" + RESOURCE + " write=true"), policy.calls);
       }
     }
+  }
+
+  @Test
+  @DisplayName("a file of the server is the bound policy's to refuse, and nobody's without one")
+  void aServerFileIsThePolicysToRefuse() {
+    ResourceAccessScope.checkServerFile();
+    ResourceAccessScope.where(new RecordingPolicy()).run(ResourceAccessScope::checkServerFile);
+    final ResourceAccessScope.Policy noFiles = new RecordingPolicy() {
+      @Override
+      public void checkServerFile() {
+        throw new Refusal("server file");
+      }
+    };
+    assertThrows(Refusal.class, () -> ResourceAccessScope.where(noFiles).run(ResourceAccessScope::checkServerFile));
   }
 }
