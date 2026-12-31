@@ -144,6 +144,24 @@ finding; "Repair" says what was built where that differs.
 - **On main.** Not run there.
 - **Repair.** The transaction can only be rolled back afterwards, as after a failed rollback.
 
+## 10. The path summary of a reissued revision counts the removed one (repaired)
+
+Not found by a model: the session that repaired the path summary saw it in random histories and asked for it.
+
+- **Scenario.** Somebody reads the path summary of revision 3. The resource is truncated to revision 2, and a commit takes the
+  number 3 again. The summary of the new revision 3 still counts the records of the removed one, until the
+  process ends or the cache lets go of it. The document and the store are right.
+- **Second way.** A thread loads the summary of revision 3 while its session is closed and another thread truncates. It
+  puts the summary into the cache after the truncation has emptied it.
+- **Test.** `PathSummaryAfterTruncationPropertyTest`: random histories next to a list of rows, for JSON and XML and
+  every versioning type. `TruncationAgainstOpeningReaderTest.aPathSummaryLoadedForAClosedSessionAnswersForNoReissuedRevision`
+  for the second way.
+- **Requirement.** TXN-404.
+- **Harm.** Wrong counts and wrong paths. A query that matches paths against the summary can miss records. Nothing is lost.
+- **On main.** By reading: `clearCachesForResource` there does not drop path summaries. Not run there.
+- **Repair.** It is the admission fault of finding 1, so it needed no code of its own. Commit `60cd898f1` drops the
+  summaries in a truncation, which closes the first way. The cache identity of finding 1 closes the second one.
+
 ## The known hang, found again (repaired)
 
 `MC_live_worker_dies` finds the known fault: a pool thread dies, and the writer waits for its background

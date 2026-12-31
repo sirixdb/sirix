@@ -1,6 +1,6 @@
 # Modeling brief: the commit protocol and recovery
 
-This is phase 1 of a search with [Specular](https://github.com/specula-org/specula) (version 1.7.1,
+This is phase 1 of a search with [Specula](https://github.com/specula-org/specula) (version 1.7.1,
 commit `947d7414`; method in the [paper](https://arxiv.org/abs/2607.25333)). Its phase instructions
 were carried out by hand, with its tools (SANY, TLC 1.8.0, trace validation). The later phases are
 in [README.md](README.md). The code analysed is that of the storage base, `97f5938e`, and again after its merge of main, `3352d165`.
@@ -13,7 +13,7 @@ A property comes from the specification first
 
 One writer per resource (TXN-102), any number of readers, one owning process (TXN-101). The failures
 that matter are a stop of the machine at any write or force, a failed force and a dead thread. In
-Specular's terms this is a category A system: disk input and output, milliseconds, one trace file.
+Specula's terms this is a category A system: disk input and output, milliseconds, one trace file.
 
 | Step of a commit | Code | What it changes |
 |---|---|---|

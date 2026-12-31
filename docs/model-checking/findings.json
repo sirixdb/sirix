@@ -194,6 +194,27 @@
     "repair": null
   },
   {
+    "id": "MC-10",
+    "title": "The path summary of a revision whose number was issued again counts the removed one",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-404"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": true,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryAfterTruncationPropertyTest.java",
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncationAgainstOpeningReaderTest.java#aPathSummaryLoadedForAClosedSessionAnswersForNoReissuedRevision"
+    ],
+    "model": [
+      "truncate/MC_hunt_keys_off.cfg"
+    ],
+    "repair": "truncate/MC_repaired.cfg"
+  },
+  {
     "id": "KNOWN-1",
     "title": "A background commit waits for ever for a lost pool thread; a failed submission before it does the same",
     "status": "REPAIRED",

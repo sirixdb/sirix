@@ -4,12 +4,17 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.access.Databases;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.exception.SirixRevisionInUseException;
+import io.sirix.index.IndexType;
+import io.sirix.index.path.summary.PathSummaryOracle;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -28,7 +33,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -197,12 +204,88 @@ final class TruncationAgainstOpeningReaderTest {
     }
   }
 
+  /**
+   * The reader loads the path summary of revision 2 while its session is closed and the truncation
+   * runs. The summary it builds from the pages it had must not answer for the reissued revision.
+   */
+  @Test
+  @Verifies("TXN-404")
+  void aPathSummaryLoadedForAClosedSessionAnswersForNoReissuedRevision(@TempDir final Path root) throws Exception {
+    pauseAfter = TruncationAgainstOpeningReaderTest::isPathSummaryPage;
+    final Path store = storeWithTwoRevisions(root, session -> commitMember(session, "removed"));
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      try (final Database<? extends ResourceSession<?, ?>> other = FaultedStore.open(store, Flavor.JSON)) {
+        final ResourceSession<?, ?> closing = other.beginResourceSession(FaultedStore.RESOURCE);
+        final CompletableFuture<Void> late = readLate(() -> {
+          // Not openPathSummary: that one holds the session, so the close would wait for it.
+          try (final StorageEngineReader reader = closing.beginStorageEngineReader(REISSUED)) {
+            PathSummaryReader.getInstance(reader, closing);
+          }
+        });
+        closing.close();
+        truncate(session);
+        letTheLateReaderEnd(late);
+      }
+      commitMember(session, "written");
+      assertEquals("/[]/written=1 /[]=1", paths(session));
+    }
+  }
+
+  /**
+   * The same while the session stays open: the truncation has to wait until the summary is closed.
+   */
+  @Test
+  @Verifies("TXN-404")
+  void aReissuedRevisionNeverShowsThePathSummaryOfTheRemovedOne(@TempDir final Path root) throws Exception {
+    pauseAfter = TruncationAgainstOpeningReaderTest::isPathSummaryPage;
+    final Path store = storeWithTwoRevisions(root, session -> commitMember(session, "removed"));
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      truncateUnderTheLateReader(session, () -> paths(session));
+      commitMember(session, "written");
+      assertEquals("/[]/written=1 /[]=1", paths(session));
+    }
+  }
+
+  private static boolean isPathSummaryPage(final Object result) {
+    return result instanceof final KeyValueLeafPage page && page.getIndexType() == IndexType.PATH_SUMMARY;
+  }
+
+  /** The paths of the reissued revision with the number of records on each, by path. */
+  private static String paths(final ResourceSession<?, ?> session) {
+    try (final PathSummaryReader summary = session.openPathSummary(REISSUED)) {
+      return PathSummaryOracle.snapshot(summary)
+                              .entrySet()
+                              .stream()
+                              .map(entry -> entry.getKey().substring(entry.getKey().indexOf('/')) + '='
+                                  + entry.getValue().references())
+                              .sorted()
+                              .collect(Collectors.joining(" "));
+    }
+  }
+
+  private static void commitMember(final ResourceSession<?, ?> session, final String name) {
+    try (final NodeTrx writer = session.beginNodeTrx()) {
+      final JsonNodeTrx json = (JsonNodeTrx) writer;
+      json.moveToDocumentRoot();
+      assertTrue(json.moveToFirstChild(), "the array of the first revision");
+      json.insertObjectAsFirstChild();
+      json.insertObjectRecordAsFirstChild(name, new StringValue("value"));
+      json.commit();
+    }
+  }
+
   private Path storeWithTwoRevisions(final Path root) throws Exception {
+    return storeWithTwoRevisions(root, session -> commit(session, 11));
+  }
+
+  private Path storeWithTwoRevisions(final Path root, final Consumer<ResourceSession<?, ?>> second) throws Exception {
     final Path store = root.toRealPath().resolve("db");
     FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
     try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
-      commit(session, 11);
+      second.accept(session);
       assertEquals(REISSUED, session.getMostRecentRevisionNumber());
     }
     InterceptingProvider.install(StorageType.FILE_CHANNEL, (_, _, result) -> {
@@ -217,11 +300,15 @@ final class TruncationAgainstOpeningReaderTest {
   }
 
   private void truncateUnderTheLateReader(final ResourceSession<?, ?> session) throws Exception {
-    final CompletableFuture<Void> late = readLate(() -> {
+    truncateUnderTheLateReader(session, () -> {
       try (final var reader = session.beginNodeReadOnlyTrx(REISSUED)) {
         reader.moveToDocumentRoot();
       }
     });
+  }
+
+  private void truncateUnderTheLateReader(final ResourceSession<?, ?> session, final Read read) throws Exception {
+    final CompletableFuture<Void> late = readLate(read);
     final CompletableFuture<Void> truncation = CompletableFuture.runAsync(() -> {
       try {
         truncate(session);

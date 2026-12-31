@@ -21,7 +21,8 @@
 - Why tests missed it: the truncation tests ran every step on one thread, or stopped a reader only at
   the points the fence itself knows. None stopped a thread between the read and the insertion. The
   race was found by the model of truncation and readers, whose load is two steps.
-- Regression test: `TruncationAgainstOpeningReaderTest`, five cases, each with a storage that stops
+- Regression test: `TruncationAgainstOpeningReaderTest`, five cases (two more came with
+  [the path summaries](2026-12-path-summary-after-truncate.md)), each with a storage that stops
   the reading thread after a chosen page. The three that model checking gave (root, records, next
   commit) failed before the fence. With the fence and without the identity, the root, the closed
   session and the kept reader still fail; with both all five pass.

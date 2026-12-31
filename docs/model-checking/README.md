@@ -2,7 +2,7 @@
 
 Five small TLA+ models of the commit protocol and of recovery, written from the code, checked against
 executions of the real code and then searched with TLC. The method is that of
-[Specular](https://github.com/specula-org/specula) ([paper](https://arxiv.org/abs/2607.25333)): a counterexample
+[Specula](https://github.com/specula-org/specula) ([paper](https://arxiv.org/abs/2607.25333)): a counterexample
 counts only when a test of the product fails.
 
 | Document | Holds |
@@ -14,8 +14,9 @@ counts only when a test of the product fails.
 
 ## Result
 
-Nine faults and the one that was known. The first seven and the known one are on `main` (`266721b0`) too; findings 8
-and 9 were suspicions from reading, were confirmed later on this branch and not run on `main`. All are repaired on this branch, and every test that
+Ten faults and the one that was known. The first seven and the known one are on `main` (`266721b0`) too; findings 8
+and 9 were suspicions from reading, were confirmed later on this branch and not run on `main`. Finding 10 was reported by
+the work on the path summary and has the cause of finding 1. All are repaired on this branch, and every test that
 replays one runs in the default build.
 
 | | Finding | Harm | Requirement |
@@ -29,6 +30,7 @@ replays one runs in the default build.
 | 7 | A parallel bulk import with automatic commits | always failed with an internal error | TXN-302 |
 | 8 | Early overflow pages of the successor lie on a revision that is still hardened | the hardened revision cannot be read | TXN-703 |
 | 9 | A `revertTo` that fails half way leaves a writer that mixes two revisions | the next commit fails with an `AssertionError` | TXN-403 |
+| 10 | The path summary of a revision whose number was issued again counts the removed one | wrong counts and paths until the caches go; the store is right | TXN-404 |
 | known | A background commit waits for ever for a lost thread | hang; the model finds it, and a second trigger | TXN-703 |
 
 ## Scenarios and states
@@ -103,6 +105,7 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
 | 7 | a bulk load holds the automatic commit back until its last record (`JsonNodeTrxImpl.runBulkLoad`, TXN-309) | `ParallelBulkImportAutoCommitTest` | `pipeline/MC_hunt_kept_handle` |
 | 8 | an early page stays in memory while the predecessor is hardened (`isPredecessorHardening`, asked once per revision) | `SuccessorOfHardeningCommitTest` | `pipeline/MC_hunt_early_pages` |
 | 9 | a `revertTo` that fails leaves a writer that can only be rolled back | `FailedRevertConformanceTest` | not modelled |
+| 10 | a truncation drops the path summaries of the resource, and one that is loaded late is stored under the ended cache identity | `PathSummaryAfterTruncationPropertyTest`, `TruncationAgainstOpeningReaderTest` | the caches of `truncate` stand for all: `MC_hunt_keys_off` |
 
 A `revertTo` that copies removed content, the third suspicion, is the violation of `truncate/MC_hunt_revert`. Repair 1 closes
 it: `TruncationAgainstOpeningReaderTest.aRevertCopiesTheReissuedRevision`.
@@ -165,7 +168,7 @@ given-up hardening violates `GivenUpStaysAway`, and letting the close free the p
 ## Run it again
 
 The tools are `tla2tools.jar` and `CommunityModules-deps.jar`, for example from the `lib` directory of
-Specular 1.7.1, in the directory `TLA2TOOLS`.
+Specula 1.7.1, in the directory `TLA2TOOLS`.
 
 ```bash
 docs/model-checking/harness/check-models.sh           # all models, about ten minutes, at most 6 GB
