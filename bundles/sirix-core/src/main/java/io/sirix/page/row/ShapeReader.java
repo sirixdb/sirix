@@ -123,7 +123,7 @@ public final class ShapeReader {
   int readOver() {
     final int records = records();
     for (int recordIndex = 0; recordIndex < records; recordIndex++) {
-      if (windowEnd - position < RECORD_BYTES && windowEnd < length) {
+      if ((windowEnd - position) / RECORD_BYTES == 0 && windowEnd != length) {
         fill();
       }
       final int end = windowEnd - windowAt;

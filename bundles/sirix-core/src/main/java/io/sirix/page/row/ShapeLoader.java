@@ -5,9 +5,8 @@ package io.sirix.page.row;
 
 import io.sirix.page.PageReference;
 import io.sirix.page.ShapeTablePage;
+import it.unimi.dsi.fastutil.ints.IntArrays;
 import org.jspecify.annotations.Nullable;
-
-import java.util.Arrays;
 
 /**
  * Loads the shapes of a stored table when somebody asks for them (FMT-267): it reads a segment when a shape of it is asked for,
@@ -24,7 +23,6 @@ final class ShapeLoader {
    */
   private static final int ESTIMATE_SHIFT = 5;
   private static final int SPARE_SHIFT = 3;
-  private static final int[] NONE_READ_OVER = {};
 
   /**
    * A segment of which not all shapes are loaded. It is gone through from its start up to the largest number that was asked for, because
@@ -33,37 +31,30 @@ final class ShapeLoader {
   private static final class Part {
     private final ShapeReader reader;
     private final int first;
-    private final int shapes;
-    /** The first shape that was not read yet, and where it starts. */
+    /** The first shape that was not reached yet, counted in the segment, and where it starts. */
     private int next;
     private int startOfNext;
     /** How many shapes of the segment are not loaded. */
     private int missing;
-    /** Where each shape starts that was read over, with room for those in front of the largest number that was asked for. */
-    private int[] starts = NONE_READ_OVER;
+    /** Where each shape in front of {@link #next} starts that was read over. */
+    private int[] starts = IntArrays.EMPTY_ARRAY;
 
     Part(final ShapeTablePage page) {
       reader = new ShapeReader(page.storedShapes());
       first = page.firstShape();
-      next = first;
-      shapes = page.shapes();
-      missing = shapes;
+      missing = page.shapes();
     }
 
-    /** Make room for the places of the shapes in front of one. */
-    void makeRoomInFrontOf(final int shape) {
-      final int needed = shape - first;
-      if (shape > next && needed > starts.length) {
-        starts = Arrays.copyOf(starts, Math.min(shapes, Math.max(needed, 2 * starts.length)));
-      }
+    /** Keep where the next shape starts, on the way to another one. */
+    void readOver(final int asked) {
+      starts = IntArrays.grow(starts, asked);
+      starts[next] = startOfNext;
     }
 
-    void readOver(final int shape, final int start) {
-      starts[shape - first] = start;
-    }
-
-    int startOf(final int shape) {
-      return starts[shape - first];
+    /** Go on behind the shape that was read. */
+    void advance() {
+      startOfNext = reader.position();
+      next++;
     }
   }
 
@@ -177,11 +168,11 @@ final class ShapeLoader {
     if (store.has(number)) {
       return;
     }
+    asked--;
     final ShapeTable owner = other;
     if (number < shared && owner != null) {
       final ShapeStore theirs = owner.with(number);
       final long found = theirs.directory[number];
-      asked--;
       take(number, theirs.entries, ShapeStore.firstLongOf(found), ShapeStore.recordsOf(found), 0, 0);
       return;
     }
@@ -195,50 +186,47 @@ final class ShapeLoader {
     }
     // If a shape is damaged the segment is read again the next time, and what is loaded is kept.
     parts[segment] = null;
-    if (number < part.next) {
-      part.reader.moveTo(part.startOf(number));
+    final int index = number - part.first;
+    if (index < part.next) {
+      part.reader.moveTo(part.starts[index]);
       takeNext(part, number, part.reader.next());
     } else {
-      readUpTo(part, number);
+      readUpTo(part, index);
+      final int records = part.reader.next();
+      if (index == segments.shapes()[segment] - 1) {
+        // Before the shape is taken: a page that names it is refused each time.
+        part.reader.requireEnd(segments.shapes()[segment]);
+      }
+      count(part, records);
+      takeNext(part, number, records);
+      part.advance();
     }
     if (part.missing > 0) {
       parts[segment] = part;
     }
   }
 
-  /** Read the shapes in front of one over, and take that one. */
-  private void readUpTo(final Part part, final int number) {
-    final ShapeReader reader = part.reader;
-    part.makeRoomInFrontOf(number);
-    reader.moveTo(part.startOfNext);
-    while (part.next <= number) {
-      final int shape = part.next;
-      final int start = part.startOfNext;
-      // One that was loaded before the segment had to be read again is read over too.
-      final int records = shape == number
-          ? reader.next()
-          : reader.readOver();
-      if (shape == part.first + part.shapes - 1) {
-        // Before the shape is taken: a page that names it is refused each time.
-        reader.requireEnd(part.shapes);
-      }
-      bytesRead += reader.position() - start;
-      recordsRead += records;
-      shapesRead++;
-      if (shape == number) {
-        takeNext(part, number, records);
-      } else if (store.has(shape)) {
+  /** Read over the shapes in front of one, and keep where they start. */
+  private void readUpTo(final Part part, final int index) {
+    part.reader.moveTo(part.startOfNext);
+    while (part.next < index) {
+      count(part, part.reader.readOver());
+      if (store.has(part.first + part.next)) {
+        // It was loaded before the segment had to be read again.
         part.missing--;
-      } else {
-        part.readOver(shape, start);
       }
-      part.startOfNext = reader.position();
-      part.next++;
+      part.readOver(index);
+      part.advance();
     }
   }
 
+  private void count(final Part part, final int records) {
+    bytesRead += part.reader.position() - part.startOfNext;
+    recordsRead += records;
+    shapesRead++;
+  }
+
   private void takeNext(final Part part, final int number, final int records) {
-    asked--;
     take(number, part.reader.entries(), 0, records, withSpare(recordsRead * Math.max(0, asked) / shapesRead),
         expectedRecords());
     part.missing--;

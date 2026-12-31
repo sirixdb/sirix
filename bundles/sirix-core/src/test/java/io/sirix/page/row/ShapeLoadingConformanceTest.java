@@ -342,6 +342,23 @@ final class ShapeLoadingConformanceTest {
     }
   }
 
+  /** FMT-268: the same where the bytes end far behind the start, so that what the reader has of an earlier piece stands behind them. */
+  @Test
+  void bytesThatEndWithinALaterShapeAreRefused() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 40).getLast();
+    final byte[] whole = store.image(newest.head.getKey());
+    final int last = whole.length - ShapeFixture.concat(newest.shapes.subList(38, 40)).length;
+    for (int cut = last + 1; cut < last + 60; cut++) {
+      store.images.put(newest.head.getKey(), Arrays.copyOf(whole, cut));
+      final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
+      final String message =
+          String.valueOf(assertThrows(IllegalStateException.class, () -> table.with(39), "cut at " + cut).getMessage());
+      assertTrue(message.startsWith("Damaged shape table: byte "), message);
+      assertEquals(newest.shapes.get(37), loaded(table, 37));
+    }
+  }
+
   private static void refuses(final Store store, final Revision revision, final byte[] whole, final int at, final int value,
       final String reason) {
     final byte[] damaged = whole.clone();
@@ -564,6 +581,37 @@ final class ShapeLoadingConformanceTest {
     }
     assertNull(bytes.get(), "the bytes of a page that nobody will read");
     assertEquals(newest.shapes, ShapeFixture.shapes(table));
+  }
+
+  /** So it is with a segment that had to be read again: what was loaded before counts too. */
+  @Test
+  void aPageThatWasReadAgainIsLetGoToo() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 50).getLast();
+    final long at = newest.head.getKey();
+    final byte[] whole = store.image(at);
+    final byte[] damaged = whole.clone();
+    damaged[whole.length - ShapeFixture.concat(newest.shapes.subList(20, 50)).length + 1] = 0;
+    store.images.put(at, damaged);
+    final List<WeakReference<Object>> pages = new ArrayList<>();
+    final ShapeTable table = ShapeTable.of(ShapeTable.EMPTY, store.read(newest.head), newest.head, reference -> {
+      final ShapeTablePage page = store.read(reference);
+      pages.add(new WeakReference<>(page.storedShapes()));
+      return page;
+    });
+    table.with(3);
+    table.with(12);
+    assertThrows(IllegalStateException.class, () -> table.with(30));
+    store.images.put(at, whole);
+    for (int number = 49; number >= 0; number--) {
+      assertEquals(newest.shapes.get(number), loaded(table, number));
+    }
+    assertEquals(2, store.reads(), "once more after the damage");
+    final WeakReference<Object> bytes = pages.getFirst();
+    for (int tries = 0; tries < 50 && bytes.get() != null; tries++) {
+      System.gc();
+    }
+    assertNull(bytes.get(), "the bytes of a page that nobody will read");
   }
 
   /** A table of an older revision, all of whose shapes the table in memory has, takes them from there. The page that said so is not kept. */
