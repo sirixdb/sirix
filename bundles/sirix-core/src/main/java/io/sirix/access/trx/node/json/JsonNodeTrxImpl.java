@@ -3626,9 +3626,10 @@ final class JsonNodeTrxImpl extends
         // consumers (BasicJsonDiff, jn:diff serializer) lose the entry entirely.
         adaptUpdateOperationsForRemove(node.getDeweyID(), node.getNodeKey());
 
-        if (removeDescendants()) {
-          // The page of the root was written out in between. The cursor is on the root again, bound to
-          // the page that is changed from now on.
+        if (node.hasFirstChild()) {
+          removeDescendants();
+          // The page of the root may have been written out in between. The cursor is on the root again,
+          // bound to the page that is changed from now on.
           nodePageGuard.close();
           nodePageGuard = storageEngineWriter.acquireGuardForNode(removedKey);
           node = nodeReadOnlyTrx.getStructuralNode();
@@ -3697,12 +3698,10 @@ final class JsonNodeTrxImpl extends
     }
   }
 
-  /** @return whether pages were written out on the way, see {@link #flushDuringRemovalIfDue()} */
-  private boolean removeDescendants() {
-    boolean flushed = false;
+  private void removeDescendants() {
     for (final var axis = new PostOrderAxis(this); axis.hasNext();) {
       final long currentNodeKey = axis.nextLong();
-      flushed |= flushDuringRemovalIfDue();
+      flushChangedPagesInOperationIfDue();
       final DiffTuple staleTuple = updateOperationsUnordered.remove(currentNodeKey);
       if (staleTuple != null && staleTuple.getDiff() == DiffFactory.DiffType.REPLACEDNEW) {
         final long originalKey = staleTuple.getOldNodeKey();
@@ -3735,7 +3734,6 @@ final class JsonNodeTrxImpl extends
         nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(currentNodeKey);
       }
     }
-    return flushed;
   }
 
   private void validateRemoval() {

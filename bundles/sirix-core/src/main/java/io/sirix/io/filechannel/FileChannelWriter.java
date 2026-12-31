@@ -754,7 +754,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   @Override
   public void readSpilledBytes(final long offset, final MemorySegment destination, final int length) {
     final FileChannel channel = spillChannel;
-    if (channel == null || offset < 0L || offset + length > spillFrontier) {
+    if (channel == null || offset < 0L) {
       throw new SirixIOException("No spilled bytes at " + offset);
     }
     try {

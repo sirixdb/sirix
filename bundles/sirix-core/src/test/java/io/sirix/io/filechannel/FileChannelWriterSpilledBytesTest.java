@@ -78,6 +78,9 @@ final class FileChannelWriterSpilledBytesTest {
     assertArrayEquals(second, read(secondPlace, second.length), "the neighbour is untouched");
     assertEquals(2L * EXTENT, Files.size(spillFile()));
 
+    assertEquals(firstPlace, write(firstPlace, new byte[0]), "a leaf without entries has no bytes");
+    assertArrayEquals(new byte[0], read(firstPlace, 0));
+
     final long third = write(-1L, first);
     assertEquals(3L * EXTENT - (EXTENT - first.length), Files.size(spillFile()), "one more place at the end");
     assertArrayEquals(first, read(third, first.length));

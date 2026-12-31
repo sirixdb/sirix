@@ -1919,7 +1919,7 @@ public final class TransactionIntentLog implements AutoCloseable {
       return;
     }
     pinUnflushableEntries();
-    if (parkedLeaves.length < pinnedHighWater) {
+    if (parkedLeaves.length != pinnedEntries.length) {
       parkedLeaves = Arrays.copyOf(parkedLeaves, pinnedEntries.length);
     }
     for (int position = 0; position < pinnedLiveCount; position++) {

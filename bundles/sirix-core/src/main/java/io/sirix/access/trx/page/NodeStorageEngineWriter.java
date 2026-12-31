@@ -2478,15 +2478,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /** Index leaves have the bound of record pages of a plain transaction in both modes (TXN-710). */
   private boolean isIndexLeafBoundaryReached() {
-    final int leaves = log.parkableHOTLeafCount();
-    return leaves >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT && leaves >= storageEpochLogEntryCount();
+    return isStorageEpochBoundReached(log.parkableHOTLeafCount());
+  }
+
+  private boolean isStorageEpochBoundReached(final int pages) {
+    return pages >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT && pages >= storageEpochLogEntryCount();
   }
 
   @Override
   public boolean isStorageEpochLogBoundaryReached() {
-    final int live = log.liveEntryCount();
-    return (live >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT && live >= storageEpochLogEntryCount())
-        || isIndexLeafBoundaryReached();
+    return isStorageEpochBoundReached(log.liveEntryCount()) || isIndexLeafBoundaryReached();
   }
 
   static boolean isAsyncFlushLogBoundaryReached(final int liveEntryCount) {

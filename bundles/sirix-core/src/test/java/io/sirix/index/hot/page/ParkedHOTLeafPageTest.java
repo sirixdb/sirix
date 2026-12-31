@@ -4,6 +4,7 @@
 package io.sirix.index.hot.page;
 
 import io.sirix.exception.SirixIOException;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage.ParkedSlots;
 import io.sirix.io.Writer;
@@ -114,12 +115,28 @@ final class ParkedHOTLeafPageTest {
     leaf.park(store, place);
     for (final int position : new int[] {0, spilled.length / 2, spilled.length - 1}) {
       spilled[position] ^= 4;
+      final long frames = FrameSlotAllocator.getInstance().getActiveMemoryBytes();
       final var refusal = assertThrows(SirixIOException.class, () -> leaf.restoreParked(store, place));
       assertTrue(String.valueOf(refusal.getMessage()).contains("damaged"), refusal::toString);
+      assertEquals(frames, FrameSlotAllocator.getInstance().getActiveMemoryBytes(), "the frame of the refused leaf");
       spilled[position] ^= 4;
     }
     final HOTLeafPage back = leaf.restoreParked(store, place);
     assertEquals(20, back.getEntryCount());
+    back.close();
+  }
+
+  @Test
+  @Verifies("TXN-710")
+  @DisplayName("a leaf from which every entry was removed comes back empty and can be filled")
+  void anEmptyLeafComesBack() {
+    final HOTLeafPage leaf = new HOTLeafPage(43L, REVISION, IndexType.CAS);
+    final ParkedSlots place = new ParkedSlots();
+    leaf.park(store, place);
+    final HOTLeafPage back = leaf.restoreParked(store, place);
+    assertEquals(0, back.getEntryCount());
+    assertTrue(back.put(key(1), value(1)));
+    assertArrayEquals(value(1), back.getValue(back.findEntry(key(1))));
     back.close();
   }
 
