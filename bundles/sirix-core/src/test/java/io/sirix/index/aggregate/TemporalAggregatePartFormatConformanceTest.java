@@ -985,8 +985,8 @@ final class TemporalAggregatePartFormatConformanceTest {
 
   /**
    * What a read was not asked it does not read, and so it adds nothing for that lane: not what the
-   * read before it left in the reader either. Here that is a number of present values which two
-   * parts would add up to more than 64 bits hold.
+   * read before it left in the reader either. Here that is a number of present values which two parts
+   * would add up to more than 64 bits hold.
    */
   @Test
   @Verifies("FMT-605")
@@ -1004,8 +1004,7 @@ final class TemporalAggregatePartFormatConformanceTest {
     final TemporalAggregateParts.Builder builder = parts.builder();
     builder.add(10, 20, new long[] {7, 9}, 0b11, 1);
     final byte[] small = builder.encode(true);
-    for (final TemporalAggregateParts.Store store : List.of(store(large, small, small),
-        lending(large, small, small))) {
+    for (final TemporalAggregateParts.Store store : List.of(store(large, small, small), lending(large, small, small))) {
       final TemporalAggregateParts.PointReader reader = parts.reader(store);
       assertEquals(1L << 62, reader.point(new long[] {1}, 15, null, 0b01, 0b01, 0).present(0));
       final AggregateSummary answer = reader.point(new long[] {2, 3}, 15, null, 0b10, 0b10, 0);
@@ -1688,10 +1687,10 @@ final class TemporalAggregatePartFormatConformanceTest {
   /**
    * The chunk of an endpoint is found by the first endpoint that starts after the start of each
    * chunk. Where the last endpoint starts with a chunk, or one bit before one, no endpoint starts
-   * after that place: the search must end with the chunk before, and must not take the record
-   * counts that follow the endpoints for a coordinate. A part of two chunks and one of six, with 10
-   * bytes in front of 1,161 endpoints of 14 bits and of 2,812 endpoints of 29 bits; the record counts
-   * change with every endpoint, so that the row beside the right one has another answer.
+   * after that place: the search must end with the chunk before, and must not take the record counts
+   * that follow the endpoints for a coordinate. A part of two chunks and one of six, with 10 bytes in
+   * front of 1,161 endpoints of 14 bits and of 2,812 endpoints of 29 bits; the record counts change
+   * with every endpoint, so that the row beside the right one has another answer.
    */
   @Test
   @Verifies("FMT-604")

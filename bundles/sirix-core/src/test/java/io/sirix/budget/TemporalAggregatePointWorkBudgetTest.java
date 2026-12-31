@@ -101,8 +101,8 @@ final class TemporalAggregatePointWorkBudgetTest {
   }
 
   /**
-   * A read that asks for no extrema takes the totals of a part of one chunk where the store lends
-   * it, also where the part has no row at the coordinate: the chunk is not copied and nothing is
+   * A read that asks for no extrema takes the totals of a part of one chunk where the store lends it,
+   * also where the part has no row at the coordinate: the chunk is not copied and nothing is
    * allocated for it. Five parts of one chunk each, lent from memory outside the heap; a copy of the
    * smallest of them for every fifth read would allocate more than the limit.
    */

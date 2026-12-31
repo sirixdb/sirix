@@ -1431,7 +1431,9 @@ public final class ShardedPageCache<V extends CacheablePage> implements Cache<Pa
     return map.containsValue(page);
   }
 
-  /** Walks over every entry that {@link #containsPage} made; a walk costs one visit per cached page. */
+  /**
+   * Walks over every entry that {@link #containsPage} made; a walk costs one visit per cached page.
+   */
   private final LongAdder membershipWalks = new LongAdder();
 
   /**
