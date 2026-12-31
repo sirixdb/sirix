@@ -105,8 +105,10 @@ final class FlushSerializerLossTest {
 
     private static void wholeFlush(final JsonResourceSession session, final String fault) {
       final AtomicInteger encodedBySerializers = new AtomicInteger();
+      final ForkJoinPool serializers = serializers();
       ObservedHandler.observe(session, () -> {
-        if (Thread.currentThread() instanceof ForkJoinWorkerThread) {
+        // The final commit has helpers of another pool.
+        if (Thread.currentThread() instanceof final ForkJoinWorkerThread worker && worker.getPool() == serializers) {
           encodedBySerializers.incrementAndGet();
         }
       });
