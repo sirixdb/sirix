@@ -3,12 +3,14 @@
 (* serializers, with threads that fail to start or die, and rollback or close afterwards.            *)
 (* Code: NodeStorageEngineWriter (startAsyncFlushOwned, cancelEnqueuedAsyncSnapshotWrite,            *)
 (* executeSnapshotWrite, serializeSnapshotWindowAsync, acquireFlushPermitUntilProgressStalls,        *)
-(* awaitCurrentAsyncFlush, rollback, close), AbstractResourceSession.closeWriteTransaction.          *)
+(* writeUnstartedSnapshot, awaitCurrentAsyncFlush, rollback, close), AbstractResourceSession.closeWriteTransaction.          *)
 EXTENDS Integers, TLC
 
 CONSTANTS
   MaxEpochs,
   MaxCoordFail,    \* execute of the coordinator throws after it queued the task
+  MaxCoordDeath,   \* the coordinator dies with a task that it has not claimed
+  TakeOver,        \* a foreground that waits for the permit writes the flush that nobody has claimed
   MaxSerialDeath,  \* a serializer thread dies before it takes the window
   MaxIoFail,       \* a write fails
   OtherWork,       \* other work starts a thread in the serializer pool
@@ -26,15 +28,17 @@ VARIABLES
   running,    \* asyncFlushWorkerRunning
   timedOut, failed, freed, writeLock,
   stands,     \* "no", "yes", "over": a serializer stands still inside the window
-  nCoord, nDeath, nIo
+  lost,       \* the thread that took the task is dead
+  nCoord, nDeath, nIo, nLost
 
-vars == <<f, epoch, permit, task, c, window, serial, running, timedOut, failed, freed, writeLock, stands, nCoord, nDeath, nIo>>
+vars == <<f, epoch, permit, task, c, window, serial, running, timedOut, failed, freed, writeLock, stands, lost, nCoord, nDeath, nIo, nLost>>
 n == <<nCoord, nDeath, nIo>>
+coord == <<lost, nLost>>
 
 Init ==
   /\ f = "insert" /\ epoch = 0 /\ permit = 1 /\ task = "idle" /\ c = "idle" /\ window = "none" /\ serial = FALSE
   /\ running = FALSE /\ timedOut = FALSE /\ failed = FALSE /\ freed = FALSE /\ writeLock = TRUE
-  /\ stands = "no" /\ nCoord = 0 /\ nDeath = 0 /\ nIo = 0
+  /\ stands = "no" /\ lost = FALSE /\ nCoord = 0 /\ nDeath = 0 /\ nIo = 0 /\ nLost = 0
 
 (* Foreground.                                                                                        *)
 AcquireStart ==
@@ -71,9 +75,11 @@ End ==
   /\ f = "end" /\ ~running /\ ~(BoundedJoin /\ window = "taken") /\ freed' = TRUE /\ writeLock' = FALSE /\ f' = "ended"
   /\ UNCHANGED <<epoch, permit, task, c, window, serial, running, timedOut, failed, n>>
 
-(* Coordinator: SNAPSHOT_APPEND_EXECUTOR.                                                             *)
+(* Coordinator: SNAPSHOT_APPEND_EXECUTOR, or the foreground in its place.                             *)
+Waits == permit = 0 /\ f \in {"insert", "end"}
 Claim ==
   /\ c = "idle" /\ task = "enqueued" /\ task' = "running"
+  /\ ~lost \/ (TakeOver /\ Waits)
   /\ c' = IF timedOut THEN "finish" ELSE "window"
   /\ UNCHANGED <<f, epoch, permit, window, serial, running, timedOut, failed, freed, writeLock, n>>
 SubmitWindow ==
@@ -108,16 +114,23 @@ OtherStarts ==
   /\ UNCHANGED <<f, epoch, permit, task, c, window, running, timedOut, failed, freed, writeLock, n>>
 
 Steady == UNCHANGED <<f, epoch, permit, task, c, window, serial, running, timedOut, failed, freed, writeLock, n>>
-Stand == CanStand /\ window = "taken" /\ stands = "no" /\ stands' = "yes" /\ Steady
-GoOn == stands = "yes" /\ stands' = "over" /\ Steady
+Stand == CanStand /\ window = "taken" /\ stands = "no" /\ stands' = "yes" /\ Steady /\ UNCHANGED coord
+GoOn == stands = "yes" /\ stands' = "over" /\ Steady /\ UNCHANGED coord
 
-Kept(A) == A /\ UNCHANGED stands
+\* The next submission finds another thread or starts one.
+CoordinatorDies ==
+  /\ c = "idle" /\ task = "enqueued" /\ ~lost /\ nLost < MaxCoordDeath /\ nLost' = nLost + 1 /\ lost' = TRUE
+  /\ Steady /\ UNCHANGED stands
+CoordinatorReplaced == lost /\ task # "enqueued" /\ lost' = FALSE /\ UNCHANGED nLost /\ Steady /\ UNCHANGED stands
+
+Kept(A) == A /\ UNCHANGED <<stands, coord>>
 Foreground == Kept(AcquireStart \/ GivePermitBack \/ Submit \/ Cancel \/ TimeOut \/ Finish \/ End)
 Coordinator == Kept(Claim \/ SubmitWindow \/ Join \/ GiveUp \/ FinishTask)
 Serializer == Kept(TakeWindow \/ DoWindow)
 Faults == Kept(SerializerDies \/ OtherStarts)
-Next == Foreground \/ Coordinator \/ Serializer \/ Faults \/ Stand \/ GoOn
+Next == Foreground \/ Coordinator \/ Serializer \/ Faults \/ Stand \/ GoOn \/ CoordinatorDies \/ CoordinatorReplaced
 Spec == /\ Init /\ [][Next]_vars /\ WF_vars(Foreground) /\ WF_vars(Coordinator) /\ WF_vars(Serializer)
+        /\ WF_vars(CoordinatorReplaced)
         /\ WF_vars(GoesOn /\ GoOn)
 
 -----------------------------------------------------------------------------

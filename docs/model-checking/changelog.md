@@ -20,6 +20,7 @@ The [README](README.md) has the results. Verdicts are those of TLC on the versio
 | `truncate` | admission, registration and refusal are separate steps; the cache identity is part of the keys; one truncation in `MC_repaired`, two in `MC_repaired_wide`, progress in a run of its own | repair of finding 1 | no violation; without the fence or without the identity, one |
 | `pipeline` | pages that a writer writes before its commit (`EarlyPages`, `EarlyWaits`) | hypothesis H4 | found finding 8 |
 | `flush` | a writer learns of a failed flush at its next insert, before the permit is back | the execution `write-fails`, recorded again | none |
+| `flush` | the thread that writes the flush dies before it takes the task (`MaxCoordDeath`); the waiting foreground takes it over (`TakeOver`) | TXN-708 clause 4 | no violation; without the takeover the writer never ends |
 
 Configurations: `MC` is the code without the faults that break it; `MC_hunt_*` and `MC_live_*`
 each look for one violation, with the repair taken out; `MC_repaired*` are the present code and have to be free of violations.

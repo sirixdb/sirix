@@ -1,0 +1,17 @@
+# Bug: A lost writing thread kept the next flush waiting for two minutes and failed it
+
+- Fix / issue: TXN-708 clause 4.
+- Symptom: with `KEEP_OPEN_ASYNC_FLUSH`, or with the storage epochs of a bulk load in `KEEP_OPEN_ASYNC_COMMIT`, the thread that writes the flush
+  ended before it took its task. The next flush, commit, rollback or close waited the whole stall time of 120 seconds. Inserts
+  and commits then failed, although nothing was wrong with the pages.
+- Trigger: a thread of the append pool that dies in its first allocation, with a task it has already taken from the queue.
+- Root cause: the claim between the two sides existed, but only a cancellation used it. The waiting writer looked for progress of
+  the flush and never asked whether anybody had begun it.
+- Why tests missed it: the repair of the [lost serializer](flush-waits-for-a-lost-serializer.md) recorded this wait as bounded in
+  the specification and tested only that it ends.
+- Regression test: `FlushWriterThreadLossTest`, each case with a limit of 60 seconds. On the old code 9 of the
+  10 cases reach it; the one that passes is a thread that is only late.
+- A trap of the repair: the task of a writer is one object for all its flushes. A thread that took it and comes late can now claim the flush
+  after the one it was given. That is harmless only if the flush is complete before it can be claimed, so the claim is opened as the
+  last step in front of the submission.
+- Lesson: see [the lessons](../LESSONS.md), "A bounded wait was taken for a repaired one".
