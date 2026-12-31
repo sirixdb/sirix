@@ -65,27 +65,42 @@ public final class IndexBuilder {
     rtx.moveToDocumentRoot();
 
     final Runnable flushIfDue = flushOf(rtx);
+    final boolean writesDuringTheWalk = writesDuringTheWalk(builders);
     final var axis = new DescendantAxis(rtx);
     while (axis.hasNext()) {
       axis.nextLong();
       for (final JsonNodeVisitor builder : builders) {
         rtx.acceptVisitor(builder);
       }
-      flushIfDue.run();
+      if (writesDuringTheWalk) {
+        flushIfDue.run();
+      }
     }
     finish(builders, flushIfDue);
     rtx.moveTo(nodeKey);
   }
 
   /**
-   * What the build asks so that its pages stay within the bound of the transaction (TXN-711). The
-   * JSON traversal asks for each node too, as the builder of a valid-time index writes there; each
-   * builder of an XML index writes at its end only.
+   * What the build asks so that its pages stay within the bound of the transaction (TXN-711).
    */
   private static Runnable flushOf(final NodeReadOnlyTrx rtx) {
     return rtx instanceof final InternalNodeTrx<?> wtx
         ? wtx::flushChangedPagesInOperationIfDue
         : NO_FLUSH;
+  }
+
+  /**
+   * Whether a builder writes at each visit, as the one of a valid-time index does, and not at its
+   * end. Then the traversal asks for a flush after each node too. Every builder of an XML index
+   * writes at its end.
+   */
+  private static boolean writesDuringTheWalk(final Set<JsonNodeVisitor> builders) {
+    for (final JsonNodeVisitor builder : builders) {
+      if (!(builder instanceof IndexBuildFinalizer)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

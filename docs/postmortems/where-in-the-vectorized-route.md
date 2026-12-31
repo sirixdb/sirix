@@ -44,7 +44,28 @@
   which is a change of the stored bytes.
 - A page whose field also has other types, in the records or in nested objects of the same page, is no longer left out
   by its text summary. The summary has names, not paths.
-- `ne` between a text and a number or a truth value is an error, in both. `eq` between them is still false in both,
-  because that comparison belongs to the Brackit library.
+- `ne` between a text and a number or a truth value is an error, in both. `eq` with the text on the left is still false
+  in both, because that comparison belongs to the Brackit library.
 - An index column of a field that holds arrays somewhere is not used, unless it is a column of sets. A mark in the
   index would allow it, and would change the stored bytes.
+
+## Work before and after
+
+Queries that the executor answered correctly before, over 20,000 records with one type in each field. The instructions
+are those of the whole process for 50 runs of the query, counted by Valgrind (Cachegrind, first compiler tier). The
+count of one program differs between runs: the queries that read whole pages end near 113 or near 118 thousand
+million, before the change and after it. So the table has the least of one to three runs.
+
+| `where` | result | caches | before, 10^9 | after, 10^9 |
+|---|---|---|---|---|
+| `$r.a gt 50` | count | cold | 14.66 | 14.66 |
+| `not($r.a gt 50)` | count | cold | 14.71 | 14.73 |
+| `contains($r.g, '1')` | count | cold | 112.33 | 111.39 |
+| `$r.a gt 50 and $r.b eq 't3'` | sum | cold | 117.86 | 112.85 |
+| `$r.b eq 't3'` | groups | cold | 113.46 | 112.70 |
+| `$r.a gt 50` | sum | warm | 31.09 | 31.10 |
+
+A second program ran 78 queries (13 conditions; count, sum and groups; with and without path statistics) with cold
+caches. Before and after, each query left out the same pages and read the same number of pages by their columns alone.
+All together made 28,006 and 28,043 read calls (at most 2 % more for one query), and allocated 200.2 and 200.0 MiB
+with warm caches.

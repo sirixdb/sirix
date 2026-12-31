@@ -1832,7 +1832,7 @@ tests = ["io.sirix.index.hot.HOTCommitNormalizerTest", "io.sirix.access.trx.node
 # TXN-711: creating an index needs bounded memory.
 [[association]]
 class = "io.sirix.index.IndexBuilder"
-tests = ["io.sirix.access.trx.node.IndexCreationMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest"]
+tests = ["io.sirix.index.IndexBuilderQuestionsTest", "io.sirix.access.trx.node.IndexCreationMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest"]
 
 # TXN-711: creating an index needs bounded memory.
 [[association]]
