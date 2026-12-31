@@ -62,6 +62,7 @@ public final class TemporalAggregateParts {
   private static final int CANDIDATES = 2;
   public static final int MAX_RAW_CHANGES = 64;
   private static final int CANDIDATE_LIMIT = 32;
+  private static final int[] NO_POSITIONS = {};
   /** Limits of the octets of a part (FMT-604). */
   private static final int NUMBER_BITS = Long.SIZE;
   private static final int SUM_BITS = 2 * Long.SIZE;
@@ -2737,6 +2738,12 @@ public final class TemporalAggregateParts {
     private final @Nullable LendingStore lender;
     /** The row of totals of one part, between reading it and adding it. */
     private final long[] row = new long[1 + 3 * lanes];
+    /**
+     * Where the search for an extremum stands in each vector of a lane, and the value it read there. Kept
+     * between reads, so that the search allocates nothing and reads each value once.
+     */
+    private int[] positions = NO_POSITIONS;
+    private long[] candidates = NO_VALUES;
 
     private PointReader(final Store store) {
       this.store = store;
@@ -2858,8 +2865,13 @@ public final class TemporalAggregateParts {
             minimum = Long.MAX_VALUE;
             maximum = Long.MIN_VALUE;
           } else if ((askedExtrema >>> lane & 1) != 0) {
-            minimum = extreme(vectors.get(lane), present, false);
-            maximum = extreme(vectors.get(lane), present, true);
+            final List<Vector> found = vectors.get(lane);
+            if (found.size() > positions.length) {
+              positions = new int[found.size()];
+              candidates = new long[found.size()];
+            }
+            minimum = extreme(found, present, false, positions, candidates);
+            maximum = extreme(found, present, true, positions, candidates);
           } else {
             minimum = 0;
             maximum = 0;
@@ -2881,22 +2893,31 @@ public final class TemporalAggregateParts {
     }
   }
 
-  private static long extreme(final List<Vector> vectors, final long present, final boolean maximum) {
-    final int[] positions = new int[vectors.size()];
-    if (maximum) {
-      for (int i = 0; i < positions.length; i++) {
-        positions[i] = vectors.get(i).size - 1;
-      }
+  /**
+   * The lowest or the highest value that is still present in the vectors of one lane.
+   *
+   * @param positions scratch of at least as many places as there are vectors: where the search stands in each
+   * @param values scratch of the same length: the value read at that place, so that a packed value is
+   *        decoded once a round and not once to find the candidate and once more to compare with it
+   */
+  private static long extreme(final List<Vector> vectors, final long present, final boolean maximum,
+      final int[] positions, final long[] values) {
+    final int size = vectors.size();
+    for (int i = 0; i < size; i++) {
+      positions[i] = maximum
+          ? vectors.get(i).size - 1
+          : 0;
     }
     for (int attempt = 0; attempt < CANDIDATE_LIMIT; attempt++) {
       long candidate = maximum
           ? Long.MIN_VALUE
           : Long.MAX_VALUE;
       boolean found = false;
-      for (int i = 0; i < positions.length; i++) {
+      for (int i = 0; i < size; i++) {
         final Vector vector = vectors.get(i);
         if (positions[i] >= 0 && positions[i] < vector.size) {
           final long value = vector.value(positions[i]);
+          values[i] = value;
           candidate = maximum
               ? Math.max(candidate, value)
               : Math.min(candidate, value);
@@ -2907,9 +2928,10 @@ public final class TemporalAggregateParts {
         throw new IllegalStateException("Missing live temporal aggregate extremum");
       }
       long count = 0;
-      for (int i = 0; i < positions.length; i++) {
+      for (int i = 0; i < size; i++) {
         final Vector vector = vectors.get(i);
-        if (positions[i] >= 0 && positions[i] < vector.size && vector.value(positions[i]) == candidate) {
+        // A place inside its vector had its value read in the loop above.
+        if (positions[i] >= 0 && positions[i] < vector.size && values[i] == candidate) {
           count = Math.addExact(count, vector.frequency(positions[i]));
           positions[i] += maximum
               ? -1
