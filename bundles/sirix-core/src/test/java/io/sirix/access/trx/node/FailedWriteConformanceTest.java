@@ -217,7 +217,7 @@ final class FailedWriteConformanceTest {
                      storage -> Stream.of(FaultedShape.values())
                                       .filter(shape -> storage != StorageType.IN_MEMORY || writesFilesInMemory(shape))
                                       .map(shape -> DynamicTest.dynamicTest(storage + " " + shape,
-                                          () -> sweep(shape, storage, Program.COMMITS, null))));
+                                          () -> sweepCommits(shape, storage))));
   }
 
   /**
@@ -361,6 +361,15 @@ final class FailedWriteConformanceTest {
     return storage != StorageType.MEMORY_MAPPED || !OS.isWindows();
   }
 
+  private void sweepCommits(final FaultedShape shape, final StorageType storage) throws IOException {
+    final Reference reference = reference(shape, storage, Program.COMMITS, new FaultyFileSystem(), null);
+    if (shape == FaultedShape.JSON_DERIVED) {
+      assertTrue(reference.trace().stream().anyMatch(line -> line.endsWith("WRITE 1.xml")),
+          "the first commit of the derived resource must be among the writes that fail");
+    }
+    sweep(shape, storage, Program.COMMITS, null, reference);
+  }
+
   private void sweep(final FaultedShape shape, final StorageType storage, final Program program,
       final @Nullable Path template) throws IOException {
     sweep(shape, storage, program, template, reference(shape, storage, program, new FaultyFileSystem(), null));
@@ -483,10 +492,6 @@ final class FailedWriteConformanceTest {
       }
       try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
         final DerivedIndexMaintainer.Resource derived = shape.pausedDerived(session);
-        if (derived != null) {
-          // Finish startup maintenance before numbering the program's writes.
-          derived.drain();
-        }
         files.arm(0, Fault.REFUSED);
         final NodeTrx wtx = begin(session, program);
         work(shape, session, wtx, program, session.getMostRecentRevisionNumber());
@@ -619,10 +624,6 @@ final class FailedWriteConformanceTest {
         }
         try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
           final DerivedIndexMaintainer.Resource derived = shape.pausedDerived(session);
-          if (derived != null) {
-            // Match the reference frontier regardless of work completed before pause.
-            derived.drain();
-          }
           failOnce(session, derived, operation, fault);
           reads(session, "with the fault");
           files.free();

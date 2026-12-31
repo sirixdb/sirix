@@ -1,9 +1,23 @@
-# Bug: fault sweep counts startup maintenance as program writes
+# Bug: the fault sweep raced with the maintenance of the derived resource
 
-- Fix / issue: PR #1747, macOS core-non-index CI failure.
-- Symptom: `FailedWriteConformanceTest` reported that operations 59 and 60 were not reached in the FILE_CHANNEL JSON_DERIVED commit sweep.
-- Trigger: opening the copied fixture starts derived maintenance before the test pauses it. Different scheduling between reference collection and replay changes how much startup work remains.
-- Root cause: pausing waits for active maintenance, but does not establish a fixed frontier. The sweep armed its operation counter immediately after pausing, so reference and replay could count different remaining startup writes.
-- Why tests missed it: the reference and replay usually won the same race on other runners.
-- Regression test: the existing `FailedWriteConformanceTest.everyFailingWriteOfACommitKeepsTheCommittedRevisions` requires every numbered operation to be reached and independently checks committed historical documents, indexes and aggregates (TXN-706). CI run 52889822207 supplies the failing-before evidence. Both reference collection and replay now drain paused startup maintenance before arming faults; the tested program and its failure assertions remain intact. Local focused execution passed all 15 cases with zero failures/errors on Linux (JDK 25). Reproduce with `./gradlew :sirix-core:test --tests 'io.sirix.access.trx.node.FailedWriteConformanceTest.everyFailingWriteOfACommitKeepsTheCommittedRevisions'`; local execution omitted unrelated test-task dependency forks with an initialization script.
-- Lesson: establish a common background-work frontier before numbering fault-injection operations; a pause alone does not establish one. See [lessons](../LESSONS.md).
+- Fix / issue: https://github.com/sirixdb/sirix/pull/1747, a failure of the macOS core-non-index job in run 52889822207. The product is
+  not affected.
+- Symptom: `FailedWriteConformanceTest` reported once each that operations 59 and 60 were not reached
+  in the FILE_CHANNEL JSON_DERIVED commit sweep. Each operation runs with at least two faults, so the
+  same code reached the operation in one run and not in the next.
+- Trigger: the first session of a resource with a derived sibling registers it and wakes the
+  background worker. The test paused the maintenance only after that.
+- Root cause: `pause()` waits for a batch in progress and stops later ones, but says nothing of the
+  batches before it. With the same store and program, 56 of 60 runs counted 60 operations and 4
+  counted 46, because the worker had published its first batch before the count began. With the pause
+  delayed by 300 ms, 10 of 10 counted 46.
+- Why tests missed it: both the reference and the replay usually won the race. The template store was
+  made with the worker running, too, so it usually held the first derived commit already. The sweep
+  then passed without ever failing a write of that commit, its index catalogue among them.
+- Regression test: `FaultedShape.open` pauses the maintenance before any session wakes the worker,
+  for the template and for every case; 70 of 70 runs then count 60 operations, with and without the
+  delay. `everyFailingWriteOfACommitKeepsTheCommittedRevisions` (TXN-706) asserts that the first
+  catalogue of the derived resource is among the numbered writes. That assertion fails with the old
+  order for both storage backends.
+- Lesson: put a background worker on hold before the step that wakes it, and assert that the work
+  under test is in the trace. See [lessons](../LESSONS.md).
