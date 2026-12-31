@@ -4188,66 +4188,6 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
-   * Decode raw bytes if this page's values are FSST-compressed; otherwise copy verbatim.
-   * {@code in[0..inLen)} is the raw bytes; decoded output goes to {@code out[outOff..)}. Returns
-   * decoded length or -1 on failure. Fixed-in-place decode: safe when
-   * {@code in == out && outOff == 0} for non-compressed passthrough (we write the same bytes). For
-   * compressed input, caller should pass distinct buffers or accept in-place overwrite since FSST
-   * expands (decoded ≥ encoded).
-   */
-  public int decodeRawIfCompressed(final byte[] in, final int inLen, final byte[] out, final int outOff) {
-    if (fsstSymbolTable == null) {
-      if (in != out || outOff != 0) {
-        System.arraycopy(in, 0, out, outOff, inLen);
-      }
-      return inLen;
-    }
-    final byte[][] symbols = fsstSymbols();
-    if (symbols.length == 0) {
-      if (in != out || outOff != 0) {
-        System.arraycopy(in, 0, out, outOff, inLen);
-      }
-      return inLen;
-    }
-    // Decode into a temp: FSST expands, so writing into `in` in-place risks
-    // overwriting unread bytes. Small (<=256) so stack-ish.
-    final byte[] tmp = in == out
-        ? new byte[inLen * 3 + 8]
-        : null;
-    final byte[] dst = tmp != null
-        ? tmp
-        : out;
-    final int dstOff = tmp != null
-        ? 0
-        : outOff;
-    int outPos = dstOff;
-    for (int pos = 0; pos < inLen;) {
-      final int b = in[pos++] & 0xFF;
-      if (b == 0xFF) {
-        if (pos >= inLen || outPos >= dst.length)
-          return -1;
-        dst[outPos++] = in[pos++];
-      } else if (b < symbols.length) {
-        final byte[] sym = symbols[b];
-        final int sl = sym.length;
-        if (outPos + sl > dst.length)
-          return -1;
-        System.arraycopy(sym, 0, dst, outPos, sl);
-        outPos += sl;
-      } else {
-        return -1;
-      }
-    }
-    final int decLen = outPos - dstOff;
-    if (tmp != null) {
-      if (decLen > out.length - outOff)
-        return -1;
-      System.arraycopy(tmp, 0, out, outOff, decLen);
-    }
-    return decLen;
-  }
-
-  /**
    * Thread-local staging buffer for FSST-compressed source bytes — one bulk copy from the
    * MemorySegment into this scratch avoids N byte- sized {@code sp.get} calls inside
    * {@link #decodeFsstInto}, which profile-dominated via MemorySegment safety-check overhead
@@ -4256,10 +4196,11 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   private static final ThreadLocal<byte[]> FSST_SRC_BUF = ThreadLocal.withInitial(() -> new byte[512]);
 
   /**
-   * Decode {@code length} FSST-compressed bytes starting at {@code dataOff} of {@code sp} into
-   * {@code scratch}. Mirrors {@code FSSTCompressor.decodeRawCompressed} but reads from a
-   * MemorySegment and writes into a caller-provided buffer — no allocation. Returns decoded byte
-   * count, or -1 if output overflows.
+   * Decode the {@code length} bytes a slot stores for a compressed value, from {@code dataOff} of
+   * {@code sp} into {@code scratch}. The first of them is the header {@link FSSTCompressor} writes, as
+   * in {@link FSSTCompressor#decode(byte[], byte[][])}, but the value is read from a MemorySegment and
+   * written into a caller-provided buffer — no allocation. Returns the decoded byte count, or -1 if
+   * the output overflows or the bytes are damaged.
    *
    * <p>
    * Copies the compressed source into a thread-local byte[] via one {@link MemorySegment#copy} up
@@ -4275,9 +4216,12 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
       FSST_SRC_BUF.set(src);
     }
     MemorySegment.copy(sp, ValueLayout.JAVA_BYTE, dataOff, src, 0, length);
+    if (src[0] != FSSTCompressor.HEADER_COMPRESSED) {
+      return -1;
+    }
     int outPos = 0;
     final int scratchLen = scratch.length;
-    int pos = 0;
+    int pos = 1;
     while (pos < length) {
       final int b = src[pos++] & 0xFF;
       if (b == 0xFF) {

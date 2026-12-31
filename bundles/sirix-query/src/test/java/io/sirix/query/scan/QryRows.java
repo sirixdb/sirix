@@ -13,6 +13,7 @@ import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
+import org.jspecify.annotations.Nullable;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -62,23 +63,27 @@ final class QryRows {
 
   private static List<String> rows(final SirixCompileChain chain, final SirixQueryContext ctx, final String query) {
     SequentialPipelineStrategy.setVectorizedExecutor(null);
-    final List<String> rows = new ArrayList<>();
     try {
-      final Sequence result = new Query(chain, query).evaluate(ctx);
-      if (result == null) {
-        return rows;
-      }
-      try (Iter items = result.iterate()) {
-        for (Item item = items.next(); item != null; item = items.next()) {
-          final StringWriter text = new StringWriter();
-          try (PrintWriter out = new PrintWriter(text)) {
-            new StringSerializer(out).serialize(item);
-          }
-          rows.add(text.toString());
-        }
-      }
+      return texts(new Query(chain, query).evaluate(ctx));
     } catch (final QueryException e) {
       return List.of(ERROR + e.getCode());
+    }
+  }
+
+  /** The items of {@code result} as sorted texts; none for an empty sequence. */
+  static List<String> texts(final @Nullable Sequence result) {
+    final List<String> rows = new ArrayList<>();
+    if (result == null) {
+      return rows;
+    }
+    try (Iter items = result.iterate()) {
+      for (Item item = items.next(); item != null; item = items.next()) {
+        final StringWriter text = new StringWriter();
+        try (PrintWriter out = new PrintWriter(text)) {
+          new StringSerializer(out).serialize(item);
+        }
+        rows.add(text.toString());
+      }
     }
     Collections.sort(rows);
     return rows;

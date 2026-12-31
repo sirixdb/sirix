@@ -3,11 +3,15 @@
  */
 package io.sirix.query.scan;
 
+import io.brackit.query.compiler.optimizer.PredicateNode;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -105,6 +109,30 @@ final class MembershipBehindAggregatesTest {
     }
   }
 
+  @Test
+  @Verifies("QRY-207")
+  @DisplayName("an element behind a match says nothing about the next record")
+  void aRecordIsDecidedByItsOwnElements() throws Exception {
+    fixture.store("behind.jn", "[{\"n\":1,\"city\":\"a\",\"tags\":[\"x\",1]},{\"n\":2,\"city\":\"b\",\"tags\":[\"y\"]},"
+        + "{\"n\":3,\"city\":\"a\",\"tags\":[\"x\"]}]");
+    final PredicateNode member = new PredicateNode.ArrayContains("tags", "x");
+    try (BasicJsonDBStore store = fixture.newStore();
+        JsonResourceSession session =
+            store.lookup(fixture.db()).getDatabase().beginResourceSession("behind.jn")) {
+      final SirixVectorizedExecutor executor =
+          new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
+      try {
+        final String[] records = {"[]"};
+        assertEquals(List.of("{\"city\":\"a\",\"count\":2}"),
+            QryRows.texts(executor.executePredicateGroupByCount(null, records, member, "city")));
+        assertEquals(List.of("4"),
+            QryRows.texts(executor.executePredicateAggregate(null, records, member, "sum", "n")));
+      } finally {
+        executor.close();
+      }
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"[\"a\"]", "[]", "{\"k\":\"a\"}", "[2]"})
   @Verifies("QRY-206")
@@ -125,5 +153,13 @@ final class MembershipBehindAggregatesTest {
       assertEquals(QryRows.ERROR, expected.getFirst().substring(0, QryRows.ERROR.length()), query);
       assertEquals(expected, QryRows.wired(fixture, query), query);
     }
+
+    // No record has both fields, so the second field is found by a pass of its own.
+    fixture.store("sparse.jn", "[{\"c\":\"a\"},{\"t\":" + value + "}]");
+    final String sparse = "for $r in " + fixture.src("sparse.jn")
+        + " let $c := $r.c, $t := $r.t group by $c, $t return {\"c\": $c, \"t\": $t, \"count\": count($r)}";
+    final List<String> expected = QryRows.interpreter(fixture, sparse);
+    assertEquals(QryRows.ERROR, expected.getFirst().substring(0, QryRows.ERROR.length()), sparse);
+    assertEquals(expected, QryRows.wired(fixture, sparse), sparse);
   }
 }
