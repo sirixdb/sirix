@@ -46,6 +46,11 @@ new NdjsonAsArrayInputStream(inputStream, recordLimit)
 
 ### Scope
 
+A load is one mutation. A transaction with a node limit or a timer does not commit in the middle of it, in any
+`AfterCommitState`, and after a failed load only `rollback()` is left. Use
+`KEEP_OPEN_ASYNC_FLUSH` or `KEEP_OPEN` for large inputs: their storage epochs bound the memory of the load.
+`KEEP_OPEN_ASYNC_COMMIT` has none and keeps the whole load in memory until your commit.
+
 Both loaders refuse, up front, configurations they do not faithfully reproduce: `hashType` other
 than `NONE`, stored DeweyIDs, a non-empty target document. Both store the descendant count of
 every container they build, on a resource that stores counts. The sequential assembler also refuses

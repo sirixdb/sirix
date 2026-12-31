@@ -277,12 +277,19 @@ Commit inside an atomic publication scope MUST fail with `SirixUsageException`. 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`mergeAdjacentTexts`
-- **Verified by:** [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`; [XmlAutoCommitMoveAndImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlAutoCommitMoveAndImportTest.java):`removalThatMergesTextsAcrossAnAutoCommit`; the boundary itself, where the next accepted call publishes the pending mutation: [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java):`anAcceptedTextPublishesThePendingMutation`, `aReplacementOfTheSameKindPublishesThePendingMutation`; [XmlImportExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportExactnessTest.java):`anAcceptedNamespacePublishesThePendingMutation`
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`beginCompoundOperation`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`replaceObjectRecordValue`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`mergeAdjacentTexts`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`runBulkLoad`
+- **Verified by:** [ParallelBulkImportAutoCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/ParallelBulkImportAutoCommitTest.java); [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitJsonReplaceObjectRecordValue`; [CommitSafetyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitSafetyTest.java):`autoCommitDoesNotSplitXmlMoveSubtree`; [XmlAutoCommitMoveAndImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlAutoCommitMoveAndImportTest.java):`removalThatMergesTextsAcrossAnAutoCommit`; the boundary itself, where the next accepted call publishes the pending mutation: [HalfSurrogatePairTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/HalfSurrogatePairTest.java):`anAcceptedTextPublishesThePendingMutation`, `aReplacementOfTheSameKindPublishesThePendingMutation`; [XmlImportExactnessTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/shredder/XmlImportExactnessTest.java):`anAcceptedNamespacePublishesThePendingMutation`
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
 Count-based auto-commit MUST NOT split a compound node move or replacement, or a removal that merges the two texts around the removed node, into committed intermediate trees. It MUST defer publication until a complete top-level mutation boundary.
+
+A bulk load (`BulkJsonTreeAssembler`, `ParallelBulkJsonImporter`) is one mutation: what it has written is
+no document until it returns. Neither the node count nor the timer of its transaction may commit in between, in
+any `AfterCommitState`; the caller's commit publishes the whole load. A load that is refused before it
+writes MUST leave the transaction usable. A load that fails later MUST leave the transaction
+rollback-only (TXN-308), as a failed subtree insertion does. Storage epochs write pages of the load without publishing them and bound its memory;
+`KEEP_OPEN_ASYNC_COMMIT` has none, so a load through such a transaction stays in memory until the commit.
 
 ### TXN-310 — Strictly increasing commit timestamps
 
