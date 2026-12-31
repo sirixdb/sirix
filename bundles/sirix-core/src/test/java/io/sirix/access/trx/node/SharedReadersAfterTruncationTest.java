@@ -7,11 +7,16 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.axis.DescendantAxis;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.io.fault.OpenFiles;
+import io.sirix.node.NodeKind;
+import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -115,6 +122,44 @@ final class SharedReadersAfterTruncationTest {
     session.getOrCreateSharedReadOnlyTrx(1);
     session.closeSharedReadOnlyTrxs(1);
     OpenFiles.assertNoneOfTheResources(store);
+  }
+
+  /** A path summary answers for the commit that took the number, not for the one it was read in. */
+  @Test
+  @Verifies("TXN-404")
+  void aPathSummaryAnswersForTheCommitThatTookTheNumber() {
+    truncateTo(NEWEST - 1);
+    commitField("removed");
+    assertEquals(Set.of("removed"), fields(NEWEST));
+
+    truncateTo(NEWEST - 1);
+    commitField("reissued");
+
+    assertEquals(Set.of("reissued"), fields(NEWEST));
+    assertEquals(Set.of(), fields(NEWEST - 1));
+  }
+
+  private void commitField(final String name) {
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"" + name + "\":1}"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    assertEquals(NEWEST, session.getMostRecentRevisionNumber());
+  }
+
+  private Set<String> fields(final int revision) {
+    final Set<String> names = new HashSet<>();
+    try (final PathSummaryReader summary = session.openPathSummary(revision)) {
+      for (final var axis = new DescendantAxis(summary); axis.hasNext();) {
+        axis.nextLong();
+        if (summary.getPathKind() != NodeKind.ARRAY) {
+          names.add(summary.getName().getLocalName());
+        }
+      }
+    }
+    return names;
   }
 
   /** {@link ResourceSession#closeSharedReadOnlyTrxs(int)}. */

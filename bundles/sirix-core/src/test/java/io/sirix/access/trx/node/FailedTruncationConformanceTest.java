@@ -23,7 +23,6 @@ import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
-import org.jspecify.annotations.Nullable;
 import io.sirix.utils.OS;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -402,12 +401,11 @@ final class FailedTruncationConformanceTest {
 
   /**
    * Clauses 2 and 3 for the files: a truncation that is in doubt, or that could not remove
-   * everything, leaves the recovery marker; the next writer that is admitted then removes what an
-   * undisturbed truncation does. An undisturbed one leaves nothing to do.
+   * everything, leaves the recovery marker; the next writer that is admitted then removes the rest.
+   * An undisturbed one leaves nothing to do.
    */
   @TestFactory
   List<DynamicTest> theNextAdmittedWriterFindsWhatATruncationLeft() throws IOException {
-    final long[] undisturbed = filesAfterTheNextAdmission(UNDISTURBED, null);
     final FaultyFileSystem files = new FaultyFileSystem();
     final Path store = committed(files);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
@@ -418,9 +416,10 @@ final class FailedTruncationConformanceTest {
     }
     final List<String> operations = files.trace();
     final List<DynamicTest> cases = new ArrayList<>();
+    cases.add(DynamicTest.dynamicTest("undisturbed", () -> assertTheRestIsRemoved(UNDISTURBED)));
     for (int operation = 1; operation <= operations.size(); operation++) {
       final Attempt attempt = new Attempt(operation, operations.get(operation - 1), Fault.REFUSED);
-      cases.add(DynamicTest.dynamicTest(attempt.name(), () -> filesAfterTheNextAdmission(attempt, undisturbed)));
+      cases.add(DynamicTest.dynamicTest(attempt.name(), () -> assertTheRestIsRemoved(attempt)));
     }
     return cases;
   }
@@ -439,9 +438,7 @@ final class FailedTruncationConformanceTest {
     return store;
   }
 
-  /** The lengths of the data file and the revisions file once a writer has been admitted. */
-  private long[] filesAfterTheNextAdmission(final Attempt attempt, final long @Nullable [] undisturbed)
-      throws IOException {
+  private void assertTheRestIsRemoved(final Attempt attempt) throws IOException {
     final FaultyFileSystem files = new FaultyFileSystem();
     final Path store = committed(files);
     final Path marker;
@@ -473,16 +470,17 @@ final class FailedTruncationConformanceTest {
     if (!inDoubt && kept == TARGET) {
       try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
           final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
-          final NodeTrx _ = session.beginNodeTrx()) {
-        final long[] lengths =
-            {Files.size(dataFile(store, "sirix.data")), Files.size(dataFile(store, "sirix.revisions"))};
-        if (undisturbed != null) {
-          assertArrayEquals(undisturbed, lengths, "clause 3: what is left is removed before a write");
-        }
-        return lengths;
+          final NodeTrx wtx = session.beginNodeTrx()) {
+        final long[] admitted = lengths(store);
+        wtx.truncateTo(TARGET);
+        assertArrayEquals(lengths(store), admitted, "clause 3: what is left is removed before a write");
       }
     }
-    return new long[0];
+  }
+
+  /** The lengths of the data file and the revisions file. */
+  private static long[] lengths(final Path store) throws IOException {
+    return new long[] {Files.size(dataFile(store, "sirix.data")), Files.size(dataFile(store, "sirix.revisions"))};
   }
 
   private static Path dataFile(final Path store, final String name) {
