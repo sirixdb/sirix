@@ -1,7 +1,7 @@
 Immutable compatibility fixture: compat-1-0-store.zip
 Producer: the sirix-core 1.0 format writer, through FormatCompatibilityFixtureTest.writeFixture
 (run with -Dsirix.format.writeCompatFixture=<directory>).
-SHA-256: a1d99e05abf843a4d46b37f5c56e5870936efa664990a6d71c390a9b693d10a5
+SHA-256: 83176fe1e2293358a32c4b54eb5bee102f50ae1c5c4f7f8eb1d0b353d87319af
 
 A whole database as a 1.0 writer leaves it: database settings, one JSON resource "fixture"
 with its resource settings, data file, revisions file, index definitions and update-operation
@@ -17,8 +17,8 @@ It replaces the first archive (SHA-256 7d28b3a4...1bc6), which held page forms t
 before the 1.0 freeze: node history in slotted record pages (FMT-241 replaced them), HOT leaves with
 a slot directory (FMT-233 to FMT-235) and child references of fixed width (FMT-228). 1.0 keeps one
 format and reads no older development store.
-It was written last on 2026-12-29, when the checksums of older fragments moved from the parent page
-into the fragment that follows them (FMT-249).
+It was written last on 2026-12-31, when the references to overflow pages took frame numbers and
+CRC32C, hash form 4 (FMT-249).
 
 Do not regenerate with a later writer: FMT-403 makes this the store an earlier writer left.
 FormatCompatibilityFixtureTest compares the archive with the SHA-256 above, so a regenerated
