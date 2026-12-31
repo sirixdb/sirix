@@ -119,8 +119,8 @@ public interface CacheablePage {
    * to a cache is in none, whatever was removed, evicted or re-cached since. It lets the cache answer
    * "do you hold this page?" for a page that a write transaction made itself — the halves of a leaf
    * split — without walking its entries. An implementation that answers {@code true} must record its
-   * first admission in {@link #setLastCacheKey(PageReference)} before it records the key, with a
-   * volatile write, and must never take the record back.
+   * first admission in {@link #setLastCacheKey(PageReference)}, with the volatile write that records
+   * the key or before it, and must never take the record back.
    *
    * <p>
    * {@code false} says nothing: the page was admitted at some time, or its type does not record

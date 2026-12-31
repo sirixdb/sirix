@@ -26,4 +26,9 @@
 - After the change, counted in all threads of the program in one job: one publication of 200 records takes 374.8 million
   instructions on main, 415.1 million without the change and 353.7 million with it; one of a single record 6.96, 6.62
   and 6.63 million. The stored bytes are the same with and without it.
+- A second fault, in the first form of this change: the admission was a field of its own in `HOTLeafPage`, and
+  every leaf object grew from 784 to 792 bytes. `HOTLeafCodecAllocationTest.noOperationAllocatesMoreThanTheSlotFormDid`
+  refused it in the first GitHub run (operation 5, a leaf made for each insert: 792 bytes for a bound of 784); it had
+  not been run before the push, only the tests of the cache. The admission is now the first value of the key field,
+  which a leaf has already: a reference that no cache uses as a key, replaced by the first key and never set again.
 - Lesson: see the fragment `leaf-cache-walk-for-fresh-leaves.md` in [lessons.d](../lessons.d/README.md).

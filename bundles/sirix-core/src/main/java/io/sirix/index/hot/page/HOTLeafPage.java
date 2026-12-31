@@ -5164,35 +5164,40 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
   }
 
   /**
-   * Last reference this page was cached under. Volatile: written by the caching thread, read by the
-   * transaction tearing down its page containers, with no lock between them.
+   * The key of a page that no cache has admitted (MEM-205). A field of its own for that would make
+   * every leaf eight bytes larger; the key field has room for it: it holds this reference from the
+   * birth of the page to its first admission and never again. No cache holds a page under it.
    */
-  private volatile PageReference lastCacheKey;
+  private static final PageReference NEVER_CACHED = new PageReference();
+
+  /**
+   * Last reference this page was cached under, {@code null} after its mapping was removed, and
+   * {@link #NEVER_CACHED} before the first admission. Volatile: written by the caching thread, read by
+   * the transaction tearing down its page containers, with no lock between them.
+   */
+  private volatile PageReference lastCacheKey = NEVER_CACHED;
 
   @Override
   public PageReference lastCacheKey() {
-    return lastCacheKey;
+    final PageReference key = lastCacheKey;
+    return key == NEVER_CACHED
+        ? null
+        : key;
   }
 
   @Override
   public void setLastCacheKey(final PageReference cacheKey) {
-    // The admission is recorded before the key: a reader that still sees no admission sees a page
-    // whose mapping is not published yet. One volatile write in the life of a page.
-    if (cacheKey != null && !admittedToACache) {
-      admittedToACache = true;
+    // To forget a key is no admission: a page that was never cached stays one. Only the thread that
+    // admits a page takes it out of that state, before its mapping is published.
+    if (cacheKey == null && lastCacheKey == NEVER_CACHED) {
+      return;
     }
     this.lastCacheKey = cacheKey;
   }
 
-  /**
-   * Whether a cache has admitted this instance at any time. Never taken back: a removal forgets the
-   * key, not the admission. Volatile for the reason {@link #lastCacheKey} is.
-   */
-  private volatile boolean admittedToACache;
-
   @Override
   public boolean neverCached() {
-    return !admittedToACache;
+    return lastCacheKey == NEVER_CACHED;
   }
 
   @Override

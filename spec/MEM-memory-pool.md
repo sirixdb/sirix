@@ -371,8 +371,8 @@ budget (MEM-201).
 ### MEM-205 — A page that no cache admitted is not searched for
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
-- **Code:** `ShardedPageCache.containsPage`, `ShardedPageCache.membershipWalks`, `CacheablePage.neverCached`, `HOTLeafPage.setLastCacheKey`
-- **Verified by:** `ShardedPageCacheTest` (`aPageThatNoCacheAdmittedIsNotSearchedFor`, `aPageThatWasCachedOnceIsStillSearchedFor`), `HOTTraversalResolutionTest` (`aLeafMadeInTheTransactionIsReleasedWithoutAWalkOfTheCache`), `TemporalAggregateMaintenanceWorkBudgetTest`
+- **Code:** `ShardedPageCache.containsPage`, `ShardedPageCache.membershipWalks`, `CacheablePage.neverCached`, `HOTLeafPage.setLastCacheKey`, `HOTLeafPage.neverCached`
+- **Verified by:** `ShardedPageCacheTest` (`aPageThatNoCacheAdmittedIsNotSearchedFor`, `aPageThatWasCachedOnceIsStillSearchedFor`), `HOTTraversalResolutionTest` (`aLeafMadeInTheTransactionIsReleasedWithoutAWalkOfTheCache`), `TemporalAggregateMaintenanceWorkBudgetTest`, `HOTLeafCodecAllocationTest` (the size of a leaf)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** A write transaction asks the HOT leaf cache whether it still holds a leaf before it
   releases the frame of that leaf. A leaf that a split made inside the transaction was never cached and
@@ -381,7 +381,8 @@ budget (MEM-201).
   37,834 entries each, 38 of the 475 million instructions of one publication; before the aggregate
   parts were stored in leaves of at most 4,128 bytes, 7.0 walks of 21,394 entries, 10 of 447 million.
   No walk ever found its page. 0.6 of the 16.1 walks are for a leaf that was cached once and taken
-  out; those remain.
+  out; those remain. An index leaf keeps the record in the field of its remembered key, as the value
+  that field has before the first admission: a field of its own made every leaf eight bytes larger.
 
 The page cache MUST answer whether it holds a page instance without visiting the mappings of other
 pages when the page records its admissions and no cache has admitted the instance. The answer is
