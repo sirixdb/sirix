@@ -13,6 +13,7 @@ import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -45,6 +46,12 @@ final class ResourceAccessScopeWriteBoundaryTest {
 
   @TempDir
   Path temporary;
+
+  /** An import stages below a resolved path; macOS links its temporary directory. */
+  @BeforeEach
+  void resolveLinks() throws IOException {
+    temporary = temporary.toRealPath();
+  }
 
   /** Records what the engine asks and refuses where a test tells it to. */
   private static class RecordingPolicy implements ResourceAccessScope.Policy {
