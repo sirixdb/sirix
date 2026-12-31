@@ -1406,7 +1406,7 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
 - **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`flushChangedPagesIfDue`, `storeImportedSubtreeCounts`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`addNewSubtree`
 - **Verified by:** [ImportMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ImportMemoryBoundTest.java) (JSON and XML, without and with hashes, every versioning type, plain and with asynchronous flushes: the pages in memory for two sizes, the records read again, every key, count and hash against an import that never flushes and against counts and hashes kept with every insert)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Two parts are open. TXN-903 asks for an import without a pass behind the shredder; until it is built, the pass reads each page of the import once more. Removing one subtree still holds every page of the subtree until the removal ends, because the removal keeps records bound to their pages while it runs; this requirement does not cover it. Removals whose subtree does not fit the pool can be made in parts.
+- **Gap/note:** TXN-903 asks for an import without a pass behind the shredder; until it is built, the pass reads each page of the import once more. Removing a subtree has its own requirement, TXN-710.
 
 An import MUST end with a memory pool that does not grow with the document, for JSON and for XML, with and without hashes, with and without counts, on the storage types that can write pages before a commit (FILE_CHANNEL and MEMORY_MAPPED). At every moment of the import the intent log holds at most the pages that start a flush and those that one more record touches.
 
@@ -1427,6 +1427,38 @@ Measured with `sirix.allocator.maxSize` and records of four nodes (JSON) or six 
 | XML, 1,500,000 records, rolling hashes | 256 | not run | 130 |
 
 **Choice.** The pass stays and flushes. The other way is TXN-903 at once: counts and hashes at the close of each container, with the pages of the open containers held in memory. It saves the second read of every page and needs the reservation of TXN-904, which is not built.
+
+### TXN-710 — A removal needs bounded memory
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`flushDuringRemovalIfDue`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java) and [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`remove`; [TransactionIntentLog.java](../bundles/sirix-core/src/main/java/io/sirix/cache/TransactionIntentLog.java):`parkHOTLeaves`; [HOTLeafPage.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafPage.java):`park`, `restoreParked`; [FileChannelWriter.java](../bundles/sirix-core/src/main/java/io/sirix/io/filechannel/FileChannelWriter.java):`writeSpilledBytes`, `readSpilledBytes`
+- **Verified by:** [RemovalMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RemovalMemoryBoundTest.java) (clauses 1 to 5: JSON and XML, with and without indexes, every versioning type, plain and with asynchronous flushes, a removal and a replacement, against one that never flushes); [ParkedIndexLeavesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ParkedIndexLeavesPropertyTest.java) (clause 4: random histories whose index leaves leave the memory at random moments); [ParkedIndexLeafFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ParkedIndexLeafFailureTest.java) (clause 6); [RemovalPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/RemovalPowerLossTest.java) (clause 5: a power loss during the removal and its commit)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The inner pages of an index and about 2 KB for each changed index leaf stay on the heap until the commit. A changed leaf of a projection that has side pages stays in the pool. A storage type without a spill file keeps every page, as TXN-709 says for an import.
+
+Removing or replacing one subtree MUST end with a memory pool that does not grow with the subtree, for JSON and for XML, with and without hashes, counts, node history and indexes, on the storage types that can write pages before a commit (FILE_CHANNEL and MEMORY_MAPPED).
+
+1. **Pages of the document.** The removal asks for a flush before each descendant, by the rule an insert follows. Between two flushes the intent log holds at most the pages that start a flush and those that one more descendant touches.
+2. **Index leaves.** A changed index leaf counts from its change until the commit, in both flush modes. When the changed leaves reach the bound of the record pages, one eighth of the pool and at least 16, the next flush writes all of them to the spill file and frees their frames. Below that bound none is written. An operation on an index brings back the leaves it asks for; one insert that splits a node may ask for the children of the nodes on its way, at most 32 for each level.
+3. **One operation.** A flush publishes nothing (TXN-701), so it may fall inside a removal and inside a compound operation such as a replacement. A commit MUST NOT. Whatever the removal holds of a page, the record of its root included, is read again after a flush.
+4. **The same leaf.** A leaf that comes back has the same entries, the same mark of what was changed, and the same relation to its stored fragments. The commit stores the same nodes, index entries and number of bytes as one whose leaves never left the memory.
+5. **The revision before.** After a rollback, a close without a commit or a crash at any moment before the commit is durable, the revision before is whole and the next transaction can change it. The spill file belongs to one transaction; what a crash leaves of it is never read.
+6. **Failures.** The transaction keeps a checksum of the bytes of each leaf it wrote to the spill file. A failed write, a failed read or other bytes than those MUST end the operation with an error. Half a removal cannot be committed; a rollback undoes it.
+
+Measured with `sirix.allocator.maxSize` of 64 MiB, one removal of the root, in MiB of the pool that were in use at most, during the removal and during the commit:
+
+| Removal | Before | Now |
+|---|---|---:|
+| JSON, 300,000 records, no index, with and without hashes | pool exhausted | 52 |
+| XML, 300,000 records, no index, with and without hashes | pool exhausted | 52 |
+| JSON, 1,000,000 records, no index | not run | 52 |
+| JSON, 100,000 records, CAS | pool exhausted | 44 |
+| JSON, 300,000 records, PATH, CAS and NAME | not run | 52 |
+| XML, 100,000 records, PATH, CAS and NAME | pool exhausted | 46 |
+
+**Choice.** Changed index leaves go to the spill file, where one place for each leaf is written again and again, so that the file has at most 64 KiB for each changed leaf. The other way writes them into the data file ahead of the commit. It saves the copy, and it leaves an image that nobody reads in the store for each time a leaf changes after that; an index over texts without an order changes each leaf many times during one removal.
 
 ### TXN-801 — Pre-commit hooks
 
@@ -2318,6 +2350,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-705 | See [requirement mapping](#txn-705--unknown-durability-outcome-and-no-fsync-retry). | partial |
 | TXN-706 | See [requirement mapping](#txn-706--a-failing-disk-costs-no-committed-revision). | partial |
 | TXN-709 | [ImportMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ImportMemoryBoundTest.java) | partial |
+| TXN-710 | See [requirement mapping](#txn-710--a-removal-needs-bounded-memory). | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |

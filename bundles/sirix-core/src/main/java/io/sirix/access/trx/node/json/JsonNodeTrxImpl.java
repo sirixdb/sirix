@@ -22,6 +22,7 @@
 package io.sirix.access.trx.node.json;
 
 import io.sirix.access.trx.node.NodeRevisions;
+import io.sirix.cache.PageGuard;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.utils.Utf8;
 import com.fasterxml.jackson.core.JsonParser;
@@ -3588,10 +3589,11 @@ final class JsonNodeTrxImpl extends
 
       // CRITICAL FIX: Acquire a separate guard on the current node's page
       // to prevent it from being modified/evicted during the PostOrderAxis traversal
-      final var nodePageGuard = storageEngineWriter.acquireGuardForNode(nodeReadOnlyTrx.getNodeKey());
+      final long removedKey = nodeReadOnlyTrx.getNodeKey();
+      PageGuard nodePageGuard = storageEngineWriter.acquireGuardForNode(removedKey);
 
       try {
-        final StructNode node = nodeReadOnlyTrx.getStructuralNode();
+        StructNode node = nodeReadOnlyTrx.getStructuralNode();
 
         // One count bracket for the whole removal: the removed subtree and every path node the
         // removal drops are applied once per ancestor (TXN-901, TXN-902). It opens after the last
@@ -3624,7 +3626,13 @@ final class JsonNodeTrxImpl extends
         // consumers (BasicJsonDiff, jn:diff serializer) lose the entry entirely.
         adaptUpdateOperationsForRemove(node.getDeweyID(), node.getNodeKey());
 
-        removeDescendants();
+        if (removeDescendants()) {
+          // The page of the root was written out in between. The cursor is on the root again, bound to
+          // the page that is changed from now on.
+          nodePageGuard.close();
+          nodePageGuard = storageEngineWriter.acquireGuardForNode(removedKey);
+          node = nodeReadOnlyTrx.getStructuralNode();
+        }
 
         if (node.getKind().playsObjectKeyRole()) {
           removeName();
@@ -3689,9 +3697,12 @@ final class JsonNodeTrxImpl extends
     }
   }
 
-  private void removeDescendants() {
+  /** @return whether pages were written out on the way, see {@link #flushDuringRemovalIfDue()} */
+  private boolean removeDescendants() {
+    boolean flushed = false;
     for (final var axis = new PostOrderAxis(this); axis.hasNext();) {
       final long currentNodeKey = axis.nextLong();
+      flushed |= flushDuringRemovalIfDue();
       final DiffTuple staleTuple = updateOperationsUnordered.remove(currentNodeKey);
       if (staleTuple != null && staleTuple.getDiff() == DiffFactory.DiffType.REPLACEDNEW) {
         final long originalKey = staleTuple.getOldNodeKey();
@@ -3724,6 +3735,7 @@ final class JsonNodeTrxImpl extends
         nodeToRevisionsIndex.addRevisionToRecordToRevisionsIndex(currentNodeKey);
       }
     }
+    return flushed;
   }
 
   private void validateRemoval() {

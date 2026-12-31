@@ -29,6 +29,24 @@ public final class StorageEpochTestSupport {
     return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().liveEntryCount();
   }
 
+  /** Index leaves the transaction holds in memory and could write out (TXN-710). */
+  public static int indexLeavesInMemory(final NodeTrx trx) {
+    return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkableHOTLeafCount();
+  }
+
+  /** Index leaves the transaction has written out and not read again (TXN-710). */
+  public static int parkedIndexLeaves(final NodeTrx trx) {
+    return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkedHOTLeafCount();
+  }
+
+  /** Flush, and write every changed index leaf out as a flush does that finds too many (TXN-710). */
+  public static void parkIndexLeaves(final NodeTrx trx) {
+    final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
+    writer.asyncFlushStorageEpoch();
+    writer.awaitPendingAsyncFlush();
+    writer.getLog().parkHOTLeaves();
+  }
+
   /** Storage epochs the transaction has rotated so far (its intent-log generation). */
   public static int rotatedEpochs(final NodeTrx trx) {
     return ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().getCurrentGeneration();

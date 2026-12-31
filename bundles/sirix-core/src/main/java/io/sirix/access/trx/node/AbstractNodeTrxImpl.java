@@ -1372,15 +1372,36 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * </p>
    */
   protected final void flushChangedPagesIfDue() {
-    if (compoundOperationDepth != 0) {
-      return;
+    if (compoundOperationDepth == 0) {
+      flushIfDue();
     }
+  }
+
+  /**
+   * Keeps the intent log within its bound while the descendants of one subtree are removed. The
+   * removal asks here before each of them, with the cursor on it. It is one operation, so no commit
+   * can fall in between, also inside of a compound operation: a flush publishes nothing. The caller
+   * MUST read again what it holds of the removed root if this ever answered {@code true}.
+   *
+   * <p>
+   * {@code spec: TXN-710}
+   * </p>
+   *
+   * @return whether pages were written out, so that records read before may have lost their frame
+   */
+  protected final boolean flushDuringRemovalIfDue() {
+    return flushIfDue();
+  }
+
+  private boolean flushIfDue() {
     final boolean asyncFlush = afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
     if (asyncFlush
-        ? storageEngineWriter.isAsyncFlushLogBoundaryReached()
-        : isStorageEpochDue()) {
-      flushIntermediateAsyncEpoch(asyncFlush);
+        ? !storageEngineWriter.isAsyncFlushLogBoundaryReached()
+        : !isStorageEpochDue()) {
+      return false;
     }
+    flushIntermediateAsyncEpoch(asyncFlush);
+    return true;
   }
 
   /**

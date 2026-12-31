@@ -27,6 +27,8 @@ import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
 import io.sirix.node.BytesOut;
 
+import java.lang.foreign.MemorySegment;
+
 /**
  * Interface to provide the abstract layer related to write access of the Sirix-backend.
  *
@@ -158,6 +160,24 @@ public interface Writer extends Reader {
    */
   default void copySpilledPage(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
       final BytesOut<?> bufferedBytes) {
+    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+  }
+
+  /**
+   * Write bytes of the running transaction to the spill file at once, not through a buffer. They can
+   * be written again at the same place. The caller owns the append permit, so no spilled frame is
+   * buffered meanwhile.
+   *
+   * @param offset where the bytes were written before, or a negative number for a new place
+   * @param extent the size of a new place, at least {@code length}
+   * @return the offset of the place
+   */
+  default long writeSpilledBytes(final long offset, final MemorySegment source, final int length, final int extent) {
+    throw new UnsupportedOperationException("This backend does not support spilled writes.");
+  }
+
+  /** Read bytes that {@link #writeSpilledBytes} wrote at {@code offset}. */
+  default void readSpilledBytes(final long offset, final MemorySegment destination, final int length) {
     throw new UnsupportedOperationException("This backend does not support spilled writes.");
   }
 

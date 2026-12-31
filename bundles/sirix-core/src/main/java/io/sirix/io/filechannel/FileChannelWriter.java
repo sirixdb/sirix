@@ -731,6 +731,40 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   }
 
   @Override
+  public long writeSpilledBytes(final long offset, final MemorySegment source, final int length, final int extent) {
+    if (length < 0 || extent < length) {
+      throw new IllegalArgumentException("Cannot spill " + length + " bytes into " + extent);
+    }
+    try {
+      final FileChannel channel = spillChannel();
+      final long place;
+      if (offset < 0L) {
+        place = spillFrontier;
+        spillFrontier += extent;
+      } else {
+        place = offset;
+      }
+      writeFully(channel, source.asSlice(0L, length).asByteBuffer(), place);
+      return place;
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
+  }
+
+  @Override
+  public void readSpilledBytes(final long offset, final MemorySegment destination, final int length) {
+    final FileChannel channel = spillChannel;
+    if (channel == null || offset < 0L || offset + length > spillFrontier) {
+      throw new SirixIOException("No spilled bytes at " + offset);
+    }
+    try {
+      readFully(channel, destination.asSlice(0L, length).asByteBuffer(), offset);
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
+  }
+
+  @Override
   public void discardSpilledWrites() {
     if (spillFrontier == 0L && spillChannel == null) {
       return;

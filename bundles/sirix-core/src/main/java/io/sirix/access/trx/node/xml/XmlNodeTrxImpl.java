@@ -1691,7 +1691,7 @@ final class XmlNodeTrxImpl extends
         endCountedOperation();
         moveToParent();
       } else {
-        final StructNode node = nodeReadOnlyTrx.getStructuralNode();
+        StructNode node = nodeReadOnlyTrx.getStructuralNode();
 
         // for (final var descendantAxis = new DescendantAxis(getPathSummary()); descendantAxis.hasNext(); )
         // {
@@ -1702,8 +1702,10 @@ final class XmlNodeTrxImpl extends
         // }
 
         // Remove subtree.
+        boolean flushed = false;
         for (final Axis axis = new PostOrderAxis(this); axis.hasNext();) {
           final long currentNodeKey = axis.nextLong();
+          flushed |= flushDuringRemovalIfDue();
 
           // De-index attributes before removing their owner's path-summary subtree, so filtered
           // PATH/CAS listeners can still resolve the attribute paths.
@@ -1717,6 +1719,10 @@ final class XmlNodeTrxImpl extends
 
           // Then remove node.
           storageEngineWriter.removeRecord(currentNodeKey, IndexType.DOCUMENT, -1);
+        }
+        if (flushed) {
+          // The page of the root was written out in between; the cursor is on the root again.
+          node = nodeReadOnlyTrx.getStructuralNode();
         }
 
         // getPathSummary().moveToDocumentRoot();
