@@ -81,7 +81,7 @@ class Resource:
             if offset is None:
                 self.roots[revision] = None
             else:
-                image = self.store.image(offset)
+                image = self.store.image(offset, checksum)
                 self.reached.setdefault(offset, pages.REVISION_ROOT)
                 root = pages.RevisionRoot(Page(image))
                 require(root.revision == revision, f"the root of revision {revision} says {root.revision}")
