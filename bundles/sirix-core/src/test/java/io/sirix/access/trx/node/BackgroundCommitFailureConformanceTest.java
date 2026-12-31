@@ -462,6 +462,7 @@ final class BackgroundCommitFailureConformanceTest {
       }
       store.closeOnceReleased();
       // Whatever the thread did after it was given up, it published nothing.
+      store.assertNoDiffOfAnUnpublishedRevision();
       store.assertPublished(step.outcome == Outcome.DURABLE
           ? CANDIDATE
           : CANDIDATE - 1);

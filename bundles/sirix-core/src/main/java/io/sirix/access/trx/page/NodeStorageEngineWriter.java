@@ -340,8 +340,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    */
   private @Nullable BoundedParallelPass unfinishedSerialization;
 
-  /** Where {@link #unfinishedSerialization} of a flush puts its pages; {@code null} for a commit. */
-  private KeyValueLeafPage @Nullable [] unfinishedWindow;
+  private static final KeyValueLeafPage[] NO_WINDOW = {};
+
+  /** Where {@link #unfinishedSerialization} of a flush puts its pages; empty for a commit. */
+  private KeyValueLeafPage[] unfinishedWindow = NO_WINDOW;
+
+  /** The other window of that flush, whose pages were not appended either. */
+  private KeyValueLeafPage[] unfinishedNextWindow = NO_WINDOW;
 
   /** A dirty HOT root is normalized once, before this recursive serialization enters its children. */
   private boolean committingHotSubtree;
@@ -3413,16 +3418,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         // current window's cached bytes, the NEXT window is already deep-copying and
         // pre-serializing on SNAPSHOT_FLUSH_POOL — the append pass never leaves the
         // workers idle, so the flush keeps pace with the insert thread's rotation cadence.
-        KeyValueLeafPage[] currentWindow = null;
-        KeyValueLeafPage[] nextWindow = null;
+        KeyValueLeafPage[] currentWindow = NO_WINDOW;
+        KeyValueLeafPage[] nextWindow = NO_WINDOW;
         BoundedParallelPass serialization = null;
-        KeyValueLeafPage[] serializationWindow = null;
         try {
           if (size > 0) {
             currentWindow = new KeyValueLeafPage[SNAPSHOT_FLUSH_WINDOW];
             nextWindow = new KeyValueLeafPage[SNAPSHOT_FLUSH_WINDOW];
-            serializationWindow = currentWindow;
-            serialization = startSnapshotWindow(config, 0, size, currentWindow);
+            serialization = startSnapshotWindow(config, 0, Math.min(SNAPSHOT_FLUSH_WINDOW, size), currentWindow);
           }
 
           // The KVL workers can pre-serialize their first window while this sole append owner emits
@@ -3455,8 +3458,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             markAsyncFlushProgress();
             final int nextBase = base + SNAPSHOT_FLUSH_WINDOW;
             if (nextBase < size) {
-              serializationWindow = nextWindow;
-              serialization = startSnapshotWindow(config, nextBase, size, nextWindow);
+              serialization =
+                  startSnapshotWindow(config, nextBase, Math.min(nextBase + SNAPSHOT_FLUSH_WINDOW, size), nextWindow);
             }
             // Sequential pass: append cached bytes in snapshot order, record offsets, close.
             final int end = Math.min(nextBase, size);
@@ -3559,34 +3562,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             nextWindow = swap;
             markAsyncFlushProgress();
           }
-        } finally {
-          // On failure mid-flight, wait out the helpers inside the serialization (their copies must
-          // not leak or race the cleanup below), then release everything still open.
-          final long cleanupJoinStart = HFT_TELEMETRY_ENABLED
-              ? System.nanoTime()
-              : 0L;
-          final KeyValueLeafPage[] occupied = endSerialization(serialization, serializationWindow);
-          if (HFT_TELEMETRY_ENABLED) {
-            serializeJoinWaitNanos += System.nanoTime() - cleanupJoinStart;
-          }
-          Throwable cleanupFailure = null;
-          if (currentWindow != null && currentWindow != occupied) {
-            try {
-              closeWindowLeftovers(currentWindow);
-            } catch (final Throwable cleanup) {
-              cleanupFailure = cleanup;
-            }
-          }
-          if (nextWindow != null && nextWindow != occupied) {
-            try {
-              closeWindowLeftovers(nextWindow);
-            } catch (final Throwable cleanup) {
-              cleanupFailure = retainCleanupFailure(cleanupFailure, cleanup);
-            }
-          }
-          if (cleanupFailure != null) {
-            rethrowCleanupFailure(cleanupFailure);
-          }
+        } catch (final Throwable failure) {
+          releaseWindows(serialization, currentWindow, nextWindow, failure);
+          throw failure;
         }
         injectAsyncFlushFault("before-flush");
         final long finalFlushStart = HFT_TELEMETRY_ENABLED
@@ -4125,10 +4103,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * Lets the serializers begin with one window of the snapshot. The caller goes on with something
    * else and then finishes or abandons the pass. {@code spec: TXN-708}
    */
-  private BoundedParallelPass startSnapshotWindow(final ResourceConfiguration config, final int base, final int size,
+  private BoundedParallelPass startSnapshotWindow(final ResourceConfiguration config, final int base, final int end,
       final KeyValueLeafPage[] window) {
-    final int length = Math.min(SNAPSHOT_FLUSH_WINDOW, size - base);
-    final BoundedParallelPass pass = new BoundedParallelPass(length, index -> {
+    final BoundedParallelPass pass = new BoundedParallelPass(end - base, index -> {
       final KeyValueLeafPage serialized = serializeSnapshotPage(config, base + index);
       if (serialized != null) {
         window[index] = serialized;
@@ -4139,31 +4116,48 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
-   * Ends the serialization that a failed flush leaves behind. {@code spec: TXN-708} clause 3
+   * Closes the pages that a failed flush has encoded and not appended. As long as a serializer may
+   * still put a page into a window, both are kept for {@link #requireQuiescentSerialization()}.
+   * {@code spec: TXN-708} clauses 2 and 3
    *
    * @param serialization the pass that was not finished, or {@code null} if there is none
-   * @param window where it puts its pages
-   * @return the window if a helper may still put a page into it; it is then released with the writer,
-   *         and otherwise {@code null}
+   * @param failure why the flush fails; what goes wrong here is attached to it
    */
   // The failure of the flush is already propagating; whether a helper is inside is what counts here.
   @SuppressWarnings("java:S1181")
-  private KeyValueLeafPage @Nullable [] endSerialization(final @Nullable BoundedParallelPass serialization,
-      final KeyValueLeafPage @Nullable [] window) {
-    if (serialization == null) {
-      return null;
+  private void releaseWindows(final @Nullable BoundedParallelPass serialization, final KeyValueLeafPage[] currentWindow,
+      final KeyValueLeafPage[] nextWindow, final Throwable failure) {
+    unfinishedWindow = currentWindow;
+    unfinishedNextWindow = nextWindow;
+    if (serialization != null) {
+      unfinishedSerialization = serialization;
+      try {
+        serialization.abandon(asyncFlushStallNanos());
+      } catch (final Throwable stalled) {
+        LOGGER.debug("A helper of an abandoned page serialization has not left.", stalled);
+      }
+      if (!serialization.isQuiescent()) {
+        return;
+      }
+      unfinishedSerialization = null;
     }
     try {
-      serialization.abandon(asyncFlushStallNanos());
-    } catch (final Throwable stalled) {
-      LOGGER.debug("A helper of an abandoned page serialization has not left.", stalled);
+      closeUnfinishedWindows();
+    } catch (final Throwable cleanup) {
+      retainCleanupFailure(failure, cleanup);
     }
-    if (serialization.isQuiescent()) {
-      return null;
+  }
+
+  private void closeUnfinishedWindows() {
+    final KeyValueLeafPage[] window = unfinishedWindow;
+    final KeyValueLeafPage[] next = unfinishedNextWindow;
+    unfinishedWindow = NO_WINDOW;
+    unfinishedNextWindow = NO_WINDOW;
+    try {
+      closeWindowLeftovers(window);
+    } finally {
+      closeWindowLeftovers(next);
     }
-    unfinishedWindow = window;
-    unfinishedSerialization = serialization;
-    return window;
   }
 
   /**
@@ -5350,11 +5344,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
                 : asyncFlushError);
       }
       unfinishedSerialization = null;
-      final KeyValueLeafPage[] window = unfinishedWindow;
-      if (window != null) {
-        unfinishedWindow = null;
-        closeWindowLeftovers(window);
-      }
+      closeUnfinishedWindows();
     }
   }
 

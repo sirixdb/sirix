@@ -10,6 +10,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
+import io.sirix.page.SnapshotPageCounts;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -49,7 +50,12 @@ final class FlushOfLongValuesTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aPageIsStoredOnceItsLongValuesAre(final VersioningType versioning) throws Exception {
+    final SnapshotPageCounts before = SnapshotPageCounts.now();
     assertCommitsLongValues(versioning);
+    final SnapshotPageCounts counted = SnapshotPageCounts.now().since(before);
+    assertTrue(counted.deferred() > 0L);
+    assertEquals(0L, counted.promoted());
+    assertEquals(0L, counted.unresolved());
   }
 
   /** The storage takes no long value before the commit, so the flushes refuse the pages with one. */
@@ -58,8 +64,11 @@ final class FlushOfLongValuesTest {
   void aPageThatWasRefusedIsLeftToTheCommit(final VersioningType versioning) throws Exception {
     NodeStorageEngineWriter.STAGE_ADOPTED_OVERFLOW_CARRIERS = false;
     final long refusedBefore = BulkAdoptionDiagnostics.kvlEncodesDiscardedForUnresolvedCarriers();
+    final SnapshotPageCounts before = SnapshotPageCounts.now();
     assertCommitsLongValues(versioning);
-    assertTrue(BulkAdoptionDiagnostics.kvlEncodesDiscardedForUnresolvedCarriers() > refusedBefore);
+    final long refused = BulkAdoptionDiagnostics.kvlEncodesDiscardedForUnresolvedCarriers() - refusedBefore;
+    assertTrue(refused > 0L);
+    assertEquals(new SnapshotPageCounts(0L, refused, refused), SnapshotPageCounts.now().since(before));
   }
 
   private void assertCommitsLongValues(final VersioningType versioning) throws Exception {

@@ -956,7 +956,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           stepNanos = now;
         }
         if (pending != null && pending.isGivenUp()) {
-          reportUnknownCommitOutcome();
           reportBackgroundCommitFailure();
           // Nothing to report: the part has ended after all, and gives the slot back.
           continue;

@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.function.Executable;
 import org.mockito.MockedStatic;
@@ -166,6 +167,17 @@ final class BackgroundCommitFixture implements AutoCloseable {
   /** No storage writer of a transaction that was closed keeps a file open. */
   void assertNoWriterHoldsAFile() throws Exception {
     OpenFiles.assertNoneOfTheResources(database);
+  }
+
+  /** A stored diff belongs to a revision that was published. */
+  void assertNoDiffOfAnUnpublishedRevision() throws IOException {
+    final int newest = session.getMostRecentRevisionNumber();
+    try (Stream<Path> files = Files.walk(database)) {
+      final List<String> premature = files.map(file -> file.getFileName().toString())
+                                          .filter(file -> file.endsWith("toRev" + (newest + 1) + ".json"))
+                                          .toList();
+      assertEquals(List.of(), premature);
+    }
   }
 
   /** The buffers outside the heap that are lent now. */
