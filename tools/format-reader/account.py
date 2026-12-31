@@ -122,4 +122,9 @@ class Account:
     def _revisions(self) -> None:
         store = self.resource.store
         self._zero("behind the superblock of the revisions", store.revisions[64:SLOT])
-        self._zero("behind the last revision record", store.revisions[SLOT + 32 * store.count:])
+        tail = store.revisions[SLOT + 32 * store.count:]
+        # A crash between the record of a revision and the root copy that publishes it leaves records and pages behind.
+        self.unpublished = 0
+        while any(tail[32 * self.unpublished:]):
+            self.unpublished += 1
+        self._zero("behind the last revision record", tail[32 * self.unpublished:])

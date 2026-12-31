@@ -76,9 +76,21 @@ def record_fields(kind: int, key: int, name: str, raw: bytes):
 
 
 def key_column(raw: bytes, keys: list) -> list:
-    """One node key for each record: 0 none, 1 a fixed distance, 2 as the record before, 3 a distance of its own."""
+    """One node key for each record.
+
+    Form 0x08: a bit for "as the record before", else the step from the key before. The first follows a none, -1.
+    Form 0x10: a code for each record. 0 none, 1 a fixed distance, 2 as the record before, 3 a distance of its own.
+    """
     c = Cursor(raw)
     form = c.u8()
+    if form == 0x08:
+        require(c.u16be() == len(keys), "a key column of another length")
+        last, out = -1, []
+        for same in bits_lsb(c.take((len(keys) + 7) // 8), len(keys), 1, 0):
+            last += 0 if same else c.svarint()
+            out.append(None if last == -1 else last)
+        c.finish("a key column")
+        return out
     require(form == 0x10, f"key column form {form:#x}")
     n = c.u16be()
     require(n == len(keys), "a key column of another length")
@@ -216,11 +228,11 @@ class Leaf:
         """What stays on the page of a record whose bytes are elsewhere: its kind and its DeweyID."""
         slots, out = bit_set(c), {}
         require(c.i32() == len(slots), "remains of another number of slots")
+        images = Cursor(c.take(c.i32()))
         for s in slots:
-            image = Cursor(c.take(c.i32()))
-            kind = image.u8()
-            out[s] = (kind, image.take(image.i32()))
-            image.finish("the remains of a slot")
+            kind = images.u8()
+            out[s] = (kind, images.take(images.i32()))
+        images.finish("the remains of the slots")
         return out
 
     def _symbols(self, c: Cursor) -> None:

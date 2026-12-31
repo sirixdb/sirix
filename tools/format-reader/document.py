@@ -74,7 +74,9 @@ _JSON = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": 
 
 
 def json_string(s: str) -> str:
-    return '"' + "".join(_JSON.get(ch) or (f"\\u{ord(ch):04x}" if ord(ch) < 32 else ch) for ch in s) + '"'
+    """The text in quotes, with the escapes the serializer chooses."""
+    return '"' + "".join(_JSON.get(ch) or (f"\\u{ord(ch):04x}" if ch < " " else f"\\u{ord(ch):04X}" if "\x7f" <= ch <= "\x9f"
+                                           or "\u2000" <= ch <= "\u20ff" else ch) for ch in s) + '"'
 
 
 def _one(c: Cursor) -> bytes:
@@ -99,11 +101,17 @@ class Document:
         if record is None:
             record = self._from_outside(key, place)
             self.nodes[key] = (record, place, leaf)
+        elif record.raw is not None and not record.fields and "value" in FIELDS.get(record.kind, ()):
+            record = self._plain(key, record.raw)  # A long value that still found room on its page.
+            self.nodes[key] = (record, place, leaf)
         return record
 
     def _from_outside(self, key: int, place: tuple) -> Record:
-        """A record on an overflow page: its kind and its fields one after the other, without a table."""
-        raw = self.outside(place)
+        return self._plain(key, self.outside(place))
+
+    @staticmethod
+    def _plain(key: int, raw: bytes) -> Record:
+        """A record without a table of its fields: its kind and its fields one after the other."""
         record = Record(key, raw[0])
         record.raw = raw
         require(record.kind in FIELDS and "value" in FIELDS[record.kind],
