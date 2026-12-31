@@ -127,6 +127,7 @@ final class MembershipBehindAggregatesTest {
             QryRows.texts(executor.executePredicateGroupByCount(null, records, member, "city")));
         assertEquals(List.of("4"),
             QryRows.texts(executor.executePredicateAggregate(null, records, member, "sum", "n")));
+        assertEquals(List.of("2"), QryRows.texts(executor.executePredicateCount(null, records, member)));
       } finally {
         executor.close();
       }

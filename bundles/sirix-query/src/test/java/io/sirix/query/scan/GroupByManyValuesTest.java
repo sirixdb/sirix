@@ -105,6 +105,22 @@ final class GroupByManyValuesTest {
 
   @Test
   @Verifies("QRY-206")
+  @DisplayName("a projection index answers for many distinct values")
+  void countsOverAProjectionWithManyValues() throws Exception {
+    fixture.store(RES, records(9_500, 9_000, "a common beginning "));
+    final String src = fixture.src(RES);
+    QryRows.update(fixture, "let $d := " + src.substring(0, src.length() - "[]".length())
+        + " let $stats := jn:create-projection-index($d, '/[]', ('/[]/id', '/[]/t'), ('long', 'string'))"
+        + " return {\"revision\": sdb:commit($d)}");
+    for (final String query : List.of(countByText(), "count(distinct-values(for $r in " + src + " return $r.t))",
+        "for $r in " + src + " where $r.id ge 100 let $t := $r.t group by $t return {\"t\": $t, \"count\": count($r)}",
+        "for $r in " + src + " let $t := $r.t group by $t return {\"t\": $t, \"sum\": sum($r.id)}")) {
+      assertEquals(QryRows.interpreter(fixture, query), QryRows.wired(fixture, query), query);
+    }
+  }
+
+  @Test
+  @Verifies("QRY-206")
   @DisplayName("the neighbouring routes answer for many distinct values: distinct counts, joins, several fields")
   void neighbouringRoutesWithManyValues() throws Exception {
     fixture.store(RES, records(9_500, 9_000, "v"));
