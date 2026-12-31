@@ -51,7 +51,8 @@ public class GetPathTest {
 
       try (final var out = new ByteArrayOutputStream(); final var printWriter = new PrintWriter(out)) {
         new Query(chain, firstPathQuery).serialize(ctx, printWriter);
-        assertEquals("/tada/[]/[4]", out.toString());
+        // An array ends its own path with the layer of its elements, as "/foo/[3]/foo/[]" below (QRY-931).
+        assertEquals("/tada/[4]/[]", out.toString());
       }
 
       // iter#32 P2 fusion: legacy OBJECT_KEY "helloo" was at key 11; in fused mode it is the

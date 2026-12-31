@@ -13,10 +13,10 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.index.IndexDef;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.json.JsonDBItem;
 
 import java.util.ArrayList;
@@ -65,12 +65,12 @@ public final class FindProjectionIndex extends AbstractFunction {
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonIndexController controller = rtx.getResourceSession().getRtxIndexController(rtx.getRevisionNumber());
 
-    final Path<QNm> rootPath = Path.parse(((Str) args[1]).stringValue(), PathParser.Type.JSON);
+    final Path<QNm> rootPath = JsonPathText.parse(((Str) args[1]).stringValue());
     final List<Path<QNm>> fieldPaths = new ArrayList<>();
     final Iter it = args[2].iterate();
     Item next = it.next();
     while (next != null) {
-      fieldPaths.add(Path.parse(((Str) next.atomize()).stringValue(), PathParser.Type.JSON));
+      fieldPaths.add(JsonPathText.parse(((Str) next.atomize()).stringValue()));
       next = it.next();
     }
 

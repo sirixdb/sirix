@@ -36,6 +36,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.JsonDBObject;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.json.JsonItemPaths;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBNode;
 import io.sirix.query.node.XmlDBStore;
@@ -122,6 +123,12 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   private final IdentityHashMap<JsonResourceSession, RevisionMemo> revisionMemos = new IdentityHashMap<>();
   private final DerivedAggregateReaders aggregateReaders = new DerivedAggregateReaders();
+  private final JsonItemPaths jsonItemPaths = new JsonItemPaths();
+
+  /** The paths of stored JSON items as this query asks for them. */
+  public JsonItemPaths jsonItemPaths() {
+    return jsonItemPaths;
+  }
 
   /** Borrow an exact snapshot for one aggregate evaluation; the context owns its lifetime. */
   public @Nullable StorageEngineReader borrowDerivedAggregateReader(final StorageEngineReader source) {
@@ -447,7 +454,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     final Set<JsonResourceSession> sessions = Collections.newSetFromMap(new IdentityHashMap<>(2));
     for (final UpdateOp operation : operations) {
       if (operation.getTarget() instanceof JsonDBItem item) {
-        final JsonResourceSession session = item.getTrx().getResourceSession();
+        final JsonResourceSession session = item.getTrxUnpositioned().getResourceSession();
         if (session.getNodeTrx().isEmpty()) {
           sessions.add(session);
         }
@@ -483,7 +490,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   private void commitJsonTrx(List<UpdateOp> updateList) {
     final Function<Sequence, Optional<JsonNodeTrx>> mapDBNodeToWtx = sequence -> {
       if (sequence instanceof JsonDBItem jsonItem) {
-        return jsonItem.getTrx().getResourceSession().getNodeTrx();
+        return jsonItem.getTrxUnpositioned().getResourceSession().getNodeTrx();
       }
       return Optional.empty();
     };

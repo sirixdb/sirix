@@ -5,10 +5,17 @@ import io.brackit.query.jdm.json.UpdatableJsonItem;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.StructuredDBItem;
 
-public interface JsonDBItem extends UpdatableJsonItem {
+public interface JsonDBItem extends UpdatableJsonItem, StructuredDBItem<JsonNodeReadOnlyTrx> {
   JsonResourceSession getResourceSession();
 
+  /**
+   * The transaction this item belongs to, with its cursor on this item unless it is closed. Other
+   * items of the query may use the same cursor (QRY-930).
+   *
+   * @return the transaction
+   */
   JsonNodeReadOnlyTrx getTrx();
 
   long getNodeKey();

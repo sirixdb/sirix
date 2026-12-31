@@ -12,7 +12,6 @@ import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
 import io.brackit.query.util.path.Path;
-import io.brackit.query.util.path.PathParser;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -21,6 +20,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.JsonDBItem;
@@ -118,7 +118,7 @@ public final class CreateValidTimeIndex extends AbstractFunction {
       final Iter it = args[1].iterate();
       Item next = it.next();
       while (next != null) {
-        paths.add(Path.parse(((Str) next).stringValue(), PathParser.Type.JSON));
+        paths.add(JsonPathText.parse(((Str) next).stringValue()));
         next = it.next();
       }
     }

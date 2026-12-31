@@ -1,6 +1,7 @@
 package io.sirix.query.function.jn.index.create;
 
 import java.util.Set;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
 import io.sirix.query.json.JsonDBItem;
 import io.brackit.query.QueryContext;
@@ -87,7 +88,7 @@ public final class CreatePathIndex extends AbstractFunction {
       final Iter it = args[1].iterate();
       Item next = it.next();
       while (next != null) {
-        paths.add(Path.parse(((Str) next).stringValue(), io.brackit.query.util.path.PathParser.Type.JSON));
+        paths.add(JsonPathText.parse(((Str) next).stringValue()));
         next = it.next();
       }
     }

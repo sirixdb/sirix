@@ -107,7 +107,7 @@ public final class TemporalAggregateRoute {
       return null;
     }
     final JsonDBItem document = point.document();
-    final StorageEngineReader reader = document.getTrx().getStorageEngineReader();
+    final StorageEngineReader reader = document.getTrxUnpositioned().getStorageEngineReader();
     if (reader instanceof StorageEngineWriter || reader.hasTrxIntentLog()) {
       return null;
     }
@@ -532,7 +532,7 @@ public final class TemporalAggregateRoute {
       }
       if (document.getResourceSession().getResourceConfig().getValidTimeConfig() == null) {
         // QRY-804: no point is handed to the caller, so nobody else closes the reader.
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
         return null;
       }
       return new Point(document, instant);

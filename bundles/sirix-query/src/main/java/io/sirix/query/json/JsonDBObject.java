@@ -215,7 +215,16 @@ public final class JsonDBObject extends AbstractItem
   }
 
   @Override
+  public JsonNodeReadOnlyTrx getTrxUnpositioned() {
+    return rtx;
+  }
+
+  @Override
   public JsonNodeReadOnlyTrx getTrx() {
+    // All items of a query share one cursor; the one asked last has moved it (QRY-930).
+    if (!rtx.isClosed()) {
+      moveRtx();
+    }
     return rtx;
   }
 
@@ -291,7 +300,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() == other.getTrx().getRevisionNumber() + 1;
+    return this.getTrxUnpositioned().getRevisionNumber() == other.getTrxUnpositioned().getRevisionNumber() + 1;
   }
 
   @Override
@@ -301,7 +310,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() + 1 == other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() + 1 == other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -311,7 +320,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() > other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() > other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -324,7 +333,7 @@ public final class JsonDBObject extends AbstractItem
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() >= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() >= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -334,7 +343,7 @@ public final class JsonDBObject extends AbstractItem
     if (this == other || other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() < other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() < other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -347,7 +356,7 @@ public final class JsonDBObject extends AbstractItem
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() <= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() <= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override

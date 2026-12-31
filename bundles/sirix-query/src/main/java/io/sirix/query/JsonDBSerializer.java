@@ -156,7 +156,7 @@ public final class JsonDBSerializer implements Serializer, AutoCloseable {
   }
 
   private void serializeItem(final Item item) throws IOException {
-    if (item instanceof StructuredDBItem<?> node && node.getTrx() instanceof JsonNodeReadOnlyTrx trx) {
+    if (item instanceof StructuredDBItem<?> node && node.getTrxUnpositioned() instanceof JsonNodeReadOnlyTrx trx) {
       trxSet.add(trx);
 
       var serializerBuilder =

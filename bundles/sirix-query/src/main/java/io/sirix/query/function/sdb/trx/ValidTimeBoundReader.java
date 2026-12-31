@@ -38,7 +38,8 @@ final class ValidTimeBoundReader {
     if (!(args[0] instanceof StructuredDBItem<?> item)) {
       throw new QueryException(new QNm("Argument must be a structured database item"));
     }
-    final ValidTimeConfig config = item.getTrx().getResourceSession().getResourceConfig().getValidTimeConfig();
+    final ValidTimeConfig config =
+        item.getTrxUnpositioned().getResourceSession().getResourceConfig().getValidTimeConfig();
     if (config == null) {
       return null;
     }

@@ -12,6 +12,7 @@ import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.HeapCacheBudget;
 import io.sirix.cache.HeapCacheBudget.Pool;
+import io.sirix.index.path.JsonPathText;
 import io.sirix.page.ValuePage;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.SegmentDictionaryDirectoryNode;
@@ -402,8 +403,8 @@ public final class ProjectionIndexCatalog {
         final ProjectionIndexMetadata metadata =
             ProjectionIndexMetadata.parse(ProjectionIndexHOTStorage.readMetadataBlob(reader, candidate.def.getID()));
         if (metadata == null || metadata.isStale() || metadata.buildRevision() > revision
-            || !metadata.matches(candidate.def.getProjectionRootPath().toString(), defFieldPaths(candidate.def),
-                defColumnKinds(candidate.def))) {
+            || !metadata.matches(JsonPathText.print(candidate.def.getProjectionRootPath()),
+                defFieldPaths(candidate.def), defColumnKinds(candidate.def))) {
           continue;
         }
         final byte[] kinds = metadata.columnKinds();
@@ -743,7 +744,7 @@ public final class ProjectionIndexCatalog {
       }
       return UNUSABLE;
     }
-    if (!metadata.matches(def.getProjectionRootPath().toString(), defFieldPaths(def), defColumnKinds(def))) {
+    if (!metadata.matches(JsonPathText.print(def.getProjectionRootPath()), defFieldPaths(def), defColumnKinds(def))) {
       LOGGER.warn("Projection definition #" + def.getID() + " does not match its persisted "
           + "metadata shape at revision " + revisionForLog + " (leftover sub-tree from a dropped "
           + "definition?) — falling back to the generic pipeline");
@@ -1542,7 +1543,7 @@ public final class ProjectionIndexCatalog {
         }
         final Path<QNm> concrete = summary.getPath();
         if (concrete != null) {
-          entries[i] = new DefEntry(entry.def, concrete.toString(), entry.fieldNames, entry.fieldChains);
+          entries[i] = new DefEntry(entry.def, JsonPathText.print(concrete), entry.fieldNames, entry.fieldChains);
         }
       }
     } catch (final RuntimeException e) {
@@ -1561,7 +1562,7 @@ public final class ProjectionIndexCatalog {
     final List<DefEntry> entries = new ArrayList<>();
     for (final IndexDef def : indexes.getIndexDefs()) {
       if (def.isProjectionIndex()) {
-        final String declaredRoot = def.getProjectionRootPath().toString();
+        final String declaredRoot = JsonPathText.print(def.getProjectionRootPath());
         entries.add(new DefEntry(def, declaredRoot, ProjectionIndexChangeListener.trailingFieldNames(def),
             ProjectionIndexMetadata.relativeFieldChains(declaredRoot, defFieldPaths(def))));
       }
@@ -1573,7 +1574,7 @@ public final class ProjectionIndexCatalog {
     final List<Path<QNm>> fieldPaths = def.getProjectionFields();
     final String[] paths = new String[fieldPaths.size()];
     for (int i = 0; i < paths.length; i++) {
-      paths[i] = fieldPaths.get(i).toString();
+      paths[i] = JsonPathText.print(fieldPaths.get(i));
     }
     return paths;
   }
@@ -1592,11 +1593,7 @@ public final class ProjectionIndexCatalog {
     if (sourcePath == null || sourcePath.length == 0) {
       return null;
     }
-    final StringBuilder sb = new StringBuilder(16);
-    for (final String segment : sourcePath) {
-      sb.append('/').append(segment);
-    }
-    return sb.toString();
+    return JsonPathText.printNames(sourcePath);
   }
 
   /**
@@ -1607,7 +1604,8 @@ public final class ProjectionIndexCatalog {
    * only waste a load — and, worse, could shadow a definition that does match.
    */
   private static boolean coversAll(final String[] names, final String[] chains, final String[] requiredFields) {
-    outer: for (final String required : requiredFields) {
+    outer: for (final String requiredField : requiredFields) {
+      final String required = JsonPathText.chain(requiredField);
       for (int i = 0; i < names.length; i++) {
         final String chain = chains == null || chains.length != names.length
             ? null
@@ -1624,7 +1622,8 @@ public final class ProjectionIndexCatalog {
   }
 
   /** Resolve a query field by the same declared-chain rule used by the hydrated handle. */
-  private static int columnOf(final DefEntry entry, final String field) {
+  private static int columnOf(final DefEntry entry, final String fieldToken) {
+    final String field = JsonPathText.chain(fieldToken);
     for (int column = 0; column < entry.fieldNames.length; column++) {
       final String chain = entry.fieldChains == null || entry.fieldChains.length != entry.fieldNames.length
           ? null

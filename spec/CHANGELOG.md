@@ -21,6 +21,28 @@
   outcome, the writer refuses further writes, and its close works.
 - Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
   background flush ends with every page written whatever becomes of the threads that encode pages for it.
+- Add [TXN-710](TXN-transactions-durability.md#txn-710--a-removal-needs-bounded-memory). Removing a subtree needs a
+  memory pool that does not grow with the subtree, also when the document has indexes, and a crash in the middle
+  leaves the revision before whole. TXN-709 no longer names the removal as open.
+- Add [QRY-941](QRY-query-execution.md#qry-941--an-index-does-not-change-an-update). An update of a JSON document has
+  the same effect, or is refused with the same error, whether the document has an index or not.
+- Add [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A CAS, PATH or NAME index
+  gives the items that the same path or filter gives without it. The served forms, null, errors, the order of the
+  answer and the permitted work are stated.
+- Amend [FMT-237](FMT-disk-format.md#fmt-237--change-log-slab-columns). A slab of any permitted size is stored in
+  full, a string with half a surrogate pair is refused, and so are string bytes that are not UTF-8. The form of a
+  slab does not change.
+- Add [QRY-930](QRY-query-execution.md#qry-930--an-answer-about-an-item-does-not-depend-on-what-was-asked-before) and
+  [QRY-931](QRY-query-execution.md#qry-931--the-path-of-an-item-names-its-place). A function answers for its own
+  item in any order of evaluation, a sequence gives its items on every pass, and every array element has a path.
+- Add [CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path). A member with the empty name
+  has a form in a JSON path, `.""` in front of another step and nothing at the end, so an index can be made for it.
+- Add [TXN-709](TXN-transactions-durability.md#txn-709--an-import-needs-bounded-memory). An import needs a memory
+  pool that does not grow with the document, also while it stores counts and hashes behind the shredder.
+- Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and
+  [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
+  answers for any number of groups, by the text of the field, and a membership test in an array selects the same
+  records in front of an aggregate, a grouping and a count.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
   overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
   number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.

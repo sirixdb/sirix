@@ -1,5 +1,6 @@
 package io.sirix.index.aggregate;
 
+import io.sirix.exception.UnstorableTextException;
 import io.sirix.index.changelog.ChangeLogGroupKey;
 import io.sirix.index.changelog.ChangeLogSlab;
 import io.sirix.index.changelog.ChangeLogSlab.Row;
@@ -159,7 +160,7 @@ final class TemporalAggregateKeyFormatConformanceTest {
   void itemsAfterAStringOfAnyScriptReadBack() {
     final byte[] kinds = {ChangeLogSlab.STRING, ChangeLogSlab.LONG, ChangeLogSlab.BOOLEAN, ChangeLogSlab.STRING};
     for (final String text : List.of("a", "\u007f\u0080", "\u07ff\u0800", "\uffff\ue000\ud7ff", "\ud83d\ude00x",
-        "\u6f22\u5b57".repeat(100), "\ud83d", "\ude00\ud83d", "\ud83dx", "\ud83d\ud83d\ude00")) {
+        "\u6f22\u5b57".repeat(100))) {
       final Row row = new Row(true, kinds.length);
       Arrays.fill(row.flags, ChangeLogSlab.PRESENT);
       row.text[0] = text;
@@ -177,6 +178,14 @@ final class TemporalAggregateKeyFormatConformanceTest {
                                  : 4)
           + hex(utf8);
       assertEquals("01" + item + "388000000000000000" + "05" + item, hex(key));
+    }
+    // Half a surrogate pair has no UTF-8 form (TXN-921), and a replaced one would join two groups.
+    for (final String half : List.of("\ud83d", "\ude00\ud83d", "\ud83dx", "\ud83d\ud83d\ude00")) {
+      final Row row = new Row(true, 1);
+      row.flags[0] = ChangeLogSlab.PRESENT;
+      row.text[0] = half;
+      assertThrows(UnstorableTextException.class,
+          () -> ChangeLogGroupKey.encode(row, new byte[] {ChangeLogSlab.STRING}, List.of(0)));
     }
     final Row full = new Row(true, 1);
     full.flags[0] = ChangeLogSlab.PRESENT;

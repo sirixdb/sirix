@@ -31,6 +31,13 @@ final class JsonHashingMutation {
   private static final int COUNT_DELTA = 6;
   private static final int NEW_PARENT = 7;
   private static final int PENDING = 8;
+  /**
+   * An entry of {@link #open}: the key of a container first, then the hashes and records its visited
+   * children add.
+   */
+  private static final int OPEN_WIDTH = 3;
+  private static final int OPEN_HASHES = 1;
+  private static final int OPEN_COUNT = 2;
 
   private final StorageEngineWriter writer;
   private final InternalJsonNodeReadOnlyTrx cursor;
@@ -41,6 +48,7 @@ final class JsonHashingMutation {
   private final Long2IntOpenHashMap offsets = new Long2IntOpenHashMap(16);
   private final LongArrayList states = new LongArrayList(16 * WIDTH);
   private final LongArrayList ready = new LongArrayList(16);
+  private final LongArrayList open = new LongArrayList(16 * OPEN_WIDTH);
 
   JsonHashingMutation(final StorageEngineWriter writer, final InternalJsonNodeReadOnlyTrx cursor,
       final HashType hashType, final BytesOut<?> bytes, final JsonNodeHashing hashing) {
@@ -117,23 +125,71 @@ final class JsonHashingMutation {
     addNewContribution(key);
   }
 
-  void addNewSubtree(final long key) {
+  /**
+   * Stores the hash and the count of every container of a new subtree and hands the root's to its
+   * parent. The walk visits children before their parent and carries what they contribute, one entry
+   * per nesting level, so no record is read a second time (TXN-709).
+   *
+   * @param key the root of the new subtree
+   * @param containerStored runs after each stored container, while no record of a page is held; it
+   *        may write pages out
+   */
+  void addNewSubtree(final long key, final Runnable containerStored) {
     final long saved = cursor.getNodeKey();
     if (saved != key) {
       cursor.moveTo(key);
     }
+    final long parent = cursor.getParentKey();
+    open.clear();
     if (cursor.hasFirstChild()) {
       final var axis = new PostOrderAxis(cursor, IncludeSelf.YES);
       while (axis.hasNext()) {
-        recompute(axis.nextLong());
+        addToParent(axis.nextLong(), containerStored);
       }
     } else {
       // Primitive forests are common: do not allocate one axis/iterator per appended value.
-      recompute(key);
+      addToParent(key, containerStored);
     }
-    addNewContribution(key);
+    contribute(parent, open.getLong(OPEN_HASHES), open.getLong(OPEN_COUNT));
     if (cursor.getNodeKey() != saved) {
       cursor.moveTo(saved);
+    }
+  }
+
+  /**
+   * Stores the record under the cursor if it is a container and adds it to its parent's open entry.
+   */
+  private void addToParent(final long key, final Runnable containerStored) {
+    final long parent = cursor.getParentKey();
+    final long hash;
+    long count = 0;
+    if (isValueNode(cursor.getKind())) {
+      hash = cursor.getHash();
+    } else {
+      long childHashes = 0;
+      final int last = open.size() - OPEN_WIDTH;
+      if (last >= 0 && open.getLong(last) == key) {
+        childHashes = open.getLong(last + OPEN_HASHES);
+        count = open.getLong(last + OPEN_COUNT);
+        open.size(last);
+      }
+      final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
+      node.setDescendantCount(count);
+      hash = node.computeHash(bytes) + childHashes * PRIME;
+      node.setHash(hash);
+      writer.persistRecord(node, IndexType.DOCUMENT, -1);
+      containerStored.run();
+      // The record may have moved inside its page, or its page out of memory: bind the cursor anew.
+      cursor.moveTo(key);
+    }
+    final int top = open.size() - OPEN_WIDTH;
+    if (top >= 0 && open.getLong(top) == parent) {
+      open.set(top + OPEN_HASHES, open.getLong(top + OPEN_HASHES) + hash);
+      open.set(top + OPEN_COUNT, open.getLong(top + OPEN_COUNT) + count + 1);
+    } else {
+      open.add(parent);
+      open.add(hash);
+      open.add(count + 1);
     }
   }
 

@@ -1168,6 +1168,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     this.keyedTrieWriter = new KeyedTrieWriter();
     storagePageReaderWriter = requireNonNull(writer);
     this.log = requireNonNull(log);
+    log.setLeafStore(writer.supportsSpilledWrites()
+        ? writer
+        : null);
     newRevisionRootPage = requireNonNull(revisionRootPage);
     this.storageEngineReader = requireNonNull(storageEngineReader);
     this.indexController = requireNonNull(indexController);
@@ -2495,13 +2498,21 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public boolean isAsyncFlushLogBoundaryReached() {
-    return log.liveEntryCount() >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT;
+    return log.liveEntryCount() >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT || isIndexLeafBoundaryReached();
+  }
+
+  /** Index leaves have the bound of record pages of a plain transaction in both modes (TXN-710). */
+  private boolean isIndexLeafBoundaryReached() {
+    return isStorageEpochBoundReached(log.parkableHOTLeafCount());
+  }
+
+  private boolean isStorageEpochBoundReached(final int pages) {
+    return pages >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT && pages >= storageEpochLogEntryCount();
   }
 
   @Override
   public boolean isStorageEpochLogBoundaryReached() {
-    final int live = log.liveEntryCount();
-    return live >= MAX_ASYNC_FLUSH_LOG_ENTRY_COUNT && live >= storageEpochLogEntryCount();
+    return isStorageEpochBoundReached(log.liveEntryCount()) || isIndexLeafBoundaryReached();
   }
 
   static boolean isAsyncFlushLogBoundaryReached(final int liveEntryCount) {
@@ -2596,6 +2607,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           recordPinnedTrieFullEpochState();
         }
         spillEligiblePinnedTriePages();
+        if (isIndexLeafBoundaryReached()) {
+          log.parkHOTLeaves();
+        }
       }
 
       injectAsyncFlushFault("prepare");

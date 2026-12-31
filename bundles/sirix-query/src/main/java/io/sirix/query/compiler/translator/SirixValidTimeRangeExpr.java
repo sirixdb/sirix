@@ -87,7 +87,7 @@ final class SirixValidTimeRangeExpr implements Expr {
         return null;
       }
       return array.len() == 0
-          ? new RoutedKeys(new long[0], source.getTrx().getRevisionNumber())
+          ? new RoutedKeys(new long[0], source.getTrxUnpositioned().getRevisionNumber())
           : ValidTimeIntervalIndex.routedKeys(indexed(source, ctx, tuple));
     } finally {
       SirixValidTimeScanExpr.releaseDocument(item);

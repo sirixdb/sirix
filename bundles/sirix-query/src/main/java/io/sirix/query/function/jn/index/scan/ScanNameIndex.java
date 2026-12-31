@@ -63,12 +63,22 @@ public final class ScanNameIndex extends AbstractScanIndex {
     if (indexDef == null) {
       throw new QueryException(SDBFun.ERR_INDEX_NOT_FOUND, "Index no %s for collection %s and document %s not found.",
           idx, document.getCollection().getName(),
-          document.getTrx().getResourceSession().getResourceConfig().getResource().getFileName().toString());
+          document.getTrxUnpositioned()
+                  .getResourceSession()
+                  .getResourceConfig()
+                  .getResource()
+                  .getFileName()
+                  .toString());
     }
     if (indexDef.getType() != IndexType.NAME) {
       throw new QueryException(SDBFun.ERR_INVALID_INDEX_TYPE,
           "Index no %s for collection %s and document %s is not a name index.", idx, document.getCollection().getName(),
-          document.getTrx().getResourceSession().getResourceConfig().getResource().getFileName().toString());
+          document.getTrxUnpositioned()
+                  .getResourceSession()
+                  .getResourceConfig()
+                  .getResource()
+                  .getFileName()
+                  .toString());
     }
 
     final String names = FunUtil.getString(args, 2, "$names", null, null, false);
@@ -76,6 +86,7 @@ public final class ScanNameIndex extends AbstractScanIndex {
         ? controller.createNameFilter(Set.of(names.split(";")))
         : null;
 
-    return getSequence(document, controller.openNameIndex(document.getTrx().getStorageEngineReader(), indexDef, filter));
+    return getSequence(document,
+        () -> controller.openNameIndex(document.getTrxUnpositioned().getStorageEngineReader(), indexDef, filter));
   }
 }

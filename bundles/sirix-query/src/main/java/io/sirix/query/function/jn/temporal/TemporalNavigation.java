@@ -95,7 +95,8 @@ final class TemporalNavigation {
    */
   static Sequence step(final QNm function, final Step step, final Sequence argument, final QueryContext context) {
     final JsonDBItem item = (JsonDBItem) requireStored(function, argument);
-    if (step == Step.NEXT && item.getTrx().getRevisionNumber() >= ImplicitRevisionResolver.forItem(context, item)) {
+    if (step == Step.NEXT
+        && item.getTrxUnpositioned().getRevisionNumber() >= ImplicitRevisionResolver.forItem(context, item)) {
       return null;
     }
     if (item instanceof TemporalJsonDBItem<?> temporal) {
@@ -177,7 +178,7 @@ final class TemporalNavigation {
     if (revision == 0) {
       return null;
     }
-    final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
+    final JsonNodeReadOnlyTrx rtx = item.getTrxUnpositioned().getResourceSession().beginNodeReadOnlyTrx(revision);
     return AbstractTemporalAxis.movedToOrClosed(rtx, item.getNodeKey())
         ? TemporalSirixJsonItemStream.materialize(item, rtx)
         : null;
@@ -188,7 +189,7 @@ final class TemporalNavigation {
    * (QRY-804), or {@code null} (empty) when the node does not exist there.
    */
   static @Nullable JsonItem itemIn(final JsonDBItem item, final int revision) {
-    final JsonNodeReadOnlyTrx rtx = item.getTrx().getResourceSession().beginNodeReadOnlyTrx(revision);
+    final JsonNodeReadOnlyTrx rtx = item.getTrxUnpositioned().getResourceSession().beginNodeReadOnlyTrx(revision);
     return AbstractTemporalAxis.movedToOrClosed(rtx, item.getNodeKey())
         ? JsonItemFactory.INSTANCE.getSequence(rtx, item.getCollection())
         : null;

@@ -4461,3 +4461,76 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.JsonHashingMutation"
+method = "addToParent"
+descriptor = "(JLjava/lang/Runnable;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [113]
+description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
+kind = "equivalent"
+checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
+justification = """TXN-709: the hash of a container after an import. The node comes from
+prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
+stored the count and the hash at once and for which persistRecord returns without a change, or the object
+that already stands in the records of the page, which persistRecord puts into the same place again. The
+record of a container does not grow past the inline limit, so no other storage of it depends on the call."""
+
+[[mutant]]
+class = "io.sirix.query.scan.ScanResult$GroupByResult"
+method = "slotOf"
+descriptor = "([BII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [52]
+description = "Replaced integer addition with subtraction"
+kind = "equivalent"
+checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
+justification = """QRY-206: the probe goes 31 slots back in place of 31 slots on. The number of slots is a power of two and
+31 is odd, so both directions visit every slot once before they repeat one. Every look-up, insert, merge and
+copy into a larger table goes through this method, so all of them walk the same way, and the chains have the same
+lengths on average. Only the order of the slots differs, which no result gives a meaning to."""
+
+# QRY-940: lines of the index routes that PIT reports as SURVIVED.
+[[mutant]]
+class = "io.sirix.query.compiler.expression.IndexExpr"
+method = "isAscending"
+descriptor = "(Ljava/util/List;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [24]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c956cad518396e6e87c605f3c2e7ccde84d519da"
+justification = """The two differ for two equal DeweyIDs next to each other only. An answer holds a node once: the
+node keys of a lookup are distinct, and so are the elements that they select, because an element has one
+array. A DeweyID names one node of a revision, so no two of them are equal."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
+method = "lookup"
+descriptor = "(Lio/brackit/query/compiler/AST;Lio/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker$Source;Lio/sirix/query/compiler/optimizer/walker/json/JsonCASStep$Comparison;Lio/sirix/query/compiler/optimizer/walker/json/JsonCASStep$Comparison;)Lio/brackit/query/compiler/AST;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [90]
+description = "replaced return value with null for io/sirix/query/compiler/optimizer/walker/json/JsonCASStep::lookup"
+kind = "equivalent"
+checked_at = "c956cad518396e6e87c605f3c2e7ccde84d519da"
+justification = """The only callers are the two returns of visit. If the node was replaced, the tree already holds the lookup and
+its properties are set before this line; Walker.walkInternal starts again at the same child for the lookup and goes
+on with the next one for null, and isBelowIndex refuses every change below a lookup. If the node was declined, null
+ends the walk below it: a chain of steps from a document and comparisons of steps with literals, in which
+no filter can stand."""
+
+[[mutant]]
+class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
+method = "visit"
+descriptor = "(Lio/brackit/query/compiler/AST;)Lio/brackit/query/compiler/AST;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [167]
+description = "replaced return value with null for io/sirix/query/compiler/optimizer/walker/json/JsonCASStep::visit"
+kind = "equivalent"
+checked_at = "c956cad518396e6e87c605f3c2e7ccde84d519da"
+justification = """The caller is Walker.walkInternal. If visit replaced the node, the tree already holds the lookup. With
+the lookup as result the walk starts again at the same child, which is the lookup now, and changes nothing in it:
+isBelowIndex refuses everything below. With null the walk goes on with the next child. If visit declined the
+node, rewrite returned it unchanged and null ends the walk below it: a chain of steps from a document and two
+comparisons of steps from the context item with literals, in which no filter can stand."""

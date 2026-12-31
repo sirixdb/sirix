@@ -49,6 +49,8 @@ required for 1.0**; module visibility is not the compatibility classification.
 
 - `io.sirix.access.ResourceConfiguration#getCacheIdentity()`
 - `io.sirix.access.ResourceConfiguration#startCacheIdentity()`
+- `io.sirix.query.SirixQueryContext#jsonItemPaths()`
+- `io.sirix.query.StructuredDBItem#getTrxUnpositioned()`
 
 ## Explicit type inventory (JAPI-101, JAPI-109)
 
@@ -2309,6 +2311,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.DerivedAggregateCatchUp;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.query.json.JsonItemPaths;
 import io.sirix.query.node.XmlDBStore;
 import java.time.Instant;
 import org.jspecify.annotations.Nullable;
@@ -2343,6 +2346,7 @@ import org.jspecify.annotations.Nullable;
 [stable] public Time getTime();
 [internal] public UpdateList getUpdateList();
 [stable] public boolean isBound(QNm);
+[undecided] public JsonItemPaths jsonItemPaths();
 [stable] public Sequence resolve(QNm) throws QueryException;
 [internal] public int resolveRevision(JsonResourceSession, Instant);
 [stable] public void setContextItem(Item);
@@ -2371,6 +2375,7 @@ import io.sirix.api.NodeReadOnlyTrx;
 [stable] public interface StructuredDBItem<R extends NodeReadOnlyTrx & NodeCursor> extends StructuredItem
 [stable] long getNodeKey();
 [stable] R getTrx();
+[undecided] default R getTrxUnpositioned();
 ```
 
 ### io.sirix.query.json.BasicJsonDBStore
@@ -2501,8 +2506,9 @@ import io.brackit.query.jdm.json.UpdatableJsonItem;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.StructuredDBItem;
 import io.sirix.query.json.JsonDBCollection;
-[stable] public interface JsonDBItem extends UpdatableJsonItem
+[stable] public interface JsonDBItem extends UpdatableJsonItem, StructuredDBItem<JsonNodeReadOnlyTrx>
 [stable] default void delete();
 [stable] JsonDBCollection getCollection();
 [stable] long getNodeKey();
@@ -3082,6 +3088,7 @@ import java.util.List;
 | `io.sirix.node.json.ObjectNamedNumberNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedNumberNode)` |
 | `io.sirix.node.json.ObjectNamedObjectNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedObjectNode)` |
 | `io.sirix.node.json.ObjectNamedStringNode` | none | expert | `io.sirix.api.visitor.JsonNodeVisitor#visit(ObjectNamedStringNode)` |
+| `io.sirix.query.json.JsonItemPaths` | none | undecided | `io.sirix.query.SirixQueryContext#jsonItemPaths()` |
 
 ### Library types
 
@@ -3523,6 +3530,7 @@ Import package: holds a listed type.
 - `io.sirix.query.json.JsonDBObject`
 - `io.sirix.query.json.JsonItemFactory`
 - `io.sirix.query.json.JsonItemIterator`
+- `io.sirix.query.json.JsonItemPaths`
 - `io.sirix.query.json.JsonObjectKeyDBArray`
 - `io.sirix.query.json.JsonObjectValueDBArray`
 - `io.sirix.query.json.JsonScanAxisFactory`

@@ -99,7 +99,7 @@ final class ValidTimeKeySequence extends AbstractSequence {
   }
 
   private JsonDBObject item(final long key) {
-    final var trx = document.getTrx();
+    final var trx = document.getTrxUnpositioned();
     if (!trx.moveTo(key) || !trx.isObject()) {
       throw new IllegalStateException("Valid-time index object is not readable: " + key);
     }
@@ -110,7 +110,7 @@ final class ValidTimeKeySequence extends AbstractSequence {
     if (!needsVerification(key)) {
       return true;
     }
-    final var trx = document.getTrx();
+    final var trx = document.getTrxUnpositioned();
     final long savedKey = trx.getNodeKey();
     try {
       return matches(item(key));
@@ -122,12 +122,12 @@ final class ValidTimeKeySequence extends AbstractSequence {
   }
 
   int revision() {
-    return document.getTrx().getRevisionNumber();
+    return document.getTrxUnpositioned().getRevisionNumber();
   }
 
   /** Close the reader of the document; for a caller that took the keys and drops the sequence. */
   void releaseDocument() {
-    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+    ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
   }
 
   long[] matchingKeys() {

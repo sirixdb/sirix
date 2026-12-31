@@ -278,6 +278,50 @@ exactly. If any value that contributes to a `sum` is a double, the query MUST be
 refused (N2), because the interpreter's sum of doubles depends on order. An empty selection MUST
 give `xs:integer` 0 for `sum` and `count` (N3).
 
+### QRY-206 — A grouping answers for any number of groups
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** sirix `ScanResult.GroupByResult`, `SirixVectorizedExecutor` `parallelGroupByCount`, `typedGroupKeyCounts`, `encodeTypedGroupKey`, `requireDenseGroupField`; `SirixTranslator` `withGenericCall`
+- **Verified by:** `GroupByManyValuesTest` (4,095 to 9,000 values, texts with a common beginning, compressed texts, distinct counts, joins, several fields), `GroupingAndMembershipPropertyTest` (random documents and revisions, all versioning types, against the interpreter), `MembershipBehindAggregatesTest`, `TypedGroupByDifferentialTest`; the table alone against a map, and the spread of its keys: `GroupTableTest`; compressed texts on every way to a text: `CompressedTextRoutesTest`, `CompressedFieldTextReadTest`; allocation: `GroupTableAllocationBudgetTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Groupings whose numeric keys the interpreter merges depending on their order (integers beside integral doubles from 2^53 on, decimals that collide with the double of another key, a stored -0.0) still end in an error of the route and not in the interpreter's answer, as `TypedGroupByDifferentialTest` fixes it. The result caches of an executor keep whole group results as long as the executor lives.
+
+A `group by` and a count of distinct values MUST end and MUST give the interpreter's rows for any number of
+distinct values that memory holds, in any number of group fields, for texts that share a beginning of any
+length and for texts a resource stores compressed. The key of a group is the text of the field, never its
+stored form.
+
+- A group key that is an array or an object, whatever it holds, MUST raise the interpreter's error. Its first
+  element is not the value of the field.
+- A record without a group field belongs to the group of the missing value. When the route cannot find those
+  records, it MUST refuse, and the interpreter answers.
+- The table of the groups MUST grow with the number of groups and not with the number of records. Counting a
+  record of an existing group allocates nothing. A new group allocates its text; a table of the text groups has
+  12 bytes per slot, doubles, and is never filled above three quarters.
+
+| groups of an 8-byte text | allocated by one worker's table | per group |
+|---|---|---|
+| 3,000 | 121,216 bytes | 40 |
+| 9,000 | 560,192 bytes | 62 |
+| 200,000 | 17,334,048 bytes | 86 |
+| one more record of an existing group | 0 bytes | — |
+
+### QRY-207 — A membership test decides alike in front of every result
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** sirix `SirixVectorizedExecutor` `loadFields`, `loadFieldsTypedGroups`, `loadArrayElements`, `arrayContainsAt`, `evalCompiled`, `CompiledPredicate.requireDecided`; `SirixTranslator` `withGenericCall`
+- **Verified by:** `MembershipBehindAggregatesTest` (sum, avg, min, max, both counts, groupings by one and two fields; elements that are no strings), `ArrayContainsScopeDifferentialTest.anElementTheInterpreterCannotCompareIsItsError`, `GroupingAndMembershipPropertyTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The other comparisons of the route (`$r.f eq "x"`, `$r.f gt 1`) still read a value of another type as missing, where the interpreter raises an error (`XPTY0004`, `FOTY0012`), and `where $r.f` selects only `true`, where the interpreter takes the effective boolean value of a number or a text (QRY-201). A maintainer decides whether queries that answer today shall raise that error. For the membership test this follows QRY-201: a `count` over `[3, "L"]` counted the record before and raises `XPTY0004` now. Counting such records in every result instead would keep those answers, and would break QRY-201.
+
+`some $g in $r.f[] satisfies $g eq "L"` MUST select the same records for `count`, `sum`, `avg`, `min`, `max`
+and `group by`, and these MUST be the records the interpreter selects.
+
+- An array that is missing or empty, and a `null` in it, match nothing.
+- An element that is a number, a boolean, an array or an object is an error of the interpreter unless an
+  element before it matches. The route MUST then refuse the whole query after its workers have ended, so that
+  the interpreter answers, also when the aggregated field occurs nowhere in the document.
+
 ## Requirements — scope, attribution and fallback
 
 ### QRY-301 — Scope proof from the path summary
@@ -925,6 +969,123 @@ result window (REST-219), and be refused by the read-only MCP tool, whose list a
 A query answered by the index MUST NOT read a record that its postings exclude, and MUST NOT read the
 bounds of a record whose interval the index holds exactly.
 
+## Requirements — items and their cursor
+
+### QRY-930 — An answer about an item does not depend on what was asked before
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `getTrx` of [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java) and [StructuredDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/StructuredDBItem.java); [AbstractScanIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/scan/AbstractScanIndex.java) of `jn:` and `xn:`; [LevelOrder.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/LevelOrder.java)
+- **Verified by:** [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [XmlSequencePassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/index/XmlSequencePassesTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java) (an index route does not move the cursor); [ItemsOfSeveralRevisionsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/ItemsOfSeveralRevisionsTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `sdb:level-order` gives the right siblings of its start node first; whether it should is not decided here.
+
+The items of a query that belong to one transaction share its cursor. A function that is given an item
+MUST answer for that item, whichever items were read, compared or navigated before: the transaction an
+item hands out stands on the item, unless the transaction is closed.
+
+A sequence that a function returns MUST give the same items on every pass over it, as long as no update
+lies between the passes. A pass opens what it uses up, such as an axis or the iterator of an index.
+
+Placing the cursor MUST NOT open a transaction or allocate.
+
+What does not depend on the cursor, such as the revision, the reader and the session of an item, MUST
+be read without placing it. A route that serves rows from an index MUST NOT go back to its document
+for each row.
+
+### QRY-931 — The path of an item names its place
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [JsonItemPaths.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonItemPaths.java); [GetPath.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetPath.java)
+- **Verified by:** [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [JsonItemPathsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonItemPathsTest.java) (cursor moves); [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [GetPathTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/GetPathTest.java); [GetPathNodeStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/GetPathNodeStoreTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. A query that asks for the elements of an array in no order at all still counts from the start of the array or from the element asked last, whichever is nearer. Choice: an array ends its path with `/[]`, as named arrays already did, so that the text without its numbers is the path an index definition uses. Ending it with the array's own name or position would be shorter, but `/a` would then be the array where a definition says `/a/[]`. The path a revision diff reports is not changed.
+
+`sdb:path` of a JSON item MUST be the steps from the root of its document to the item, in order:
+
+| Step | Text |
+|---|---|
+| the member with the name `n` of an object | `/n`, with the spelling of CONF-116 for the empty name |
+| the element at position `p` of an array, counted from 0 | `/[p]` |
+| the item itself, if it is an array | a last `/[]` |
+
+Hence the root array has the path `/[]`, its first element `/[0]`, and an array at position 4 of the
+member `t` the path `/t/[4]/[]`. Every element has a path, whatever its kind. The path is empty for a
+document, for the root of a document that is no array, and in a resource without a path summary.
+
+The position MUST be the one the element has in the revision of the item. Asking for the paths of all
+elements of an array in document order, or in the reverse order, MUST take a number of cursor moves
+linear in the number of elements.
+
+## Requirements — index routes
+
+### QRY-940 — An index gives what the scan gives
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
+- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and *Repeated names* below. Both could be closed by leaving more queries to the scan: the
+  first for every resource without DeweyIDs, the second for every path route.
+
+The optimizer MAY answer a path expression over a stored document, or a filter over one, from a CAS, PATH
+or NAME index. The answer MUST hold the items that the same query gives without the index, each as often,
+in every revision that has the index, for every versioning type.
+
+**Steps.** Such an expression is a chain of steps from `jn:doc` or `jn:open`: a member name, all elements
+of an array (`[]`) or one position of it. The variable of a `let` stands for its chain. The variable of a
+`for` does not: it is another item for each tuple. A step whose name or position is not a literal, and a
+`let` variable behind a `group by`, end the attempt.
+
+**Filters.** A CAS index serves `[?p op v]` and `[?p op v and p op w]`, where `p` is a chain of steps from
+`$$` that ends in a name, `v` and `w` are literals and `op` is `eq`, `lt`, `le`, `gt`, `ge` or its general
+form. With `and`, both sides MUST have the same `p`, the first a lower and the second an upper bound. Any
+other comparison, `ne` and `!=` with it, MUST be left to the scan. So MUST an order comparison with a truth
+value: the scan of this version takes `true` as the lower one, XQuery `false`. If `p` steps over all elements of an
+array, one element can meet the first bound and another one the second; general comparisons with two
+bounds are then left to the scan.
+
+**The item of an indexed value.** A member and its value are one node, and so are an array and the place
+it takes. Each step of a chain therefore is one move from a node to its parent, whatever the kinds of the
+nodes are. An indexed value belongs to the item as many moves above it as `p` has steps.
+
+**Errors.** Where the scan ends with an error because of an item that does not belong to the answer, for
+instance a text compared with a number, the index MAY answer without it (XQuery 3.1, 2.3.4). It MUST NOT
+answer with an item whose own test raises an error: it leaves the query to the scan. A negative position
+outside of its array MUST raise an error. If two items cause an error, either MAY be reported.
+
+**Null.** JSON null is lower than every other value (JSONiq 1.0, value comparisons), and no CAS index has it.
+An index of numbers records that it lacks a value, and its filters are left to the scan. For texts, a filter
+with an upper bound alone MUST be left to the scan unless the index has as many entries of
+the path class as the path summary counts nodes.
+
+**Order.** The items MUST come in document order if the resource stores DeweyIDs. If it does not, they
+MUST come by ascending node key. This is document order unless a node was inserted in front of an older
+one. A query that needs the order in such a document asks for it.
+
+**Repeated names.** If an object has a name twice, the first member counts. A CAS route MUST find this and
+leave the query to the scan. PATH and NAME routes give both members: to find it they would have to walk
+the members in front of each result, which is the work of the scan. JSONiq has no such objects.
+
+**Work.** For each posting the route MUST NOT move the cursor more often than once for each step between
+the indexed node and the first position that has to be checked, plus the moves that a position or the
+search for a repeated name needs.
+
+### QRY-941 — An index does not change an update
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java):`isUpdatedPlace`; [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
+- **Verified by:** [IndexUpdatesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexUpdatesPropertyTest.java); [IndexUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexUpdatesTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+`insert json`, `append json`, `delete json`, `replace json value of` and `rename json` MUST have the same effect with
+an index of any kind as without one, and MUST be refused in the same cases with the same error code.
+
+The target of `delete`, `replace` and `rename` is a place: a record and a member, or an array and a position. If the
+target ends in such a step, the optimizer MUST NOT replace the target as a whole, neither by a lookup nor by the empty
+sequence. It MAY look up the record or the array. The target of `insert` and `append` is a value, and a lookup MAY
+give it.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -956,6 +1117,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-202 | `RegionPredicatedAggregateDifferentialTest` rows E1–E9 | proposed |
 | QRY-203 | `RegionPredicatedAggregateDifferentialTest` rows T1–T8 | proposed |
 | QRY-204 | `RegionPredicatedAggregateDifferentialTest` rows N1–N3 | proposed |
+| QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableTest`; `CompressedTextRoutesTest`; `CompressedFieldTextReadTest`; `GroupTableAllocationBudgetTest` | partial |
+| QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |
 | QRY-303 | `RegionPredicatedAggregateSeamTest` | proposed |
@@ -979,6 +1142,10 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
+| QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
+| QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
+| QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
+| QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

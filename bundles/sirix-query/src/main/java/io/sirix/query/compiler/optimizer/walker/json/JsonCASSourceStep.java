@@ -118,7 +118,7 @@ public final class JsonCASSourceStep extends Walker {
 
   private static @Nullable AST sourceDocument(AST document, final ArrayDeque<QNm> names) {
     while (document.getType() == XQ.DerefExpr && document.getChildCount() == 2
-        && document.getChild(1).getValue() instanceof QNm field) {
+        && document.getChild(1).getType() == XQ.QNm && document.getChild(1).getValue() instanceof QNm field) {
       names.addFirst(field);
       document = document.getChild(0);
     }
@@ -163,8 +163,7 @@ public final class JsonCASSourceStep extends Walker {
       return null;
     }
     final AST field = node.getChild(1);
-    if (field.getType() != XQ.DerefExpr || field.getChildCount() != 2
-        || !(field.getChild(1).getValue() instanceof QNm)) {
+    if (field.getType() != XQ.DerefExpr || field.getChildCount() != 2 || field.getChild(1).getType() != XQ.QNm) {
       return null;
     }
     final AST reference = field.getChild(0);

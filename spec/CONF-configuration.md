@@ -344,6 +344,37 @@ resource can be read but not written.
 **Acceptance criteria.** A catalogue made by hand with every type reads back with its definitions and is
 what the writer emits for them. Each change of it that the paragraph above lists is refused.
 
+### CONF-116 — An empty member name in a JSON path
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonPathText.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/JsonPathText.java):`parse`, `print`, `chain`; [IndexDef.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexDef.java):`materializePath`, `readPath`; [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java):`resolvedLocalName`
+- **Verified by:** [JsonPathTextTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/JsonPathTextTest.java) (random paths printed and read back, alone and in a stored definition; texts that are refused); [EmptyMemberNameTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/EmptyMemberNameTest.java) (every query, index lookup and update on a document with empty names against the same document with an ordinary name, with each index kind and all four versioning types)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The key of an empty name in a NAME index is FMT-305. No stored byte changes for a path that could be used before: a definition with an empty name could not be created by a query, and one made through the Java API was read back as another path or not at all. Other names still have no form in a path: `*`, `.`, `..` and `[]`, a name that starts with `*`, `.` or `[]` where the parser takes these characters for a step, and one that ends with a backslash. The `nameIndex` parameter (REST-221) and the `nameIndexes` option refuse an empty name as they require; `jn:create-name-index` takes it. `sdb:path` and the paths of a diff are display text and write an empty name as nothing.
+
+An empty member name is a name like any other. A step of a JSON path whose name is empty MUST be written `.""`
+when another step follows, and MUST be written as nothing at the end of a path. A reader MUST take
+`.""` in both places. So for a member of the empty name
+
+| Path | Text |
+|---|---|
+| in each record of an array | `/[]/` |
+| anywhere | `//` |
+| `b` in the empty name, in each record | `/[]/.""/b` |
+| the elements of the array in the empty name | `/.""/[]` |
+
+`//b` stays the descendant `b`. A text with three slashes in a row has more than one meaning and MUST be refused. Every
+other text MUST keep its meaning and every path without an empty name its text.
+
+This holds for the paths given to the index functions, for the text of `path` and `projectionField` in an
+index catalogue (CONF-115) and for the paths a projection index records. A definition MUST read back with the
+same member names. No route may take an empty name for an array layer, for a descendant step or for the document.
+
+**Acceptance criteria.** A document with empty names answers every query, lookup and update as the same
+document with an ordinary name in their place, with and without an index of each kind.
+
 ### CONF-201 — Dispatcher queue and close defaults
 
 - **Level:** MUST
@@ -443,4 +474,5 @@ is a later CONF extension, not an implicitly frozen API.
 | CONF-113 | See [CONF-113 verification](#conf-113--settings-name-formats-not-code-or-places). | partial |
 | CONF-114 | See [CONF-114 verification](#conf-114--checksums-of-settings-files-and-index-catalogues). | partial |
 | CONF-115 | See [CONF-115 verification](#conf-115--the-names-of-an-index-catalogue). | partial |
+| CONF-116 | See [CONF-116 verification](#conf-116--an-empty-member-name-in-a-json-path). | partial |
 | CONF-201 | See [requirement mapping](#conf-201--dispatcher-queue-and-close-defaults). | partial |
