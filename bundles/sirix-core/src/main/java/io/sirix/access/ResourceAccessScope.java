@@ -79,8 +79,8 @@ public final class ResourceAccessScope {
     default void resourceCreated(final ResourceConfiguration resource) {}
 
     /**
-     * The caller is about to open a file or URL of the server that belongs to no database, for reading
-     * or writing. The default permits it.
+     * The caller is about to access a server file, directory or URL directly, rather than through the
+     * database API, for reading or writing. This includes database data files. The default permits it.
      *
      * @throws RuntimeException if the access is refused; the policy chooses the type
      */
