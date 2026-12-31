@@ -51,8 +51,10 @@ class ExactTextRouteTest {
             client.put(port, "localhost", "/db/$resource").putHeader("Content-Type", "application/json")
                 .putHeader("Accept", "application/json").sendBuffer(body).coAwait()
 
-        suspend fun insert(body: Buffer, target: String = "nodeId=1&insert=asFirstChild"): HttpResponse<Buffer> =
-            client.post(port, "localhost", "/db/data?$target").putHeader("Content-Type", "application/json")
+        suspend fun insert(
+            body: Buffer, target: String = "nodeId=1&insert=asFirstChild", resource: String = "data"
+        ): HttpResponse<Buffer> =
+            client.post(port, "localhost", "/db/$resource?$target").putHeader("Content-Type", "application/json")
                 .putHeader("Accept", "application/json").sendBuffer(body).coAwait()
 
         suspend fun upload(resource: String, body: Buffer): HttpResponse<Buffer> =
@@ -160,5 +162,21 @@ class ExactTextRouteTest {
         assertEquals(200, inserted.statusCode())
         assertTrue(inserted.getHeader("ETag")!!.trim('"').endsWith(".2"), inserted.getHeader("ETag"))
         assertSame("[\"foobar\",1]", get("data"))
+    }
+
+    @Test
+    @Verifies("TXN-921")
+    fun aScalarOfEveryKindIsInsertedWhereItWasAskedFor() = withServer {
+        for ((number, scalar) in listOf("\"a b\"", "\"\"", "0.10", "-7", "1E+400", "true", "false", "null").withIndex()) {
+            val resource = "data$number"
+            assertEquals(201, put(resource, Buffer.buffer("[1,2]")).statusCode())
+            // Node 1 is the array, 2 and 3 are its values.
+            assertEquals(200, insert(Buffer.buffer(scalar), "nodeId=1&insert=asFirstChild", resource).statusCode())
+            assertSame("[$scalar,1,2]", get(resource))
+            assertEquals(200, insert(Buffer.buffer(scalar), "nodeId=3&insert=asLeftSibling", resource).statusCode())
+            assertSame("[$scalar,1,$scalar,2]", get(resource))
+            assertEquals(200, insert(Buffer.buffer(" $scalar\n"), "nodeId=3&insert=asRightSibling", resource).statusCode())
+            assertSame("[$scalar,1,$scalar,2,$scalar]", get(resource))
+        }
     }
 }
