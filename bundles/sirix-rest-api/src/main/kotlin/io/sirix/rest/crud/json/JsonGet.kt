@@ -1,5 +1,7 @@
 package io.sirix.rest.crud.json
 
+import io.sirix.rest.crud.querySwitch
+import io.sirix.rest.crud.prettyPrints
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.oauth2.OAuth2Auth
@@ -51,11 +53,8 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         val stringBuilder = (out as OutputWrapper.StringBuilderWrapper).sb
 
         val jsonBody = queryBody(routingContext)
-        val includeNodeIdentity = routingContext.queryParam("nodeIdentity").firstOrNull()?.toBoolean()
-            ?: (jsonBody?.getValue("nodeIdentity") == true)
-        val includePlan = routingContext.queryParam("plan").firstOrNull()?.toBoolean()
-            ?: jsonBody?.getBoolean("plan")
-            ?: false
+        val includeNodeIdentity = querySwitch(routingContext, jsonBody, "nodeIdentity")
+        val includePlan = querySwitch(routingContext, jsonBody, "plan")
         val planStageStr = routingContext.queryParam("planStage").firstOrNull()
             ?: jsonBody?.getString("planStage")
             ?: "optimized"
@@ -182,7 +181,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         shape.requireCursorInSubtree(manager, revisions, nodeId)
 
         val withMetaData: String? = ctx.queryParam("withMetaData").getOrNull(0)
-        val prettyPrint: String? = ctx.queryParam("prettyPrint").getOrNull(0)
+        val prettyPrint = prettyPrints(ctx)
 
         val nextTopLevelNodes = shape.nextTopLevelNodes
         if (nextTopLevelNodes == null) {
@@ -221,7 +220,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
                 shape.maxChildren?.let { serializerBuilder.maxChildren(it) }
 
-                if (prettyPrint != null) {
+                if (prettyPrint) {
                     serializerBuilder.prettyPrint()
                 }
 
@@ -257,7 +256,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
             shape.maxChildren?.let { serializerBuilder.maxChildren(it) }
 
-            if (prettyPrint != null) {
+            if (prettyPrint) {
                 serializerBuilder.prettyPrint()
             }
 

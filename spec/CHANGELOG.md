@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [REST-230](REST-api.md#rest-230--a-switch-is-true-empty-or-false) and amend REST-214 and REST-405. Every
+  parameter that switches something on or off is read by one rule: `true` or empty is on, `false` is
+  off, anything else is 400. An XML answer is indented only with `prettyPrint`. No stored byte changes
+  its form.
+
 - Add [REST-227](REST-api.md#rest-227--a-body-or-a-format-the-route-cannot-take),
   [REST-228](REST-api.md#rest-228--the-plan-accompanies-the-result),
   [REST-229](REST-api.md#rest-229--logout-takes-what-login-issued) and

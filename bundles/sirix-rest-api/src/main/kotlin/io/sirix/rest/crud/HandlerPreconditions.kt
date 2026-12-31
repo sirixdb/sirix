@@ -35,7 +35,7 @@ fun requireLongField(name: String, value: Any): Long = when (value) {
     else -> throw IllegalArgumentException("$name must be a JSON integer but was ${jsonTypeOf(value)}")
 }
 
-private fun jsonTypeOf(value: Any): String = when (value) {
+internal fun jsonTypeOf(value: Any): String = when (value) {
     is String -> "a string"
     is Boolean -> "a boolean"
     is JsonObject -> "an object"

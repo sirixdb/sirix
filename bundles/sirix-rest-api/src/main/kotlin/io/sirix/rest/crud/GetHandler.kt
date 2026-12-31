@@ -56,6 +56,9 @@ class GetHandler(
         val query: String? = ctx.queryParam("query").getOrElse(0) {
             jsonBody?.getString("query")
         }
+        if (databaseName == null) {
+            requireQuerySwitches(ctx, jsonBody, "withResources", "prettyPrint")
+        }
 
         val acceptHeader = ctx.request().getHeader(HttpHeaders.ACCEPT) ?: "application/json"
 
@@ -132,6 +135,7 @@ class GetHandler(
 
     private suspend fun listDatabases(ctx: RoutingContext, context: Context) {
         val user = ctx.get<User>("user")
+        val withResources = requestedSwitch(ctx, "withResources") ?: false
         val hasGlobalView = RoleBasedAuthorization.create(AuthRole.VIEW.keycloakRole()).match(user)
 
         // ordered = false: read-only listing — don't serialize it behind every other blocking
@@ -166,8 +170,7 @@ class GetHandler(
                         }\""
                     )
 
-                    val withResources = ctx.queryParam("withResources")
-                    if (withResources.isNotEmpty() && withResources[0]!!.toBoolean()) {
+                    if (withResources) {
                         buffer.append(",")
                         emitResourcesOfDatabase(buffer, databaseName, databaseType)
                     }

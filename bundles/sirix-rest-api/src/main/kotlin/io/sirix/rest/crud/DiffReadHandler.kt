@@ -56,7 +56,7 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         respond(ctx, observer, Request(
             database, resource, nodeId, rootSide == "old",
             first ?: -1L, firstSide == "old", last ?: -1L, lastSide == "old", maxLevel, budget, runMin,
-            ctx.queryParam("prettyPrint").isNotEmpty()
+            prettyPrints(ctx)
         ))
     }
 

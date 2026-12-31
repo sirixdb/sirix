@@ -116,8 +116,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         val out = ByteArrayOutputStream()
                         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
 
-                        val serializer =
-                            serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+                        val serializer = serializerBuilder.buildAnswer(ctx)
 
                         // The serializer reads the revision this update published.
                         body = XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, intArrayOf(revision))

@@ -129,7 +129,8 @@ class ReadAnswerParityTest {
         }
         // A missing node is found before the shape of the body it would have.
         rows += "?nodeId=99&maxLevel=x" to "404 $ERROR null"
-        rows += "?withMetaData=anything&prettyPrint=anything" to served
+        rows += "?withMetaData=anything&prettyPrint" to served
+        rows += "?withMetaData=anything&prettyPrint=anything" to refused
         assertAnswers(rows.map { (query, answer) -> Row(format.path + query, mapOf("Accept" to format.contentType), answer) })
         // The refusal names what to correct (REST-209).
         runBlocking {

@@ -109,22 +109,28 @@ class QueryNodeIdentityTest {
     }
 
     @Test
-    fun urlOptionTakesPrecedenceAndOnlyTrueEnablesIdentity() = runBlocking {
+    @Verifies("REST-230")
+    fun urlOptionTakesPrecedenceAndEachCarrierHasItsOwnValues() = runBlocking {
         OfflineRestServer.withHttp(directory) { client, port ->
             create(client, port, "/shop/products", "[42]")
             val baseline = post(client, port, doc).bodyAsString()
-            for (value in listOf(false, "true", 1, JsonObject(), JsonArray(), null)) {
+            for (value in listOf(false, null)) {
                 val response = post(client, port, doc, JsonObject().put("nodeIdentity", value))
                 assertEquals(200, response.statusCode(), response.bodyAsString())
                 assertEquals(baseline, response.bodyAsString())
             }
-            for (value in listOf("false", "garbage", "")) {
-                val response = post(client, port, doc, JsonObject().put("nodeIdentity", true), value)
-                assertEquals(200, response.statusCode(), response.bodyAsString())
-                assertEquals(baseline, response.bodyAsString())
+            for (value in listOf("true", 1, JsonObject(), JsonArray())) {
+                val response = post(client, port, doc, JsonObject().put("nodeIdentity", value))
+                assertEquals(400, response.statusCode(), response.bodyAsString())
             }
-            val enabled = post(client, port, doc, JsonObject().put("nodeIdentity", false), "true")
-            assertIdentity(rest(enabled).getJsonObject(0), "shop", "products", 1)
+            val off = post(client, port, doc, JsonObject().put("nodeIdentity", true), "false")
+            assertEquals(baseline, off.bodyAsString())
+            val refused = post(client, port, doc, JsonObject().put("nodeIdentity", true), "garbage")
+            assertEquals(400, refused.statusCode(), refused.bodyAsString())
+            for (value in listOf("true", "")) {
+                val enabled = post(client, port, doc, JsonObject().put("nodeIdentity", false), value)
+                assertIdentity(rest(enabled).getJsonObject(0), "shop", "products", 1)
+            }
         }
     }
 

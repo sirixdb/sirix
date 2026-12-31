@@ -1,5 +1,6 @@
 package io.sirix.rest.crud.json
 
+import io.sirix.rest.crud.requestedSwitch
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
@@ -95,12 +96,12 @@ class JsonCreate(
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val hashKind = requestedHashKind(ctx)
                 val descendantCounts = requestedDescendantCounts(ctx)
-                val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+                val useDeweyIDs = requestedSwitch(ctx, "useDeweyIDs") ?: false
 
                 // Valid time configuration for bitemporal queries
                 val validFromPath = ctx.queryParam("validFromPath").getOrNull(0)
                 val validToPath = ctx.queryParam("validToPath").getOrNull(0)
-                val useConventionalValidTime = ctx.queryParam("useConventionalValidTime").getOrNull(0)?.toBoolean() ?: false
+                val useConventionalValidTime = requestedSwitch(ctx, "useConventionalValidTime") ?: false
 
                 val validTimeConfig = when {
                     useConventionalValidTime -> ValidTimeConfig.withConventionalPaths()
@@ -267,8 +268,7 @@ class JsonCreate(
             // the document and its indexes in one revision — as the JSONiq jn:store path does. The
             // valid-time part is a no-op when the resource has no valid-time configuration or the
             // index already exists; opt out with ?autoCreateValidTimeIndex=false.
-            val autoCreateValidTimeIndex =
-                ctx.queryParam("autoCreateValidTimeIndex").getOrNull(0)?.toBoolean() ?: true
+            val autoCreateValidTimeIndex = requestedSwitch(ctx, "autoCreateValidTimeIndex") ?: true
             CreationIndexes.createBeforeCommit(manager, wtx, databaseName, autoCreateValidTimeIndex, nameIndexFields)
             wtx.commit(commitMessage, commitTimestamp)
             return@use ImportedResource(wtx.revisionNumber - 1, wtx.maxNodeKey)

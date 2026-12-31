@@ -18,6 +18,8 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
 
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
+        // The route takes queries too, and declares their switches for both.
+        requireQuerySwitches(ctx, null, "prettyPrint")
 
         val body = ctx.body().asString() ?: ""
 

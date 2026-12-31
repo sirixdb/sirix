@@ -164,12 +164,8 @@ paths:
       parameters:
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/nodeIdentity'
-        - name: withResources
-          in: query
-          description: Include each database's resource names in the listing (ignored when a non-empty `query` is given).
-          schema:
-            type: boolean
-            default: false
+        - $ref: '#/components/parameters/withResources'
+        - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/plan'
@@ -247,6 +243,9 @@ paths:
       operationId: executeQuery
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/withResources'
+        - $ref: '#/components/parameters/prettyPrint'
       requestBody:
         required: true
         content:
@@ -669,6 +668,8 @@ paths:
         - $ref: '#/components/parameters/numberOfNodes'
         - $ref: '#/components/parameters/withMetaData'
         - $ref: '#/components/parameters/prettyPrint'
+        - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/snapshot'
@@ -716,10 +717,11 @@ paths:
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
-        `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
-        pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
-        node-key attributes).
+        `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
+        (XML supports `maxLevel`, `nodeId`, `withMetaData` and `prettyPrint`
+        and is written in the RESTful `rest:item` wrapping with `rest:id`
+        node-key attributes; without `prettyPrint` the document in it holds
+        exactly the stored content).
       operationId: getResource
       parameters:
         - $ref: '#/components/parameters/query'
@@ -825,6 +827,7 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -841,12 +844,14 @@ paths:
           schema: { type: string }
         - name: useConventionalValidTime
           in: query
-          description: 'EXPERIMENTAL (JSON only): use the conventional validFrom/validTo field names for bitemporal queries.'
+          description: 'EXPERIMENTAL (JSON only): use the conventional validFrom/validTo field names for bitemporal queries. `true` or an empty value turns it on, `false` off; anything else is a 400.'
           schema: { type: boolean, default: false }
+          allowEmptyValue: true
         - name: autoCreateValidTimeIndex
           in: query
-          description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision).'
+          description: 'EXPERIMENTAL (JSON only): auto-create the valid-time interval index when a valid-time configuration is set (data and index land in one revision). `true` or an empty value turns it on, `false` off; anything else is a 400.'
           schema: { type: boolean, default: true }
+          allowEmptyValue: true
         - name: nameIndex
           in: query
           description: 'JSON only (REST-221): repeatable; each value names one object field that gets a name index restricted to it, built in the same transaction as the document, so the revision that stores the document also stores its indexes. An empty or repeated value, or the parameter on an XML body, is a 400 and nothing is created or changed. A replacement builds exactly the indexes its request names.'
@@ -975,6 +980,8 @@ paths:
       operationId: updateOrQueryResource
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/plan'
+        - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
@@ -1276,8 +1283,9 @@ paths:
           schema: { type: integer, format: int64 }
         - name: include-data
           in: query
-          description: Flat list only. Embed serialized subtree data for inserts/replaces of structural nodes.
+          description: Flat list only. Embed serialized subtree data for inserts/replaces of structural nodes. `true` or an empty value turns it on, `false` off; anything else is a 400.
           schema: { type: boolean, default: false }
+          allowEmptyValue: true
         - name: nodeId
           in: query
           description: Tree only. Root of the tree; absent or 0, the root value of the document.
@@ -1447,8 +1455,18 @@ components:
         Include database, resource and nodeKey in each stored node's JSON query result wrapper,
         including in paged results. On the `POST` routes, the first URL value takes precedence
         over the JSON body member.
-        Only true enables it (case-insensitive in the URL). XML ignores this option.
+        `true` or an empty value turns it on, `false` off; anything else is a 400.
+        It has no effect on an XML answer.
       schema: { type: boolean, default: false }
+      allowEmptyValue: true
+    withResources:
+      name: withResources
+      in: query
+      description: |
+        Include each database's resource names in the listing. `true` or an empty value turns it on, `false` off; anything else is a 400.
+        It has no effect when a non-empty `query` is given.
+      schema: { type: boolean, default: false }
+      allowEmptyValue: true
     revision:
       name: revision
       in: query
@@ -1578,8 +1596,14 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: write each member and element on its own line, indented by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
-      schema: { type: string }
+      description: |
+        Indent the answer by two spaces per nesting level, each member, element
+        or node on its own line. Without it nothing is added: an XML answer
+        holds exactly the stored content. `true` or an empty value turns it on, `false` off; anything else is a 400.
+        It has no effect on a record page (`nextTopLevelNodes`), on the result of
+        a query with JSON output, on the flat diff list, and on the JSON answer
+        of a creation or an update.
+      schema: { type: boolean, default: false }
       allowEmptyValue: true
     startResultSeqIndex:
       name: startResultSeqIndex
@@ -1596,14 +1620,16 @@ components:
       in: query
       description: |
         EXPERIMENTAL (queries, JSON output only): wrap the result as
-        `{"results": …, "plan": …}` with the compiled query plan. Only `true`
-        enables it (case-insensitive). Ignored without `query`, where the route
+        `{"results": …, "plan": …}` with the compiled query plan.
+        `true` or an empty value turns it on, `false` off; anything else is a 400.
+        Without effect without `query`, where the route
         answers its ordinary database listing or resource body, and on the XML
         output path, which answers the plain result envelope. A window of the
         result (`startResultSeqIndex`) is wrapped with the plan of the whole
         query. On the `POST` routes, the first
         URL value wins over a `plan` body member.
       schema: { type: boolean, default: false }
+      allowEmptyValue: true
     planStage:
       name: planStage
       in: query
@@ -1661,15 +1687,17 @@ components:
         creation; a replacement through `PUT` takes the supplied or default
         value and does not inherit the replaced resource's. `false` cannot be
         combined with `hashType=ROLLING` (400), because node hashes require
-        descendant counts. Any value other than `true` or `false` is a 400.
+        descendant counts. `true` or an empty value turns it on, `false` off; anything else is a 400.
       schema:
         type: boolean
         default: true
+      allowEmptyValue: true
     useDeweyIDs:
       name: useDeweyIDs
       in: query
-      description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features).
+      description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features). `true` or an empty value turns it on, `false` off; anything else is a 400.
       schema: { type: boolean, default: false }
+      allowEmptyValue: true
 
   responses:
     BadRequest:
@@ -1850,7 +1878,7 @@ components:
         nodeIdentity:
           type: boolean
           default: false
-          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Only a JSON boolean true enables it in the body.
+          description: Include database, resource and nodeKey for stored JSON result nodes. The URL parameter takes precedence. Any other JSON type is refused with 400.
         startResultSeqIndex:
           type: integer
           format: int64
@@ -1871,7 +1899,7 @@ components:
         plan:
           type: boolean
           default: false
-          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only).'
+          description: 'EXPERIMENTAL: include the compiled query plan in the response (JSON output only). Any other JSON type is refused with 400.'
         planStage:
           type: string
           enum: [parsed, optimized, both, candidates]

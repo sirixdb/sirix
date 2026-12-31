@@ -1,5 +1,6 @@
 package io.sirix.rest
 
+import io.sirix.rest.crud.requireSwitches
 import io.netty.handler.codec.http.HttpHeaderValues
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.vertx.core.Future
@@ -443,12 +444,13 @@ class SirixVerticle : CoroutineVerticle() {
         post("/:database")
             .consumes("multipart/form-data")
             .handler {
-                // REST-216, REST-214, REST-221, REST-212: an unsupported hash kind, an unsupported
-                // descendantCounts value, a nameIndex this route cannot serve and a precondition it
+                // REST-216, REST-214, REST-230, REST-221, REST-212: an unsupported hash kind, an unsupported
+                // value of a switch, a nameIndex this route cannot serve and a precondition it
                 // can bind to none of the resources its uploads may replace are refused before the
                 // body handler stages a single upload file. requestedDescendantCounts validates the
                 // hash kind first.
                 requestedDescendantCounts(it)
+                requireSwitches(it, "useDeweyIDs")
                 requireNoNameIndexes(it)
                 requireNoPreconditionHeader(it.request(), "a bulk creation of resources from an upload")
                 multipartBodyHandler.handle(it)

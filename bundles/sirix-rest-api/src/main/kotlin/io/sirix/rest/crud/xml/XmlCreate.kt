@@ -1,5 +1,6 @@
 package io.sirix.rest.crud.xml
 
+import io.sirix.rest.crud.requestedSwitch
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.access.DatabaseType
 import io.sirix.rest.crud.openDatabaseOrRefuse
@@ -54,7 +55,7 @@ class XmlCreate(
             }.use { database ->
                 val hashKind = requestedHashKind(ctx)
                 val descendantCounts = requestedDescendantCounts(ctx)
-                val useDeweyIDs = ctx.queryParam("useDeweyIDs").getOrNull(0)?.toBoolean() ?: false
+                val useDeweyIDs = requestedSwitch(ctx, "useDeweyIDs") ?: false
                 val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
                 val resConfigOf: (String) -> ResourceConfiguration = { name ->
                     ResourceConfiguration.Builder(name)
@@ -128,7 +129,7 @@ class XmlCreate(
     ): Buffer {
         val out = ByteArrayOutputStream()
         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
-        val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+        val serializer = serializerBuilder.buildAnswer(routingContext)
 
         return XmlSerializeHelper().serializeXml(
             serializer, out, routingContext, manager, intArrayOf(revision)

@@ -259,6 +259,24 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
   | `Accept` naming only the format the resource does not store | 500 | 406 |
   | `Accept` without JSON on `/history`, `/diff`, `/pathSummary` | 404 | 406 |
   | `/history`, `/diff` of an absent database or resource | 500 | 404 |
+* **One rule for every switch**
+  ([REST-230](../spec/REST-api.md#rest-230--a-switch-is-true-empty-or-false)). It covers `prettyPrint`,
+  `nodeIdentity`, `plan`, `withResources`, `include-data`, `descendantCounts`, `useDeweyIDs`,
+  `useConventionalValidTime` and `autoCreateValidTimeIndex`: `true` or an empty value is on, `false` is
+  off, anything else is 400 and names the parameter. What a client sees differently:
+
+  | Request | Before | Now |
+  |---|---|---|
+  | `prettyPrint=false` | indented | not indented |
+  | `prettyPrint=1`, or any other value | indented | 400 |
+  | `?plan`, `?nodeIdentity`, `?withResources`, `?include-data`, `?useDeweyIDs`, `?useConventionalValidTime` without a value | off | on |
+  | `?autoCreateValidTimeIndex` without a value | off | on |
+  | `?descendantCounts` without a value | 400 | on |
+  | `TRUE` for a switch other than `descendantCounts` | on | 400 |
+  | `FALSE`, `0`, `1`, `yes` for such a switch | off | 400 |
+  | `"plan"` in a query body with a value that is no boolean | 500 | 400 |
+  | `"nodeIdentity"` in a query body with a value that is no boolean | off | 400 |
+  | an XML answer without `prettyPrint` | indented | the stored content, nothing added |
 
 * **`plan=true` wraps a windowed result too** ([REST-228](../spec/REST-api.md#rest-228--the-plan-accompanies-the-result)).
   A client that sent both and read `rest` from the top level reads it from `results` now.

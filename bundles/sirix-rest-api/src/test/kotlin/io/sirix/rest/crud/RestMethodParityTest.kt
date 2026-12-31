@@ -111,8 +111,8 @@ class RestMethodParityTest {
                 .map { DescendantCountRestSupport.resolve(document, it!!)["name"] as String }.toSet()
         }
         val get = parameters("get")
-        // A query's result is not HEAD's to shape.
-        val result = setOf("nodeIdentity", "plan", "planStage")
+        // A query's result is not HEAD's to shape; its switches are declared because GET refuses their other values.
+        val result = setOf("planStage")
         assertTrue(get.containsAll(result))
         assertEquals(get - result, parameters("head"))
     }

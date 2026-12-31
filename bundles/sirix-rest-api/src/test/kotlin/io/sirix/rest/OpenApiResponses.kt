@@ -130,7 +130,7 @@ internal object OpenApiResponses {
     }
 
     /** Whether the query result carries the compiled plan (REST-228). */
-    private fun planWrapped(parameters: Map<String, String>): Boolean = parameters["plan"].toBoolean()
+    private fun planWrapped(parameters: Map<String, String>): Boolean = parameters["plan"].let { it == "true" || it == "" }
 
     /**
      * How many revisions the request serializes, or null when the URI does not say: the timestamp

@@ -68,6 +68,7 @@ class DiffHandler(
 
         val observer = DiffReadObservers.lookup(ctx)
         try {
+            requireSwitches(ctx, "include-data", "prettyPrint")
             val format = ctx.queryParam("format").firstOrNull()
             require(format == null || format == "tree") { "format must be tree, or absent for the flat list" }
             if (format == "tree") {
@@ -129,7 +130,7 @@ class DiffHandler(
             val maxDepth = ctx.queryParam("maxDepth").firstOrNull()?.let { requireLongParam("maxDepth", it) }
             // include-data controls whether full subtree data is included for inserts
             // Default is false (compact mode) for scalability with large resources
-            val includeData: Boolean = ctx.queryParam("include-data").getOrNull(0)?.toBoolean() ?: false
+            val includeData: Boolean = requestedSwitch(ctx, "include-data") ?: false
 
             val isConsecutive = secondRevisionNumber - 1 == firstRevisionNumber
             val isFiltered = startNodeKey != null || maxDepth != null

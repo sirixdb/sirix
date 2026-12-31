@@ -44,6 +44,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         val query: String? = ctx.queryParam("query").getOrElse(0) {
             jsonBody?.getString("query")
         }
+        requireQuerySwitches(ctx, jsonBody, "prettyPrint")
         // Database open + resource-session open + revision(-timestamp) resolution are blocking
         // I/O (file reads, uber-page load, per-revision lookups). Run the whole request on a
         // worker pool — previously this ran on the Vert.x event loop (only the query evaluation

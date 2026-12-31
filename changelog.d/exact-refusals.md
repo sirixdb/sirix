@@ -10,3 +10,9 @@ section: Changed
   an `Accept` that names only the other format answers 406. See
   [REST-203](spec/REST-api.md#rest-203--serialization-revision-selection) and
   [REST-227](spec/REST-api.md#rest-227--a-body-or-a-format-the-route-cannot-take).
+- **Breaking: one rule for every switch of the REST server.** `prettyPrint`, `nodeIdentity`, `plan`,
+  `withResources`, `include-data`, `descendantCounts`, `useDeweyIDs`, `useConventionalValidTime` and
+  `autoCreateValidTimeIndex` are on for `true` and for an empty value (`?prettyPrint`) and off for
+  `false`; anything else answers 400 and names the parameter. `prettyPrint=false` used to indent. XML
+  is answered as it is stored, and indented only with `prettyPrint`. See
+  [REST-230](spec/REST-api.md#rest-230--a-switch-is-true-empty-or-false).

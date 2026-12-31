@@ -54,15 +54,8 @@ class GetHandlerFormatTest {
         assertEquals(200, response.statusCode(), response.bodyAsString())
         assertEquals(XML, response.getHeader("Content-Type"))
         assertEquals(
-            """
-            <rest:sequence xmlns:rest="https://sirix.io/rest">
-              <rest:item>
-                <book rest:id="1" lang="fr">
-                  <title rest:id="3">Time travel</title>
-                </book>
-              </rest:item>
-            </rest:sequence>
-            """.trimIndent(),
+            "<rest:sequence xmlns:rest=\"https://sirix.io/rest\"><rest:item><book rest:id=\"1\" lang=\"fr\">" +
+                "<title rest:id=\"3\">Time travel</title></book></rest:item></rest:sequence>",
             response.bodyAsString()
         )
     }

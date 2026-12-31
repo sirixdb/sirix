@@ -29,6 +29,7 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
 
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
+        requireQuerySwitches(ctx, null, "prettyPrint")
 
         // ordered = false, as for GET: a read does not wait for the other blocking work of the server.
         ctx.vertx().executeBlocking({ head(databaseName, ctx, resource) }, false).coAwait()

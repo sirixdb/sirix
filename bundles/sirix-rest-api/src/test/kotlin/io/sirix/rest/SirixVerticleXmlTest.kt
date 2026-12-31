@@ -82,14 +82,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -135,7 +135,7 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 httpResponse = client.headAbs("$server$serverPath?nodeId=3").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -175,8 +175,7 @@ class SirixVerticleXmlTest {
                 }
 
                 val expectDiffString = """
-                            <rest:sequence xmlns:rest="https://sirix.io/rest">
-                            let ${"$"}doc := xn:doc('database','resource1', 1)
+                            <rest:sequence xmlns:rest="https://sirix.io/rest">let ${"$"}doc := xn:doc('database','resource1', 1)
                             return (
                               insert nodes <xml>foo<bar/></xml> as first into sdb:select-item(${"$"}doc, 3)
                             )
@@ -215,14 +214,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -290,14 +289,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -351,7 +350,7 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val url = "$server$serverPath?nodeId=3&insert=asFirstChild"
 
@@ -396,13 +395,13 @@ class SirixVerticleXmlTest {
                                 </xml>
                               </rest:item>
                             </rest:sequence>
-                        """.trimIndent()
+                        """.withoutIndentation()
 
                 testContext.verify {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
-                            .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
+                            .replace(" rest:revisionTimestamp=\"[^\"]*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
                 }
@@ -429,14 +428,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -508,14 +507,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -553,7 +552,7 @@ class SirixVerticleXmlTest {
                             <bar rest:id="3"/>
                           </rest:item>
                         </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 httpResponse = client.postAbs(server).putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -567,7 +566,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
-                            .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
+                            .replace(" rest:revisionTimestamp=\"[^\"]*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
                 }
@@ -596,7 +595,7 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <xml>
@@ -605,7 +604,7 @@ class SirixVerticleXmlTest {
                       <baz/>
                       <foobar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -649,7 +648,7 @@ class SirixVerticleXmlTest {
                             <baz rest:id="4"/>
                           </rest:item>
                         </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 httpResponse =
                     client.getAbs("$server$serverPath?query=%2Fdescendant::*&startResultSeqIndex=1&endResultSeqIndex=3")
@@ -663,7 +662,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
-                            .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
+                            .replace(" rest:revisionTimestamp=\"[^\"]*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
                 }
@@ -690,14 +689,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       <foo/>
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -738,7 +737,7 @@ class SirixVerticleXmlTest {
                             <bar rest:id="3"/>
                           </rest:item>
                         </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
 
                 httpResponse =
@@ -752,7 +751,7 @@ class SirixVerticleXmlTest {
                     assertEquals(200, httpResponse.statusCode())
                     val result =
                         httpResponse.bodyAsString()!!.replace("\r\n", System.getProperty("line.separator"))
-                            .replace(" rest:revisionTimestamp=\"(?!\").*\"".toRegex(), "")
+                            .replace(" rest:revisionTimestamp=\"[^\"]*\"".toRegex(), "")
                     assertEquals(expectedResult.replace("\n", System.getProperty("line.separator")), result)
                     testContext.completeNow()
                 }
@@ -779,14 +778,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -840,7 +839,7 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val url = "$server$serverPath?nodeId=3&insert=asFirstChild"
 
@@ -882,14 +881,14 @@ class SirixVerticleXmlTest {
                         </xml>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <xml>
                       foo
                       <bar/>
                     </xml>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -973,7 +972,7 @@ class SirixVerticleXmlTest {
                         </p:a>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 val xml = """
                     <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -990,7 +989,7 @@ class SirixVerticleXmlTest {
                       </b>
                       oops3
                     </p:a>
-                """.trimIndent()
+                """.withoutIndentation()
 
                 val credentials = json {
                     obj(
@@ -1034,7 +1033,7 @@ class SirixVerticleXmlTest {
                         </p:a>
                       </rest:item>
                     </rest:sequence>
-                    """.trimIndent()
+                    """.withoutIndentation()
 
                 httpResponse = client.getAbs("$server$serverPath?maxLevel=2").putHeader(
                     HttpHeaders.AUTHORIZATION
@@ -1056,6 +1055,9 @@ class SirixVerticleXmlTest {
             }
         }
     }
+
+    /** The documents are laid out for the reader; neither they nor the answers are indented (REST-226). */
+    private fun String.withoutIndentation(): String = lines().joinToString("") { it.trim() }
 
     private suspend fun VertxTestContext.verifyCoroutine(block: suspend () -> Unit) = coroutineScope {
         launch(coroutineContext) {
