@@ -1416,8 +1416,7 @@ public final class ProjectionIndexBuilder {
   /**
    * Generic pruned descent: walk from docRoot, descending only into subtrees whose pathNodeKey is an
    * ancestor of any root PCR (pre-computed from PathSummary). When a descendant matches a root
-   * pathNodeKey, process it as a record — either as an array whose children are rows, or as a
-   * single-record itself.
+   * pathNodeKey, select rows using the membership contract documented on this class.
    *
    * <p>
    * Cost bound: O(ancestor-depth + records + record-field-walk) — independent of the total document

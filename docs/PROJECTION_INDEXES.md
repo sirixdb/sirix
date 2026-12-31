@@ -39,10 +39,8 @@ field presence for other element kinds, and revision maintenance contract is
 [TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
 A root with no matching array can be created as an empty projection.
 
-Queries whose semantics cannot be established from the maintained rows use the document.
-If maintenance marks a projection unavailable, rebuild it by calling
-`jn:drop-projection-index`, committing the drop, calling `jn:create-projection-index` and
-committing again. Older revisions retain their own projection state.
+For an unavailable projection, follow the explicit rebuild procedure under
+[Building during the load](#building-during-the-load-one-pass).
 
 ## Creating a projection
 

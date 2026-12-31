@@ -224,7 +224,7 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   private final boolean bulkSkipsNamedKinds;
   private final boolean arrayElementRoot;
 
-  /** Root PCRs of the record set; empty ⇒ conservative mode (everything relevant). */
+  /** Root PCRs of the record set; new matches are learned by {@link #classifyUnseenPcr(long)}. */
   private LongOpenHashSet rootPcrs;
   /** Warm cache: pathNodeKeys known to affect this projection. */
   private LongOpenHashSet relevantPcrs;
