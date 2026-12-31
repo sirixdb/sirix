@@ -90,7 +90,7 @@ reader for all ways in, so the table has one column.
 | Attribute default from the internal subset | kept as an attribute |
 | Line break or tab written in an attribute value | changed to a space: XML 1.0, 3.3.3 |
 | Line break or tab as a character reference in an attribute value | kept |
-| Namespace declarations, used or not, `xmlns=""` | kept, in their order |
+| Namespace declarations, used or not, `xmlns=""` | kept, in their order; the nodes of `bit:parse` hold them by prefix |
 | Line endings CR LF and CR | changed to LF: XML 1.0, 2.11 |
 | `<p></p>` and `<p/>` | the same element |
 | Encoding of a file or a REST body | as the document declares |
