@@ -76,6 +76,19 @@ final class RowHashSpreadTest {
     requireSpread("paths with ten classes", 1_000, 2_048, classes);
   }
 
+  /** The fields of a shape table are looked up for every new shape. */
+  @Test
+  void fieldsOfAShapeTableStartApart() {
+    final BitSet paths = new BitSet();
+    final BitSet classes = new BitSet();
+    for (int i = 0; i < 1_000; i++) {
+      paths.set(ShapeStore.slotOf(ShapeStore.keyOf(1 + i, 3), 2_048));
+      classes.set(ShapeStore.slotOf(ShapeStore.keyOf(10 + i / 10, 1 + i % 10), 2_048));
+    }
+    requireSpread("paths", 1_000, 2_048, paths);
+    requireSpread("paths with ten classes", 1_000, 2_048, classes);
+  }
+
   @Test
   void shapesThatDifferInOneFieldStartApart() {
     final long[] shape = ShapeFixture.named(1).longs();

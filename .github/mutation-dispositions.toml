@@ -3871,10 +3871,10 @@ class = "io.sirix.page.row.RowRecords"
 method = "parse"
 descriptor = "(Lio/sirix/page/row/RowRecords;Ljava/lang/foreign/MemorySegment;[I)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [73]
+indexes = [82]
 description = "replaced boolean return with true for io/sirix/page/row/RowRecords::parse"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """This return belongs to the method for a whole page, which only RowPageEncoder.encodeAgain calls, with the
 images that RowRecords.write gave for a page that RowPageDecoder has read completely. The decoder has
 refused every value, kind, revision and link that has no exact image, so each record parses and the
@@ -3995,10 +3995,10 @@ class = "io.sirix.page.row.ShapeStore"
 method = "copy"
 descriptor = "(III)Lio/sirix/page/row/ShapeStore;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [76]
+indexes = [152]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The mutant enters shape keptShapes into the index of the copy before that shape is there. A copy has room
 for at least one shape more, so the arrays are long enough. The index only says where to look: a shape is
 found when its number is below the number of visible shapes and its hash and every field are equal. The
@@ -4079,15 +4079,17 @@ class = "io.sirix.access.trx.page.ResourceShapes"
 method = "read"
 descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/io/Reader;Lio/sirix/access/ResourceConfiguration;)Lio/sirix/page/row/ShapeTable;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [81]
+indexes = [97]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The two differ only for a table that was read with as many shapes as the newest one in memory and is not
 that table. Every page of a shape table adds at least one shape to the one before it, so two tables of
 one history never have the same size, and tables of a history that was cut off are forgotten at the
-truncation. The table with the size of the newest one is the newest one, and kept(head) has returned it
-before."""
+truncation. The table with the size of the newest one is the newest one. kept(head) has returned it before, or
+another table has taken its place there; then the table that was read has the same segments and takes its
+shapes from the newest one or from the table that those came from, and so does every table after it,
+whichever of the two is remembered."""
 
 [[mutant]]
 class = "io.sirix.page.row.RowPage"
@@ -4202,10 +4204,10 @@ class = "io.sirix.page.row.RowSizeBound"
 method = "addNumbers"
 descriptor = "([J[I[BI)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [70]
+indexes = [72]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "656387290f35606ef2a65166692cacd19f3ad5c7"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The table is searched from the place of the key until an equal key or a free place. The mask is a power of
 two less one, so stepping back visits every place as stepping on does, and all steps of one page go the same
 way. The table is cleared for each page and has twice as many places as it can get columns. A column is
@@ -4852,3 +4854,93 @@ kind = "equivalent"
 checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The offset is the place of a byte times 8 there, so the low three bits are 0 and nothing is shifted either
 way. The offsets behind it, which do not start at a whole byte, are read by another line."""
+
+# FMT-605: the totals of a part of one chunk, read where the chunk is stored.
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [773]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: a sum column wider than 64 bits holds the upper bits behind the lower 64. width > 64
+becomes >= 64, which differs only for a column of exactly 64 bits; the mutant then adds a field of 0
+bits to the upper word. TemporalAggregatePacking.fieldAt masks such a field to 0 and refuses it only if
+it starts behind the end of the chunk, but it starts where the column ends, and the length of the part
+was checked before. Answer, refusals and allocation are the same, and at this single width the mutant
+makes one extra constant-time step, the load of an empty field from the chunk already read."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "descend"
+descriptor = "(JLjava/util/List;J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [23]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: a node begins with its identity and two links, and one load gives all three where they fit
+into 64 bits. headBits <= 64 becomes < 64, which differs only for a head of exactly 64 bits; the mutant then
+loads the identity alone and the link afterwards, as for wider heads, and both give the same values. The
+link starts inside the head, and the fields of the asked vectors, read before it, start behind the head, so
+no other chunk is read. At this single width the mutant makes one extra constant-time step for a
+node, the load of the link from a chunk already read."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "locate"
+descriptor = "([BJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [164]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-604: a part of up to 2,048 bytes is one chunk. bytes <= CHUNK_BYTES becomes <, which differs only
+for a part of exactly 2,048 bytes; the mutant then takes the count from chunkCount(2048) - 1, which is
+the same 0. No chunk is read, and at this single length the mutant makes one extra constant-time step,
+the division in chunkCount."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "vector"
+descriptor = "(JI)Lio/sirix/index/aggregate/TemporalAggregateParts$Vector;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [28]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-605: the start and the size of a vector lie next to each other, and one load gives both where
+they fit into 64 bits. startWidth + sizeWidth <= 64 becomes < 64, which differs only for a sum of exactly 64;
+the mutant then loads the size and, unless it is 0, the start, as for wider pairs, and gets the same two
+values. Both fields start at or behind the start of the one load, inside its 64 bits. At this single width
+the mutant makes one extra constant-time step for a vector, a second load."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "<init>"
+descriptor = "(II[Z[Z)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.IncrementsMutator"
+indexes = [51]
+description = "Changed increment from 1 to -1"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: withExtrema counts the lanes that keep extrema and is read in two places, both of which only
+compare it with 0. Counting down gives 0 for no such lane and a negative number for 1 to 16 lanes, so
+both comparisons have the same result for every declaration. The layout, the bytes and the work are
+the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "([BI)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: beyond says by how many bytes a word of lengths would pass the end of the lengths. beyond <= 0
+becomes < 0, which differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals
+start, so the mutant loads the same word and shifts it by 0. The result is the same after one load
+in either form."""

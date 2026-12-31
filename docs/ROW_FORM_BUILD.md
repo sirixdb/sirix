@@ -1238,7 +1238,7 @@ The scans were written before the packed columns, and the packed columns before 
 ### For the sessions whose branches are part of this one
 
 This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`e310232c1`), the
-joined format with main (`43d70d7c9`), the storage base (`da3445c25`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
+joined format with main (`43d70d7c9`), the storage base (`6182f4cbf`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
@@ -1347,6 +1347,25 @@ numbers as texts, decimals, each once with values that differ and once with thre
 Nothing chooses a form for these stores. At the end `StoredForms`, the scanner of the corpus, reads the stored bytes, and the test fails unless the store has slotted
 pages, row pages, a shape table, overflow texts and all nine forms of a text column. A store whose records have order labels has no rows (FMT-265), and
 the test asks it only for the rest. `-Dsirix.history.seed=N` gives other histories.
+
+### The last proof, with the storage base and its account of large values
+
+At `1a4834890`, with new seeds from 830001 on; each line of the table is one or more processes with a heap of 1.5 to 2 GB. The product code of the row form is the same on the head,
+but for a method of `ShapeStore` that a test can call now.
+
+| Histories | Processes | Tests | Failed |
+|---|---:|---:|---:|
+| `WholeFormatHistoryDifferentialTest`: every index kind, four versioning types | 10 | 160 | 0 |
+| `StoredHistoryDifferentialTest`, `StoredValueHistoryDifferentialTest`, `StoredXmlHistoryTest`, one of the processes with 300 records and 15 steps | 5 | 280 | 0 |
+| `StoredHistoryPowerLossTest`, three power losses for each history | 2 | 128 | 0 |
+| `RowScanValuesConformanceTest` with 12 histories: scans against the model | 1 | 4 | 0 |
+| `ModelHistoryConformanceTest`: each form of a page, 1 to 8 revisions to restore, power loss at every write | 12 | 2,316 | 0 |
+
+Two of the 30 processes failed first, both because the test had asked for something that its random input did not have ([write-up](postmortems/history-without-a-large-text.md)); every
+revision was equal to the model in both. The inputs were repaired, and the two ran again with the same seeds.
+
+At `3b71c9272` seven of these processes ran once more with a limit of 12,000 bytes for the large values that stay in memory (MEM-204), so that they leave it all the time: 594 tests, none failed.
+Large values were given up 780,535 times and read again, and at the end no byte was charged that no page held.
 
 ### Forms that a test chooses
 
