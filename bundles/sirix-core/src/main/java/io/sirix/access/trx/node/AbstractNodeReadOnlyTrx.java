@@ -308,18 +308,18 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    */
   private void holdPageOfFirstRecord(final N documentNode, final NodeStorageEngineReader reader) {
     final KeyValueLeafPage page = reader.getCurrentPage();
-    if (page == null || !(documentNode instanceof FlyweightNode root) || !root.isBound()) {
+    if (page == null) {
       return;
     }
     final RowPage rows = page.rows();
     if (rows != null) {
-      // The record is a late copy of a row. The cursor stands on that row itself, as after a move.
+      // The record is a late copy of a row, which is bound to no page. The cursor stands on that row itself, as after a move.
       rowRecord = new RowRecord();
       if (!rows.isPageOf(currentNodeKey) || moveOnRows(currentNodeKey, page, rows) != RECORD_BOUND) {
         return;
       }
     } else {
-      if (!root.isBoundTo(page.getSlottedPage())) {
+      if (!(documentNode instanceof FlyweightNode root) || !root.isBoundTo(page.getSlottedPage())) {
         return;
       }
       singletonByKindId[currentNodeKind.getId() & 0xFF] = documentNode;

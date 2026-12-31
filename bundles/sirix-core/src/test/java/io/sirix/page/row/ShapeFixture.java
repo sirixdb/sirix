@@ -267,7 +267,10 @@ public final class ShapeFixture {
 
   /** Read a shape through the interface that a page reader uses. */
   static Shape shape(final ShapeTable table, final int number) {
-    final long[] longs = table.entries();
+    return shape(table, table.entries(), number);
+  }
+
+  private static Shape shape(final ShapeTable table, final long[] longs, final int number) {
     final List<Entry> entries = new ArrayList<>();
     int values = 0;
     for (int recordIndex = 0, at = table.firstLong(number); recordIndex < table.records(number); recordIndex++,
@@ -294,8 +297,9 @@ public final class ShapeFixture {
   /** Every shape of a table. */
   public static List<Shape> shapes(final ShapeTable table) {
     final List<Shape> shapes = new ArrayList<>(table.size());
+    final long[] longs = table.entries(); // once, for it looks at every shape
     for (int number = 0; number < table.size(); number++) {
-      shapes.add(shape(table, number));
+      shapes.add(shape(table, longs, number));
     }
     return shapes;
   }

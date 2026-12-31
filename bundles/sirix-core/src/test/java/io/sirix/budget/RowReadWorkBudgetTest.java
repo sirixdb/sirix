@@ -243,6 +243,24 @@ final class RowReadWorkBudgetTest {
     }
   }
 
+  /** A new cursor holds the page of the document root. A move on that page looks no page up, a move to another looks one up. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aNewCursorHoldsThePageItStandsOn(final VersioningType versioning) throws Exception {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(rows(versioning));
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+      work(() -> {
+        for (int level = 0; level < 3; level++) {
+          assertTrue(cursor.moveToFirstChild());
+        }
+        return cursor;
+      }).assertZero(EngineWorkCounters.ROW_PAGE_LOOKUPS, "moves on the first page")
+        .assertZero(EngineWorkCounters.ROW_LONG_WAYS, "a row has each of them");
+      work(() -> cursor.moveTo(KEY)).assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS, 1, "a move to another page");
+    }
+  }
+
   /** The same in a document whose pages need two levels above them, with pages of either half and with one that is not there. */
   @Test
   void aPageInMemoryIsFoundAtOnceUnderTwoLevels() throws Exception {
