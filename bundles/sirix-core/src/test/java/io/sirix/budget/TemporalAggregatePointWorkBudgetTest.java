@@ -8,6 +8,9 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
+import java.lang.foreign.ValueLayout;
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
@@ -95,6 +98,76 @@ final class TemporalAggregatePointWorkBudgetTest {
       series.read(random, 17_900 * DAY, 21_000 * DAY, 300);
     }
     return series.work();
+  }
+
+  /**
+   * A read that asks for no extrema takes the totals of a part of one chunk where the store lends
+   * it, also where the part has no row at the coordinate: the chunk is not copied and nothing is
+   * allocated for it. Five parts of one chunk each, lent from memory outside the heap; a copy of the
+   * smallest of them for every fifth read would allocate more than the limit.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void totalsOfLentChunksAreReadWithoutACopy() {
+    final TemporalAggregateParts parts = parts(new TemporalAggregateSpec.Lane(1, -1, TemporalAggregateSpec.SUM),
+        new TemporalAggregateSpec.Lane(2, -1, TemporalAggregateSpec.SUM));
+    final SplittableRandom random = new SplittableRandom(605);
+    final MemorySegment[] lent = new MemorySegment[5];
+    final long[] ids = new long[lent.length];
+    long smallest = Long.MAX_VALUE;
+    for (int part = 0; part < lent.length; part++) {
+      final TemporalAggregateParts.Builder builder = parts.builder();
+      for (int row = 0; row < 24; row++) {
+        change(builder, random);
+      }
+      final byte[] stored = builder.encode(part == 0);
+      assertEquals(1, TemporalAggregateParts.chunkCount(stored.length));
+      assertTrue(stored.length < 2048, "A full chunk is not read where it is stored");
+      smallest = Math.min(smallest, stored.length);
+      lent[part] = Arena.ofAuto().allocate(stored.length);
+      MemorySegment.copy(stored, 0, lent[part], ValueLayout.JAVA_BYTE, 0, stored.length);
+      ids[part] = part;
+    }
+    final TemporalAggregateParts.PointReader reader = parts.reader(new TemporalAggregateParts.LendingStore() {
+      @Override
+      public byte[] read(final long part, final int chunk) {
+        throw new AssertionError("No chunk is copied for totals of parts of one chunk");
+      }
+
+      @Override
+      public MemorySegment lend(final long part) {
+        return lent[(int) part];
+      }
+
+      @Override
+      public boolean lentIsStored() {
+        return true;
+      }
+    });
+    final long all = TemporalAggregateParts.ALL_LANES;
+    final int reads = 2_000;
+    final long[] points = new long[reads];
+    for (int at = 0; at < reads; at++) {
+      // Every second coordinate lies before the first endpoint of every part, which has no row there.
+      points[at] = at % 2 == 0
+          ? (18_000 + random.nextLong(3_400)) * DAY
+          : random.nextLong(17_000) * DAY;
+    }
+    long answers = 0;
+    for (int at = 0; at < reads; at++) {
+      answers += reader.point(ids, points[at], null, all, all, 0).count();
+    }
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final long before = threads.getCurrentThreadAllocatedBytes();
+    long again = 0;
+    for (int at = 0; at < reads; at++) {
+      again += reader.point(ids, points[at], null, all, all, 0).count();
+    }
+    final long allocated = threads.getCurrentThreadAllocatedBytes() - before;
+    assertEquals(answers, again);
+    assertTrue(answers > 0, "The reads find rows");
+    assertTrue(allocated < reads * smallest / 5,
+        allocated + " bytes for " + reads + " reads of five parts; the smallest part has " + smallest + " bytes");
   }
 
   private static void change(final TemporalAggregateParts.Builder builder, final SplittableRandom random) {

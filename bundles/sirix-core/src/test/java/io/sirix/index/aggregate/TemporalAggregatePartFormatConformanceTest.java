@@ -986,6 +986,44 @@ final class TemporalAggregatePartFormatConformanceTest {
     assertEquals(0, delta.point(id, 9).count());
   }
 
+  /**
+   * A vector or a candidate that breaks a rule is refused by the read that reads it. A read that was
+   * not asked for the extrema of its lane answers, so it has not looked at it.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aPointReadReadsNoVectorAndNoCandidateItWasNotAskedFor() {
+    final List<Lane> lanes = List.of(EXTREMA, EXTREMA);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final long first = 1;
+    final long second = 2;
+    final long[] id = {1};
+    // One node whose two vectors have one entry of eight bits each in a table of sixteen: links of one
+    // bit, then for each lane five bits of the start and one of the size. The second vector starts at
+    // bit 8, and in the damaged part at bit 16, behind the table.
+    final String start = HexFormat.of()
+                                  .formatHex(TemporalAggregatePartImage.header(1, 8, 2,
+                                      List.of(0, 0, 0, 0, 0, 0, 1, 8, 0, 1, 8, 0),
+                                      numbers(0, 1, 16, 0, 0, 0, 0, 1, 0, 0, 0, 0)));
+    final TemporalAggregateParts.PointReader whole = parts.reader(store(hex(start + "80280000")));
+    assertEquals(0, whole.point(id, 15).count());
+    final TemporalAggregateParts.PointReader vector = parts.reader(store(hex(start + "80300000")));
+    assertThrows(IllegalStateException.class, () -> vector.point(id, 15));
+    assertThrows(IllegalStateException.class, () -> vector.point(id, 15, null, 0, 0, second));
+    assertEquals(0, vector.point(id, 15, null, 0, 0, first).count());
+    // Candidates: the second candidate of the second lane ends before it begins.
+    final List<Change> changes =
+        List.of(new Change(10, 20, List.of(7L, 70L), 1), new Change(12, 40, List.of(9L, 90L), 1));
+    final TemporalAggregatePartImage image = TemporalAggregatePartImage.of(8, lanes, changes, false);
+    image.candidates.get(1).set(1, new Candidate(2, 1, 90, 1));
+    final TemporalAggregateParts.PointReader candidate = parts.reader(store(image.encode()));
+    assertThrows(IllegalStateException.class, () -> candidate.point(id, 15));
+    assertThrows(IllegalStateException.class, () -> candidate.point(id, 15, null, 0, 0, second));
+    final AggregateSummary answer = candidate.point(id, 15, null, 0, 0, first);
+    assertEquals(7, answer.min(0));
+    assertEquals(9, answer.max(0));
+  }
+
   private static TemporalAggregatePartImage treeImage() {
     return TemporalAggregatePartImage.of(8, List.of(ALL),
         List.of(new Change(10, 20, List.of(7L), 1), new Change(12, 40, List.of(9L), 1)), true);
@@ -1149,6 +1187,17 @@ final class TemporalAggregatePartFormatConformanceTest {
         TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, Long.MIN_VALUE, 2, 2, 0, 0, 0, 0, 0));
     refused(coordinates, 255);
     refusedByTotals(coordinates);
+    // The base may be the end of the domain, where an interval can end: no coordinate has a row then.
+    // One beyond it is refused.
+    final byte[] atTheEnd =
+        TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, 256, 2, 2, 0, 0, 0, 0, 0));
+    assertEquals(0, point(parts, 255, atTheEnd).count());
+    assertEquals(0, parts.point(store(atTheEnd), new long[] {1}, 255, null, 1, 1, 0).count());
+    assertEquals(0, parts.point(lending(atTheEnd), new long[] {1}, 255, null, 1, 1, 0).count());
+    final byte[] beyondTheEnd =
+        TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, 257, 2, 2, 0, 0, 0, 0, 0));
+    refused(beyondTheEnd, 255);
+    refusedByTotals(beyondTheEnd);
     final byte[] identities =
         TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(0, 1, 0, 0, 0, 0, 0, 0, Long.MIN_VALUE, 0, 0));
     refused(zeros(identities, 2));
@@ -1170,8 +1219,12 @@ final class TemporalAggregatePartFormatConformanceTest {
           ? 0
           : limits[octet]);
       final List<BigInteger> numbers = numbers(1, 1, 0, 0, 2, 2, 0, 0, 1, 0, 0);
-      assertEquals(1, point(parts, 15,
-          zeros(TemporalAggregatePartImage.header(1, 8, 1, octets(octet, limits[octet]), numbers), bits)).count());
+      final byte[] atLimit =
+          zeros(TemporalAggregatePartImage.header(1, 8, 1, octets(octet, limits[octet]), numbers), bits);
+      assertEquals(1, point(parts, 15, atLimit).count());
+      // The limits are the same for a read of totals, which takes them without opening the part.
+      assertEquals(1, parts.point(store(atLimit), new long[] {1}, 15, null, 1, 1, 0).count(), "octet " + octet);
+      assertEquals(1, parts.point(lending(atLimit), new long[] {1}, 15, null, 1, 1, 0).count(), "octet " + octet);
       for (final int above : new int[] {limits[octet] + 1, 127, 128, 129, 255}) {
         if (above > limits[octet]) {
           final long needed = bits == 2
@@ -1382,6 +1435,8 @@ final class TemporalAggregatePartFormatConformanceTest {
       final Node root = identity.nodes.getFirst();
       identity.nodes.set(0, new Node(id, root.left(), root.right(), root.vectors()));
       refused(identity.encode());
+      // A fold reads the identity of every node.
+      refusedByFold(identity.encode());
     }
   }
 
