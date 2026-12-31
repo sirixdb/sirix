@@ -170,10 +170,9 @@ class KotlinJsonStreamingShredder(
             } catch (e: Throwable) {
                 // Ensure bulk insert is disabled even on error
                 try { internalTrx.setBulkInsertion(false) } catch (_: Exception) {}
-                // Nobody receives any more: a full channel would keep the request paused, and a client
-                // that sends its whole body before it reads would never see the answer.
+                // Nobody receives any more. The parser pauses the request at a full channel, and a client that
+                // sends its whole body before it reads would never see the answer; a closed one takes the rest.
                 channel.close(e)
-                resumeProducer()
                 throw e
             }
         }.onSuccess {
