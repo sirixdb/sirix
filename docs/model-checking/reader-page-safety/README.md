@@ -84,6 +84,7 @@ Every run without an error covered all states within its bounds; the bounds are 
 |---|---|
 | The two tests of F4 and F5 are enabled, so the build of this branch is red until they are repaired; the branch with the repairs of F1 to F3 does not have them | disabled tests keep it green, and the faults are easily forgotten |
 | The hunt for a wrong answer after a session close runs 2,000 closes by default and more with `-Dsirix.sessionClose.rounds` | about 40 seconds in every build for a consequence of a fault that a faster test already shows |
+| The search for damage in another database (F4) runs only with `-Dsirix.sessionClose.neighbourSeconds` | minutes in every build for a consequence that `SessionCloseDuringWriteTest` shows the cause of in a second |
 | The harness lives here, not among the tests | it would be compiled with them, but would have to run and be maintained in every build |
 | Write-ups in `docs/postmortems` and lessons come with the repairs, so F4 and F5 have none yet | one now would describe a repair that nobody has chosen |
 

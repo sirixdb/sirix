@@ -46,7 +46,9 @@ not know that and goes on writing into it. By then the memory may belong to some
 | Model | `WriterClose`: `MC_hunt_writer_foreign` violates `NoForeignWrite`, `MC_hunt_writer_neighbour` violates `NeighbourStoresItsOwn` |
 | Test | [SessionCloseDuringWriteTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringWriteTest.java): a frame that a new owner has cleared is written by the closed writer; close 8 on the classes of main. The control, a writer that has stopped, passes |
 | Requirement | TXN-504 (no memory is freed that a worker still reaches), JAPI-104 (closing one session changes nothing for another), TXN-505 |
-| Harm to others | NEIGHBOUR_RESULT |
+| Data loss | Yes, in **another** database, whose own writer did nothing wrong. Seven runs found it, three of them on the classes of main, after 774 to 126,282 closes. Twice, both on main, the commit was wrong without an error: `1000134` for `1000130` after 4,513 closes, and the node with `1000104` after 1,163. Three times the committed revision could not be read, and twice a transaction of the other database failed. Read again with nothing else running and the caches emptied, three of three damaged commits were still damaged, so the store on disk is |
+| Test for it | [SessionCloseNeighbourDatabaseTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseNeighbourDatabaseTest.java), on demand with `-Dsirix.sessionClose.neighbourSeconds=500`. Its control, closes after the writer stopped, ran 500 seconds without a fault on both versions |
+| Also seen | The close itself can fail with a `ConcurrentModificationException`, because the writer changes the log while the close walks over it |
 | Harm to its own document | None: the work is discarded, and a commit cannot be torn, because it holds the lock that the close takes (`MC_writer_commit`) |
 | Needs | A session shared by two threads and closed while the other still writes, for example a shutdown that closes the session under a running import. JAPI-104 allows sharing the session |
 | On main | Yes |

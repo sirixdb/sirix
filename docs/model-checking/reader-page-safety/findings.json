@@ -37,7 +37,8 @@
   ],
   "test": "io.sirix.access.trx.node.SessionCloseDuringWriteTest",
   "wrongAnswer": true,
-  "dataLoss": "NEIGHBOUR_RESULT",
+  "dataLoss": "a commit of another database is damaged, at times silently: seen in seven runs, three of them on main",
+  "dataLossTest": "io.sirix.access.trx.node.SessionCloseNeighbourDatabaseTest",
   "onMain": true,
   "status": "open"
  },
@@ -65,7 +66,7 @@
   "dataLoss": "none seen",
   "onMain": true,
   "status": "repaired",
-  "repairedBy": "0298525488af0199aad76cd658304bcb21348b5e"
+  "repairedBy": "0298525488af0199aad76cd658304bcb21348b5e, de16edbcce56bb32cb0fed83a0c02cc13cc4380d"
  },
  {
   "id": "F1",
