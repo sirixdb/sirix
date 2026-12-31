@@ -16,5 +16,9 @@
 - Regression test: `MembershipBehindAggregatesTest`: 7 of the first 11 queries failed before.
   `GroupingAndMembershipPropertyTest` compares random documents and revisions with the interpreter for all
   versioning types.
+- Follow-up: four cases of `ArrayContainsScopeDifferentialTest` and `ArrayContainsPredicateTest` expected a count
+  over arrays with numbers, objects or arrays in front of a match, where the interpreter raises an error. They were
+  not among the suites run for the first commit and failed after it. QRY-201 forbids a result where the interpreter
+  raises an error, so the cases now use elements it can decide, or expect its error.
 - Lesson: an operator that is added to one evaluator is compared in front of every kind of result
   ([lesson](../lessons.d/groupings-and-membership.md)).
