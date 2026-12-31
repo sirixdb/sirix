@@ -1,17 +1,15 @@
 ---- MODULE TraceWriter ----
-EXTENDS WriterClose, Timebox
+EXTENDS WriterGate, Timebox
 P == {"writer", "closer"}
-\* A change is many writes in the code.  One that overlaps the close may fail at any of them, also after
-\* the write that the model shows.
-GiveUp == wpc \in {"check", "page", "write"} /\ cpc # "idle" /\ wpc' = "stop"
-          /\ UNCHANGED <<owner, bytes, lock, state, wf, ops, wstored, foreign>> /\ WRest
-TraceNext == \/ Starts("writer", P) /\ WBegin
-             \/ busy["writer"] /\ (WCheck \/ WPage \/ WWrite \/ GiveUp) /\ UNCHANGED timebox
-             \/ busy["writer"] /\ (IF Event("writer").ret = 1 THEN wpc = "idle" ELSE wpc = "stop" \/ (wpc = "idle" /\ cpc # "idle"))
+TraceNext == \/ Starts("writer", P) /\ WBegin /\ kind' = Event("writer").op
+             \/ busy["writer"] /\ WGoesOn /\ UNCHANGED timebox
+             \/ busy["writer"] /\ pc["writer"] = (IF Event("writer").ret = 1 THEN "idle" ELSE "refused")
                 /\ Ends("writer") /\ UNCHANGED vars
-             \/ Starts("closer", P) /\ (IF Event("closer").op = "close" THEN CLock ELSE NTake)
-             \/ busy["closer"] /\ (CFree \/ CFlag) /\ UNCHANGED timebox
-             \/ busy["closer"] /\ cpc = "end" /\ Ends("closer") /\ UNCHANGED vars
+             \/ Starts("closer", P) /\ (IF Event("closer").op = "close" THEN CBegin ELSE NTake)
+             \/ busy["closer"] /\ pc["closer"] # "idle" /\ CGoesOn /\ UNCHANGED timebox
+             \/ busy["closer"] /\ Event("closer").op = "close" /\ Ends("closer") /\ UNCHANGED vars
+                /\ pc["closer"] = (IF Event("closer").ret = 1 THEN "end" ELSE "idle")
+             \/ busy["closer"] /\ Event("closer").op = "take" /\ Ends("closer") /\ UNCHANGED vars
 FinalMatches == (nf # None /\ bytes[nf] = "writer") = Final.changed /\ (state = "closed") = Final.closed
 TraceVars == <<vars, timebox>>
 TraceInit == Prepare /\ Init /\ TimeboxInit(P)

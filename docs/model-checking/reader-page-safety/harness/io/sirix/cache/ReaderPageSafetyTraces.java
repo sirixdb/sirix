@@ -6,12 +6,15 @@ package io.sirix.cache;
 import io.sirix.JsonTestHelper;
 import io.sirix.JsonTestHelper.PATHS;
 import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.DatabaseNotifications;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixThreadedException;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.cache.HOTLookupCache;
 import io.sirix.index.hot.cache.HOTLookupKey;
@@ -24,12 +27,14 @@ import io.sirix.page.OverflowPage;
 import io.sirix.page.OverflowTraceAccess;
 import io.sirix.page.PageReference;
 import io.sirix.page.StoredOverflowPages;
+import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -627,7 +632,7 @@ public final class ReaderPageSafetyTraces {
     JsonTestHelper.deleteEverything();
   }
 
-  // ------------------------------------------------------------------------------ WriterClose
+  // ------------------------------------------------------------------------------- WriterGate
 
   private void writerClose() throws Exception {
     JsonTestHelper.deleteEverything();
@@ -640,20 +645,23 @@ public final class ReaderPageSafetyTraces {
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     record("writer", 300, recorder -> {
       final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+      final DatabaseNotifications notifications = ((InternalResourceSession<?, ?>) session).getNotifications();
       final JsonNodeTrx writer = session.beginNodeTrx();
-      writer.moveToDocumentRoot();
-      writer.moveToFirstChild();
       for (int insert = 0; insert < 300; insert++) {
-        writer.insertNumberValueAsFirstChild(insert).moveToParent();
+        change("change", writer);
       }
       final Map<String, TraceRecorder.Script> scripts = new LinkedHashMap<>();
+      final String[] changes = new String[4];
+      for (int i = 0; i < changes.length; i++) {
+        changes[i] = CHANGES[random.nextInt(CHANGES.length)];
+      }
       scripts.put("writer", log -> {
-        for (int insert = 0; insert < 4; insert++) {
-          if (log.record("insert", 0, () -> {
+        for (final String change : changes) {
+          if (log.record(change, 0, () -> {
             try {
-              writer.insertNumberValueAsFirstChild(7).moveToParent();
+              change(change, writer);
               return 1;
-            } catch (final RuntimeException | AssertionError refused) {
+            } catch (final IllegalStateException refused) {
               return 0;
             }
           }) == 0) {
@@ -661,15 +669,28 @@ public final class ReaderPageSafetyTraces {
           }
         }
       });
-      final int[] pauses = {random.nextInt(200), random.nextInt(200)};
+      final int delay = random.nextInt(20_000);
+      final Duration patience = Duration.ofNanos(1 + random.nextInt(100_000));
       final List<MemorySegment> frames = new ArrayList<>();
       // One thread, because the other owner takes the frames that the close has just given back.
       scripts.put("closer", log -> {
-        pause(pauses[0]);
-        log.record("close", 0, () -> {
-          session.close();
-          return 1;
+        pause(delay);
+        notifications.setCloseTimeout(patience);
+        final int closed = log.record("close", 0, () -> {
+          try {
+            session.close();
+            return 1;
+          } catch (final SirixThreadedException timedOut) {
+            return 0;
+          }
         });
+        if (closed == 0) {
+          notifications.setCloseTimeout(Duration.ofSeconds(60));
+          log.record("close", 0, () -> {
+            session.close();
+            return 1;
+          });
+        }
         log.record("take", 0, () -> {
           for (int size = 4 << 10; size <= 256 << 10; size *= 2) {
             for (int i = 0; i < 8; i++) {
@@ -691,6 +712,34 @@ public final class ReaderPageSafetyTraces {
     });
     JsonTestHelper.closeEverything();
     JsonTestHelper.deleteEverything();
+  }
+
+  private static final String[] CHANGES = {"change", "change", "load", "shred", "commit"};
+
+  private static void change(final String kind, final JsonNodeTrx writer) {
+    if (kind.equals("shred")) {
+      // A read beside a close may fail in any way, so the move takes the lock; the load takes it again itself.
+      writer.runLocked(() -> {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+      });
+      new JsonShredder.Builder(writer, JsonShredder.createStringReader("[1,2,3]"), InsertPosition.AS_FIRST_CHILD)
+          .build().call();
+      return;
+    }
+    writer.runLocked(() -> {
+      if (kind.equals("commit")) {
+        writer.commit();
+        return;
+      }
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      if (kind.equals("load")) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,2,3]"), JsonNodeTrx.Commit.NO);
+      } else {
+        writer.insertNumberValueAsFirstChild(7);
+      }
+    });
   }
 
   // -------------------------------------------------------------------------------- MiniPages

@@ -73,6 +73,11 @@ run on; `acquireSlotOrWait` parks for a bounded time and tries again. Faults are
 | `NeighbourStoresItsOwn` | WriterClose | safety | JAPI-104, TXN-201 |
 | `CommitIsWhole` | WriterClose | safety | TXN-505: the close does not tear a commit |
 | `CloseEnds` | WriterClose | progress | the close gets the lock from a writer that goes on |
+| `NoForeignWrite`, `NeighbourStoresItsOwn`, `CommitIsWhole` | WriterGate | safety | TXN-506, TXN-504, TXN-505, JAPI-104, with loads, background commits and a repeated close |
+| `OneInside` | WriterGate | safety | TXN-506: a change, a timed commit and a close never run at once |
+| `NoTrace` | WriterGate | safety | TXN-506 clause 3: a wait that is over holds up nobody |
+| `RefusedForGood` | WriterGate | safety | TXN-506 clause 4: after the close no change begins |
+| `CloseEnds` | WriterGate | progress | TXN-506 clause 3: the close gets its turn |
 | `NoOldEntry` | MiniPages | safety | TXN-201 after a truncation |
 | `Accounted`, `Balanced`, `AsksOnce` | MiniPages | safety | MEM-104, MEM-201: a page is mapped or retired, guards balance, one page asks once for its leaf |
 | `SweepEnds` | MiniPages | progress | the sweep gets every stripe lock |

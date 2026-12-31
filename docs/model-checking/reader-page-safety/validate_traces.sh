@@ -10,5 +10,6 @@ dir=$(cd "$1" && pwd); shift
 plain=$(mktemp -d); trap 'rm -rf "$plain"' EXIT
 for name in "$@"; do
   if [ -f "$dir/$name.ndjson" ]; then cp "$dir/$name.ndjson" "$plain"; else gzip -dc "$dir/$name.ndjson.gz" > "$plain/$name.ndjson"; fi
+  [ -s "$plain/$name.ndjson" ] || { echo "Trace_$name: no traces in $dir" >&2; exit 1; }
   TRACE_FILE="$plain/$name.ndjson" WORKERS=1 "$here/run_tlc.sh" "${logs[@]}" "Trace_$name"
 done

@@ -27,20 +27,23 @@
   "model": "WriterClose",
   "configurations": [
    "MC_hunt_writer_foreign",
-   "MC_hunt_writer_neighbour"
+   "MC_hunt_writer_neighbour",
+   "MC_hunt_gate_change"
   ],
   "property": "NoForeignWrite, NeighbourStoresItsOwn",
   "requirements": [
    "TXN-504",
    "JAPI-104",
-   "TXN-505"
+   "TXN-505",
+   "TXN-506"
   ],
   "test": "io.sirix.access.trx.node.SessionCloseDuringWriteTest",
   "wrongAnswer": true,
   "dataLoss": "a commit of another database is damaged, at times silently: seen in seven runs, three of them on main",
   "dataLossTest": "io.sirix.access.trx.node.SessionCloseNeighbourDatabaseTest",
   "onMain": true,
-  "status": "open"
+  "status": "repaired",
+  "repairedBy": "d251d38d62be99fccc2e149c4b2fa4d56fc4d9a4"
  },
  {
   "id": "F2",
@@ -104,6 +107,7 @@
   "wrongAnswer": false,
   "dataLoss": "none",
   "onMain": true,
-  "status": "open"
+  "status": "repaired",
+  "repairedBy": "bf6785f44bc85e02d5cc3984fc4a9ae819fadf93"
  }
 ]

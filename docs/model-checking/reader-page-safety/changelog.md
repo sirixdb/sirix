@@ -13,3 +13,6 @@
 | MiniPages | traces | a page counts its entries, so that the number at the end can be compared |
 | WriterClose | traces | a change is many writes in the code and may fail at any of them once the close has begun; the trace spec allows that |
 | SessionClose | traces: the close always came before the first move | the harness spreads the start of the close; the model did not change |
+| WriterGate | the repair of F4 | new: the lock as it is in the code now, with its two words, loads, background commits, a timed commit and a close that gives up and comes back. `WriterClose` stays as the model of the code before |
+| WriterGate | a shredder that is called on its own held up timed commits | the operation `shred` gives way between two records; the code does the same |
+| `validate_traces.sh` | a trace file that did not exist counted as "no error" | no traces is a failure |

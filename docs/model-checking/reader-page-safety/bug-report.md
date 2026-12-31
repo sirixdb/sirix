@@ -1,16 +1,15 @@
 # Findings: readers against the removal of pages from memory
 
-Five faults, in the order of the harm they do. F3, F2 and F1 are repaired in this branch; their tests are
-regression tests now. **F4 and F5 are open:** each has a test that fails on the unchanged code, here and
-on `origin/main` (`266721b0`).
+Five faults, in the order of the harm they do. All are repaired in this branch, and their tests are
+regression tests now. Each test failed on the unchanged code, here and on `origin/main` (`266721b0`).
 
 | | Fault | Harm | State |
 |---|---|---|---|
 | F3 | a HOT leaf is freed under a guard | wrong index answers; a commit can lose index entries for good | repaired |
-| F4 | a session closed beside its writer frees pages that the writer still writes | damages the pages of other writers, also of other databases | **open** |
+| F4 | a session closed beside its writer frees pages that the writer still writes | damages the pages of other writers, also of other databases | repaired |
 | F2 | a session closed beside its reader takes the guards of others | wrong answers for a reader of another session; pages stay in memory | repaired |
 | F1 | a sweep loses a page that is loaded beside it | memory until the process ends | repaired |
-| F5 | a sweep of the mini pages leaves old entries | none found in documented use | **open** |
+| F5 | a sweep of the mini pages leaves old entries | none found in documented use | repaired |
 
 ## F3 — A HOT leaf is freed while a reader holds a guard on it
 
@@ -42,7 +41,7 @@ not know that and goes on writing into it. By then the memory may belong to some
 
 | | |
 |---|---|
-| Code | `AbstractNodeTrxImpl.close` and `rollback` take `executionLock`. A change takes `lock`, and that is null unless the writer commits by itself (`JsonResourceSessionImpl`: by a timer only; `XmlResourceSessionImpl`: by a timer or a number of changes). So the close waits for a running commit but not for a running change |
+| Code before | `AbstractNodeTrxImpl.close` and `rollback` took `executionLock`. A change took `lock`, and that was null unless the writer commits by itself (`JsonResourceSessionImpl`: by a timer only; `XmlResourceSessionImpl`: by a timer or a number of changes). So the close waited for a running commit but not for a running change |
 | Model | `WriterClose`: `MC_hunt_writer_foreign` violates `NoForeignWrite`, `MC_hunt_writer_neighbour` violates `NeighbourStoresItsOwn` |
 | Test | [SessionCloseDuringWriteTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringWriteTest.java): a frame that a new owner has cleared is written by the closed writer; close 8 on the classes of main. The control, a writer that has stopped, passes |
 | Requirement | TXN-504 (no memory is freed that a worker still reaches), JAPI-104 (closing one session changes nothing for another), TXN-505 |
@@ -52,7 +51,7 @@ not know that and goes on writing into it. By then the memory may belong to some
 | Harm to its own document | None: the work is discarded, and a commit cannot be torn, because it holds the lock that the close takes (`MC_writer_commit`) |
 | Needs | A session shared by two threads and closed while the other still writes, for example a shutdown that closes the session under a running import. JAPI-104 allows sharing the session |
 | On main | Yes |
-| Smallest repair | Give every writer the lock that a self-committing one has: in `JsonResourceSessionImpl` and `XmlResourceSessionImpl` always pass a `TransactionExecutionLock`. The model with it (`MC_writer_locked`) finds no error, and the close still ends. Price: one uncontended lock and unlock per change. Without that price: a mark that only the writing thread sets, as a plain store, and a close that makes all threads pass a barrier before it reads the mark; more work, and Java has no call for that barrier |
+| Repair | Every writer has the lock, and the lock is one word that names the thread: one compare-and-set when a change begins, a release store when it ends. A load takes it once. The close waits for the change in progress, at most for the close timeout, and the writer's next change fails. [Write-up with the counts](../../postmortems/session-close-beside-a-writer.md); requirement TXN-506. `MC_gate` and `MC_gate_live` find no error, `MC_hunt_gate_change` still finds the fault without the lock |
 
 ## F2 — Closing a session while one of its readers runs corrupts guards, also those of other sessions
 
@@ -106,13 +105,13 @@ has removed the old one.
 
 | | |
 |---|---|
-| Code | `HOTMiniPageCache.invalidate` and `clear` remove a page outside the lock of its stripe; `discard` does it inside |
+| Code before | `HOTMiniPageCache.invalidate` and `clear` removed a page outside the lock of its stripe; `discard` did it inside |
 | Model | `MiniPages`: `MC_hunt_mini_sweep` violates `NoOldEntry` |
-| Test | [HOTMiniPageSweepRaceTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/index/hot/cache/HOTMiniPageSweepRaceTest.java): fails at sweep 1; 4 of 400 recorded traces of the class show it too |
+| Test | [HOTMiniPageSweepRaceTest.java](../../../bundles/sirix-core/src/test/java/io/sirix/index/hot/cache/HOTMiniPageSweepRaceTest.java): fails at sweep 1; 4 of 400 recorded traces of the class showed it too |
 | Requirement | The promise of the class (`fenceEveryStripe`), which TXN-201 rests on after a truncation |
 | Harm | An old entry could be served for a revision number that is given out again. No documented use reaches it: a truncation requires that nobody reads the resource, a rollback discards places in the file that no reader knows, and a removed database's id is not used again |
 | On main | Yes |
-| Smallest repair | Remove each page inside `synchronized (stripeFor(key))`, in `clear` as well. `MC_mini` finds no error. No lookup pays for it |
+| Repair | Each page is removed inside `synchronized (stripeFor(key))`; `clear` is a sweep over all pages. `MC_mini` finds no error, `MC_hunt_mini_sweep` still finds the fault without the repair. No lookup that hits pays for it. [Write-up](../../postmortems/mini-page-sweep-kept-old-entries.md) |
 
 ## Seen on the way, not part of the target
 
