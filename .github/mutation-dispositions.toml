@@ -1139,6 +1139,23 @@ result, error, allocation or record access differs for any call sequence the tra
 The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
 without marking the transaction rollback-only; a comment at the call site says so."""
 
+# TXN-403: the reader of a writer is taken off the old page transaction before it gets the new one.
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertInMemory"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [75]
+description = "removed call to io/sirix/access/trx/node/InternalNodeReadOnlyTrx::setPageReadTransaction"
+kind = "equivalent"
+checked_at = "7f1250f090d72b4936c686e1e7b3153468b4a8d7"
+justification = """setPageReadTransaction(null) is followed directly by setPageReadTransaction(storageEngineWriter)
+on the same thread. Each call assigns the same fields (engine, node reader, writer, key cache switch and the
+cached keys) and closes nothing; the second overwrites every value of the first and also refreshes the revision
+number, which the first leaves alone. The old engine is closed before both. The first call can only fail when
+the transaction is closed, and then the second fails in the same way. So no result, error, resource or later
+access differs."""
+
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
 [[mutant]]
 class = "io.sirix.cache.CompactImagePool"

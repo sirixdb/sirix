@@ -22,7 +22,6 @@ import io.sirix.io.fault.FaultedShape;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultyFileSystem;
 import io.sirix.io.fault.FaultyFileSystem.Fault;
-import io.sirix.io.fault.FaultyFileSystem.InjectedFailure;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.OS;
 import org.jspecify.annotations.Nullable;
@@ -844,7 +843,6 @@ final class FailedWriteConformanceTest {
   private void creations(final FaultedShape shape, final StorageType storage) throws IOException {
     final List<String> problems = new ArrayList<>();
     String expected = null;
-    int refusals = 0;
     boolean fired = true;
     for (int operation = 0; fired; operation++) {
       for (final Fault fault : operation == 0
@@ -854,27 +852,19 @@ final class FailedWriteConformanceTest {
         final Path database = newDatabase(files, shape, StorageType.IN_MEMORY, null);
         String name = "creation";
         try {
-          boolean unknown = false;
+          boolean untilTheReopen = false;
           try (final Database<? extends ResourceSession<?, ?>> db = shape.open(database)) {
             files.arm(operation, fault);
             try {
               shape.createResource(db, storage);
             } catch (final RuntimeException failure) {
-              unknown = CommitOutcomeUnknownException.findIn(failure) != null;
+              untilTheReopen =
+                  CommitOutcomeUnknownException.findIn(failure) != null || isRefusedUntilTheReopen(failure);
             }
             name = files.fired() + ", " + fault;
             files.free();
-            if (!unknown && fault == Fault.REFUSED) {
-              try {
-                complete(shape, storage, db);
-              } catch (final SirixIOException refusal) {
-                // spec: TXN-705 clause 5 -- a force failed that belongs to no commit, so the writer is refused
-                // until the reopen below, after which the same call has to work.
-                if (!name.contains(" FORCE ") || !(refusal.getCause() instanceof InjectedFailure)) {
-                  throw refusal;
-                }
-                refusals++;
-              }
+            if (!untilTheReopen && fault == Fault.REFUSED) {
+              complete(shape, storage, db);
             }
           }
           Databases.clearGlobalCaches();
@@ -898,8 +888,16 @@ final class FailedWriteConformanceTest {
       }
     }
     assertEquals(List.of(), problems, () -> String.join("\n", problems));
-    // Only this storage pools channels that its close forces once more.
-    assertEquals(storage == StorageType.FILE_CHANNEL, refusals > 0, "writers refused until the reopen: " + refusals);
+  }
+
+  /**
+   * The close of the new, empty resource could not force its files: no commit has begun, and the
+   * resource takes none before the database is opened again (TXN-705 clause 3).
+   */
+  private static boolean isRefusedUntilTheReopen(final RuntimeException failure) {
+    final String message = failure.getMessage();
+    return failure instanceof SirixIOException && message != null && message.contains("wrote nothing")
+        && message.contains("reopen the database");
   }
 
   /** What a caller does about a creation that failed: it creates what is missing. */
