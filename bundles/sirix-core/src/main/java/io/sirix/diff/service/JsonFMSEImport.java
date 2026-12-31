@@ -6,6 +6,8 @@ import com.google.gson.stream.JsonToken;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.PrivateStagingDatabase;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -84,16 +86,15 @@ public final class JsonFMSEImport {
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (var gate = MutationGate.acquireResource(databasePath, resource.getName())) {
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-json-import-");
-      try {
-        final Path staged = temporary.resolve("database");
-        try (final JsonReader reader = JsonShredder.createStringReader(document)) {
-          shredder(reader, staged);
-        }
-        return importStaged(target, staged);
-      } finally {
-        SirixFiles.recursiveRemove(temporary);
+      ResourceAccessScope.checkWrite(target);
+      try (final var staging = new PrivateStagingDatabase(databasePath)) {
+        return staging.scope().call(() -> {
+          final Path staged = staging.database();
+          try (final JsonReader reader = JsonShredder.createStringReader(document)) {
+            shredder(reader, staged);
+          }
+          return importStaged(target, staged);
+        });
       }
     }
   }

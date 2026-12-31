@@ -70,13 +70,27 @@ class QueryRightsAllocationBudgetTest {
     }
 
     @Test
+    @Tag("zero-allocation")
     fun aReadAndARepeatedWriteAllocateNothing() = onResource { path, session ->
         val reading = policy()
         val writing = policy()
-        assertEquals(0.0, bytesPerOperation {
-            reading.checkDatabase(path, false)
-            reading.checkResource(path, "r", false)
-        }, "opening a database and looking up a resource for reading")
+        ZeroAllocationBudget.assertAllocatesNothing(
+            ZeroAllocationBudget.Lane.NO_TOP_TIER, "query read authorization", OPERATIONS, BATCHES,
+            object : ZeroAllocationBudget.Workload {
+                override fun run(operations: Int, plantedObjects: Int): Long {
+                    for (i in 0 until operations) {
+                        if (i < plantedObjects) ZeroAllocationBudget.plant()
+                        reading.checkDatabase(path, false)
+                        reading.checkResource(path, "r", false)
+                    }
+                    return operations.toLong()
+                }
+
+                override fun verify(operations: Int, result: Long) {
+                    assertEquals(operations.toLong(), result)
+                }
+            }
+        )
         // Another test of the suite mocks ResourceConfiguration, which instruments the class for the whole
         // JVM: reading the settings then costs 96 bytes by itself. The decision may add nothing to that.
         val settings = bytesPerOperation {

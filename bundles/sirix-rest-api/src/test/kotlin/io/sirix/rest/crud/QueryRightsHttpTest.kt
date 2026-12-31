@@ -68,17 +68,18 @@ class QueryRightsHttpTest {
         val administrator = identity.accessToken(OfflineIdentityProvider.ALL_ROLES)
 
         suspend fun send(method: HttpMethod, uri: String, token: String, type: String?, body: String,
-                         format: String? = null): HttpResponse<Buffer> {
+                         format: String? = null, match: String? = null): HttpResponse<Buffer> {
             val request = client.request(method, port, "127.0.0.1", uri).putHeader("Authorization", "Bearer $token")
+            if (match != null) request.putHeader("If-Match", match)
             if (type != null) request.putHeader("Content-Type", type)
             if (format != null) request.putHeader("Accept", format)
             return if (body.isEmpty()) request.send().coAwait() else request.sendBuffer(Buffer.buffer(body)).coAwait()
         }
 
-        suspend fun query(roles: String, query: String, uri: String = "/", window: Boolean = false): HttpResponse<Buffer> {
+        suspend fun query(roles: String, query: String, uri: String = "/", window: Boolean = false, match: String? = null): HttpResponse<Buffer> {
             val body = JsonObject().put("query", query)
             if (window) body.put("startResultSeqIndex", 0).put("endResultSeqIndex", 0)
-            return send(HttpMethod.POST, uri, identity.accessToken(roles), null, body.encode())
+            return send(HttpMethod.POST, uri, identity.accessToken(roles), null, body.encode(), match = match)
         }
 
         suspend fun put(uri: String, type: String, document: String) {
@@ -170,6 +171,48 @@ class QueryRightsHttpTest {
             val answer = query("view,$database-modify", update)
             assertEquals(200, answer.statusCode(), "$update: ${answer.bodyAsString()}")
             restore()
+        }
+    }
+
+    @Test
+    fun privateImportStagingUsesOnlyTheTargetRight() = live {
+        for ((database, prefix, content) in listOf(Triple(JSON, "jn", "[3,4]"), Triple(XML, "xn", "<a><b>3</b></a>"))) {
+            val change = "count($prefix:import('$database','r','$content'))"
+            for (roles in listOf("view,modify", "view,$database-modify")) {
+                restore()
+                val before = stored()
+                assertEquals(403, query("view", change).statusCode())
+                assertEquals(before, stored())
+                val current = send(HttpMethod.GET, "/$database/r", administrator, null, "").getHeader("ETag")
+                assertTrue(!current.isNullOrEmpty())
+                val answer = query(roles, change, "/$database/r", match = current)
+                assertEquals(200, answer.statusCode(), answer.bodyAsString())
+                val newHead = send(HttpMethod.GET, "/$database/r", administrator, null, "").getHeader("ETag")
+                assertTrue(current != newHead)
+                val after = stored()
+                assertEquals(412, query(roles, change, "/$database/r", match = current).statusCode())
+                assertEquals(after, stored())
+                val unconditional = query(roles, change)
+                assertEquals(200, unconditional.statusCode(), unconditional.bodyAsString())
+                assertFalse(stored().keys.any { it.contains(".sirix-import-") })
+            }
+        }
+    }
+
+    @Test
+    fun replacementStagingKeepsTheReplacementRights() = live {
+        for ((database, prefix, content) in listOf(Triple(JSON, "jn", "[3]"), Triple(XML, "xn", "<n/>"))) {
+            for (scope in listOf("", "$database-")) {
+                val change = "$prefix:replace-resource-from('$database','r','$content')"
+                val before = stored()
+                assertEquals(403, query("view,${scope}modify", change).statusCode())
+                assertEquals(before, stored())
+                val roles = "view,${scope}modify,${scope}create,${scope}delete"
+                val answer = query(roles, change)
+                assertEquals(200, answer.statusCode(), answer.bodyAsString())
+                assertFalse(stored().keys.any { it.contains(".sirix-import-") })
+                restore()
+            }
         }
     }
 

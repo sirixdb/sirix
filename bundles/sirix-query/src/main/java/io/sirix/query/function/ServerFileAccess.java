@@ -28,8 +28,8 @@ import java.util.Map;
  * </p>
  *
  * <p>
- * This is a list. {@code QueryLibraryFileAccessTest} finds every class of the library that can open
- * something and fails when one is a function this class does not know.
+ * This is a list. {@code QueryLibraryFileAccessTest} executes the registered function surface
+ * against local fixtures and a listener, with and without a policy, and checks observable effects.
  * </p>
  */
 public final class ServerFileAccess {

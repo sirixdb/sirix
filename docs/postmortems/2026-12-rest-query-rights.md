@@ -19,8 +19,7 @@
 - Why tests missed it: they enumerated the functions known to change a database and asserted a
   refusal for each. No test asked what else a query can do, and none used a function outside the
   list. The first version of this fix repeated the mistake one step later: it listed the file
-  functions from their namespaces. Reading the class files of the library found the imports, the
-  parser and the evaluated query. A call without a prefix found a loader that registers itself on
+  functions from their namespaces. Review found the imports, the parser and the evaluated query. A call without a prefix found a loader that registers itself on
   first use of its class, after the table had been guarded.
 - What was tried and did not reproduce: that the query route evaluates the body of an updating query
   before it checks the right. The check came first. 56 functions and expressions and 17 routes that
@@ -30,6 +29,13 @@
   `aQueryOpensNoFileOfTheServer`, `aQueryOpensNothingTheServerWouldReadForIt`,
   `aQueryOpensNoDatabaseOutsideTheDataDirectory` and
   `aChangeByAnUnknownFunctionNeedsExactlyItsRights`. Before the change ten of its sixteen cases fail.
-  `QueryLibraryFileAccessTest` fails when the query
-  library gains a class that can open something and nobody has reviewed it.
+  `QueryLibraryFileAccessTest` executes the registered functions after dependency initialization
+  against disposable files, directories and a local listener. Protected calls must leave these
+  boundaries unchanged; unbound calls are the positive control for reads, writes and connections.
+- Review correction: the original evidence recognized bytecode instead of observing effects.
+  Private JSON and XML import staging also inherited caller rights on its random database,
+  refusing a legitimate MODIFY-only import. An exact-directory staging scope now carries the
+  authorized operation while target writers and server files remain checked. Live import and
+  replacement requests cover scoped and global roles, current and stale tokens, and cleanup.
+  The read allocation assertion now uses the shared exact-zero instrument.
 - Lesson: [put a right where the effect happens](../LESSONS.md).

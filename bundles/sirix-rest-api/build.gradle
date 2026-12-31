@@ -280,3 +280,22 @@ graalvmNative {
 tasks.withType(Test).configureEach {
     systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
 }
+
+
+tasks.register('queryRightsAllocationBudgetTest', Test) {
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform { includeTags 'zero-allocation' }
+    filter { includeTestsMatching 'io.sirix.budget.QueryRightsAllocationBudgetTest' }
+    maxHeapSize = '1g'
+    jvmArgs '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED',
+        '-XX:TieredStopAtLevel=1', '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers'
+}
+tasks.withType(Test).configureEach {
+    if (name != 'queryRightsAllocationBudgetTest') {
+        useJUnitPlatform { excludeTags 'zero-allocation' }
+    }
+}
+
+tasks.named('offlineTest') { dependsOn tasks.named('queryRightsAllocationBudgetTest') }
+tasks.named('test') { dependsOn tasks.named('queryRightsAllocationBudgetTest') }

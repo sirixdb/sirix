@@ -580,7 +580,10 @@ name: a resource that somebody else put under the same name in between is not th
 A database that a symbolic link in the data directory leads to has no name of its own for a role and
 needs the server-wide right.
 The engine's own maintenance of derived index resources (CONF-109) is not judged; the write to the
-source resource that causes it is.
+source resource that causes it is. An import needs only MODIFY on its existing target. Private
+staging databases created by the engine carry that authorization only for their exact directory
+and only during staging; the target writer, other targets and server files remain checked.
+Conditional imports still check the addressed target token before changing it.
 
 A refused change MUST answer 403, and MUST leave every database, resource, revision, index
 definition and open transaction as it was. The check of the right comes before the refusals of

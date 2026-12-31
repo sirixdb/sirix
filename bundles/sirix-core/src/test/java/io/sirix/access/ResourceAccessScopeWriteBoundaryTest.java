@@ -17,6 +17,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.nio.file.Files;
+import io.sirix.spec.Verifies;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -104,6 +106,53 @@ final class ResourceAccessScopeWriteBoundaryTest {
     } catch (final Exception e) {
       throw new AssertionError(e);
     }
+  }
+
+  @Test
+  @Verifies("REST-226")
+  void stagingExemptsOnlyItsCreatedDatabaseDuringItsScope() throws Exception {
+    final Path target = createDatabase();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkDatabase(final Path database, final boolean write) {
+        if (write) throw new Refusal("database write");
+      }
+
+      @Override
+      public void checkResource(final Path database, final String resource, final boolean write) {
+        if (write) throw new Refusal("resource write");
+      }
+
+      @Override
+      public void checkServerFile() {
+        throw new Refusal("server file");
+      }
+    };
+    final Path staged;
+    try (final var staging = new PrivateStagingDatabase(temporary)) {
+      staged = staging.database();
+      ResourceAccessScope.where(policy).run(() -> {
+        staging.scope().run(() -> {
+          Databases.removeDatabase(staged);
+          assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(staged)));
+          try (final var db = Databases.openJsonDatabase(staged)) {
+            assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+            try (final var session = db.beginResourceSession(RESOURCE); final var writer = session.beginNodeTrx()) {
+              writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[3]"));
+              writer.commit();
+            }
+          }
+          assertThrows(Refusal.class, ResourceAccessScope::checkServerFile);
+          assertThrows(Refusal.class,
+              () -> Databases.createJsonDatabase(new DatabaseConfiguration(staged.resolve("other"))));
+          try (final var db = Databases.openJsonDatabase(target); final var session = db.beginResourceSession(RESOURCE)) {
+            assertThrows(Refusal.class, () -> session.beginNodeTrx());
+          }
+        });
+        assertThrows(Refusal.class, () -> Databases.removeDatabase(staged));
+      });
+    }
+    assertFalse(Files.exists(staged.getParent()));
   }
 
   @Test
