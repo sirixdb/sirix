@@ -87,11 +87,13 @@ its repair, and `MC_repaired*` are the present code, with every repair.
 | `truncate/MC_hunt_stored` | CommitBuilds violated | 43,315 | 16,699 | 13 |
 | `truncate/MC_repaired` | no violation | 30,475,310 | 7,064,264 | 39 |
 | `truncate/MC_repaired_progress` | no violation | 376,177 | 141,256 | 30 |
+| `truncate/MC_repaired_wide` | no violation | 363,816,252 | 91,394,446 | 44 |
 
 Every run without "violated" searched all states within its bounds. A violated run stops at the first
 counterexample. The bounds are in the configurations: at most three revisions, five attempts, three crashes, one
 failed operation, two truncations (one in `truncate/MC_repaired`), two readers and two processes.
-`commit/MC_repaired_wide` took 65 minutes with two workers and a heap of 4 GB; the script runs it only with `WIDE=1`.
+`commit/MC_repaired_wide` took 65 minutes with two workers and a heap of 4 GB, and `truncate/MC_repaired_wide` 25 minutes
+with 5 GB. The script runs both only with `WIDE=1`.
 
 The properties and their requirements are named in the last section of each model. Progress ("nothing waits
 for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
