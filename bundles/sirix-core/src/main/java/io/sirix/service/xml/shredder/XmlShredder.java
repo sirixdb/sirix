@@ -205,7 +205,14 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    final long previousBoundary = beginContent();
+    boolean success = false;
+    try {
+      insertNewContent();
+      success = true;
+    } finally {
+      endContent(previousBoundary, success);
+    }
     commit.commit(wtx);
     return revision;
   }

@@ -1033,6 +1033,47 @@ final class XmlNodeTrxImpl extends
     return insertSubtree(reader, InsertPosition.AS_LEFT_SIBLING, commit);
   }
 
+  @Override
+  public long beginContentInsertion(final InsertPosition position) {
+    requireNonNull(position);
+    beginAtomicOperation();
+    final long previous = separateTextKey;
+    try {
+      separateTextKey = switch (position) {
+        case AS_FIRST_CHILD -> getFirstChildKey();
+        case AS_LEFT_SIBLING -> getNodeKey();
+        case AS_RIGHT_SIBLING -> getRightSiblingKey();
+        default -> throw new IllegalArgumentException("Unsupported XML insertion position");
+      };
+      return previous;
+    } catch (final RuntimeException | Error failure) {
+      separateTextKey = previous;
+      endAtomicOperation();
+      throw failure;
+    }
+  }
+
+  @Override
+  public void endContentInsertion(final long previousBoundary, final boolean success) {
+    try {
+      if (success) {
+        final long cursor = getNodeKey();
+        if (separateTextKey != previousBoundary) {
+          joinWithLeftText(separateTextKey);
+        }
+        moveTo(cursor);
+      } else {
+        markRollbackOnly(new IllegalStateException("XML content insertion failed"));
+      }
+    } catch (final RuntimeException | Error failure) {
+      markRollbackOnly(failure);
+      throw failure;
+    } finally {
+      separateTextKey = previousBoundary;
+      endAtomicOperation();
+    }
+  }
+
   private XmlNodeTrx insertSubtree(final XMLEventReader reader, final InsertPosition insertionPosition,
       final Commit commit) {
     requireNonNull(reader);
@@ -1362,7 +1403,7 @@ final class XmlNodeTrxImpl extends
       if (!UpdateList.isTextNormalizationDeferred()) {
         final StringBuilder builder = new StringBuilder(value.length() + 16);
         builder.append(value);
-        if (currentNodeKind == NodeKind.TEXT) {
+        if (currentNodeKind == NodeKind.TEXT && rightSibKey != separateTextKey) {
           builder.append(getValue());
         }
 

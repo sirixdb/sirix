@@ -10,6 +10,10 @@ import java.util.function.Consumer;
 
 public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNodeTrx {
 
+  long beginContentInsertion(InsertPosition position);
+
+  void endContentInsertion(long previousBoundary, boolean success);
+
   /**
    * Replaces the node under the cursor by the nodes that {@code content} inserts, as one change
    * (JAPI-314): the node is removed first, so nothing is ever inserted beside it, and no commit

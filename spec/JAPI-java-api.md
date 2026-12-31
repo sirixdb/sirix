@@ -648,7 +648,11 @@ Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchan
 
 `insertSubtreeAs…`, `XmlShredder` and the calls of `XmlDBNode` that take a node or a parser MUST put every node of the content at the place the call names, together and in the order of the content, whatever the kind of the first node is. `insertSubtreeAs…` leaves the cursor on the first element of the content. A call of `XmlDBNode` returns the first node of the content. With a text next to another text, the two become one text, and that text is the first node.
 
-**Known limit.** Content that starts with a text and goes on with other nodes, inserted in front of a text, joins its text to that text, so the other nodes stand behind both. A replacement ([JAPI-314](#japi-314--an-xml-replacement-is-one-change)) does not do this.
+**Publication.** A whole content insertion keeps its following text separate until all items are
+placed, then joins adjacent boundary texts. The insertion is one atomic publication scope: automatic
+node-count and timed commits cannot publish a partial insertion or adjacent unnormalized texts.
+A failure restores the insertion boundary and leaves the writer rollback-only. Query update lists
+that defer text normalization keep it deferred through their enclosing atomic scope.
 
 ### JAPI-316 — A text that joins its neighbour leaves the indexes
 

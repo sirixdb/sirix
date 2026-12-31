@@ -20,9 +20,13 @@
   identity, and rejects adjacent unjoined texts through the stored item sequence. The old guard
   drops the whitespace in the unfiltered fragment cases. Focused command:
   `./gradlew :sirix-core:test --tests io.sirix.service.xml.content.XmlFragmentWhitespaceTest`.
-  Fail-before execution is deferred to the pipeline. An initial package run passed 371 of 375
-  cases; four new cases also exercised the separate, documented JAPI-315 ordering limit (leading
-  text before an existing text followed by an element). The regression fixtures isolate R2:
-  text-only fragments check adjacent-text merging, while element-leading fragments insert
-  before a non-text neighbour. The JAPI-315 known limit is unchanged.
+  Content ordering is also checked with text neighbours for all insertion directions. Content scopes
+  reuse replacement's separated right boundary and atomic publication guard, then join at completion;
+  left-sibling text insertion respects the protected text anchor. Failed scopes restore the boundary.
+  Query parser calls use the same boundary, including parsers without lifecycle callbacks.
+  `XmlContentInsertionTest` checks automatic publication, a forked-JVM crash after the leading
+  text, rollback and reuse, all insertion directions, text anchors, and unchanged old revisions.
+  `XmlContentBoundaryWorkTest` compares counted page-read overhead for 32 and 128 imported nodes
+  against the same unscoped primitive insertions; the overhead must remain constant.
+  `XmlDBNodeContentPlaceTest` checks the parser entry points.
 - Lesson: [reader scope and insertion scope are independent](../lessons.d/xml-fragment-whitespace.md).

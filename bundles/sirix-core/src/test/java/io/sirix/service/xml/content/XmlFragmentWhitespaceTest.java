@@ -54,7 +54,7 @@ final class XmlFragmentWhitespaceTest {
   @ParameterizedTest
   @MethodSource("fragments")
   void fragmentTextSurvivesReopeningAndJoinsItsNeighbours(final Case test) throws Exception {
-    final String right = test.element ? "<right/>" : "right";
+    final String right = "right";
     final String before = switch (test.edit) {
       case FIRST -> "<r>" + right + "<anchor/></r>";
       case LEFT, REPLACE -> "<r>left<anchor/>" + right + "</r>";

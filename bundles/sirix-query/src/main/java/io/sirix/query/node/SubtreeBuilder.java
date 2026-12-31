@@ -5,6 +5,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.node.AbstractTemporalNode;
 import io.brackit.query.node.parser.NodeSubtreeHandler;
+import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.parser.NodeSubtreeListener;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.exception.SirixException;
@@ -42,6 +43,7 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
 
   /** Start node key. */
   private long startNodeKey;
+
 
   /**
    * Mappings pending for the next element. Local declarations must be retained even when an ancestor
@@ -148,6 +150,18 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
   @Override
   public void fail() throws DocumentException {
     subtreeProcessor.notifyFail();
+  }
+
+  public void build(final NodeSubtreeParser parser) throws DocumentException {
+    requireNonNull(parser);
+    final long previous = beginContent();
+    boolean success = false;
+    try {
+      parser.parse(this);
+      success = true;
+    } finally {
+      endContent(previous, success);
+    }
   }
 
   @Override

@@ -1,6 +1,7 @@
 package io.sirix.service.xml.shredder;
 
 import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
@@ -43,6 +44,14 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     this.insertLocation = requireNonNull(insertLocation);
     parents = new LongArrayList();
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
+  }
+
+  protected final long beginContent() {
+    return ((InternalXmlNodeTrx) wtx).beginContentInsertion(insertLocation);
+  }
+
+  protected final void endContent(final long previousBoundary, final boolean success) {
+    ((InternalXmlNodeTrx) wtx).endContentInsertion(previousBoundary, success);
   }
 
   /**

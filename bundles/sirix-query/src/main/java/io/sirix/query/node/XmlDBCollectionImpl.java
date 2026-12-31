@@ -4,7 +4,6 @@ import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.node.AbstractTemporalNode;
 import io.brackit.query.node.AbstractNodeCollection;
-import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
@@ -385,10 +384,10 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
 
     try {
-      final NodeSubtreeHandler handler =
+      final SubtreeBuilder handler =
           new SubtreeBuilder(this, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
 
-      XmlDocumentParser.keepingWhitespace(parser).parse(handler);
+      handler.build(XmlDocumentParser.keepingWhitespace(parser));
 
       wtx.commit(commitMessage, commitTimestamp);
 

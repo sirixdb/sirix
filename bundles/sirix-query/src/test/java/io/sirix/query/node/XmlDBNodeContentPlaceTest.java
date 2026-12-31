@@ -9,6 +9,7 @@ import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
@@ -100,6 +101,23 @@ final class XmlDBNodeContentPlaceTest {
             XmlStoredDocument.text(session, session.getMostRecentRevisionNumber()));
       }
       store.drop("db");
+    }
+  }
+
+  @Test
+  void parserContentStaysAheadOfTheFollowingText() {
+    update("xn:store('db','r',<r>right</r>)");
+    final XmlDBNode root = store.lookup("db").getDocument("r").getFirstChild();
+    final XmlDBNode inserted = root.prepend(handler -> {
+      handler.text(new Str(" "));
+      handler.startElement(new QNm("new"));
+      handler.endElement(new QNm("new"));
+    });
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r")) {
+      assertEquals("<r> <new/>right</r>", XmlStoredDocument.text(session, session.getMostRecentRevisionNumber()));
     }
   }
 

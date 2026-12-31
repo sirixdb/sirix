@@ -797,7 +797,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       } else {
         builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
       }
-      child.parse(builder);
+      builder.build(child::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -833,7 +833,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       final SubtreeBuilder builder = new SubtreeBuilder(collection, wtx, wtx.moveToLastChild()
           ? InsertPosition.AS_RIGHT_SIBLING
           : InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
-      parser.parse(builder);
+      builder.build(parser);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -910,7 +910,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
       } else {
         builder = new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
       }
-      child.parse(builder);
+      builder.build(child::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -945,7 +945,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     try {
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
-      parser.parse(builder);
+      builder.build(parser);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -1038,7 +1038,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
         return insertBefore(wtx, node.getKind(), node.getName(), node.getValue());
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_LEFT_SIBLING, Collections.emptyList());
-      node.parse(builder);
+      builder.build(node::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -1074,7 +1074,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     try {
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_LEFT_SIBLING, Collections.emptyList());
-      parser.parse(builder);
+      builder.build(parser);
       wtx.moveTo(builder.getStartNodeKey());
       return new XmlDBNode(wtx, collection);
     } catch (final SirixException e) {
@@ -1145,7 +1145,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
 
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
-      node.parse(builder);
+      builder.build(node::parse);
       wtx.moveTo(builder.getStartNodeKey());
     } catch (final SirixException e) {
       throw new DocumentException(e);
@@ -1180,7 +1180,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     try {
       final SubtreeBuilder builder =
           new SubtreeBuilder(collection, wtx, InsertPosition.AS_RIGHT_SIBLING, Collections.emptyList());
-      parser.parse(builder);
+      builder.build(parser);
       wtx.moveTo(builder.getStartNodeKey());
       return new XmlDBNode(wtx, collection);
     } catch (final SirixException e) {
@@ -1350,8 +1350,8 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     return switch (node.getKind()) {
       case ATTRIBUTE, NAMESPACE -> replaceWith(wtx, node.getKind(), node.getName(), node.getValue());
       // The first node of a document can be of any kind.
-      case DOCUMENT -> replace(wtx, null, position -> node.parse(newBuilder(wtx, position)));
-      default -> replace(wtx, nodeKind(node.getKind()), position -> node.parse(newBuilder(wtx, position)));
+      case DOCUMENT -> replace(wtx, null, position -> newBuilder(wtx, position).build(node::parse));
+      default -> replace(wtx, nodeKind(node.getKind()), position -> newBuilder(wtx, position).build(node::parse));
     };
   }
 
@@ -1379,7 +1379,7 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   }
 
   private XmlDBNode replaceWith(final XmlNodeTrx wtx, final NodeSubtreeParser parser) {
-    return replace(wtx, null, position -> parser.parse(newBuilder(wtx, position)));
+    return replace(wtx, null, position -> newBuilder(wtx, position).build(parser));
   }
 
   @Override
