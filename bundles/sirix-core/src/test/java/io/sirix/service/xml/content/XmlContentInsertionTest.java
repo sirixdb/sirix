@@ -202,7 +202,10 @@ final class XmlContentInsertionTest {
     }
   }
 
-  /** A shredder that is called by itself is held to the same rule: half of the content is no change to keep. */
+  /**
+   * A shredder that is called by itself is held to the same rule: half of the content is no change to
+   * keep.
+   */
   @Test
   void aFailedShredderBesideATextLeavesNothingToCommit() throws Exception {
     final Path path = directory.resolve("shredder");
