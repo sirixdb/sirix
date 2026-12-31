@@ -26,7 +26,7 @@ Stutter(name) == UNCHANGED vars /\ act' = name
 
 Observed ==
   \/ E("Open", Is("Open", Open) /\ head' = Log[l].event.state.head)
-  \/ E("Record", Is("WriteRecord", WriteRecord))
+  \/ E("Record", Is("WriteRecord", WriteRecord) \/ Is("RecoverRecord", RecoverRecord))
   \/ E("Extend", Stutter("-"))          \* zeros behind the last record; Extend is the force after them
   \/ E("ExtendData", Stutter("-"))      \* zeros behind the last page
   \/ E("Pages", Is("Pages", Pages))
@@ -42,6 +42,7 @@ Observed ==
                 \/ (pc \in {"idle", "ready"} /\ dirty.pg \cup dirty.bc \cup dirty.pd = {} /\ Stutter("-")))
   \/ E("ForceRevs", Is("Extend", Extend) \/ (Evicts /\ Is("Stage", Stage)) \/ Is("ShadowForce", ShadowForce)
                 \/ Is("RingInit", RingInit) \/ Is("TruncRevs", TruncRevs) \/ Is("CloseForcesRevs", CloseForcesRevs)
+                \/ Is("RecoverRecordsForce", RecoverRecordsForce)
                 \/ (pc \in {"idle", "ready"} /\ dirty.rc = {} /\ Stutter("-")))
   \/ E("CutData", Is("RecoverCutData", RecoverCutData) \/ Is("TruncCutData", TruncCutData))
   \/ E("CutRevs", Is("RecoverCutRevs", RecoverCutRevs) \/ Is("TruncCutRevs", TruncCutRevs))
@@ -60,6 +61,7 @@ Silent ==
      \/ Is("Frontier", Frontier) \/ Is("TruncStart", TruncStart) \/ Is("EndWithoutCommit", EndWithoutCommit)
      \/ Is("EarlyPages", EarlyPages /\ UNCHANGED cache) \/ Is("RingInit", RingInit /\ UNCHANGED cache)
      \/ Is("Stage", Stage /\ ~Evicts) \/ Is("Cleanup", mem.need /\ Cleanup)
+     \/ Is("TruncEnd", TruncEnd)
 
 \* The store exists and is closed when the trace begins.
 Begun == [Mem0 EXCEPT !.settled = FALSE]

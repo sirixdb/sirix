@@ -16,10 +16,12 @@ CONSTANTS
   MaxDeath,        \* how often a started worker dies before it takes a task
   MaxHardenFail,   \* failures inside hardenCommit
   OtherWork,       \* whether other work in the process starts pool threads
-  KeptHandle,      \* whether rows go to the storage writer the import started with (bulk importer)
-  Claimed,         \* proposed repair: whoever hardens claims the task first
+  KeptHandle,      \* whether rows go to the storage writer the import started with; FALSE is the repair of finding 7
+  EarlyPages,      \* whether a transaction writes pages before its commit (long values of a bulk load)
+  EarlyWaits,      \* repair of finding 8: it does so only when the revision before it is durable
+  Claimed,         \* repair of finding 2: whoever hardens claims the task first
   SecondAsync,     \* whether the writer after the pipeline commits in the background too
-  Helped           \* proposed repair: a waiting thread hardens a task itself that nobody claimed
+  Helped           \* repair of the known hang: a waiting thread hardens a task itself that nobody claimed
 
 Rev == 1..MaxRev
 \* The writer after the pipeline commits revision Next1 by an ordinary commit.
@@ -45,12 +47,13 @@ VARIABLES
   log,        \* [Rev -> number of rows in the intent log of that storage writer]
   sealed,     \* [Rev -> rows that the pages of the revision hold]
   accepted,   \* rows that the caller was told are in
+  over,       \* whether an early page landed on the pages of another revision
   nStart, nDeath, nFail
 
 vars == <<upc, cur, permit, task, claim, worker, hard, closed, durable, head, fence, needRec, released, runs,
-          log, sealed, accepted, nStart, nDeath, nFail>>
+          log, sealed, accepted, over, nStart, nDeath, nFail>>
 faults == <<nStart, nDeath, nFail>>
-rows == <<log, sealed, accepted>>
+rows == <<log, sealed, accepted, over>>
 Idle == [rev |-> 0, step |-> "idle", back |-> ""]
 
 Init ==
@@ -59,7 +62,7 @@ Init ==
   /\ worker = "none" /\ hard = [w \in {User, Pool} |-> Idle]
   /\ closed = {} /\ durable = 0 /\ head = 0 /\ fence = 0 /\ needRec = FALSE
   /\ released = [r \in Rev |-> 0] /\ runs = [r \in Rev |-> 0]
-  /\ log = [r \in AllRev |-> 0] /\ sealed = [r \in AllRev |-> 0] /\ accepted = 0
+  /\ log = [r \in AllRev |-> 0] /\ sealed = [r \in AllRev |-> 0] /\ accepted = 0 /\ over = FALSE
   /\ nStart = 0 /\ nDeath = 0 /\ nFail = 0
 
 Goto(p) == upc' = p
@@ -75,7 +78,14 @@ Write ==
      ELSE /\ log' = [log EXCEPT ![Handle] = @ + 1] /\ accepted' = accepted + 1
           /\ Goto(IF cur \in Rev THEN "await" ELSE "await-close")
   /\ UNCHANGED <<cur, permit, task, claim, worker, hard, closed, durable, head, fence, needRec, released, runs,
-                 sealed, faults>>
+                 sealed, over, faults>>
+
+\* A page written before the commit goes where the last durable revision ends.
+WriteEarly ==
+  /\ EarlyPages /\ upc = "write" /\ cur \in Rev /\ (EarlyWaits => durable >= cur - 1)
+  /\ over' = (over \/ durable < cur - 1)
+  /\ UNCHANGED <<upc, cur, permit, task, claim, worker, hard, closed, durable, head, fence, needRec, released, runs,
+                 log, sealed, accepted, faults>>
 
 \* awaitDurablePredecessor and the acquire of asyncCommitInternal: no limit, under the execution lock.
 Acquire ==
@@ -91,7 +101,7 @@ Phase1 ==
   /\ log' = [log EXCEPT ![cur] = 0]
   /\ Goto("submit")
   /\ UNCHANGED <<cur, permit, task, claim, worker, hard, closed, durable, head, fence, needRec, released, runs,
-                 accepted, faults>>
+                 accepted, over, faults>>
 
 \* CompletableFuture.runAsync: store the task, then start a worker if there is none.
 Submit ==
@@ -216,7 +226,7 @@ UserStep == Write \/ Acquire \/ Phase1 \/ Submit \/ Foreground \/ Next1 \/ Help 
             \/ SecondSubmit \/ SecondWait \/ SecondCommit
 HardenStep(w) == Harden(w) \/ Publish(w) \/ CloseWriter(w) \/ Release(w)
 Finished == upc \in {"end", "refused"} /\ UNCHANGED vars
-Next == UserStep \/ HardenStep(User) \/ HardenStep(Pool) \/ Take \/ WorkerDies \/ OtherStartsWorker \/ Finished
+Next == UserStep \/ WriteEarly \/ HardenStep(User) \/ HardenStep(Pool) \/ Take \/ WorkerDies \/ OtherStartsWorker \/ Finished
 
 \* A running thread goes on; a live worker takes what is stored. Nothing is promised about faults or
 \* about other work in the process.
@@ -240,6 +250,8 @@ RECURSIVE Sum(_, _)
 Sum(f, n) == IF n = 0 THEN 0 ELSE f[n] + Sum(f, n - 1)
 RowsKept == upc \in {"closed", "end"} /\ nFail = 0 =>
               Sum(sealed, MaxRev + 1) + (IF cur = MaxRev + 1 THEN log[cur] ELSE 0) = accepted
+\* TXN-703, TXN-204: no page of a revision is written over.
+NoPageOver == ~over
 \* Progress: the program ends; no call waits for ever.
 Ends == <>(upc \in {"end", "refused"})
 =============================================================================

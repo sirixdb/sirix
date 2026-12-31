@@ -10,7 +10,7 @@ tvars == <<vars, l, act>>
 S == Log[l].event.state
 
 Checked == /\ head' = S.head
-           /\ \A x \in Rev : file'[x] = S.file[x + 1] /\ rootC'[x] = S.roots[x + 1]
+           /\ \A x \in Rev : file'[x] = S.file[x + 1] /\ rootC'[inc'][x] = S.roots[x + 1]
 Is(name, A) == A /\ act' = name
 E(event, B) == l <= Len(Log) /\ Log[l].event.name = event /\ l' = l + 1 /\ B /\ Checked
 
