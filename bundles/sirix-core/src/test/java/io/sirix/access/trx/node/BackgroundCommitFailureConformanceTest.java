@@ -7,6 +7,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.BackgroundCommitFixture.Executor;
 import io.sirix.access.trx.node.BackgroundCommitFixture.Outcome;
 import io.sirix.access.trx.node.BackgroundCommitFixture.Step;
+import io.sirix.api.CommitOutcome;
 import io.sirix.api.NodeTrx;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
@@ -404,6 +405,9 @@ final class BackgroundCommitFailureConformanceTest {
       assertSame(injected, unknown.getCause());
       assertThrows(CommitOutcomeUnknownException.class, store.session::beginNodeTrx);
       store.assertReopened(Outcome.UNKNOWN, CANDIDATE);
+      // The part had reached the device: what the exception names is found after the reopen.
+      assertEquals(CommitOutcome.COMMITTED,
+          store.session.resolveCommitOutcome(unknown.getRevision(), unknown.getCommitTimestamp()));
     }
   }
 

@@ -7,6 +7,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexType;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -50,9 +51,9 @@ final class FlushOfLongValuesTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void aPageIsStoredOnceItsLongValuesAre(final VersioningType versioning) throws Exception {
-    final SnapshotPageCounts before = SnapshotPageCounts.now();
+    final SnapshotPageCounts before = SnapshotPageCounts.now(IndexType.DOCUMENT);
     assertCommitsLongValues(versioning);
-    final SnapshotPageCounts counted = SnapshotPageCounts.now().since(before);
+    final SnapshotPageCounts counted = SnapshotPageCounts.now(IndexType.DOCUMENT).since(before);
     assertTrue(counted.deferred() > 0L);
     assertEquals(0L, counted.promoted());
     assertEquals(0L, counted.unresolved());
@@ -64,11 +65,12 @@ final class FlushOfLongValuesTest {
   void aPageThatWasRefusedIsLeftToTheCommit(final VersioningType versioning) throws Exception {
     NodeStorageEngineWriter.STAGE_ADOPTED_OVERFLOW_CARRIERS = false;
     final long refusedBefore = BulkAdoptionDiagnostics.kvlEncodesDiscardedForUnresolvedCarriers();
-    final SnapshotPageCounts before = SnapshotPageCounts.now();
+    final SnapshotPageCounts before = SnapshotPageCounts.now(IndexType.DOCUMENT);
     assertCommitsLongValues(versioning);
     final long refused = BulkAdoptionDiagnostics.kvlEncodesDiscardedForUnresolvedCarriers() - refusedBefore;
     assertTrue(refused > 0L);
-    assertEquals(new SnapshotPageCounts(0L, refused, refused), SnapshotPageCounts.now().since(before));
+    assertEquals(new SnapshotPageCounts(0L, refused, refused),
+        SnapshotPageCounts.now(IndexType.DOCUMENT).since(before));
   }
 
   private void assertCommitsLongValues(final VersioningType versioning) throws Exception {
