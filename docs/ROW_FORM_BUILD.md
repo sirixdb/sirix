@@ -943,6 +943,11 @@ one of 23 records: Q1 is the average of a field, Q3 the sum of one, and Q2 count
 | `NUMBERS` `SLIDING_SNAPSHOT` Q2 cold | 71.0 M · 472 k · 160 k | 0.90 · 1.03 · 0.99 · **0.92** | 0.90 · 1.04 · 0.67 · **0.86** | 0.91 · 0.98 · 1.02 · **0.93** |
 | `NUMBERS` `SLIDING_SNAPSHOT` Q3 cold | 2,597.8 M · 4,927 k · 1,205 k | 0.79 · 0.60 · 0.55 · **0.78** | 0.03 · 0.15 · 0.18 · **0.04** | 0.91 · 0.96 · 0.99 · **0.92** |
 
+These counts are of the code before the storage base came in with the writer. With it, at `a7548ff91`, all 41 queries of the table were counted once more in new stores of the writer's
+choice. The costs of 37 are within 2 % of the run before. The other four are ClickBench Q0 warm (0.92) and cold (1.13), which have 6.7 and 13.4 million instructions, Q2 cold (0.98) and
+SH1 Q11 (1.04); cold Q0 is at 0.85 and Q11 at 0.97 of `main`. What was above `main` is so still, and nothing else: `NUMBERS` `FULL` Q1 and Q3 cold at 1.05 and 1.04, and within what two runs of one query
+differ ClickBench Q0 warm (1.03) and SH1 Q7 (1.08 in this single run with 1 % more instructions; it reads no row).
+
 **With the first compiler only** (`TieredStopAtLevel=1`), a step that each method goes through before the top compiler has it. It folds no bounds check of a memory
 segment and no call of the vector interface, so a loop over bytes costs it many times what it costs in the end. Queries that are not listed were not counted there:
 
@@ -1425,6 +1430,21 @@ the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). Wha
 The packages of `io.sirix.index` (356 classes) ran at `ba085878` without `io.sirix.index.hot`, whose long property tests touch no row page. At the same state the packages page and `access.trx.page`, the scans of
 the query module and `MainTest` ran once more; nothing failed.
 
+**With the scans and the storage base**, at `a7548ff91`, one Gradle task at a time with a heap of 4 GB and Error Prone on for the build before:
+
+| Part | Reports, one for each class and nested class | Tests | Failed |
+|---|---:|---:|---:|
+| `io.sirix.page` | 232 | 3,896 | 0 |
+| `io.sirix.access` | 272 | 5,611 | 0 |
+| `io.sirix.service` | 126 | 1,173 | 0 |
+| crash, format, budget, spec, durability, fuzz, stress | 103 | 1,407 | 0 |
+| the smaller packages of the core | 388 | 10,408 | 0 |
+| `io.sirix.index`, the long tests of `hot` with it | 761 | 6,775 | 0 |
+| the query module | 501 | 6,937 | 0 |
+| the 20 tasks of the core and the 7 of the query module with a process of their own: allocation budgets, startup options, store identity | – | – | 0 |
+
+The numbers are those of the reports and have the tests that are skipped here in them (211 in the core, 50 in the query module).
+
 ## Mutation testing
 
 PIT over all classes that write the row form made about 2,425 mutants when they were built; all but 18 were found by a test. Those that changed
@@ -1478,8 +1498,20 @@ objects, and are found by a test in a process of its own: `RowScanAllocationBudg
 mutant in place. In `RowLeaf`, whose methods for scans are new, and in the new lines of `DiffReadPageCandidates` no mutant
 lives. The last four of these were killed by hand, one at a time, and not by a further run of PIT: a decimal of a slot without a
 record, a record that did not change but its page's form did (both directions), and a page that is
-read in chunks. The older lines of the two classes have survivors that this work did not touch. The changed lines of `SirixVectorizedExecutor` and of `KeyValueLeafPage` were
-not measured here: a mutant of theirs needs the query tests, and only the lane of a pull request has the time for that.
+read in chunks. The older lines of the two classes have survivors that this work did not touch.
+
+After the repairs for the scans every line that they had changed was measured, those of `SirixVectorizedExecutor` and `KeyValueLeafPage` with them, in two local runs over the code of `504ea4686`:
+
+| Changed lines of | Mutants | Found in the run | Found by a test written after it | Entry |
+|---|---:|---:|---:|---:|
+| the core, 30 classes, among them `KeyValueLeafPage` (128) and `RowLanes` (203) | 1,026 | 921 | 99 | 6 |
+| the query module, among them `SirixVectorizedExecutor` | 339 | 293 | 43 | 3 |
+
+What a test written after the run finds was put into the code by hand, one after the other, and a test failed for each. The code was right in every case but
+no test held it: a page with removed records was never asked for the texts of its dictionary; a number in an object that has the key of the group twice; a page of rows that is handed over with the
+ids of its database in its references; an older segment of a shape table that is read after the transaction that asked first is closed; a fragment that nobody gives back when its shapes cannot
+be read; the numbers of the columns of a page, which start over after two billion. The room of the shape tables was held by allocation tests only, which have a process of their own and cannot run in PIT.
+`ShapeRoomTest` and `ShapeLoadingConformanceTest` state it now. One comparison in `RowLanes.textsOfPage` could not fail for any page and is gone.
 
 Mutants that tests found only after a run were also put into the source by hand, one after the other, and a test failed for each. Those that
 only cost memory are found by allocation tests, which have a process of their own and cannot run in PIT.
