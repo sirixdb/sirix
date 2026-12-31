@@ -170,6 +170,79 @@ final class TemporalAggregatePointWorkBudgetTest {
         allocated + " bytes for " + reads + " reads of five parts; the smallest part has " + smallest + " bytes");
   }
 
+  /**
+   * The search for an extremum keeps between the reads where it stands in each vector and the value
+   * it read there. A read whose vectors fill what the reader keeps exactly allocates no more than the
+   * same read of a reader that keeps more, because it has read more parts before: nothing is
+   * allocated again. The store hands out the chunks it holds, so every byte allocated is the
+   * reader's.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void theSearchForAnExtremumKeepsItsPlacesBetweenReads() {
+    final TemporalAggregateParts parts = parts(new TemporalAggregateSpec.Lane(1, -1, EXTREMA));
+    final SplittableRandom random = new SplittableRandom(606);
+    final byte[][] stored = new byte[5][];
+    final long[] every = new long[stored.length];
+    for (int part = 0; part < stored.length; part++) {
+      final TemporalAggregateParts.Builder builder = parts.builder();
+      for (int row = 0; row < 24; row++) {
+        final long from = (18_000 + random.nextLong(2_900)) * DAY;
+        builder.add(from, from + (1 + random.nextLong(400)) * DAY, new long[] {100 + random.nextInt(500_000)}, 1, 1);
+      }
+      stored[part] = builder.encode(part == 0);
+      assertEquals(1, TemporalAggregateParts.chunkCount(stored[part].length));
+      every[part] = part;
+    }
+    final TemporalAggregateParts.Store store = (part, chunk) -> stored[(int) part];
+    final long[] first = {0};
+    final long all = TemporalAggregateParts.ALL_LANES;
+    // A coordinate at which the first part has values and the others have some too.
+    long point = -1;
+    final TemporalAggregateParts.PointReader probe = parts.reader(store);
+    for (long day = 18_000; day < 21_400 && point < 0; day++) {
+      final long alone = probe.point(first, day * DAY, null, all, all, all).present(0);
+      if (alone != 0 && probe.point(every, day * DAY, null, all, all, all).present(0) > alone) {
+        point = day * DAY;
+      }
+    }
+    assertTrue(point >= 0, "The parts overlap somewhere");
+
+    final TemporalAggregateParts.PointReader exact = parts.reader(store);
+    final TemporalAggregateParts.PointReader roomy = parts.reader(store);
+    // The roomy reader has searched the vectors of all five parts once, the exact one never more
+    // than those of the first.
+    extrema(roomy, every, point);
+    final long wanted = extrema(roomy, first, point);
+    final int reads = 2_000;
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    final long[] allocated = new long[2];
+    for (int round = 0; round < 3; round++) {
+      for (int which = 0; which < 2; which++) {
+        final TemporalAggregateParts.PointReader reader = which == 0
+            ? exact
+            : roomy;
+        final long before = threads.getCurrentThreadAllocatedBytes();
+        long sum = 0;
+        for (int at = 0; at < reads; at++) {
+          sum += extrema(reader, first, point);
+        }
+        allocated[which] = threads.getCurrentThreadAllocatedBytes() - before;
+        assertEquals(wanted * reads, sum);
+      }
+    }
+    // Two arrays for a read would be 40 bytes at least.
+    assertTrue(Math.abs(allocated[0] - allocated[1]) < reads * 16L,
+        allocated[0] + " bytes with places for the vectors of one part, " + allocated[1] + " with more, for " + reads
+            + " reads each");
+  }
+
+  private static long extrema(final TemporalAggregateParts.PointReader reader, final long[] ids, final long point) {
+    final long all = TemporalAggregateParts.ALL_LANES;
+    final AggregateSummary answer = reader.point(ids, point, null, all, all, all);
+    return answer.min(0) + answer.max(0);
+  }
+
   private static void change(final TemporalAggregateParts.Builder builder, final SplittableRandom random) {
     final long from = (18_000 + random.nextLong(2_900)) * DAY + random.nextLong(86_400) * 1_000;
     final long to = from + (1 + random.nextLong(400)) * DAY;
