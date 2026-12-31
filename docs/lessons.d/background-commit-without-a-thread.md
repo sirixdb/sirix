@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A wait for another thread assumed that a task given to a pool ends. A pool thread that runs out of memory takes its task along: the `finally` that would release the slot never runs, and a parallel stream waits forever for the task. The failure tests all threw from inside the task. | A commit never waits without a limit and never needs a pool thread: the waiting thread runs what no other thread has started, and gives up on one that has ended or stands still. Test a hand-over by losing the task, losing the thread and stopping it at each step, not only by throwing. Do not use a parallel stream where the caller must survive the death of a pool thread. | [Commit without a thread](postmortems/background-commit-without-a-thread.md), TXN-707, `BackgroundCommitFailureConformanceTest`, `BoundedParallelPassTest` |

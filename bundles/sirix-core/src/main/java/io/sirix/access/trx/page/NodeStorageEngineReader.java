@@ -424,6 +424,26 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         resourceBufferManager, revisionRootPageReader, trxIntentLog);
   }
 
+  /**
+   * A reader of a committed revision whose {@linkplain ResourceSession#assertAccess(int) access} the
+   * session has just checked, so opening it does not check a second time.
+   *
+   * @param trxId the transaction-ID
+   * @param resourceSession the session that checked the access
+   * @param uberPage the published uber page
+   * @param revision the revision to read
+   * @param reader reads the stored pages; the caller closes it if this method fails
+   * @param resourceBufferManager the process-wide caches
+   * @return the reader
+   * @throws SirixIOException if reading the revision root fails
+   */
+  public static NodeStorageEngineReader ofCheckedRevision(final int trxId,
+      final InternalResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx> resourceSession,
+      final UberPage uberPage, final int revision, final Reader reader, final BufferManager resourceBufferManager) {
+    return new NodeStorageEngineReader(trxId, requireNonNull(resourceSession).getResourceConfig(), resourceSession,
+        uberPage, revision, reader, resourceBufferManager, null, null);
+  }
+
   public static NodeStorageEngineReader forTool(final ResourceConfiguration config, final UberPage uberPage,
       final Reader reader, final BufferManager buffers) {
     return new NodeStorageEngineReader(1, config, null, requireNonNull(uberPage), uberPage.getRevisionNumber(), reader,
@@ -433,7 +453,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private NodeStorageEngineReader(final int trxId, final ResourceConfiguration config,
       final @Nullable InternalResourceSession<?, ?> resourceSession, final UberPage uberPage, final int revision,
       final Reader reader, final BufferManager resourceBufferManager,
-      final RevisionRootPageReader revisionRootPageReader, final @Nullable TransactionIntentLog trxIntentLog) {
+      final @Nullable RevisionRootPageReader revisionRootPageReader,
+      final @Nullable TransactionIntentLog trxIntentLog) {
     checkArgument(trxId > 0, "Transaction-ID must be >= 0.");
     this.trxId = trxId;
     this.resourceBufferManager = requireNonNull(resourceBufferManager);
@@ -447,12 +468,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
     // Extract database and resource IDs for use in composite cache keys
     this.databaseId = resourceConfig.getDatabaseId();
-    this.resourceId = resourceConfig.getID();
+    this.resourceId = resourceConfig.getCacheIdentity();
+    reader.bindCacheIdentity(databaseId, resourceId);
     // No initialization needed - using specific fields for most recent pages
     // (mostRecentDocumentPage, mostRecentNamePages[], etc. initialized to null)
 
     revisionNumber = revision;
-    rootPage = revisionRootPageReader.loadRevisionRootPage(this, revision);
+    rootPage = revisionRootPageReader == null
+        ? loadCommittedRoot(revision)
+        : revisionRootPageReader.loadRevisionRootPage(this, revision);
 
     // Register with epoch tracker for MVCC-aware eviction
     this.epochTicket = resourceSession == null
@@ -553,6 +577,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   public long getDatabaseId() {
     assertNotClosed();
     return databaseId;
+  }
+
+  /** {@link #getResourceId()} of a reader that may be closed already. */
+  long getCacheIdentity() {
+    return resourceId;
   }
 
   @Override
@@ -1864,9 +1893,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
           "Revision is outside the tool view");
     }
     if (trxIntentLog == null) {
-      final Cache<RevisionRootPageCacheKey, RevisionRootPage> cache = resourceBufferManager.getRevisionRootPageCache();
-      final var cacheKey = new RevisionRootPageCacheKey(databaseId, resourceId, revisionKey);
-      return cache.get(cacheKey, (_, _) -> readRevisionRootPage(revisionKey));
+      return loadCommittedRoot(revisionKey);
     } else {
       if (revisionKey == 0 && uberPage.getRevisionRootReference() != null) {
         final var revisionRootPageReference = uberPage.getRevisionRootReference();
@@ -1890,6 +1917,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
       throw UnreadablePage.named(resourceConfig, offset, failure);
     }
+  }
+
+  private RevisionRootPage loadCommittedRoot(final int revision) {
+    final Cache<RevisionRootPageCacheKey, RevisionRootPage> cache = resourceBufferManager.getRevisionRootPageCache();
+    final var cacheKey = new RevisionRootPageCacheKey(databaseId, resourceId, revision);
+    return cache.get(cacheKey, (_, _) -> readRevisionRootPage(revision));
   }
 
   @Override

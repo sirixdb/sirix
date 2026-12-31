@@ -69,7 +69,7 @@ class GetHandler(
             if (query.isNullOrEmpty()) {
                 listDatabases(ctx, context)
             } else {
-                executeGlobalQuery(ctx, context, acceptHeader, query, jsonBody)
+                executeGlobalQuery(ctx, acceptHeader, query, jsonBody)
             }
         } else if (databaseName != null && resourceName == null) {
             listResourcesOfDatabase(ctx, databaseName)
@@ -80,7 +80,6 @@ class GetHandler(
 
     private suspend fun executeGlobalQuery(
         ctx: RoutingContext,
-        context: Context,
         acceptHeader: String,
         query: String,
         jsonBody: JsonObject?
@@ -95,7 +94,7 @@ class GetHandler(
         // database-wide route names none.
         requireNoPreconditionHeader(ctx.request(), "the database-wide query route")
         val body = get.xquery(
-            null, null, null, null, query, ctx, context, ctx.get<User>("user")!!, jsonBody,
+            null, null, null, null, query, ctx, ctx.get<User>("user")!!, jsonBody,
             snapshotOf(ctx, jsonBody)
         )
 

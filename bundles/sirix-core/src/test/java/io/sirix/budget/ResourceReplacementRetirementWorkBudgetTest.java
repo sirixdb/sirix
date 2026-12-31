@@ -152,7 +152,8 @@ final class ResourceReplacementRetirementWorkBudgetTest {
         final var reader = session.beginNodeReadOnlyTrx(1)) {
       assertTrue(reader.moveToFirstChild());
       final var config = session.getResourceConfig();
-      final RevisionRootPageCacheKey key = new RevisionRootPageCacheKey(config.getDatabaseId(), config.getID(), 1);
+      final RevisionRootPageCacheKey key =
+          new RevisionRootPageCacheKey(config.getDatabaseId(), config.getCacheIdentity(), 1);
       assertNotNull(Databases.getGlobalBufferManager().getRevisionRootPageCache().get(key),
           "positive control: a warm root");
       return key;

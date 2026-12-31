@@ -114,7 +114,7 @@ public final class DurabilityFence {
   private volatile boolean frontierSettled;
 
   /** See {@link #isHistoryInDoubt()}. */
-  private volatile boolean historyInDoubt;
+  private final AtomicReference<@Nullable Throwable> historyInDoubt = new AtomicReference<>();
 
   /** Whether the fence has left the registry; guarded by this fence. */
   private boolean retired;
@@ -281,24 +281,27 @@ public final class DurabilityFence {
   }
 
   /**
-   * Whether a durability barrier of an explicit truncation failed: the beacons may name the target
-   * only in the operating system's cache, so nothing may be written or published on top of either
-   * history before the reopen. {@code spec: TXN-705} clauses 1 and 3
+   * Whether an explicit truncation failed while it wrote the beacons: they may name either history,
+   * or the target only in the operating system's cache, so nothing may be written or published on top
+   * of either history before the reopen. {@code spec: TXN-705} clauses 1 and 3
    *
-   * @return {@code true} from {@link #leaveHistoryInDoubt(UberPage)} until the fence is discarded
+   * @return {@code true} from {@link #leaveHistoryInDoubt(UberPage, Throwable)} until the fence is
+   *         discarded
    */
   public boolean isHistoryInDoubt() {
-    return historyInDoubt;
+    return historyInDoubt.get() != null;
   }
 
   /**
-   * Records that an explicit truncation met a failed durability barrier.
+   * Records that an explicit truncation failed while it wrote the beacons. The first record stays.
    *
    * @param published the root that is published
+   * @param cause the failure of the truncation
    */
-  public void leaveHistoryInDoubt(final UberPage published) {
+  public void leaveHistoryInDoubt(final UberPage published, final Throwable cause) {
+    requireNonNull(cause, "cause");
     keepPublished(published);
-    historyInDoubt = true;
+    historyInDoubt.compareAndSet(null, cause);
   }
 
   /**
@@ -355,12 +358,19 @@ public final class DurabilityFence {
   /**
    * Refuses a write while a failed truncation leaves the history in doubt.
    *
-   * @throws SirixIOException if it does, with the first failed barrier as cause
+   * @throws SirixIOException if it does, with the first failed barrier as cause, or with the failure
+   *         of the truncation if no barrier failed
    */
   public void requireSettledHistory() {
-    if (historyInDoubt) {
-      throw new SirixIOException("A truncation of this resource could not be made durable. The operation was refused"
-          + " and wrote nothing; close and reopen the database to continue", failedBarrier.get());
+    final Throwable failure = historyInDoubt.get();
+    if (failure != null) {
+      final Throwable barrier = failedBarrier.get();
+      throw new SirixIOException(
+          "A truncation of this resource could not be made durable. The operation was refused"
+              + " and wrote nothing; close and reopen the database to continue",
+          barrier == null
+              ? failure
+              : barrier);
     }
   }
 

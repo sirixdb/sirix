@@ -162,35 +162,18 @@ types.
 
 `-Dsirix.history.seed=N` on the JVM of the test takes another history.
 
-## Where other branches change the same place
+## What was joined with the repairs of the writer
 
-Two branches repair truncation and commit faults at the same time. Neither is merged here. The state read is
-`67e0ae475` of `claude/sirixdb-writer-faults-xetkco` and `4e3b9bf55` of `claude/sirixdb-commit-protocol-faults-kdiijl`.
+Two branches repaired truncation and commit faults at the same time as this one. They are merged now, and one way stayed for each place:
 
-**`commit-protocol-faults`** has taken #1677 over from here (`b0e5a9e80`): `TruncationFence` and `TransactionImpl` are the same byte for byte,
-and so is the single check of the access. It has also merged `writer-faults`, and dropped its `HistoryCut` for the fence. It goes on from there, and its side is the one to keep:
-
-| Place | Here | There |
+| Place | What stays | What went |
 |---|---|---|
-| `NodeStorageEngineWriter`, the steps after the beacons name the target | One after the other; a failure skips the rest | Every step runs, whatever the others did |
-| Keys of the process-wide caches | The resource's persistent id; a truncation sweeps them | The *cache identity*, new after each truncation. So a page load that outlives its closed session is not found later. **That gap is open here** |
-| `AbstractResourceSession` | `openPathSummary` and `REVISION_INFO_CACHE` as here | The key of that cache, the writer's permit (`awaitWriterPermit`), and readers of a revision that was checked already |
-| `SirixRevisionInUseException` | Names a running backup among those that close their readers | Without the backup, which that branch does not have: keep the sentence |
-
-**`writer-faults`** does not have #1677, and it answers one question the other way round:
-
-| Place | Here | There |
-|---|---|---|
-| A session's shared and pooled readers of a removed revision | They are readers: the truncation is refused and names them. The pool is gone | `HistoryCut`: the truncation goes on and every handle closes them at its next use |
-| `NodeStorageEngineWriter`, after the beacons | As above | The same list of steps, with `endRevisionsAfter` as the first |
-| `BufferManagerImpl` | `clearRevisionStateForResource` drops names and path summaries together | Two calls of `removeIf` for the same entries |
-| `SirixCompileChain`, `StoreBoundExecutorCache`, `SirixVectorizedExecutor` | `answersFor` with the incarnation id | A check of its own for the same fault |
-
-TXN-404 says that a truncation fails at once while any open reader holds a removed revision, so a merge should keep the fence and
-drop `HistoryCut`, the pool and the check of its own; the list of steps and the three outcomes of a truncation (known not to have happened, in
-doubt, happened) belong inside `removeRevisionsAbove`. Both branches also changed the old copy of `BackupManager`
-(`copyResource`, #1701), which #1675 replaced: there this side is to be kept. What they repaired, an interrupt that is lost while the
-backup waits for a writer's permit, `BackupSnapshot.start` handles already, and `BackupStartSnapshotConformanceTest` holds it.
+| Truncation while readers hold a removed revision (#1677) | `TruncationFence`: refused at once, with the readers named | `HistoryCut`, which let the truncation go on and closed the readers at their next use; the pool of readers; the check of its own in the vectorized executor |
+| `NodeStorageEngineWriter`, the steps after the beacons name the target | A list of steps that all run, whatever the others did, and the three outcomes of TXN-404 | One step after the other, where a failure skipped the rest |
+| Keys of the process-wide caches | The *cache identity*, new after each truncation: a page load that outlives its closed session is not found later | The persistent id of the resource, swept by a truncation. That gap was open here |
+| `AbstractResourceSession` | `awaitWriterPermit`, and `openPathSummary` with the names of its failures as here | The older wait for the permit |
+| `BackupManager` (#1675, #1701) | The backup of pinned revisions. `BackupSnapshot.start` handles an interrupt that ends a wait | `copyResource` and `admitWriter`, which held the writer still |
+| `SirixRevisionInUseException` | Names a running backup among those that close their readers | The text without the backup |
 
 ## Choices a maintainer may decide otherwise
 

@@ -47,7 +47,8 @@ required for 1.0**; module visibility is not the compatibility classification.
 
 ## Undecided declarations (JAPI-109)
 
-None.
+- `io.sirix.access.ResourceConfiguration#getCacheIdentity()`
+- `io.sirix.access.ResourceConfiguration#startCacheIdentity()`
 
 ## Explicit type inventory (JAPI-101, JAPI-109)
 
@@ -342,6 +343,7 @@ import net.openhft.hashing.LongHashFunction;
 [stable] public boolean equals(Object);
 [internal] public static String formatIncarnationId(long);
 [internal] public BinaryEncodingVersion getBinaryEncodingVersion();
+[undecided] public long getCacheIdentity();
 [internal] public Path getConfigFile();
 [stable] public long getDatabaseId();
 [stable] public long getID();
@@ -361,6 +363,7 @@ import net.openhft.hashing.LongHashFunction;
 [stable] public boolean requiresPreconditions();
 [internal] public static void serialize(ResourceConfiguration) throws SirixIOException;
 [internal] public ResourceConfiguration setID(long);
+[undecided] public void startCacheIdentity();
 [stable] public boolean storeChildCount();
 [stable] public boolean storeDiffs();
 [stable] public boolean storeNodeHistory();
@@ -3162,6 +3165,7 @@ Import package: holds a listed type.
 
 - `io.sirix.access.BackupPins`
 - `io.sirix.access.BackupPins.Listing`
+- `io.sirix.access.CommitsInProgress`
 - `io.sirix.access.DatabaseManager`
 - `io.sirix.access.DatabaseManagerFactory`
 - `io.sirix.access.DatabaseNotifications`
@@ -3387,6 +3391,7 @@ Import package: holds a listed type.
 - `io.sirix.io.PageHasher`
 - `io.sirix.io.PerResourceRevisionFileDataCache`
 - `io.sirix.io.Reader`
+- `io.sirix.io.RecoveryMarker`
 - `io.sirix.io.ResourceFormatCompatibility`
 - `io.sirix.io.ResourceFormatCompatibility.Proof`
 - `io.sirix.io.RevisionFileData`

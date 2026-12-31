@@ -3999,41 +3999,7 @@ differs, and the call runs once per truncation, never when a reader opens. It st
 documented guarantee for a runtime that orders less."""
 
 # REST-203: the reads that GET and HEAD share, from the changed-line PIT report of this change.
-[[mutant]]
-class = "io.sirix.rest.crud.ReadResponseKt"
-method = "isReadAsXml"
-descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/nio/file/Path;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [211]
-description = "removed call to kotlin/ResultKt::throwOnFailure"
-kind = "equivalent"
-checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
-justification = """The removed call is the one the compiler emits where the function resumes after its only
-suspension, the lookup of the stored type; only a null check and the return follow it. After a successful lookup
-the call does nothing. After a failed one the original throws, and the coroutine machinery resumes the
-caller with that exception. The mutant returns the Result.Failure object it was resumed with instead,
-and the machinery resumes the caller with Result.success(object), which for the inline class Result is
-that same failure: the caller's own throwOnFailure raises the same exception. Status, body and logged
-cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause observes them for GET and
-HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
-
 # QRY-806: the bounded wait of a query's scope for its running reads.
-[[mutant]]
-class = "io.sirix.access.ReadTransactionScope"
-method = "awaitTasks"
-descriptor = "(J)Ljava/util/List;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [23]
-description = "changed conditional boundary"
-kind = "equivalent"
-checked_at = "adf6fdbc4592e81687c0b7f83aa5166b5e8370e7"
-justification = """QRY-806: the mutant enters the loop once more when exactly zero nanoseconds
-remain. TimeUnit.timedWait does nothing for a timeout of zero: it does not wait, does not leave the
-monitor and does not look at the interrupt flag. The loop then subtracts the time that has passed
-since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
-tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
-state and what is closed are the same. The path is only reached while a read outlasts its bound."""
-
 # REST-501 to REST-504: the path-summary route.
 [[mutant]]
 class = "io.sirix.rest.crud.PathSummaryHandler"
@@ -4127,6 +4093,59 @@ request's coroutine was cancelled before the block was dispatched, which happens
 stops. The block then reads and closes what it opened, and `withContext` still ends with the
 cancellation, so the result is discarded and no response differs."""
 
+# REST-226: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractDeleteHandler"
+method = "removeSubtree"
+descriptor = "(Lio/sirix/api/Database;Ljava/lang/String;JLio/vertx/ext/web/RoutingContext;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [100, 116]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The removed call closes the write transaction at the end of its
+`use`, on the normal and on the exceptional exit. The enclosing `use` closes the resource session,
+which rolls back and closes every transaction still open on it
+(AbstractResourceSession.closeQuiescent), with nothing in between. On the normal exit the delete has
+committed, so the rollback discards nothing; on an exceptional exit both closes discard the pending
+change and the same exception reaches the failure handler. Status, headers, revisions and persisted
+bytes are the same, and the writer permit is released before the request answers and before its turn
+passes on."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractDeleteHandler"
+method = "removeSubtree"
+descriptor = "(Lio/sirix/api/Database;Ljava/lang/String;JLio/vertx/ext/web/RoutingContext;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [144, 129]
+description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The removed call closes the resource session at the end of its `use`.
+removeSubtree is the last statement of the `use` that owns the database handle in `delete`, and
+closing the handle closes every session opened through it, and with it the transactions of that
+session (DatabaseHandle.close, resourceStore.close), before the request answers and before its turn
+passes on. DeleteNodeIdValidationTest requires that the handle is closed after every answered delete.
+No status, header, revision or persisted byte differs."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.WriteTurns"
+method = "inTurn"
+descriptor = "(Ljava/nio/file/Path;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [223]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "1339e65a5251b65b59c4e6fa1bdd6e9adae24dd0"
+justification = """The call rethrows the failure of the block when inTurn is resumed after
+withContext. This state is entered only through the continuation, never by a direct call. Without the
+call inTurn runs the same two cleanups, the unlock and the count of the requests, on its normal path
+and returns the kotlin.Result.Failure it was resumed with. BaseContinuationImpl.resumeWith wraps what
+a frame returns into a Result, and a Result that holds a Failure is a failed one, so the caller is
+resumed with the same exception instance. WriteTurnsTest checks the exception, the free turn and the
+empty map after a failed block."""
+
+# TXN-404: the order of a truncation's announcement and its look at the open readers.
 # FMT-605: the totals of a part of one chunk, read where the chunk is stored.
 [[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts"
@@ -4234,23 +4253,6 @@ set and declines to free. The last release frees the page with or without the ca
 RecordPageGuardOwnershipTest checks. The call stays for a log whose own teardown failed before the mark."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.ReadResponseKt"
-method = "requireReadable"
-descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [42]
-description = "removed call to io/sirix/api/NodeReadOnlyTrx::close"
-kind = "equivalent"
-checked_at = "72e4d83f7503405e1151cf8970e650009b69b2e8"
-justification = """The removed call closes the reader opened only to learn whether the revision can be read.
-Both callers are in AbstractHeadHandler.head, inside database.use: closing the database closes the
-session, and that closes every reader still open on it, before the handler answers and also when it
-throws. The branch is taken only for a session that is not an InternalResourceSession; both sessions of
-the engine are one, so no request to the server reaches it. No status, header, body or persisted byte
-differs; the reader is released at the end of the same request instead of a few calls earlier. The
-report of this commit measured SURVIVED over 4 tests."""
-
-[[mutant]]
 class = "io.sirix.index.aggregate.TemporalAggregatePacking"
 method = "fieldAt"
 descriptor = "(Ljava/lang/foreign/MemorySegment;JI)J"
@@ -4277,6 +4279,50 @@ justification = """FMT-605: only a field of no bits starts at the end of its chu
 first < size becomes <=, which differs only there. The mutant then loads the last word of the chunk, and
 the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
 makes one extra constant-time step."""
+
+# TXN-504, TXN-707: the ends of three waits, from the changed-line PIT report.
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "acquireFlushPermitUntilProgressStalls"
+descriptor = "(Z)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [81]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison ends the wait for a flush once the time since its last progress has
+reached the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time
+apart, and there by one extra constant-time step: one more poll interval, after which it gives up with the same error.
+The stall time is a lower bound of the wait (TXN-504)."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.BoundedParallelPass"
+method = "awaitHelpers"
+descriptor = "(J)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [36]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison ends the wait when no stall time remains. The mutant
+differs for a single input, a remaining time of exactly 0 ns, and there by one extra constant-time step: parkNanos(0)
+returns at once, the clock is read again, and the next comparison ends the wait with the same error. A helper that
+leaves in that step ends the pass as complete, which is as right as the error: the stall time is a lower bound of the
+wait (TXN-707 clause 6), and it had not been exceeded."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "acquireAsyncCommitSlot"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [173]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+justification = """The comparison gives a background part up once the time since its last step has reached
+the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time apart, and
+there by one extra constant-time step: one more bounded look, after which it gives up with the same error. The stall
+time is a lower bound of the wait (TXN-707 clause 3)."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"

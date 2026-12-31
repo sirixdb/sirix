@@ -8,6 +8,17 @@
 - Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name), FMT-701, FMT-703, FMT-704 and
   [TXN-406](TXN-transactions-durability.md#txn-406--a-history-copy-carries-the-last-revert-revision). A copy of a
   history has the kept entries of removed names with their keys, and an export states them.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate) and TXN-705 clause 1. A truncation has
+  three outcomes: not happened, in doubt from the first beacon write to the last, or happened, whatever fails after
+  it. In each the process answers for every revision as a new process does.
+- Add [TXN-707](TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time). Whatever
+  ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
+  outcome, the writer refuses further writes, and its close works.
+- Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
+  background flush ends with every page written whatever becomes of the threads that encode pages for it.
+- Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
+  overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
+  number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
 - Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
   at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
   the root element with it, stood below the node they should stand beside.
@@ -311,6 +322,19 @@
   The copy ends with the pinned revision root, so it holds the value page (FMT-274) and the fragment
   checksums (FMT-249) of every revision up to it.
   TXN-613 now refers to the common start instant.
+- Add [TXN-105](TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit), referenced
+  from TXN-102: a call that waits for the writer permit holds no lock another call needs, waiting
+  writers get their turn in the order they began to wait, a wait that times out or is interrupted
+  leaves nothing behind, a writer waiting on a session that closes is told so, and asking whether a
+  writer runs does not take the permit. The bounds of 5 s and 20 s stay.
+- Add [REST-226](REST-api.md#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else): a
+  request that waits for a writer occupies neither an event loop, nor the ordered queue, nor a
+  thread reads or the holder of the resource need. Updates and deletes of one resource take turns.
+- Add [TXN-620](TXN-transactions-durability.md#txn-620--derived-maintenance-yields-to-commits-in-progress):
+  before each durable step of a publication, a fold or a rewind, the derived-index maintainer waits
+  for the commits of its database that are in progress at that moment, and for no later one. It does
+  not wait when a full batch of revisions is pending, when it is paused or closed, or when a caller
+  waits for the derived resource. A commit announces itself in constant work and never waits.
 - Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
   can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
   opening a reader and the check of a truncate are coordinated without a lock on the read path, how

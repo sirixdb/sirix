@@ -24,7 +24,6 @@ import io.sirix.access.User;
 import io.sirix.access.trx.node.xml.XmlResourceSessionImpl;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.access.trx.page.StorageEngineWriterFactory;
-import io.sirix.access.trx.page.RevisionRootPageReader;
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.NodeCursor;
@@ -54,6 +53,7 @@ import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.DurabilityFence;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
+import io.sirix.io.RecoveryMarker;
 import io.sirix.io.RevisionIndex;
 import io.sirix.io.RevisionIndexHolder;
 import io.sirix.io.StorageType;
@@ -256,10 +256,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   private final RecoveryIdentity recoveryIdentity;
 
-  /** The recovery marker of a resource, below the resource's directory. */
-  private static final Path COMMIT_MARKER =
-      ResourceConfiguration.ResourcePaths.TRANSACTION_INTENT_LOG.getPath().resolve(".commit");
-
   /**
    * The directory whose {@link DurabilityFence} fences this resource: {@code null} until the fence is
    * first asked for, and always for {@code IN_MEMORY}, which has no durability to lose. The fence is
@@ -273,11 +269,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   public static void forgetCommitRecovery(final Path resource) {
     // One marker per resource: deletion must not scan unrelated recovery owners.
-    RECOVERY_REQUIRED.remove(commitFile(resource));
-  }
-
-  private static Path commitFile(final Path resource) {
-    return resource.resolve(COMMIT_MARKER);
+    RECOVERY_REQUIRED.remove(RecoveryMarker.of(resource));
   }
 
   // Volatile publishes the callback; test callbacks synchronize their own captured state.
@@ -361,11 +353,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   /**
    * Cache key for {@link #REVISION_INFO_CACHE}: database ids are random positive longs persisted per
-   * database and claimed per directory in-JVM, resource ids are persisted per resource — the pair is
-   * stable and unique, so (databaseId, resourceId, revision) can never be misattributed across
-   * resources.
+   * database and claimed per directory in-JVM, and a cache identity stands for one history of one
+   * resource — so a key can never be misattributed across resources or across a truncation.
    */
-  private record RevisionInfoKey(long databaseId, long resourceId, int revision) {
+  private record RevisionInfoKey(long databaseId, long cacheIdentity, int revision) {
   }
 
   /**
@@ -410,10 +401,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   /** Drops one resource's entries from the global revision-info cache. */
-  public static void invalidateRevisionInfoCache(final long databaseId, final long resourceId) {
+  public static void invalidateRevisionInfoCache(final long databaseId, final long cacheIdentity) {
     REVISION_INFO_CACHE.asMap()
                        .keySet()
-                       .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+                       .removeIf(key -> key.databaseId() == databaseId && key.cacheIdentity() == cacheIdentity);
   }
 
   /** Drops every entry from the global revision-info cache — cold-process simulation for tests. */
@@ -1192,13 +1183,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
-  public final boolean leaveHistoryInDoubtIfBarrierFailed() {
+  public final void leaveHistoryInDoubt(final Throwable cause) {
     final DurabilityFence fence = durabilityFence();
-    if (fence == null || fence.failedBarrier() == null) {
-      return false;
+    if (fence != null) {
+      fence.leaveHistoryInDoubt(lastCommittedUberPage.get(), cause);
     }
-    fence.leaveHistoryInDoubt(lastCommittedUberPage.get());
-    return true;
   }
 
   @Override
@@ -1251,6 +1240,17 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
+  @Override
+  public final void endCommitRecovery() {
+    final Path marker = getCommitFile();
+    try {
+      Files.deleteIfExists(marker);
+    } catch (final IOException failure) {
+      throw new SirixIOException("Cannot remove recovery marker " + marker, failure);
+    }
+    RECOVERY_REQUIRED.remove(marker, recoveryIdentity);
+  }
+
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   private UberPage truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists(final Writer writer,
@@ -1261,6 +1261,14 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final Path marker = getCommitFile();
     if (!recoveryIdentity.equals(RECOVERY_REQUIRED.get(marker)) && Files.notExists(marker)) {
       return committedPage;
+    }
+    // Recovery has to force both files, and a failed force is not issued again before the reopen.
+    final DurabilityFence fence = requireNonNull(durabilityFence(), "a persistent resource has a fence");
+    final Throwable failedBarrier = fence.failedBarrier();
+    if (failedBarrier != null) {
+      throw new SirixIOException("Resource " + resourceConfig.resourcePath + " needs recovery, but its files could "
+          + "not be made durable. The operation was refused and wrote nothing; close and reopen the database to "
+          + "continue", failedBarrier);
     }
     String stage = "marker establishment";
     try {
@@ -1282,7 +1290,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       invalidateIndexCataloguesAfter(revision);
       stage = "resource cache invalidation";
       notifyRecoveryTestHook(stage);
-      Databases.clearCachesForResource(resourceConfig.getDatabaseId(), resourceConfig.getID());
+      Databases.clearCachesForResource(resourceConfig.getDatabaseId(), resourceConfig.getCacheIdentity());
       lastCommittedUberPage.set(durable);
       notifyRecoveryTestHook("complete");
       RECOVERY_REQUIRED.remove(marker, recoveryIdentity);
@@ -1455,10 +1463,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final int count = newest - oldest + 1;
     final RevisionInfo[] result = new RevisionInfo[count];
 
+    final long databaseId = resourceConfig.getDatabaseId();
+    // Taken before a reader opens: what is still loading when a truncation ends keeps the old one.
+    final long cacheIdentity = resourceConfig.getCacheIdentity();
     List<CompletableFuture<Void>> misses = null;
     for (int i = 0; i < count; i++) {
       final int revision = newest - i;
-      final var cacheKey = new RevisionInfoKey(resourceConfig.getDatabaseId(), resourceConfig.getID(), revision);
+      final var cacheKey = new RevisionInfoKey(databaseId, cacheIdentity, revision);
       final RevisionInfo cached = REVISION_INFO_CACHE.getIfPresent(cacheKey);
       if (cached != null) {
         result[i] = cached;
@@ -1728,7 +1739,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     Path marker = commitFile;
     if (marker == null) {
       // Two threads may both build it: the paths are immutable and equal.
-      marker = commitFile(resourceConfig.resourcePath);
+      marker = RecoveryMarker.of(resourceConfig.resourcePath);
       commitFile = marker;
     }
     return marker;
@@ -1844,14 +1855,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     // The writeLock is shared across ALL ResourceSession instances for the same resource
     // (via WriteLocksRegistry), so we cannot detect orphaned locks by checking only this
     // session's transaction maps - another session may legitimately hold the lock.
-    try {
-      if (!writeLock.tryAcquire(5, TimeUnit.SECONDS)) {
-        throw new SirixUsageException(
-            "No read-write transaction available, please close the running read-write transaction first.");
-      }
-    } catch (final InterruptedException e) {
-      throw new SirixThreadedException(e);
-    }
+    awaitWriterPermit(5, "No read-write transaction available, please close the running read-write transaction first.");
 
     LOGGER.trace("Lock: lock acquired (beginNodeTrx)");
 
@@ -1910,6 +1914,33 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         LOGGER.trace("Lock: lock released (beginNodeTrx failed)");
       }
     }
+  }
+
+  /**
+   * Wait for the resource's writer permit, which the caller then owns. Must be called without any
+   * lock: the permit's owner needs the session monitor to commit and to close (TXN-105).
+   *
+   * @param seconds how long to wait at most
+   * @param refusal the message of the refusal after that time
+   * @throws SirixUsageException if another writer still holds the permit after {@code seconds}
+   * @throws IllegalStateException if this session closed in the meantime
+   * @throws SirixThreadedException if the thread is interrupted; its interrupt status is clear then,
+   *         so that it can still close this session
+   */
+  private void awaitWriterPermit(final long seconds, final String refusal) {
+    assert !Thread.holdsLock(this);
+    try {
+      if (writeLock.tryAcquire(seconds, TimeUnit.SECONDS)) {
+        return;
+      }
+    } catch (final InterruptedException e) {
+      throw new SirixThreadedException(e);
+    }
+    synchronized (this) {
+      assertNotClosing();
+      assertNotClosed();
+    }
+    throw new SirixUsageException(refusal);
   }
 
   /**
@@ -2101,7 +2132,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
           failure = ShardedPageCache.retainCleanupFailure(failure, e);
         }
         try {
-          StoredOverflowPages.GLOBAL.clear(resourceConfig.getDatabaseId(), resourceConfig.getID());
+          StoredOverflowPages.GLOBAL.clear(resourceConfig.getDatabaseId(), resourceConfig.getCacheIdentity());
         } catch (final RuntimeException | Error e) {
           failure = ShardedPageCache.retainCleanupFailure(failure, e);
         }
@@ -2164,12 +2195,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public boolean hasRunningNodeWriteTrx() {
     assertNotClosed();
-    if (writeLock.tryAcquire()) {
-      writeLock.release();
-      return false;
-    }
-
-    return true;
+    // Taking the permit to find out would delay a writer and mislead another caller of this method.
+    return writeLock.availablePermits() == 0;
   }
 
   /**
@@ -2446,8 +2473,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   private NodeStorageEngineReader constructStorageEngineReader(final int id, final int revision,
       final Reader pageReader) {
     try {
-      return new NodeStorageEngineReader(id, this, lastCommittedUberPage.get(), revision, pageReader, bufferManager,
-          new RevisionRootPageReader(), null);
+      return NodeStorageEngineReader.ofCheckedRevision(id, this, lastCommittedUberPage.get(), revision, pageReader,
+          bufferManager);
     } catch (final RuntimeException | Error failure) {
       try {
         pageReader.close();
@@ -2491,13 +2518,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
 
     // Make sure not to exceed available number of write transactions.
-    try {
-      if (!writeLock.tryAcquire(20, TimeUnit.SECONDS)) {
-        throw new SirixUsageException("No write transaction available, please close the write transaction first.");
-      }
-    } catch (final InterruptedException e) {
-      throw new SirixThreadedException(e);
-    }
+    awaitWriterPermit(20, "No write transaction available, please close the write transaction first.");
 
     LOGGER.debug("Lock: lock acquired (beginStorageEngineWriter)");
 

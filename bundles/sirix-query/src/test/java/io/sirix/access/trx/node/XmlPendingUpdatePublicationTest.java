@@ -300,7 +300,8 @@ final class XmlPendingUpdatePublicationTest {
         try {
           assertTrue(hardening.await(10, TimeUnit.SECONDS));
           assertTrue(started.await(10, TimeUnit.SECONDS));
-          while (worker.get().getState() != Thread.State.WAITING && !application.isDone()) {
+          // The wait for the background part of a commit is bounded (TXN-707), so it is a timed one.
+          while (worker.get().getState() != Thread.State.TIMED_WAITING && !application.isDone()) {
             Thread.onSpinWait();
           }
           assertFalse(applied.get(), "the pending predecessor must be published before the batch starts");

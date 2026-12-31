@@ -86,7 +86,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                     val dbCollection = getDBCollection(databaseName, database)
                     val revisionNumber = Revisions.ofQueryContext(ctx, manager)
                     xquery(
-                        manager, dbCollection, nodeId, revisionNumber, query, ctx, vertxContext, user, jsonBody,
+                        manager, dbCollection, nodeId, revisionNumber, query, ctx, user, jsonBody,
                         snapshot,
                         contextRevisionImplicit = isContextRevisionImplicit(ctx)
                     )
@@ -117,7 +117,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
         manager: T?,
         dbCollection: W?,
         nodeId: Long?,
-        revisionNumber: IntArray?, query: String, routingContext: RoutingContext, vertxContext: Context,
+        revisionNumber: IntArray?, query: String, routingContext: RoutingContext,
         user: User, jsonBody: JsonObject?, snapshot: QuerySnapshot?,
         contextRevisionImplicit: Boolean = false
     ): Buffer? {
@@ -134,11 +134,11 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
             revisionNumber
         }
 
-        // ordered = false: the default (ordered = true) runs every blocking task of this verticle
-        // context strictly serially server-wide, so one slow query stalled ALL concurrent requests.
+        // A query may turn out to write, and then waits for a writer, so queries have threads of
+        // their own (REST-226): neither one slow query nor a waiting one stalls another request.
         // Updating queries (CommitStrategy.AUTO) stay safe — per-resource exclusivity is enforced
         // by sirix's single-writer lock, and HTTP never guaranteed cross-request ordering anyway.
-        return vertxContext.executeBlocking(Callable {
+        return withContext(RequestDispatchers.queries) {
             // REST-219: a window is served by evaluating the query again for every page, so the
             // request must not mutate. The stores carry the marker, and every mutating function
             // asks them before it takes effect.
@@ -235,7 +235,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 routingContext.response().putHeader(QuerySnapshot.SNAPSHOT_HEADER, snapshot.encode())
             }
             body
-        }, false).coAwait()
+        }
     }
 
     /**

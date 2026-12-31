@@ -511,22 +511,20 @@ public final class ParallelBulkJsonImporter {
       throw new IllegalArgumentException(
           "parallel bulk import requires the standard JsonNodeTrx implementation, got " + wtx.getClass().getName());
     }
-    impl.beginChange();
     try {
-      final ProjectionBulkLoad[] projectionLoads = refuseUnsupportedShape(impl);
-      final PushbackInputStream stream = new PushbackInputStream(input, 1);
-      if (!nextIsArray(stream)) {
-        // Not a top-level array: nothing to parallelize — the sequential assembler is the
-        // general path for every other shape. Its own record sink notifies the projection
-        // listener, which feeds any armed load exactly as it does for a sequential import.
-        BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
-        return;
-      }
-      new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
+      impl.runBulkLoad(() -> refuseUnsupportedShape(impl), projectionLoads -> {
+        final PushbackInputStream stream = new PushbackInputStream(input, 1);
+        if (!nextIsArray(stream)) {
+          // Not a top-level array: nothing to parallelize — the sequential assembler is the
+          // general path for every other shape. Its own record sink notifies the projection
+          // listener, which feeds any armed load exactly as it does for a sequential import.
+          BulkJsonTreeAssembler.assemble(wtx, Utf8.reader(stream));
+          return;
+        }
+        new ParallelBulkJsonImporter(impl, chunkCharBudget, projectionLoads).run(stream, Math.max(1, parallelism));
+      });
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
-    } finally {
-      impl.endChange();
     }
   }
 

@@ -1,5 +1,6 @@
 package io.sirix.index.aggregate;
 
+import io.sirix.access.CommitsInProgress;
 import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.spec.Verifies;
@@ -56,7 +57,7 @@ final class DerivedMaintainerCloseTest {
 
   @Test
   void aCloseGivesUpOnAWorkerThatHoldsOnAndTheNextOneFinishes() throws Exception {
-    final var maintainer = new DerivedIndexMaintainer("held", SHORT);
+    final var maintainer = new DerivedIndexMaintainer("held", new CommitsInProgress(), SHORT);
     maintainer.register(source, derived);
     assertTrue(working.await(30, TimeUnit.SECONDS));
 
@@ -71,7 +72,7 @@ final class DerivedMaintainerCloseTest {
 
   @Test
   void anInterruptedCloseReleasesNothingAndCanBeRepeated() throws Exception {
-    final var maintainer = new DerivedIndexMaintainer("interrupted");
+    final var maintainer = new DerivedIndexMaintainer("interrupted", new CommitsInProgress());
     maintainer.register(source, derived);
     assertTrue(working.await(30, TimeUnit.SECONDS));
 

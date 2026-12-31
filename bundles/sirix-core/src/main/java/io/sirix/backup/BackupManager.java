@@ -15,6 +15,7 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.BufferManagerImpl;
 import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixThreadedException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.index.projection.ProjectionSortedRunSpill;

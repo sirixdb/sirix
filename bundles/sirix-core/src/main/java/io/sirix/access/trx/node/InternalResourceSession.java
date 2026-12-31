@@ -88,6 +88,14 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   void requireCommitRecovery();
 
   /**
+   * Withdraws {@link #requireCommitRecovery()} after the files hold exactly one durable history.
+   *
+   * @throws io.sirix.exception.SirixIOException if the marker cannot be removed; the next writer then
+   *         recovers, which changes nothing
+   */
+  void endCommitRecovery();
+
+  /**
    * Fences this resource after a commit whose durability cannot be determined. The first call decides
    * the report; later calls return that first report. {@code spec: TXN-705}
    *
@@ -125,12 +133,12 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   boolean durabilityBarrierFailed();
 
   /**
-   * Leaves the history in doubt if a durability barrier of this resource failed: called by a
-   * truncation that failed. {@code spec: TXN-705} clause 1
+   * Leaves the history in doubt: called by a truncation that failed while it wrote the beacons, which
+   * may name either history from then on. {@code spec: TXN-705} clause 1
    *
-   * @return whether the history is in doubt
+   * @param cause the failure
    */
-  boolean leaveHistoryInDoubtIfBarrierFailed();
+  void leaveHistoryInDoubt(Throwable cause);
 
   /**
    * Whether a failed truncation leaves the history of this resource in doubt. {@code spec: TXN-705}

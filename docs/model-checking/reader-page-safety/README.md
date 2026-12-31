@@ -54,6 +54,11 @@ five are repaired in this branch, and their tests are regression tests now.
 | | `MC_hunt_gate_starve` | 32,410 until the error | violated on purpose: without a turn for the waiting thread the close may never end |
 | | `MC_hunt_gate_stall` | 24,563 until the error | violated on purpose: a load that keeps the lock while its input stalls holds up the close for good |
 | | `MC_hunt_gate_half` | 3,213 until the error | violated on purpose: if the load gave the lock to anybody, a timed commit would store half a subtree |
+| The locks of a close, a truncation, a commit, its background part and the maintainer of derived indexes, in their order | `MC_order` | 9,436 | no error, the code now |
+| | `MC_order_live` | 5,912 | each call ends, also if a background part is never started or stands still |
+| | `MC_hunt_order_part_gate` | 2,641 until the error | violated on purpose: if the background part took the lock of the transaction, a close would wait for ever |
+| | `MC_hunt_order_claim` | 3,473 until the error | violated on purpose: a part that no thread starts has to be run by the thread that waits for it |
+| | `MC_hunt_order_give_up` | 4,982 until the error | violated on purpose: a part that stands still has to be given up |
 | `HOTMiniPageCache` | `MC_hunt_mini_sweep` | 650 until the error | **violated: F5**, the code before the repair |
 | | `MC_mini_code` | 270,612 | no other error in the code before the repair |
 | | `MC_mini` | 246,375 | no error, the code now |
@@ -82,6 +87,8 @@ Every run without an error covered all states within its bounds; the bounds are 
 - `WriterGate` has one writer, one other owner of frames, two frames, loads of two records and one timeout.
   The threads of the parallel bulk import are not in it: they parse and write no page of the transaction.
   Its `Await` stands for the wait for the workers of a background commit, not for their steps.
+- `GateOrder` takes each lock in one step and has no traces of its own; `CloseTruncateCommitInterlockTest`
+  holds the code in each step of the background part instead.
 - Code that writes through the `StorageEngineWriter` of a transaction without `runLocked`: no lock sees it.
 - `HOTMiniPageCache`: promotion and the clock are in the model, its byte limits are not. `HOTLookupCache`:
   one key and two slots.

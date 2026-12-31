@@ -40,16 +40,19 @@ import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.cache.Cache;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
+import io.sirix.cache.RevisionRootPageCacheKey;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixThreadedException;
+import io.sirix.index.pageskip.PageSkipRegistry;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.IOStorage;
@@ -148,7 +151,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.concurrent.ForkJoinPool;
@@ -164,7 +166,6 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.stream.IntStream;
 
 import static io.sirix.utils.Preconditions.checkArgument;
 import static java.nio.file.Files.deleteIfExists;
@@ -334,6 +335,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * writer; rollback replaces the writer instead of clearing the cause in place.
    */
   private volatile @Nullable Throwable transactionRollbackOnlyCause;
+
+  /**
+   * The page serialization of a commit or of the last flush that gave up on one of its threads;
+   * otherwise {@code null}. A flush writes it before it clears {@link #asyncFlushWorkerRunning}.
+   */
+  private @Nullable BoundedParallelPass unfinishedSerialization;
+
+  private static final KeyValueLeafPage[] NO_WINDOW = {};
+
+  /** Where {@link #unfinishedSerialization} of a flush puts its pages; empty for a commit. */
+  private KeyValueLeafPage[] unfinishedWindow = NO_WINDOW;
+
+  /** The other window of that flush, whose pages were not appended either. */
+  private KeyValueLeafPage[] unfinishedNextWindow = NO_WINDOW;
 
   /** A dirty HOT root is normalized once, before this recursive serialization enters its children. */
   private boolean committingHotSubtree;
@@ -980,10 +995,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       needsOrdering = false;
     }
   }
-
-  /** Maximum interval with no append-coordinator progress before the writer is poisoned. */
-  private static final long ASYNC_FLUSH_STALL_TIMEOUT_NANOS =
-      TimeUnit.MILLISECONDS.toNanos(positiveLongProperty("sirix.asyncFlush.stallTimeoutMillis", 120_000L));
 
   /** Poll interval only while a foreground thread is already applying epoch backpressure. */
   private static final long ASYNC_FLUSH_PROGRESS_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(250L);
@@ -2245,6 +2256,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final boolean grouped = GROUP_SIDE_PAGES && retainAcrossEpochs && payloadLength <= SIDE_GROUP_TARGET_BYTES;
     SidePageBatch batch = activeSidePageBatch(grouped);
     if (batch == null) {
+      if (isPredecessorHardening()) {
+        return false;
+      }
       initializeSidePageBatches(grouped);
       batch = activeSidePageBatch(grouped);
     }
@@ -2279,6 +2293,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       flushStagedSidePagesOnly();
     }
     return true;
+  }
+
+  /**
+   * Whether the revision before this one is still hardened. This writer then takes its frontier from
+   * the revision before that and would write over the pages of the hardening one, so a page stays
+   * resident until the commit, which waits. Asked before the first page only: no later revision can
+   * start to harden while this writer is open. {@code spec: TXN-703}
+   */
+  private boolean isPredecessorHardening() {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    return session != null && session.getPendingRevisionRoot(newRevisionRootPage.getRevision() - 1) != null;
   }
 
   private @Nullable SidePageBatch activeSidePageBatch(final boolean grouped) {
@@ -2535,7 +2560,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // ingestion thread forever and hide the original failure behind rollback/close.
     if (!acquireFlushPermitUntilProgressStalls(true)) {
       final SirixIOException timeout = asyncFlushFailure("Background snapshot flush made no progress for "
-          + TimeUnit.NANOSECONDS.toMillis(ASYNC_FLUSH_STALL_TIMEOUT_NANOS) + " ms while starting the next epoch");
+          + TimeUnit.NANOSECONDS.toMillis(asyncFlushStallNanos()) + " ms while starting the next epoch");
       asyncFlushTimedOut = true;
       recordAsyncFlushFailure(timeout);
       cancelQueuedAsyncSnapshotWriteAfterTimeout();
@@ -2579,9 +2604,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           ? System.nanoTime()
           : 0L;
       try {
-        if (!SNAPSHOT_APPEND_EXECUTOR.acquireAdmissionUntilProgressStalls(ASYNC_FLUSH_STALL_TIMEOUT_NANOS)) {
+        if (!SNAPSHOT_APPEND_EXECUTOR.acquireAdmissionUntilProgressStalls(asyncFlushStallNanos())) {
           throw new SirixIOException("Snapshot append admission made no progress for "
-              + TimeUnit.NANOSECONDS.toMillis(ASYNC_FLUSH_STALL_TIMEOUT_NANOS) + " ms");
+              + TimeUnit.NANOSECONDS.toMillis(asyncFlushStallNanos()) + " ms");
         }
       } catch (final InterruptedException interrupted) {
         Thread.currentThread().interrupt();
@@ -2768,8 +2793,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       // The worker is gone or wedged. Proceeding without its pages is a risk, but parking here is
       // a certainty: it is the failure this very method was hanging on in the 100M load.
       final SirixIOException timeout = asyncFlushFailure("Background snapshot flush made no progress for "
-          + TimeUnit.NANOSECONDS.toMillis(ASYNC_FLUSH_STALL_TIMEOUT_NANOS)
-          + " ms — its worker is gone, blocked, or wedged");
+          + TimeUnit.NANOSECONDS.toMillis(asyncFlushStallNanos()) + " ms — its worker is gone, blocked, or wedged");
       asyncFlushTimedOut = true;
       recordAsyncFlushFailure(timeout);
       cancelQueuedAsyncSnapshotWriteAfterTimeout();
@@ -3061,6 +3085,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /**
+   * Maximum time without foreground/worker progress before a pending flush is considered dead. Read
+   * once for each flush and each window of it, and while a thread waits, never for a page.
+   */
+  private static long asyncFlushStallNanos() {
+    return TimeUnit.MILLISECONDS.toNanos(positiveLongProperty("sirix.asyncFlush.stallTimeoutMillis", 120_000L));
+  }
+
+  /**
    * Interrupt-deferred, progress-aware acquire of the flush permit. A large but healthy epoch can run
    * longer than the stall window as long as its coordinator advances; a lost/dead worker cannot turn
    * the next epoch, rollback, and close into three repeated multi-minute parks.
@@ -3085,7 +3117,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           interrupted = true;
         }
         final long lastProgress = asyncFlushProgressNanos;
-        if (lastProgress == 0L || System.nanoTime() - lastProgress >= ASYNC_FLUSH_STALL_TIMEOUT_NANOS) {
+        if (lastProgress == 0L || System.nanoTime() - lastProgress >= asyncFlushStallNanos()) {
           // The worker may have released between the timed acquire and the deadline check. This
           // allocation-free final probe avoids poisoning a flush that completed on that boundary.
           if (flushPermit.tryAcquire()) {
@@ -3405,14 +3437,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         // current window's cached bytes, the NEXT window is already deep-copying and
         // pre-serializing on SNAPSHOT_FLUSH_POOL — the append pass never leaves the
         // workers idle, so the flush keeps pace with the insert thread's rotation cadence.
-        KeyValueLeafPage[] currentWindow = null;
-        KeyValueLeafPage[] nextWindow = null;
-        CompletableFuture<Void> serializeTask = null;
+        KeyValueLeafPage[] currentWindow = NO_WINDOW;
+        KeyValueLeafPage[] nextWindow = NO_WINDOW;
+        BoundedParallelPass serialization = null;
         try {
           if (size > 0) {
             currentWindow = new KeyValueLeafPage[SNAPSHOT_FLUSH_WINDOW];
             nextWindow = new KeyValueLeafPage[SNAPSHOT_FLUSH_WINDOW];
-            serializeTask = serializeSnapshotWindowAsync(config, 0, size, currentWindow);
+            serialization = startSnapshotWindow(config, 0, Math.min(SNAPSHOT_FLUSH_WINDOW, size), currentWindow);
           }
 
           // The KVL workers can pre-serialize their first window while this sole append owner emits
@@ -3435,17 +3467,18 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
                 ? System.nanoTime()
                 : 0L;
             try {
-              serializeTask.join();
+              requireNonNull(serialization).finish(asyncFlushStallNanos());
             } finally {
               if (HFT_TELEMETRY_ENABLED) {
                 serializeJoinWaitNanos += System.nanoTime() - joinStart;
               }
             }
-            serializeTask = null;
+            serialization = null;
             markAsyncFlushProgress();
             final int nextBase = base + SNAPSHOT_FLUSH_WINDOW;
             if (nextBase < size) {
-              serializeTask = serializeSnapshotWindowAsync(config, nextBase, size, nextWindow);
+              serialization =
+                  startSnapshotWindow(config, nextBase, Math.min(nextBase + SNAPSHOT_FLUSH_WINDOW, size), nextWindow);
             }
             // Sequential pass: append cached bytes in snapshot order, record offsets, close.
             final int end = Math.min(nextBase, size);
@@ -3548,41 +3581,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
             nextWindow = swap;
             markAsyncFlushProgress();
           }
-        } finally {
-          // On failure mid-flight, wait out the in-flight serialization (its copies must
-          // not leak or race the cleanup below), then release everything still open.
-          if (serializeTask != null) {
-            final long cleanupJoinStart = HFT_TELEMETRY_ENABLED
-                ? System.nanoTime()
-                : 0L;
-            try {
-              serializeTask.join();
-            } catch (final Throwable ignored) {
-              // The primary failure is already propagating; the join only fences the workers.
-            } finally {
-              if (HFT_TELEMETRY_ENABLED) {
-                serializeJoinWaitNanos += System.nanoTime() - cleanupJoinStart;
-              }
-            }
-          }
-          Throwable cleanupFailure = null;
-          if (currentWindow != null) {
-            try {
-              closeWindowLeftovers(currentWindow);
-            } catch (final Throwable cleanup) {
-              cleanupFailure = cleanup;
-            }
-          }
-          if (nextWindow != null) {
-            try {
-              closeWindowLeftovers(nextWindow);
-            } catch (final Throwable cleanup) {
-              cleanupFailure = retainCleanupFailure(cleanupFailure, cleanup);
-            }
-          }
-          if (cleanupFailure != null) {
-            rethrowCleanupFailure(cleanupFailure);
-          }
+        } catch (final Throwable failure) {
+          releaseWindows(serialization, currentWindow, nextWindow, failure);
+          throw failure;
         }
         injectAsyncFlushFault("before-flush");
         final long finalFlushStart = HFT_TELEMETRY_ENABLED
@@ -4113,153 +4114,188 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
       // Use the (segment, offset, length) triple directly: asking for a source slice would create an
       // avoidable wrapper per page. The volatile cache store release-publishes the completed native
-      // copy; the append owner additionally joins the window's CompletableFuture before reading it.
+      // copy; the append owner additionally waits for the window's helpers before reading it.
       MemorySegment.copy(pooledSegment.getCurrentSegment(), 0L, frame, 0L, encodedLength);
       page.setCompressedSegment(frame.asSlice(0L, encodedLength).asReadOnly(), Math.toIntExact(encodedLength));
       return true;
     }
   }
 
-  private CompletableFuture<Void> serializeSnapshotWindowAsync(final ResourceConfiguration config, final int base,
-      final int size, final KeyValueLeafPage[] window) {
-    final int end = Math.min(base + SNAPSHOT_FLUSH_WINDOW, size);
-    // Parallel streams execute inside the pool that invokes the terminal operation, so
-    // submitting the whole stream confines its splits to SNAPSHOT_FLUSH_POOL.
-    return CompletableFuture.runAsync(() -> {
-      // Leaves NEVER throw: a parallel stream propagates a leaf's exception to the root
-      // WITHOUT awaiting its running/queued siblings, so a throwing leaf would release the
-      // outer thread's join while stragglers still deep-copy from snapshot pages (racing
-      // rollback's log.clear()) and store copies into window arrays the cleanup pass has
-      // already scanned (leaking their pooled segments). Capturing the first failure and
-      // rethrowing AFTER the terminal operation keeps every join a true fence.
-      final AtomicReference<Throwable> firstFailure = new AtomicReference<>();
-      IntStream.range(base, end).parallel().forEach(i -> {
-        if (firstFailure.get() != null) {
-          return;
-        }
-        try {
-          final PageContainer container = log.getSnapshotEntry(i);
-          if (container == null) {
-            return;
-          }
-          final Page modified = container.getModified();
-          if (!(modified instanceof KeyValueLeafPage kvl)) {
-            return;
-          }
-          OlderFragmentChecksums.requireStorable(log.getSnapshotRef(i), kvl);
-          final KeyValueLeafPage.OverflowReferenceState carriers = kvl.overflowReferenceState();
-          if (carriers == KeyValueLeafPage.OverflowReferenceState.PENDING_SIDE_WRITES
-              && kvl.flushDeferrals() < MAX_KVL_FLUSH_DEFERRALS) {
-            // Every unresolved carrier of this leaf is a staged side page whose key the next
-            // cleanup publishes. Skip the serialization entirely and let cleanupSnapshot()
-            // re-promote the leaf for the next epoch — no deep copy, no encoded bytes discarded.
-            kvl.noteFlushDeferral();
-            if (PageSectionDiag.ENABLED) {
-              PageSectionDiag.recordSnapshotDeferral(kvl.getIndexType().getID());
-            }
-            log.setSnapshotDiskOffset(i, TransactionIntentLog.SNAPSHOT_RETRY_NEXT_EPOCH);
-            return;
-          }
-          if (wasRefusedForUnresolvedCarriers(kvl)) {
-            if (PageSectionDiag.ENABLED) {
-              PageSectionDiag.recordMarkedArrival();
-            }
-            // An earlier epoch already encoded this leaf's records and had to drop every byte: the
-            // encode itself mints the carriers, and only the recursive final commit can key them.
-            // Promoting now reaches exactly that outcome without paying the encode a second time.
-            BulkAdoptionDiagnostics.kvlEncodeSkippedForUnresolvedCarriers();
-            if (PageSectionDiag.ENABLED) {
-              PageSectionDiag.recordSnapshotPromotion(kvl.getIndexType().getID());
-            }
-            log.setSnapshotDiskOffset(i, TransactionIntentLog.SNAPSHOT_PROMOTE_TO_TIL);
-            return;
-          }
-          // Bulk-import ADOPTED pages are immutable post-adoption: serialize IN PLACE, skipping
-          // the defensive copy (1.4 GB of memcpy per 1M rows on the flush lane). Every refusal
-          // exit in the disposable serializer precedes the frame overwrite, so the promote path
-          // still sees an untouched page.
-          final boolean inPlace = kvl.isAdoptedImmutableForFlush();
-          // An adopted leaf materialized its records at adoption, so in-place serialization adds no
-          // carrier: the state classified above is final and the serializer's own reference pass
-          // can be skipped for it. Every other page may gain carriers WHILE serializing.
-          final boolean carriersKnownResolved = inPlace && carriers == KeyValueLeafPage.OverflowReferenceState.RESOLVED;
-          // NO trie-lane resolution here, deliberately. This runs inside serializeSnapshotWindowAsync's
-          // runAsync + parallel forEach, so many ForkJoinPool threads would enter a reader that is
-          // declared single-threaded, concurrently mutating currentPageGuard, a parse scratch buffer
-          // and the resolver's own maps -- guard-count corruption and torn parses, neither visible to
-          // a correctness witness. deepCopy()'s own refuseUnresolvedGlobalTags throws loudly on the
-          // exact state a front would have handled, so no front is strictly SAFER than a front here.
-          final KeyValueLeafPage serializationCopy = inPlace
-              ? kvl
-              : kvl.deepCopy();
-          try {
-            if (!serializeDisposableSnapshotKeyValuePage(config, serializationCopy, carriersKnownResolved)) {
-              // Overlong records still carrying NULL disk keys and identity encodings larger than
-              // the disposable native frame cannot enter this window. Mark the slot so
-              // cleanupSnapshot() promotes the ORIGINAL page into the live TIL, where recursive
-              // final commit either resolves the overflow or serializes with an ordinary owned
-              // cache. No borrowed pooled alias is ever published on this path.
-              final KeyValueLeafPage.OverflowReferenceState refusedState = serializationCopy.overflowReferenceState();
-              if (PageSectionDiag.ENABLED) {
-                PageSectionDiag.recordRefusalCarrierState(switch (refusedState) {
-                  case RESOLVED -> PageSectionDiag.REFUSAL_CARRIERS_RESOLVED;
-                  case PENDING_SIDE_WRITES -> PageSectionDiag.REFUSAL_CARRIERS_PENDING;
-                  case UNRESOLVED -> PageSectionDiag.REFUSAL_CARRIERS_UNRESOLVED;
-                });
-              }
-              if (refusedState == KeyValueLeafPage.OverflowReferenceState.UNRESOLVED) {
-                // Read the copy's reference map BEFORE closing it: this is the only moment the
-                // CAUSE of the refusal is observable, and it is the cause that predicts the next
-                // epoch. UNRESOLVED is the permanent one — a carrier that is neither durable nor
-                // staged can only be keyed by the recursive final commit. PENDING_SIDE_WRITES is
-                // deliberately NOT marked: those carriers gain keys one epoch later and the
-                // deferral arm above exists to let exactly those pages through. Nor does a
-                // frame-size refusal mark, since a later encode of the page can fit.
-                noteRefusedOverflowLeaf(serializationCopy);
-                BulkAdoptionDiagnostics.kvlEncodeDiscardedForUnresolvedCarriers();
-              }
-              if (!inPlace) {
-                serializationCopy.close();
-              }
-              if (carriers == KeyValueLeafPage.OverflowReferenceState.PENDING_SIDE_WRITES) {
-                // Reached only past the deferral cap: the ordering that publishes staged carriers
-                // before re-promotion has failed. Pinning keeps the leaf correct; the counter makes
-                // the regression visible instead of letting the arena tell the story hours later.
-                BulkAdoptionDiagnostics.kvlPagePinnedAfterDeferralCap();
-              }
-              if (PageSectionDiag.ENABLED) {
-                PageSectionDiag.recordSnapshotPromotion(kvl.getIndexType().getID());
-              }
-              log.setSnapshotDiskOffset(i, TransactionIntentLog.SNAPSHOT_PROMOTE_TO_TIL);
-              return;
-            }
-          } catch (final Throwable t) {
-            // A copy that never reached the window would be invisible to
-            // closeWindowLeftovers — release its pooled segments before recording.
-            if (!inPlace) {
-              serializationCopy.close();
-            }
-            if (PageSectionDiag.ENABLED) {
-              PageSectionDiag.recordDiscardedEncode(PageSectionDiag.DISCARD_SERIALIZATION_FAILED, 0L);
-            }
-            throw t;
-          }
-          window[i - base] = serializationCopy;
-        } catch (final Throwable t) {
-          firstFailure.compareAndSet(null, t);
-        }
-      });
-      final Throwable failure = firstFailure.get();
-      if (failure != null) {
-        if (failure instanceof RuntimeException runtimeException) {
-          throw runtimeException;
-        }
-        if (failure instanceof Error error) {
-          throw error;
-        }
-        throw new SirixIOException(failure);
+  /**
+   * Lets the serializers begin with one window of the snapshot. The caller goes on with something
+   * else and then finishes or abandons the pass. {@code spec: TXN-708}
+   */
+  private BoundedParallelPass startSnapshotWindow(final ResourceConfiguration config, final int base, final int end,
+      final KeyValueLeafPage[] window) {
+    final BoundedParallelPass pass = new BoundedParallelPass(end - base, index -> {
+      final KeyValueLeafPage serialized = serializeSnapshotPage(config, base + index);
+      if (serialized != null) {
+        window[index] = serialized;
       }
-    }, SNAPSHOT_FLUSH_POOL);
+    });
+    pass.start(SNAPSHOT_FLUSH_POOL, SNAPSHOT_FLUSH_POOL.getParallelism());
+    return pass;
+  }
+
+  /**
+   * Closes the pages that a failed flush has encoded and not appended. As long as a serializer may
+   * still put a page into a window, both are kept for {@link #requireQuiescentSerialization()}.
+   * {@code spec: TXN-708} clauses 2 and 3
+   *
+   * @param serialization the pass that was not finished, or {@code null} if there is none
+   * @param failure why the flush fails; what goes wrong here is attached to it
+   */
+  // The failure of the flush is already propagating; whether a helper is inside is what counts here.
+  @SuppressWarnings("java:S1181")
+  private void releaseWindows(final @Nullable BoundedParallelPass serialization, final KeyValueLeafPage[] currentWindow,
+      final KeyValueLeafPage[] nextWindow, final Throwable failure) {
+    unfinishedWindow = currentWindow;
+    unfinishedNextWindow = nextWindow;
+    if (serialization != null) {
+      unfinishedSerialization = serialization;
+      try {
+        serialization.abandon(asyncFlushStallNanos());
+      } catch (final Throwable stalled) {
+        LOGGER.debug("A helper of an abandoned page serialization has not left.", stalled);
+      }
+      if (!serialization.isQuiescent()) {
+        return;
+      }
+      unfinishedSerialization = null;
+    }
+    try {
+      closeUnfinishedWindows();
+    } catch (final Throwable cleanup) {
+      retainCleanupFailure(failure, cleanup);
+    }
+  }
+
+  private void closeUnfinishedWindows() {
+    final KeyValueLeafPage[] window = unfinishedWindow;
+    final KeyValueLeafPage[] next = unfinishedNextWindow;
+    unfinishedWindow = NO_WINDOW;
+    unfinishedNextWindow = NO_WINDOW;
+    try {
+      closeWindowLeftovers(window);
+    } finally {
+      closeWindowLeftovers(next);
+    }
+  }
+
+  /**
+   * Encode one page of the snapshot for the append.
+   *
+   * @return the page to append, or {@code null} if the entry holds no record page or the page is not
+   *         to be written in this flush
+   */
+  private @Nullable KeyValueLeafPage serializeSnapshotPage(final ResourceConfiguration config, final int i) {
+    final PageContainer container = log.getSnapshotEntry(i);
+    if (container == null) {
+      return null;
+    }
+    final Page modified = container.getModified();
+    if (!(modified instanceof KeyValueLeafPage kvl)) {
+      return null;
+    }
+    OlderFragmentChecksums.requireStorable(log.getSnapshotRef(i), kvl);
+    final KeyValueLeafPage.OverflowReferenceState carriers = kvl.overflowReferenceState();
+    if (carriers == KeyValueLeafPage.OverflowReferenceState.PENDING_SIDE_WRITES
+        && kvl.flushDeferrals() < MAX_KVL_FLUSH_DEFERRALS) {
+      // Every unresolved carrier of this leaf is a staged side page whose key the next
+      // cleanup publishes. Skip the serialization entirely and let cleanupSnapshot()
+      // re-promote the leaf for the next epoch — no deep copy, no encoded bytes discarded.
+      kvl.noteFlushDeferral();
+      if (PageSectionDiag.ENABLED) {
+        PageSectionDiag.recordSnapshotDeferral(kvl.getIndexType().getID());
+      }
+      log.setSnapshotDiskOffset(i, TransactionIntentLog.SNAPSHOT_RETRY_NEXT_EPOCH);
+      return null;
+    }
+    if (wasRefusedForUnresolvedCarriers(kvl)) {
+      if (PageSectionDiag.ENABLED) {
+        PageSectionDiag.recordMarkedArrival();
+      }
+      // An earlier epoch already encoded this leaf's records and had to drop every byte: the
+      // encode itself mints the carriers, and only the recursive final commit can key them.
+      // Promoting now reaches exactly that outcome without paying the encode a second time.
+      BulkAdoptionDiagnostics.kvlEncodeSkippedForUnresolvedCarriers();
+      if (PageSectionDiag.ENABLED) {
+        PageSectionDiag.recordSnapshotPromotion(kvl.getIndexType().getID());
+      }
+      log.setSnapshotDiskOffset(i, TransactionIntentLog.SNAPSHOT_PROMOTE_TO_TIL);
+      return null;
+    }
+    // Bulk-import ADOPTED pages are immutable post-adoption: serialize IN PLACE, skipping
+    // the defensive copy (1.4 GB of memcpy per 1M rows on the flush lane). Every refusal
+    // exit in the disposable serializer precedes the frame overwrite, so the promote path
+    // still sees an untouched page.
+    final boolean inPlace = kvl.isAdoptedImmutableForFlush();
+    // An adopted leaf materialized its records at adoption, so in-place serialization adds no
+    // carrier: the state classified above is final and the serializer's own reference pass
+    // can be skipped for it. Every other page may gain carriers WHILE serializing.
+    final boolean carriersKnownResolved = inPlace && carriers == KeyValueLeafPage.OverflowReferenceState.RESOLVED;
+    // NO trie-lane resolution here, deliberately. This runs on the threads of the shared pass,
+    // so many ForkJoinPool threads would enter a reader that is
+    // declared single-threaded, concurrently mutating currentPageGuard, a parse scratch buffer
+    // and the resolver's own maps -- guard-count corruption and torn parses, neither visible to
+    // a correctness witness. deepCopy()'s own refuseUnresolvedGlobalTags throws loudly on the
+    // exact state a front would have handled, so no front is strictly SAFER than a front here.
+    final KeyValueLeafPage serializationCopy = inPlace
+        ? kvl
+        : kvl.deepCopy();
+    try {
+      if (!serializeDisposableSnapshotKeyValuePage(config, serializationCopy, carriersKnownResolved)) {
+        // Overlong records still carrying NULL disk keys and identity encodings larger than
+        // the disposable native frame cannot enter this window. Mark the slot so
+        // cleanupSnapshot() promotes the ORIGINAL page into the live TIL, where recursive
+        // final commit either resolves the overflow or serializes with an ordinary owned
+        // cache. No borrowed pooled alias is ever published on this path.
+        final KeyValueLeafPage.OverflowReferenceState refusedState = serializationCopy.overflowReferenceState();
+        if (PageSectionDiag.ENABLED) {
+          PageSectionDiag.recordRefusalCarrierState(switch (refusedState) {
+            case RESOLVED -> PageSectionDiag.REFUSAL_CARRIERS_RESOLVED;
+            case PENDING_SIDE_WRITES -> PageSectionDiag.REFUSAL_CARRIERS_PENDING;
+            case UNRESOLVED -> PageSectionDiag.REFUSAL_CARRIERS_UNRESOLVED;
+          });
+        }
+        if (refusedState == KeyValueLeafPage.OverflowReferenceState.UNRESOLVED) {
+          // Read the copy's reference map BEFORE closing it: this is the only moment the
+          // CAUSE of the refusal is observable, and it is the cause that predicts the next
+          // epoch. UNRESOLVED is the permanent one — a carrier that is neither durable nor
+          // staged can only be keyed by the recursive final commit. PENDING_SIDE_WRITES is
+          // deliberately NOT marked: those carriers gain keys one epoch later and the
+          // deferral arm above exists to let exactly those pages through. Nor does a
+          // frame-size refusal mark, since a later encode of the page can fit.
+          noteRefusedOverflowLeaf(serializationCopy);
+          BulkAdoptionDiagnostics.kvlEncodeDiscardedForUnresolvedCarriers();
+        }
+        if (!inPlace) {
+          serializationCopy.close();
+        }
+        if (carriers == KeyValueLeafPage.OverflowReferenceState.PENDING_SIDE_WRITES) {
+          // Reached only past the deferral cap: the ordering that publishes staged carriers
+          // before re-promotion has failed. Pinning keeps the leaf correct; the counter makes
+          // the regression visible instead of letting the arena tell the story hours later.
+          BulkAdoptionDiagnostics.kvlPagePinnedAfterDeferralCap();
+        }
+        if (PageSectionDiag.ENABLED) {
+          PageSectionDiag.recordSnapshotPromotion(kvl.getIndexType().getID());
+        }
+        log.setSnapshotDiskOffset(i, TransactionIntentLog.SNAPSHOT_PROMOTE_TO_TIL);
+        return null;
+      }
+    } catch (final Throwable t) {
+      // A copy that never reached the window would be invisible to
+      // closeWindowLeftovers — release its pooled segments before recording.
+      if (!inPlace) {
+        serializationCopy.close();
+      }
+      if (PageSectionDiag.ENABLED) {
+        PageSectionDiag.recordDiscardedEncode(PageSectionDiag.DISCARD_SERIALIZATION_FAILED, 0L);
+      }
+      throw t;
+    }
+    return serializationCopy;
   }
 
   /**
@@ -5295,11 +5331,42 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
       }
     } else {
-      // Parallel: stream-filter avoids materializing an intermediate ArrayList
-      logList.parallelStream()
-             .map(PageContainer::getModified)
-             .filter(p -> p instanceof KeyValueLeafPage)
-             .forEach(page -> prepareAndNoteKeyValuePage(resourceConfig, page));
+      // spec: TXN-707 clause 6 -- not a parallel stream: it waits forever for a pool thread that dies.
+      final BoundedParallelPass pass = new BoundedParallelPass(logList.size(), index -> {
+        if (logList.get(index).getModified() instanceof final KeyValueLeafPage page) {
+          prepareAndNoteKeyValuePage(resourceConfig, page);
+        }
+      });
+      try {
+        pass.run(ForkJoinPool.commonPool(), ForkJoinPool.getCommonPoolParallelism());
+      } catch (final RuntimeException | Error failure) {
+        if (!pass.isQuiescent()) {
+          unfinishedSerialization = pass;
+          markTransactionRollbackOnly(failure);
+        }
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * Refuses to go on while a thread of a serialization pass that was given up still works on the
+   * pages of this writer. Only to be called when no flush is running. {@code spec: TXN-707} clause 6,
+   * {@code TXN-708} clause 3
+   */
+  private void requireQuiescentSerialization() {
+    final BoundedParallelPass pass = unfinishedSerialization;
+    if (pass != null) {
+      if (!pass.isQuiescent()) {
+        throw new SirixIOException(
+            "A thread of an abandoned page serialization still uses the pages of this writer;"
+                + " repeat the call when it has ended",
+            asyncFlushError == null
+                ? transactionRollbackOnlyCause
+                : asyncFlushError);
+      }
+      unfinishedSerialization = null;
+      closeUnfinishedWindows();
     }
   }
 
@@ -5535,7 +5602,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // Use the retained immutable session/config directly during rollback cleanup, independent of
     // the forwarding reader's lifecycle. Failed close hands recovery to the next admission.
     final ResourceConfiguration resourceConfiguration = storageEngineReader.resourceSession.getResourceConfig();
-    Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+    Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), storageEngineReader.getCacheIdentity());
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     clearRecordSnapshot();
@@ -5570,6 +5637,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       logRollbackFailure(unfencedFailure);
       throw asRuntimeFailure(unfencedFailure);
     }
+    requireQuiescentSerialization();
 
     Throwable teardownFailure = null;
     if (hasUncommittedReclaimableWrites) {
@@ -5678,6 +5746,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       logCloseFailure("Close refused to release resources owned by an unfenced async worker", unfencedFailure);
       throw asRuntimeFailure(unfencedFailure);
     }
+    requireQuiescentSerialization();
 
     Throwable teardownFailure = null;
     final BytesOut<?> retainedBuffer = retainedAppendBuffer;
@@ -6967,10 +7036,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         return this;
       }
     }
-    return truncateWithNotifications(revision);
+    truncateWithNotifications(revision);
+    return this;
   }
 
-  private StorageEngineWriter truncateWithNotifications(final int revision) {
+  private void truncateWithNotifications(final int revision) {
     if (isClosed) {
       throw new IllegalStateException("Storage engine writer was closed during hardening");
     }
@@ -6990,51 +7060,33 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final DerivedIndexMaintainer.Resource derived =
           ((AbstractResourceSession<?, ?>) getResourceSession()).getDerivedResource();
       if (derived == null) {
-        return truncateStorageTo(revision);
+        truncateStorageTo(revision, null);
+        return;
       }
       derived.lockHistory();
       try {
-        final StorageEngineWriter result = truncateStorageTo(revision);
-        derived.truncate(revision);
-        return result;
+        truncateStorageTo(revision, derived);
       } finally {
         derived.unlockHistory();
       }
     }
   }
 
-  // The marker must be left after an Error too; the Error then propagates as itself.
-  @SuppressWarnings("java:S1181")
-  private StorageEngineWriter truncateStorageTo(final int revision) {
+  private void truncateStorageTo(final int revision, final DerivedIndexMaintainer.@Nullable Resource derived) {
     // FMT-218: REST diff admission and final result validation/publication take this same lock.
     // Computation runs outside it; final validation discards results from an ended incarnation.
     // Hold it through frontier installation and cache maintenance so admission sees neither half.
     final var commitLock = storageEngineReader.resourceSession.getCommitLock();
     commitLock.lock();
     try {
-      return truncateStorageToUnderCommitLock(revision);
-    } catch (final RuntimeException | Error failure) {
-      if (storageEngineReader.resourceSession.leaveHistoryInDoubtIfBarrierFailed()) {
-        // spec: TXN-705 clause 1 -- the beacons may name the target only in the operating system's cache.
-        // The marker makes the first writer after the reopen settle which history it is; without it, that
-        // writer would overwrite pages the device's older beacon still refers to.
-        try {
-          storageEngineReader.resourceSession.requireCommitRecovery();
-        } catch (final RuntimeException | Error markerFailure) {
-          retainFirstFailure(failure, markerFailure);
-        }
-      }
-      throw failure;
+      truncateStorageToUnderCommitLock(revision, derived);
     } finally {
       commitLock.unlock();
     }
   }
 
-  // Refuse an unsupported backend while NOTHING has been mutated yet. The truncation is ordered so
-  // the resource is at either the original or the target revision at any instant; a storage that
-  // throws from its own truncateTo lands outside that set — the beacons and the session's
-  // last-committed uber page already downgraded, the pages never discarded, and the cache never
-  // cleared, because the throw jumps past clearCachesForResource.
+  // Refuse an unsupported backend while NOTHING has been mutated yet. Everything after it is ordered
+  // so the resource is at either the original or the target revision at any instant.
   private void requireTruncateSupport(final int revision) {
     if (!storagePageReaderWriter.supportsTruncateTo()) {
       throw new UnsupportedOperationException(
@@ -7048,17 +7100,18 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  private StorageEngineWriter truncateStorageToUnderCommitLock(final int revision) {
+  private void truncateStorageToUnderCommitLock(final int revision,
+      final DerivedIndexMaintainer.@Nullable Resource derived) {
     storagePageReaderWriter.requireCompatibleRevisionRoots(revision);
     storagePageReaderWriter.readRevisionRootPage(revision, getResourceSession().getResourceConfig());
     // The last check that can refuse, and the first step that is visible to others: from here until
     // the removal ends no reader opens a removed revision (TXN-404).
     try (var removal = storageEngineReader.resourceSession.beginRevisionRemoval(revision)) {
-      return removeRevisionsAbove(revision);
+      removeRevisionsAbove(revision, derived);
     }
   }
 
-  private StorageEngineWriter removeRevisionsAbove(final int revision) {
+  private void removeRevisionsAbove(final int revision, final DerivedIndexMaintainer.@Nullable Resource derived) {
     // FMT-209 / TXN-404: publish a fresh incarnation id BEFORE removing anything. A crash
     // between the two leaves the new id with the old data, which only rejects conditional-write
     // tokens that would otherwise have been accepted; the opposite order could accept a token from
@@ -7083,39 +7136,128 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // beacons-first, a crash at any instant leaves the resource at either the original or
     // the target revision: the target's revision record and pages lie BELOW the truncation
     // point, so they satisfy pre-written beacons even when the truncates themselves are lost.
-    final var resourceSession = getResourceSession();
     final var rolledBackUberPage = readUberPage().withRevisionCount(revision + 1);
-    storagePageReaderWriter.writeUberPageReference(resourceSession.getResourceConfig(), new PageReference(),
-        rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
-    ((InternalResourceSession<?, ?>) resourceSession).setLastCommittedUberPage(rolledBackUberPage);
+    writeTruncatedFrontier(rolledBackUberPage);
 
-    storageEngineReader.resourceSession.invalidateIndexCataloguesAfter(revision);
-    storagePageReaderWriter.truncateTo(revision);
+    // ─────────── The commit point of the truncation is crossed: the newest revision is `revision`.
+    // ───────────
+    endRemovedRevisions(revision, rolledBackUberPage, derived, endingIncarnationId);
+  }
 
-    // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
-    // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
-    // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
-    // that the "run this before opening anything that reads the file" precondition never covered.
-    Databases.clearCachesForResource(resourceSession.getResourceConfig().getDatabaseId(),
-        storageEngineReader.getResourceId());
+  // The marker must be left after an Error too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private void writeTruncatedFrontier(final UberPage rolledBackUberPage) {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    // spec: TXN-604 -- before the first beacon. A process that ends below leaves beacons that may be in
+    // the operating system's cache only, and the marker makes the next writer settle them before it
+    // writes where the removed revisions were.
+    session.requireCommitRecovery();
+    try {
+      // The one copy that is written first must not be the only one that names the present history.
+      storagePageReaderWriter.mirrorFrontierBeacon();
+      storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), new PageReference(),
+          rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
+    } catch (final RuntimeException | Error failure) {
+      // spec: TXN-705 clause 1 -- the beacons may name either history, or the target only in the
+      // operating system's cache. The marker stays: the first writer after the reopen settles which
+      // history it is.
+      session.leaveHistoryInDoubt(failure);
+      throw failure;
+    }
+  }
+
+  /**
+   * Ends the revisions after {@code revision} once the beacons durably name it: publishes the target,
+   * removes the pages and drops everything this process keeps under the freed numbers. Each step runs
+   * whatever the ones before it did, because a step that is left out would answer for the commits
+   * that take those numbers next. The truncation has happened, so a failed step does not undo it: it
+   * is logged, and the next writer that is admitted removes from the files what is left.
+   * {@code spec: TXN-404}
+   */
+  // Every step must run after an Error, too; the Error then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private void endRemovedRevisions(final int revision, final UberPage published,
+      final DerivedIndexMaintainer.@Nullable Resource derived, final long endingIncarnationId) {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    final ResourceConfiguration configuration = getResourceSession().getResourceConfig();
+    final int newest = session.getMostRecentRevisionNumber();
+    session.setLastCommittedUberPage(published);
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
-    clearRecordSnapshot();
-    storagePageReaderWriter.discardSpilledWrites();
-    closeDurableReadPages();
-    // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
-    // truncated revision numbers over different content -- the same offset-reuse hazard the page
-    // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
-    // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
-    // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
-    JsonPCRCollector.invalidateCache();
-    // The incarnation id in its keys already keeps the removed history's projections from being
-    // served; this releases the memory they hold.
-    ProjectionIndexCatalog.invalidateUnder(
-        resourceSession.getResourceConfig().getResource().toAbsolutePath().toString());
-    JsonDiffSidecar.removeAbove(resourceSession.getResourceConfig().getResource(), revision, endingIncarnationId,
-        resourceSession.getResourceConfig().getIncarnationId());
-    return this;
+    final Runnable[] steps = {() -> session.invalidateIndexCataloguesAfter(revision),
+        () -> storagePageReaderWriter.truncateTo(revision),
+        // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
+        // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
+        // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
+        // that the "run this before opening anything that reads the file" precondition never covered.
+        () -> Databases.clearCachesForResource(configuration.getDatabaseId(), storageEngineReader.getCacheIdentity()),
+        // The sweep passes a load that has not ended, and a reader of a revision that stays may ask for
+        // the root of a later one. Removing a root by its key waits for the load of that root.
+        () -> removeRootsOfRevisions(revision + 1, newest, configuration.getDatabaseId()),
+        // Whatever else is still loading ends up under the identity that nobody opens with any more.
+        configuration::startCacheIdentity, this::clearRecordSnapshot, storagePageReaderWriter::discardSpilledWrites,
+        this::closeDurableReadPages,
+        // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
+        // truncated revision numbers over different content -- the same offset-reuse hazard the page
+        // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
+        // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
+        // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
+        JsonPCRCollector::invalidateCache,
+        // The incarnation id in their keys already keeps the removed history's projections and skipped
+        // pages from being served; this releases the memory they hold.
+        () -> ProjectionIndexCatalog.invalidateUnder(configuration.getResource().toAbsolutePath().toString()),
+        () -> PageSkipRegistry.uninstall(configuration.getResource().toAbsolutePath().toString()),
+        () -> JsonDiffSidecar.removeAbove(configuration.getResource(), revision, endingIncarnationId,
+            configuration.getIncarnationId()),
+        () -> {
+          if (derived != null) {
+            derived.truncate(revision);
+          }
+        }};
+    Throwable failure = null;
+    for (final Runnable step : steps) {
+      try {
+        step.run();
+      } catch (final RuntimeException | Error stepFailure) {
+        failure = retainFirstFailure(failure, stepFailure);
+      }
+    }
+    if (failure == null) {
+      try {
+        // Nothing is left to recover: the beacons are durable and the files are cut.
+        session.endCommitRecovery();
+      } catch (final RuntimeException | Error markerFailure) {
+        failure = markerFailure;
+      }
+    }
+    if (failure != null) {
+      reportUnfinishedTruncation(revision, failure);
+    }
+  }
+
+  private void removeRootsOfRevisions(final int first, final int last, final long databaseId) {
+    final Cache<RevisionRootPageCacheKey, RevisionRootPage> roots =
+        storageEngineReader.getBufferManager().getRevisionRootPageCache();
+    for (int removed = first; removed <= last; removed++) {
+      roots.remove(new RevisionRootPageCacheKey(databaseId, storageEngineReader.getCacheIdentity(), removed));
+    }
+  }
+
+  // The marker must be left after an Error too; the Error of the step then propagates as itself.
+  @SuppressWarnings("java:S1181")
+  private void reportUnfinishedTruncation(final int revision, final Throwable failure) {
+    try {
+      storageEngineReader.resourceSession.requireCommitRecovery();
+    } catch (final RuntimeException | Error markerFailure) {
+      retainFirstFailure(failure, markerFailure);
+    }
+    if (failure instanceof final Error error) {
+      throw error;
+    }
+    LOGGER.warn(
+        "Resource {} is truncated to revision {}, but removing the later revisions failed in part. "
+            + "They are gone for every reader; the next write transaction removes what is left of them in the files.",
+        getResourceSession().getResourceConfig().getResource(), revision, failure);
   }
 
   @Override
