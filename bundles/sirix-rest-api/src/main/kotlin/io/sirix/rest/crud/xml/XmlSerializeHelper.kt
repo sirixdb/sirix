@@ -1,8 +1,7 @@
 package io.sirix.rest.crud.xml
 
-import io.sirix.rest.crud.ConditionalToken
+import io.sirix.rest.crud.putReadHeaders
 import io.vertx.core.buffer.Buffer
-import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.RoutingContext
 import io.sirix.api.xml.XmlResourceSession
 import io.sirix.service.xml.serialize.XmlSerializer
@@ -10,9 +9,7 @@ import java.io.ByteArrayOutputStream
 
 class XmlSerializeHelper {
     /**
-     * Runs [serializer] and sets the response headers. REST-205: a response serializing exactly one
-     * revision carries that revision's token, whatever the resource's hash configuration; one
-     * serializing several carries none, because no single revision identifies it.
+     * Runs [serializer] and sets the response headers.
      *
      * @param revisions the revisions the serializer was built for
      */
@@ -28,12 +25,7 @@ class XmlSerializeHelper {
         // decoding to a String only for Vert.x to re-encode on end().
         val body = Buffer.buffer(out.toByteArray())
 
-        val response = ctx.response()
-        response.setStatusCode(200)
-        response.putHeader(HttpHeaders.CONTENT_TYPE, "application/xml")
-        if (revisions.size == 1) {
-            response.putHeader(HttpHeaders.ETAG, ConditionalToken.entityTag(manager.resourceConfig, revisions[0]))
-        }
+        putReadHeaders(ctx, "application/xml", manager, revisions)
 
         return body
     }

@@ -220,7 +220,7 @@ final class RowFormWriterConformanceTest {
     for (int slot = 2; slot < 2 + references; slot++) {
       final PageReference reference = new PageReference().setKey(4_096L * slot);
       if (checksums) {
-        reference.setHash(77L * slot);
+        reference.setOverflowHash(77L * slot);
       }
       page.setPageReference((pageKey << 10) + slot, reference);
     }

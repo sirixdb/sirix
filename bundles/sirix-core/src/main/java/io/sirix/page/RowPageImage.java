@@ -100,9 +100,8 @@ final class RowPageImage {
         : Long.BYTES)
         + (count == 0
             ? 0
-            : VarInt.sizeOfUnsigned(count) + 1L
-                + count * (long) (Short.BYTES + Long.BYTES
-                    + OverflowReferences.hashBytes(OverflowReferences.form(references.values()))))
+            : VarInt.sizeOfUnsigned(count) + 2L
+                + count * (long) (Short.BYTES + OverflowReferences.bytesPerReference(references.values())))
         + bodyBytes;
   }
 
@@ -141,21 +140,31 @@ final class RowPageImage {
   private static void writeReferences(final BytesOut<?> sink, final long pageKey,
       final Map<Long, PageReference> references) {
     Utils.putVarLong(sink, references.size());
-    final int form = OverflowReferences.form(references.values());
-    sink.writeByte((byte) form);
     final long firstKey = pageKey << Constants.NDP_NODE_COUNT_EXPONENT;
     final long[] slots = OverflowReferences.slots(pageKey, references);
     final PageReference[] inOrder = new PageReference[references.size()];
     int next = 0;
+    long frameBits = 0;
+    boolean hasHash = false;
     for (int word = 0; word < slots.length; word++) {
       for (long rest = slots[word]; rest != 0; rest &= rest - 1) {
-        final int slot = word << 6 | Long.numberOfTrailingZeros(rest);
-        inOrder[next++] = references.get(firstKey + slot);
-        sink.writeShort((short) slot);
+        final PageReference reference = references.get(firstKey + (word << 6 | Long.numberOfTrailingZeros(rest)));
+        inOrder[next++] = reference;
+        frameBits |= OverflowReferences.frameNumber(reference.getKey());
+        hasHash |= reference.hasHash();
+      }
+    }
+    final int form = OverflowReferences.form(hasHash);
+    final int width = OverflowReferences.keyWidth(frameBits);
+    sink.writeByte((byte) form);
+    sink.writeByte((byte) width);
+    for (int word = 0; word < slots.length; word++) {
+      for (long rest = slots[word]; rest != 0; rest &= rest - 1) {
+        sink.writeShort((short) (word << 6 | Long.numberOfTrailingZeros(rest)));
       }
     }
     for (final PageReference reference : inOrder) {
-      sink.writeLong(reference.getKey());
+      OverflowReferences.writeKey(sink, width, reference.getKey());
     }
     for (final PageReference reference : inOrder) {
       OverflowReferences.writeHash(sink, form, reference);
@@ -266,13 +275,17 @@ final class RowPageImage {
     if (count == 0) {
       throw damage(pageKey, "its flags announce overflow pages, it has none");
     }
-    requireRemaining(source, pageKey, 1);
+    requireRemaining(source, pageKey, 2);
     final int form = source.readByte() & 0xFF;
-    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_CRC32C) {
       throw damage(pageKey, "the hash form of its overflow pages is "
-          + FormatReservations.refusedHashFormMessage(form, form + ", which is unknown"));
+          + FormatReservations.refusedHashFormMessage(form, form + ", supported forms are 0 and 4 (CRC32C)"));
     }
-    requireRemaining(source, pageKey, count * (Short.BYTES + Long.BYTES + OverflowReferences.hashBytes(form)));
+    final int width = source.readByte() & 0xFF;
+    if (width < 1 || width > Long.BYTES) {
+      throw damage(pageKey, "the frame numbers of its overflow pages have a width of " + width);
+    }
+    requireRemaining(source, pageKey, count * (Short.BYTES + width + OverflowReferences.hashBytes(form)));
     final int[] slots = new int[count];
     int previous = -1;
     for (int i = 0; i < count; i++) {
@@ -284,8 +297,17 @@ final class RowPageImage {
       previous = slot;
     }
     final PageReference[] inOrder = new PageReference[count];
+    long frameBits = 0;
     for (int i = 0; i < count; i++) {
-      inOrder[i] = new PageReference().setKey(source.readLong());
+      final long frame = source.readUnsignedLong(width);
+      if (!OverflowReferences.isFrameNumber(frame)) {
+        throw damage(pageKey, "an overflow page has the frame number " + Long.toUnsignedString(frame));
+      }
+      frameBits |= frame;
+      inOrder[i] = new PageReference().setKey(OverflowReferences.offset(frame));
+    }
+    if (width != OverflowReferences.keyWidth(frameBits)) {
+      throw damage(pageKey, "the frame numbers of its overflow pages have a width of " + width + " and need less");
     }
     final Map<Long, PageReference> references = new ConcurrentHashMap<>(count);
     for (int i = 0; i < count; i++) {

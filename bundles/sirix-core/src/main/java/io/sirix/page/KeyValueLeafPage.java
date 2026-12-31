@@ -2835,6 +2835,7 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     }
 
     final PageReference replacementReference = new PageReference();
+    replacementReference.requestOverflowChecksum();
     replacementReference.setPage(new OverflowPage(recordBytes));
 
     final int kindId = ((NodeKind) dataRecord.getKind()).getId();

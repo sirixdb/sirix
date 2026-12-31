@@ -237,7 +237,7 @@ A `setting` is a member of `ressetting.obj` (CONF-102); a boolean has a row for 
 | `ReferenceBlock.FLAG_FRAGMENTS` | part of `reference:fragments`: the bit of such a reference in its block |
 | `ReferenceBlock.FLAG_HASH` | part of `SerializationType.HASH_FORM_XXH3_64_OF_HEAD`: the bit of a reference with a checksum in its block |
 | `ReferenceBlock.FLAG_SPECIAL` | `json-temporal-aggregate`, `xml-incremental` |
-| `SerializationType.HASH_FORM_XXH3_64` | `json-values`, `xml-incremental` |
+| `SerializationType.HASH_FORM_CRC32C` | `json-values`, `xml-incremental` |
 | `SerializationType.HASH_FORM_XXH3_64_OF_HEAD` | `json-temporal-aggregate`, `xml-incremental` |
 | `StoreFeatures.CONDITIONAL_WRITE_METADATA` | `json-reverted`, `xml-reverted` |
 | `Superblock.LAYOUT_VERSION` | part of `PageKind.UBERPAGE`: every file starts with it |
@@ -731,6 +731,7 @@ The rule that collects identifiers from the code is wide on purpose (FMT-405); t
 | `SegmentScopedDictionaries.*` | not stored: a view in memory |
 | `SerializationType.DATA` | not stored: the only way pages are serialized, named nowhere in the store |
 | `SerializationType.HASH_FORM_NONE` | not stored: readers accept a reference without a checksum, the 1.0 writer gives each one its checksum (FMT-249) |
+| `SerializationType.HASH_FORM_XXH3_64` | not stored: retired, readers refuse form 1 (FMT-249) |
 | `SharedArenas.*` | not stored: how memory is released |
 | `StorageType.FILE` | not stored: removed; a store that names it is refused |
 | `StorageType.IN_MEMORY` | not stored: writes no files |

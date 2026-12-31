@@ -293,8 +293,7 @@ final class RowFormChoice {
     return LEAST_SLOTTED_BYTES + OlderFragmentChecksums.bytes(page.getOlderFragmentChecksums())
         + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references.isEmpty()
         ? 0
-        : 1 + references.size()
-            * (long) (Long.BYTES + OverflowReferences.hashBytes(OverflowReferences.form(references.values()))));
+        : 2 + references.size() * (long) OverflowReferences.bytesPerReference(references.values()));
   }
 
   /** How many bytes a row page may still spend on shapes, below 0 if it is too large itself. */

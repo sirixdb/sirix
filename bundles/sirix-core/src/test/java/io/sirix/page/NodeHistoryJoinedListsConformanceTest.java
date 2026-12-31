@@ -1015,9 +1015,9 @@ final class NodeHistoryJoinedListsConformanceTest {
   void anOverflowPageWithTheFormOfASlotIsRefused(@TempDir final Path directory) {
     final long key = PAGE_KEY * SLOTS + 600;
     final KeyValueLeafPage page = read(UNSALTED,
-        NodeHistoryImage.of(PAGE_KEY, 9, 0, new Object[SLOTS], new TreeMap<>(Map.of(600, 111L))).bytes());
+        NodeHistoryImage.of(PAGE_KEY, 9, 0, new Object[SLOTS], new TreeMap<>(Map.of(600, 112L))).bytes());
     final KeyValueLeafPage slotted = workingPage(UNSALTED, PAGE_KEY, 9);
-    slotted.setPageReference(key, new PageReference().setKey(111));
+    slotted.setPageReference(key, new PageReference().setKey(112));
     // Kind, form, 5 bytes: the own part 10 of 2 bytes; the common list 10.
     final OverflowPage joined = new OverflowPage(HexFormat.of().parseHex("2302060000000200010a010a"));
     page.getPageReference(key).setPage(joined);

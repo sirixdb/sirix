@@ -552,7 +552,7 @@ fail-fast lookups, never ordinals.
   predicate spanning two fields needs, 11 Double = the double-typed column the long-only number
   region cannot hold, each tag encoded PLAIN, ALP, ALP-RD or exact-decimal — see
   `page/pax/DoubleRegion` for that region's wire format and what each encoding means for a
-  comparison), overflow pointers with one hash-form byte and their checksums, optional FSST symbol table.
+  comparison), overflow pointers (one hash-form byte, one key-width byte, then the frame number and the checksum of each), optional FSST symbol table.
 - **Shape-table page** (page kind 23, revision-root slot 14;
   [FMT-266](../spec/FMT-disk-format.md#fmt-266--shape-table)): a segment of the shapes that the row
   form of document pages names by number, and the references of the older segments. Only a resource
@@ -805,8 +805,9 @@ names the reservation. A reader accepts only the image a writer emits for the re
 `CompactReferenceBlockStrictTest` and `StrictReferenceFormatTest` check the refusals.
 
 - Ordinary parent `PageReference`s store the page's XXH3-64 of the compressed payload, verified on
-  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children and to
-  the overflow pages of a record page ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
+  read when `verifyChecksumsOnRead` (default true). So do the references to HOT children. The references to the
+  overflow pages of a record page or a node-history page store a CRC32C in four bytes, hash form 4
+  ([FMT-249](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum)).
 - A page that is stored as a fragment has the checksums of its older fragments behind its envelope: flag `0x40` of
   page kinds 1, 12 and 21, one byte with their number, eight bytes for each, newest first
   ([design](FRAGMENT_CHECKSUMS.md)). The side-map
@@ -930,7 +931,7 @@ this: no release reads them ([FMT-401](../spec/FMT-disk-format.md#fmt-401--10-fo
 is opened, before any page is read and without changing a byte. Wherever it reads them, a 1.0
 reader also refuses: a format version other than 1.0's; a page kind, record kind or index type it
 does not know, the retired and reserved ones included; a page flag outside the mask of its page
-kind; a required page-extension entry it does not know; a hash form other than 0, 1 and 3, and form 1 in a reference block; a codec ID
+kind; a required page-extension entry it does not know; a hash form other than 0 and 3 in a reference block, and other than 0 and 4 for overflow pages; a codec ID
 it does not decode; a settings member it does not know outside `extensions`; bytes behind the body
 of a page kind that is read whole; a nonzero reserved header field; and a version or encoding of a
 persisted structure that no 1.0 writer emits

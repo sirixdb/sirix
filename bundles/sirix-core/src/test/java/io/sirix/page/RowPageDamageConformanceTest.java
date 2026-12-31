@@ -47,7 +47,7 @@ final class RowPageDamageConformanceTest {
 
   /** The page of {@link RowPageConformanceTest#everySection}, whose fields are explained there. */
   private static final String EVERY_SECTION = """
-      160003 01 09 0807060504030201 01 00 1e00 f022000000000000
+      160003 01 09 0807060504030201 01 00 02 1e00 5e04
       0e000d0c00000000 000000010000020000030000 0040000e 02000bb8d080ff
       022be80301000500f1fb 010504 0105fc 0000ff 01180201008813
       034094019501 9601f61eb80b581b 05 0504d4fe64000000 0001030200 0402
@@ -82,13 +82,24 @@ final class RowPageDamageConformanceTest {
       1600030109 | 160003810009     | its page key is not a varint of minimal length
       1600030109 | 16000301ffffffff0f | its revision is 4294967295
       0807060504030201 | 0000000000000000 | its flags announce a salt
-      01001e00   | 00001e00         | its flags announce overflow pages
-      01001e00   | 01021e00         | hash form
-      01001e00   | 01001f00         | slot 30 and its overflow pages do not agree
-      01001e00   | 01000004         | not in the order of their slots
-      01001e00f022000000000000 | 02001e001e00f022000000000000f022000000000000 | not in the order of their slots
-      f0220000000000000e | f0220000000000004e | a bit that is not assigned
-      f0220000000000000e00 | f0220000000000000e01 | a bit that is not assigned
+      0100021e00 | 0000021e00       | its flags announce overflow pages
+      0100021e00 | 0101021e00       | hash form
+      0100021e00 | 0102021e00       | hash form
+      0100021e00 | 0103021e00       | hash form
+      0100021e00 | 0105021e00       | hash form
+      0100021e00 | 0100021f00       | slot 30 and its overflow pages do not agree
+      0100021e00 | 0100020004       | not in the order of their slots
+      0100021e005e04 | 0200021e001e005e045e04 | not in the order of their slots
+      0100021e00 | 0100001e00       | overflow pages have a width of 0
+      0100021e00 | 0100091e00       | overflow pages have a width of 9
+      0100021e005e04 | 0100031e005e0400 | overflow pages have a width of 3 and need less
+      0100021e005e04 | 0100081e005e04000000000000 | overflow pages have a width of 8 and need less
+      0100021e005e04 | 0100011e0000 | an overflow page has the frame number 0
+      0100021e005e04 | 0200021e001f005e040000 | an overflow page has the frame number 0
+      0100021e005e04 | 0100081e000000000000000010 | an overflow page has the frame number 1152921504606846976
+      0100021e005e04 | 0100081e000000000000000080 | an overflow page has the frame number 9223372036854775808
+      5e040e00   | 5e044e00         | a bit that is not assigned
+      5e040e00   | 5e040e01         | a bit that is not assigned
       0d0c00000000 | 0d0c00400000   | a bit that is not assigned
       0d0c00000000 | 0d0c00800000   | a bit that is not assigned
       0d0c00000000 | 0d0c00000100   | a bit that is not assigned
@@ -385,12 +396,12 @@ final class RowPageDamageConformanceTest {
     page.setSlotWithNodeKind(MemorySegment.ofArray(new RowRecordFixture(1, 50, ALONE, 0, 0, 1, 1, -1, 1,
         new byte[] {2, 0}).image(0)), 1, 50);
     final PageReference reference = new PageReference().setKey(4_096);
-    reference.setHash(77);
+    reference.setOverflowHash(77);
     page.setPageReference(1, reference);
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
     page.close();
-    for (int length = 7; length < 25; length++) {
+    for (int length = 6; length < 16; length++) {
       final byte[] cut = Arrays.copyOf(image, length);
       final String message = String.valueOf(assertThrows(SirixIOException.class,
           () -> RowPageCheck.check(cut, shapes.table())).getMessage());

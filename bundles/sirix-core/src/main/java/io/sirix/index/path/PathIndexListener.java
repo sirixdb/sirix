@@ -8,6 +8,8 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.index.hot.HOTLongIndexWriter;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.node.interfaces.immutable.ImmutableNode;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Set;
 import java.util.List;
@@ -66,6 +68,21 @@ public final class PathIndexListener {
       }
     } catch (final PathException e) {
       throw new SirixIOException(e);
+    }
+  }
+
+  public @Nullable LongSet matchedPathClasses() {
+    return paths.isEmpty()
+        ? null
+        : pathSummaryReader.getPCRsForPaths(paths);
+  }
+
+  public void changeMembership(final IndexController.ChangeType type, final long nodeKey, final long pathNodeKey) {
+    switch (type) {
+      case INSERT -> handleInsert(nodeKey, pathNodeKey);
+      case DELETE -> hotWriter.remove(pathNodeKey, nodeKey);
+      default -> {
+      }
     }
   }
 

@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 import io.sirix.utils.LogWrapper;
 import org.slf4j.LoggerFactory;
@@ -87,7 +88,7 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
    * safety net against a pathological stall, not a tuning knob — hitting it means something else is
    * badly wrong.
    */
-  private static final long CLOSE_DRAIN_TIMEOUT_SECONDS = 30L;
+  private static final long CLOSE_DRAIN_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(30);
 
   /**
    * Hoisted, capture-free close-on-complete callback. Used by {@link #close()} for every pending
@@ -149,7 +150,7 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
     if (rev < 0) {
       return false;
     }
-    queue.offer(CompletableFuture.supplyAsync(ReadTransactionScope.carry(() -> {
+    final Supplier<RtxResult<R>> read = () -> {
       // Cooperative cancellation point #1: skip the trx-open entirely if close() has
       // already been called. No rtx allocated → nothing to leak.
       // (CompletableFuture.cancel(true) does NOT interrupt this body — Java contract
@@ -171,7 +172,10 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
           rtx.close();
         }
       }
-    }), VIRTUAL_THREAD_EXECUTOR));
+    };
+    queue.offer(CompletableFuture.supplyAsync(
+        ReadTransactionScope.carry("look-ahead read", rev, resourceSession.getResourceConfig(), read),
+        VIRTUAL_THREAD_EXECUTOR));
     return true;
   }
 
@@ -230,9 +234,10 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
    * exactly that via {@code head.join()}.
    *
    * <p>
-   * The wait is bounded by {@link #CLOSE_DRAIN_TIMEOUT_SECONDS} so a pathologically stalled task
-   * degrades to the previous behaviour — the flag is set, so the body still closes its own rtx —
-   * rather than hanging the consumer forever.
+   * The wait is bounded by {@link #CLOSE_DRAIN_TIMEOUT_NANOS}, and in a query with a failure boundary
+   * by the bound of that query if it is shorter (QRY-806), so a pathologically stalled task degrades
+   * to the previous behaviour — the flag is set, so the body still closes its own rtx — rather than
+   * hanging the consumer forever.
    */
   @SuppressWarnings({"rawtypes", "unchecked"})
   @Override
@@ -252,15 +257,22 @@ final class RevisionPrefetcher<R extends NodeReadOnlyTrx & NodeCursor, W extends
       draining[i++] = pending.whenComplete((BiConsumer) CLOSE_RESULT_RTX);
     }
     queue.clear();
+    final ReadTransactionScope scope = ReadTransactionScope.current();
+    final long drainNanos = scope == null
+        ? CLOSE_DRAIN_TIMEOUT_NANOS
+        : Math.min(CLOSE_DRAIN_TIMEOUT_NANOS, scope.remainingWaitNanos());
     try {
-      CompletableFuture.allOf(draining).get(CLOSE_DRAIN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+      CompletableFuture.allOf(draining).get(drainNanos, TimeUnit.NANOSECONDS);
     } catch (final InterruptedException interrupted) {
       Thread.currentThread().interrupt();
     } catch (final ExecutionException | CancellationException taskFailed) {
       // A body threw, or something else cancelled it; its own close-inline path released the rtx.
     } catch (final TimeoutException stalled) {
-      LOGGER.warn("Prefetch tasks did not drain within {}s of close(); their rtxs will be released"
-          + " asynchronously by the tasks themselves.", CLOSE_DRAIN_TIMEOUT_SECONDS);
+      if (scope != null) {
+        scope.waitExpired();
+      }
+      LOGGER.warn("Prefetch tasks did not drain within {}ms of close(); their rtxs will be released"
+          + " asynchronously by the tasks themselves.", TimeUnit.NANOSECONDS.toMillis(drainNanos));
     }
   }
 

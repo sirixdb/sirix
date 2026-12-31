@@ -14,6 +14,7 @@ import io.sirix.page.row.ShapeTable;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -134,8 +135,8 @@ final class RowPageConformanceTest {
         16 00 03                | page kind 22, version 0, a salt and overflow references
         01 09                   | page key 1, revision 9
         08 07 06 05 04 03 02 01 | salt
-        01 00 1e00              | one overflow reference without a checksum, slot 30
-        f022000000000000        | its page is at 8,944
+        01 00 02 1e00           | one overflow reference without a checksum, a frame number of 2 bytes, slot 30
+        5e04                    | its page is at 1,118 * 8 = 8,944
         0e 00 0d0c 00000000     | gap list, listed values, own texts; 14 rows, 4 shapes, first slot 0
         000000 010000 020000 030000 | shapes 0 to 3
         00 40 00 0e             | rows 0 to 11 have shape 0, but row 7 shape 1; row 12 shape 2, row 13 shape 3
@@ -270,7 +271,7 @@ final class RowPageConformanceTest {
         for (final boolean checksum : new boolean[] {false, true}) {
           final KeyValueLeafPage page = RowPageFixture.page(300, 5, records);
           if (checksum) {
-            page.getReferencesMap().values().forEach(reference -> reference.setHash(7));
+            page.getReferencesMap().values().forEach(reference -> reference.setOverflowHash(7));
           }
           final RowPageEncoder encoder = RowPageEncoder.current();
           assertNull(encoder.encode(page.getSlottedPage(), 300));
@@ -756,7 +757,7 @@ final class RowPageConformanceTest {
 
   private static PageReference reference(final long key, final long hash) {
     final PageReference reference = new PageReference().setKey(key);
-    reference.setHash(hash);
+    reference.setOverflowHash(hash);
     return reference;
   }
 
@@ -764,19 +765,45 @@ final class RowPageConformanceTest {
   void overflowReferencesHaveTheirChecksums() {
     final KeyValueLeafPage page = RowPageFixture.page(300, 5, List.of(record(1, 50, new long[] {307_200, -1, -1, -1, -1},
         0, 0, new byte[] {2, 0})));
-    page.setPageReference(307_201, reference(4_096, 0x1122334455667788L));
-    page.setPageReference(308_223, reference(8_192, 0x99AABBCCDDEEFF00L));
+    page.setPageReference(307_201, reference(4_096, 0x11223344L));
+    page.setPageReference(308_223, reference(8_192, 0x99AABBCCL));
     final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
     final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
     assertEquals(hex("""
         16 00 02 ac02 05 | page kind 22, overflow references, page key 300, revision 5
-        02 01 0100 ff03  | two references with checksums, of the slots 1 and 1,023
-        0010000000000000 0020000000000000 | their pages
-        """), HexFormat.of().formatHex(image, 0, 28));
+        02 04 02         | two references with checksums, frame numbers of 2 bytes
+        0100 ff03        | the slots 1 and 1,023
+        0002 0004        | their pages, at 512 * 8 and 1,024 * 8
+        """), HexFormat.of().formatHex(image, 0, 17));
     // The checksums as every other page has them (FMT-249), the high byte first.
-    assertEquals("112233445566778899aabbccddeeff00", HexFormat.of().formatHex(image, 28, 44));
-    assertEquals(image.length, RowPageImage.bytes(300, 5, 0, page.getReferencesMap(), null, image.length - 44));
+    assertEquals("1122334499aabbcc", HexFormat.of().formatHex(image, 17, 25));
+    assertEquals(image.length, RowPageImage.bytes(300, 5, 0, page.getReferencesMap(), null, image.length - 25));
     new RowPageRoundTrip().requireSame(page, image, shapes.table());
     page.close();
+  }
+
+  /** FMT-249: the smallest width that has the largest frame number of the page, up to the last frame of all. */
+  @ParameterizedTest
+  @CsvSource({"8, 1", "2040, 1", "2048, 2", "524280, 2", "524288, 3", "134217720, 3", "134217728, 4", "34359738360, 4",
+      "34359738368, 5", "8796093022200, 5", "8796093022208, 6", "2251799813685240, 6", "2251799813685248, 7",
+      "576460752303423480, 7", "576460752303423488, 8", "9223372036854775800, 8"})
+  void theFrameNumbersOfOverflowPagesTakeAsFewBytesAsTheyNeed(final long offset, final int width) {
+    for (final boolean checksums : new boolean[] {false, true}) {
+      final KeyValueLeafPage page = RowPageFixture.page(0, 5, List.of(RowRecordFixture.removed(3)));
+      for (final int slot : new int[] {9, 1_023}) {
+        final PageReference reference = new PageReference().setKey(slot == 9 ? offset : 8);
+        if (checksums) {
+          reference.setOverflowHash(slot == 9 ? 0xFFFF_FFFFL : 0);
+        }
+        page.setPageReference(slot, reference);
+      }
+      final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+      final byte[] image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes);
+      assertEquals(width, image[7]);
+      final int front = 8 + 2 * (Short.BYTES + width + (checksums ? Integer.BYTES : 0));
+      assertEquals(image.length, RowPageImage.bytes(0, 5, 0, page.getReferencesMap(), null, image.length - front));
+      new RowPageRoundTrip().requireSame(page, image, shapes.table());
+      page.close();
+    }
   }
 }
