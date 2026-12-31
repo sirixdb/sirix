@@ -22,6 +22,7 @@ import io.sirix.io.fault.FaultedShape;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultyFileSystem;
 import io.sirix.io.fault.FaultyFileSystem.Fault;
+import io.sirix.io.fault.FaultyFileSystem.InjectedFailure;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.OS;
 import org.jspecify.annotations.Nullable;
@@ -827,6 +828,7 @@ final class FailedWriteConformanceTest {
   private void creations(final FaultedShape shape, final StorageType storage) throws IOException {
     final List<String> problems = new ArrayList<>();
     String expected = null;
+    int refusals = 0;
     boolean fired = true;
     for (int operation = 0; fired; operation++) {
       for (final Fault fault : operation == 0
@@ -847,7 +849,16 @@ final class FailedWriteConformanceTest {
             name = files.fired() + ", " + fault;
             files.free();
             if (!unknown && fault == Fault.REFUSED) {
-              complete(shape, storage, db);
+              try {
+                complete(shape, storage, db);
+              } catch (final SirixIOException refusal) {
+                // spec: TXN-705 clause 5 -- a force failed that belongs to no commit, so the writer is refused
+                // until the reopen below, after which the same call has to work.
+                if (!name.contains(" FORCE ") || !(refusal.getCause() instanceof InjectedFailure)) {
+                  throw refusal;
+                }
+                refusals++;
+              }
             }
           }
           Databases.clearGlobalCaches();
@@ -871,6 +882,8 @@ final class FailedWriteConformanceTest {
       }
     }
     assertEquals(List.of(), problems, () -> String.join("\n", problems));
+    // Only this storage pools channels that its close forces once more.
+    assertEquals(storage == StorageType.FILE_CHANNEL, refusals > 0, "writers refused until the reopen: " + refusals);
   }
 
   /** What a caller does about a creation that failed: it creates what is missing. */
