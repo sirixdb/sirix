@@ -693,12 +693,13 @@ final class JsonNodeTrxImpl extends
     if (selectedRoot > oldFrontier) {
       final boolean countsOnly = countMaintenance.isEnabled();
       final long parentKey = getParentKey();
+      final Runnable containerStored = this::flushChangedPagesIfDue;
       long counted = 0;
       do {
         if (countsOnly) {
           counted += storeImportedSubtreeCounts();
         } else {
-          bulkHashes.addNewSubtree(getNodeKey());
+          bulkHashes.addNewSubtree(getNodeKey(), containerStored);
         }
         if (skipRootJsonToken != SkipRootToken.YES) {
           break;

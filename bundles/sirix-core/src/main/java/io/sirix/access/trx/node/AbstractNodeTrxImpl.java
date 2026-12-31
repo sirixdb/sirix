@@ -534,6 +534,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         final StructNode container = storageEngineWriter.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
         container.setDescendantCount(count);
         DescendantCountDiagnostics.containerCountModified(key);
+        flushChangedPagesIfDue();
         // The wider count field may have moved the record inside its page: bind the cursor anew.
         nodeReadOnlyTrx.moveTo(key);
       }
@@ -1357,6 +1358,30 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   protected final void checkAccessAndCommitBulk() {
     assertNotRollbackOnly();
     accountMutation();
+  }
+
+  /**
+   * Keeps the intent log within its bound during the pass that stores the counts and hashes of an
+   * import. That pass changes nearly every page of the import once more without a mutation of its
+   * own, so {@link #accountMutation()} never sees it. It asks here after each container it stored,
+   * when it holds no record of a page. Nothing is published: the pass runs only where no intermediate
+   * commit can fall due ({@link #maintainsPerInsert()}).
+   *
+   * <p>
+   * {@code spec: TXN-709}
+   * </p>
+   */
+  protected final void flushChangedPagesIfDue() {
+    if (compoundOperationDepth != 0) {
+      return;
+    }
+    final boolean asyncFlush = afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
+    if (asyncFlush
+        ? storageEngineWriter.isAsyncFlushLogBoundaryReached()
+        : isStorageEpochDue()) {
+      flushIntermediateAsyncEpoch(asyncFlush);
+      assertNotTerminal();
+    }
   }
 
   /**

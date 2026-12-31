@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-709](TXN-transactions-durability.md#txn-709--an-import-needs-bounded-memory). An import needs a memory
+  pool that does not grow with the document, also while it stores counts and hashes behind the shredder.
 - Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same

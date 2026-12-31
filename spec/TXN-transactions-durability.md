@@ -1398,6 +1398,36 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
    forces as without this requirement; only the catalogue of step 4 is now one write. An open pays
    one test for the marker file for each resource and database instance; a read pays nothing.
 
+### TXN-709 — An import needs bounded memory
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`flushChangedPagesIfDue`, `storeImportedSubtreeCounts`; [JsonHashingMutation.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonHashingMutation.java):`addNewSubtree`
+- **Verified by:** [ImportMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ImportMemoryBoundTest.java) (JSON and XML, without and with hashes, every versioning type, plain and with asynchronous flushes: the pages in memory for two sizes, the records read again, every key, count and hash against an import that never flushes and against counts and hashes kept with every insert)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Two parts are open. TXN-903 asks for an import without a pass behind the shredder; until it is built, the pass reads each page of the import once more. Removing one subtree still holds every page of the subtree until the removal ends, because the removal keeps records bound to their pages while it runs; this requirement does not cover it. Removals whose subtree does not fit the pool can be made in parts.
+
+An import MUST end with a memory pool that does not grow with the document, for JSON and for XML, with and without hashes, with and without counts, on the storage types that can write pages before a commit (FILE_CHANNEL and MEMORY_MAPPED). At every moment of the import the intent log holds at most the pages that start a flush and those that one more record touches.
+
+- The bound holds for every step of the import. A step that changes pages without a mutation of its own, such as the pass that stores counts and hashes behind the shredder, MUST ask for a flush as an insert does.
+- Such a step MUST read a page that was written a constant number of times, whatever the number of records on it, and MUST NOT read a child again to compute its parent. What it carries on the way is one entry per nesting level.
+- A flush inside the pass publishes nothing (TXN-701), and the import stores the same keys, counts and hashes as one that never flushes.
+
+Measured with `sirix.allocator.maxSize` and records of four nodes (JSON) or six nodes (XML), in MiB of the pool that were in use at most:
+
+| Import | Pool | Before | Now |
+|---|---:|---|---:|
+| JSON, 300,000 records, counts | 64 | pool exhausted | 35 |
+| JSON, 1,200,000 records, counts | 64 | not run | 36 |
+| JSON, 300,000 records, rolling hashes | 64 | pool exhausted | 35 |
+| XML, 300,000 records, counts | 64 | pool exhausted | 36 |
+| JSON, 1,500,000 records, rolling hashes | 256 | pool exhausted | 132 |
+| XML, 1,500,000 records, counts | 256 | pool exhausted | 131 |
+| XML, 1,500,000 records, rolling hashes | 256 | not run | 130 |
+
+**Choice.** The pass stays and flushes. The other way is TXN-903 at once: counts and hashes at the close of each container, with the pages of the open containers held in memory. It saves the second read of every page and needs the reservation of TXN-904, which is not built.
+
 ### TXN-801 — Pre-commit hooks
 
 - **Level:** MUST
@@ -2258,6 +2288,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-704 | [UnknownCommitOutcomeConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/UnknownCommitOutcomeConformanceTest.java): the pipelined asynchronous commit with every barrier failed in turn (mutate, commit, rollback, revert and a second session are refused with the first cause, no barrier follows, the reopen resolves the outcome), `closeIsTheFirstToLearnOfAFailedPipelinedCommit`, `aNeighbouringResourceKeepsCommitting`; [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** a cleanup failure that follows the uncertain force, and the time- and node-count-triggered schedules together. | partial |
 | TXN-705 | See [requirement mapping](#txn-705--unknown-durability-outcome-and-no-fsync-retry). | partial |
 | TXN-706 | See [requirement mapping](#txn-706--a-failing-disk-costs-no-committed-revision). | partial |
+| TXN-709 | [ImportMemoryBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ImportMemoryBoundTest.java) | partial |
 | TXN-801 | See [requirement mapping](#txn-801--pre-commit-hooks). | partial |
 | TXN-802 | See [requirement mapping](#txn-802--post-commit-dispatcher-and-view). | partial |
 | TXN-803 | See [requirement mapping](#txn-803--bounded-listener-shutdown). | partial |
