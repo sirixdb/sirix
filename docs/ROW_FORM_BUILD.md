@@ -1125,7 +1125,7 @@ before each run. The compilers and the garbage collector run in threads of their
 | Q8, after 150 | 1.1 + 3.6 + 22.1 + 13.9 = **40.7** | 1.2 + 4.0 + 19.9 + 16.0 = **41.2** | 1.3 + 4.1 + 19.9 + 16.4 = **41.7** | 1.02 |
 | Q16, first | 347 + 295 + 91 + 2034 = **2767** | 353 + 255 + 89 + 2042 = **2740** | 351 + 257 + 90 + 2044 = **2742** | 0.99 |
 | Q16, after 12 | 25.1 + 10.7 + 30.9 + 15.6 = **82.3** | 18.5 + 25.6 + 28.9 + 16.7 = **89.6** | 18.4 + 12.6 + 29.3 + 16.8 = **77.1** | 0.94 |
-| Q16, after 150 | 3.0 + 3.6 + 31.6 + 15.6 = **53.9** | 3.1 + 4.1 + 29.5 + 17.1 = **53.8** | - | |
+| Q16, after 150 | 3.0 + 3.6 + 31.6 + 15.6 = **53.9** | 3.1 + 4.1 + 29.5 + 17.1 = **53.8** | 3.1 + 4.0 + 29.5 + 17.3 = **54.0** | 1.00 |
 | Q40, first | 268 + 213 + 78 + 1986 = **2545** | 275 + 175 + 76 + 1990 = **2515** | 272 + 176 + 76 + 1993 = **2518** | 0.99 |
 | Q40, after 12 | 21.6 + 10.8 + 10.1 + 13.5 = **56.0** | 14.9 + 25.8 + 7.9 + 13.8 = **62.3** | 14.8 + 12.8 + 8.2 + 13.5 = **49.3** | 0.88 |
 | Q40, after 150 | 1.2 + 3.8 + 10.8 + 13.0 = **28.8** | 1.4 + 4.2 + 8.6 + 15.0 = **29.2** | 1.4 + 4.2 + 8.6 + 14.9 = **29.0** | 1.01 |
@@ -1589,7 +1589,7 @@ revision was equal to the model in both. The inputs were repaired, and the two r
 At `3b71c9272` seven of these processes ran once more with a limit of 12,000 bytes for the large values that stay in memory (MEM-204), so that they leave it all the time: 594 tests, none failed.
 Large values were given up 780,535 times and read again, and at the end no byte was charged that no page held.
 
-**With the final storage base**, on the code of `3e9c632fb`, with new seeds from 910001 on. No product code has changed since.
+**With the final storage base**, on the code of `3e9c632fb`, with new seeds from 910001 on.
 
 | Histories | Processes | Tests | Failed |
 |---|---:|---:|---:|
@@ -1601,6 +1601,9 @@ Large values were given up 780,535 times and read again, and at the end no byte 
 | The simulations of a crash that run only with `-Dsirix.crash.run=true`: `CrashRecoveryInjectionTest`, `PowerLossSimulationTest`, `FlushPowerLossSimulationTest`, `DescendantCountRecoveryConformanceTest`, `DerivedIndexCrashRecoveryTest` | 5 | 40 | 0 |
 
 Two tests of `DescendantCountRecoveryConformanceTest` were skipped: they wait for a step of the counts (TXN-906) that is planned and not built, on `main` too.
+
+**With the last changes of the writer** (the choice without the tenth, the checksum loop, the index roots), on the code of `c978608d0`, with new seeds from 930001 on: the same 35 processes with the same numbers of tests, 2,928 in all, none
+failed, the same two skipped. No product code has changed since.
 
 ### Forms that a test chooses
 
@@ -1715,6 +1718,14 @@ modules has a result, but for two whose tests are commented out (`LockManagerTes
 
 The allocation lanes of both modules (211 tests) and the classes that need the build (457 tests) passed in Gradle. `NeutralGroupTransformTest` leaves its group tables to the garbage collector. If
 `FileChannelReadScratchTest` runs behind it in one process, it can find 16 lent buffers; that is so without this branch too.
+
+**With the choice without the tenth, the checksum loop and the index roots**, at `c978608d0`: 36,620 tests of both modules passed, in 96 processes of 1.8 GB and four of 5 GB. Every class has a result, but for the same two whose
+tests are commented out. Eight tests failed. Two of them showed something, both about a test:
+
+- `DerivedElisionResourceRoundTripTest` (1) wants a slotted page with a temporal tag, and its regular records are rows now. Each record has a field of its own since `949afd0e9`, so the page stays slotted, and the test passes.
+- `FailedWriteConformanceTest` (1) lost operations of its sweep on the busy machine. It does so on the state before too, once its store is closed with work left ([write-up](postmortems/template-store-with-work-left.md)).
+  Repaired in `512666388`.
+- `NativeImageDowncallConfigTest` (4), `LoadSourceAcquisitionTest` (1) and `QueryTryProbeTest` (1), as above.
 
 The counts of reads, axes, commits and loads and the sizes of whole stores in this state stand in [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md).
 
