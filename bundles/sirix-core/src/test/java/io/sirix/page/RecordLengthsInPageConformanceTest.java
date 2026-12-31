@@ -195,6 +195,36 @@ final class RecordLengthsInPageConformanceTest {
   }
 
   @Test
+  @DisplayName("the refusal of a side image names its record, also on a page behind the first")
+  void sideSlotOfTheSecondPage() {
+    final StringJoiner json = new StringJoiner(",", "[", "]");
+    for (int index = 0; index < 1_100; index++) {
+      json.add("\"" + TEXT + "\"");
+    }
+    json.add("{\"name\":\"" + FIELD + "\"}");
+    final Path database = createJson(json.toString(), false);
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+      final KeyValueLeafPage page = page(transaction, IndexType.DOCUMENT, 1);
+      final int slot = (int) find(transaction, NodeKind.OBJECT_NAMED_STRING, 0) - 1_024;
+      final long base = recordBase(page, slot);
+      final byte[] image = page.getSlottedPage()
+                               .asSlice(base, recordEnd(page, slot) - base)
+                               .toArray(ValueLayout.JAVA_BYTE);
+      image[image.length - FIELD.length() - 1] = signed(FIELD.length() + 1);
+      final int free = 1_000;
+      final PageReference value = new PageReference();
+      value.setKey(4_096L);
+      page.setPageReference(1_024 + free, value);
+      page.publishSideSlot(free, page.prepareSideSlot(NodeKind.OBJECT_NAMED_STRING.getId(), image, image.length));
+      final byte[] written = write(page, false);
+      assertRefused("Corrupt record 2024 of page 1: 34 as the size of its value, with 33 bytes left",
+          () -> readAll(written, configuration(false), false));
+    }
+  }
+
+  @Test
   @DisplayName("the largest path number has room in the tree of the path summary")
   void largestPathNumber() {
     final Path database = createJson(false);
@@ -254,6 +284,10 @@ final class RecordLengthsInPageConformanceTest {
       assertTrue(summary.moveTo(3));
       assertEquals(3, summary.getLevel());
       assertEquals("/a/b/c", summary.getPath().toString());
+      // And the least deep one.
+      assertTrue(summary.moveTo(1));
+      assertEquals(1, summary.getLevel());
+      assertEquals("/a", summary.getPath().toString());
     }
   }
 
@@ -384,8 +418,12 @@ final class RecordLengthsInPageConformanceTest {
   }
 
   private static KeyValueLeafPage page(final NodeReadOnlyTrx transaction, final IndexType type) {
+    return page(transaction, type, 0);
+  }
+
+  private static KeyValueLeafPage page(final NodeReadOnlyTrx transaction, final IndexType type, final long pageKey) {
     final StorageEngineReader reader = transaction.getStorageEngineReader();
-    return (KeyValueLeafPage) reader.getRecordPage(new IndexLogKey(type, 0, 0, reader.getRevisionNumber())).page();
+    return (KeyValueLeafPage) reader.getRecordPage(new IndexLogKey(type, pageKey, 0, reader.getRevisionNumber())).page();
   }
 
   private static long find(final JsonNodeReadOnlyTrx transaction, final NodeKind kind, final long after) {

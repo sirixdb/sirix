@@ -197,8 +197,21 @@ final class StoredRecordLengthsConformanceTest {
       for (long offset = PageLayout.HEAP_START + 64L; offset < page.byteSize(); offset += Long.BYTES) {
         page.set(ValueLayout.JAVA_LONG_UNALIGNED, offset, damaged);
       }
+      // The bitmap of the slots that a version keeps from its predecessor names no records either.
+      PageLayout.markSlotPreserved(page, 0);
       assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
     }
+  }
+
+  @Test
+  @DisplayName("a number is not continued by the byte behind its record")
+  void numberCutByTheRecord() {
+    final Kind element = KINDS.getLast();
+    // One namespace whose key has a second byte, and the zeros behind the record would end it.
+    final byte[] record = record(element, 0, new byte[] {0, 2, -128});
+    assertPage(false, record, NodeKind.ELEMENT, null, 5);
+    assertEquals("it ends in front of or inside the size of its namespaces", refusal(record, 5));
+    assertPage(true, record(element, 0, new byte[] {0, 2, -128, 0}), NodeKind.ELEMENT, null, 5);
   }
 
   @Test
