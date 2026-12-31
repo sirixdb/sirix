@@ -23,8 +23,9 @@ import java.lang.management.ManagementFactory
 import java.nio.file.Path
 
 /**
- * REST-226 allocation budget (CONV-301): the decision about a query's rights allocates nothing for a
- * query that only reads, and nothing for the second and every later write through one session.
+ * REST-226 allocation budget (CONV-301): the decision about a query's rights allocates nothing for the
+ * second and every later write through one session, and a query that only reads carries its policy and
+ * no more. [QueryRightsZeroAllocationBudgetTest] holds the checks of a read to exactly zero.
  *
  * Counted bytes of this thread per operation, after a warm-up. The first write through a session is
  * the positive control: it asks for a right and must be seen to allocate.
@@ -70,27 +71,8 @@ class QueryRightsAllocationBudgetTest {
     }
 
     @Test
-    @Tag("zero-allocation")
-    fun aReadAndARepeatedWriteAllocateNothing() = onResource { path, session ->
-        val reading = policy()
+    fun aRepeatedWriteAllocatesNothing() = onResource { _, session ->
         val writing = policy()
-        ZeroAllocationBudget.assertAllocatesNothing(
-            ZeroAllocationBudget.Lane.NO_TOP_TIER, "query read authorization", OPERATIONS, BATCHES,
-            object : ZeroAllocationBudget.Workload {
-                override fun run(operations: Int, plantedObjects: Int): Long {
-                    for (i in 0 until operations) {
-                        if (i < plantedObjects) ZeroAllocationBudget.plant()
-                        reading.checkDatabase(path, false)
-                        reading.checkResource(path, "r", false)
-                    }
-                    return operations.toLong()
-                }
-
-                override fun verify(operations: Int, result: Long) {
-                    assertEquals(operations.toLong(), result)
-                }
-            }
-        )
         // Another test of the suite mocks ResourceConfiguration, which instruments the class for the whole
         // JVM: reading the settings then costs 96 bytes by itself. The decision may add nothing to that.
         val settings = bytesPerOperation {

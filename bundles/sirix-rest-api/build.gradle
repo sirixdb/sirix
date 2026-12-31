@@ -281,21 +281,22 @@ tasks.withType(Test).configureEach {
     systemProperty 'java.io.tmpdir', temporaryDir.absolutePath
 }
 
-
-tasks.register('queryRightsAllocationBudgetTest', Test) {
+// CONV-306: an exact-zero allocation budget runs in a clean JVM without a top compilation tier.
+def queryRightsAllocationBudgetTest = tasks.register('queryRightsAllocationBudgetTest', Test) {
+    group = 'verification'
+    description = 'Checks the exact-zero allocation budget of a read query\'s rights in a clean JVM.'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath
-    useJUnitPlatform { includeTags 'zero-allocation' }
-    filter { includeTestsMatching 'io.sirix.budget.QueryRightsAllocationBudgetTest' }
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.sirix.budget.QueryRightsZeroAllocationBudgetTest' }
     maxHeapSize = '1g'
     jvmArgs '--add-modules=jdk.incubator.vector', '--enable-native-access=ALL-UNNAMED',
         '-XX:TieredStopAtLevel=1', '-XX:+UseCompressedOops', '-XX:+UseCompressedClassPointers'
 }
-tasks.withType(Test).configureEach {
-    if (name != 'queryRightsAllocationBudgetTest') {
-        useJUnitPlatform { excludeTags 'zero-allocation' }
+// The mutation analysis leaves out what `test` excludes (gradle/pr-mutation.gradle).
+['test', 'offlineTest'].each { suite ->
+    tasks.named(suite, Test).configure {
+        exclude 'io/sirix/budget/QueryRightsZeroAllocationBudgetTest.class'
+        dependsOn queryRightsAllocationBudgetTest
     }
 }
-
-tasks.named('offlineTest') { dependsOn tasks.named('queryRightsAllocationBudgetTest') }
-tasks.named('test') { dependsOn tasks.named('queryRightsAllocationBudgetTest') }
