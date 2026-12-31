@@ -943,10 +943,13 @@ one of 23 records: Q1 is the average of a field, Q3 the sum of one, and Q2 count
 | `NUMBERS` `SLIDING_SNAPSHOT` Q2 cold | 71.0 M · 472 k · 160 k | 0.90 · 1.03 · 0.99 · **0.92** | 0.90 · 1.04 · 0.67 · **0.86** | 0.91 · 0.98 · 1.02 · **0.93** |
 | `NUMBERS` `SLIDING_SNAPSHOT` Q3 cold | 2,597.8 M · 4,927 k · 1,205 k | 0.79 · 0.60 · 0.55 · **0.78** | 0.03 · 0.15 · 0.18 · **0.04** | 0.91 · 0.96 · 0.99 · **0.92** |
 
-These counts are of the code before the storage base came in with the writer. With it, at `a7548ff91`, all 41 queries of the table were counted once more in new stores of the writer's
-choice. The costs of 37 are within 2 % of the run before. The other four are ClickBench Q0 warm (0.92) and cold (1.13), which have 6.7 and 13.4 million instructions, Q2 cold (0.98) and
-SH1 Q11 (1.04); cold Q0 is at 0.85 and Q11 at 0.97 of `main`. What was above `main` is so still, and nothing else: `NUMBERS` `FULL` Q1 and Q3 cold at 1.05 and 1.04, and within what two runs of one query
-differ ClickBench Q0 warm (1.03) and SH1 Q7 (1.08 in this single run with 1 % more instructions; it reads no row).
+These counts are of the code before the storage base came in with the writer. With it all 41 queries of the table were counted again in new stores of the writer's choice, at `a7548ff91` and once more at
+`8d3dfe0fe`, which also has main's bound for the heap of large values. Against `main` nothing went from one side to the other. What is above it at `8d3dfe0fe`:
+
+- `NUMBERS` `FULL` Q1 and Q3 cold, 1.05 and 1.04, for the reason given below.
+- ClickBench Q0 and SH1 Q7 warm, which read no row, 1.03 and 1.06 in that run. Three more runs on both sides, one at a time, put both at 1.01 in the median, and the runs of the two sides overlap.
+- SH1 Q3 warm, 1.02 in one run (0.99 in the table, 0.98 at `a7548ff91`).
+- ClickBench Q5 warm is at 1.00, but with 1.21 times the instructions; it has 13 % fewer first-level and 28 % fewer last-level misses. ClickBench Q4 is like it, with 1.03 times the instructions and a cost of 0.96. Which of the two weighs more is for the clock of a quiet machine to say.
 
 **With the first compiler only** (`TieredStopAtLevel=1`), a step that each method goes through before the top compiler has it. It folds no bounds check of a memory
 segment and no call of the vector interface, so a loop over bytes costs it many times what it costs in the end. Queries that are not listed were not counted there:
@@ -1449,20 +1452,22 @@ the smaller ones (383), and all of `sirix-query` (485 classes, 6,675 tests). Wha
 The packages of `io.sirix.index` (356 classes) ran at `ba085878` without `io.sirix.index.hot`, whose long property tests touch no row page. At the same state the packages page and `access.trx.page`, the scans of
 the query module and `MainTest` ran once more; nothing failed.
 
-**With the scans and the storage base**, at `a7548ff91`, one Gradle task at a time with a heap of 4 GB and Error Prone on for the build before:
+**With the scans and the storage base**, at `8d3dfe0fe` (at `a7548ff91` before it with the same result), one Gradle task at a time with a heap of 4 GB and Error Prone on for the build before:
 
 | Part | Reports, one for each class and nested class | Tests | Failed |
 |---|---:|---:|---:|
-| `io.sirix.page` | 232 | 3,896 | 0 |
-| `io.sirix.access` | 272 | 5,611 | 0 |
+| `io.sirix.page` | 233 | 3,941 | 0 |
+| `io.sirix.access` | 275 | 5,650 | 0 |
 | `io.sirix.service` | 126 | 1,173 | 0 |
 | crash, format, budget, spec, durability, fuzz, stress | 103 | 1,407 | 0 |
 | the smaller packages of the core | 388 | 10,408 | 0 |
-| `io.sirix.index`, the long tests of `hot` with it | 761 | 6,775 | 0 |
-| the query module | 501 | 6,937 | 0 |
+| `io.sirix.index`, the long tests of `hot` with it | 762 | 6,787 | 0 |
+| the query module | 502 | 6,957 | 0 |
 | the 20 tasks of the core and the 7 of the query module with a process of their own: allocation budgets, startup options, store identity | – | – | 0 |
 
 The numbers are those of the reports and have the tests that are skipped here in them (211 in the core, 50 in the query module).
+After that run `c74a38033` took over changes of three classes of the XML import, and tests. There the row and scan classes, `io.sirix.access.trx.node`, `io.sirix.service` and
+`io.sirix.index.aggregate` ran again, with Error Prone on for the build before; nothing failed. The other packages did not run again there.
 
 **With MEM-204 and the last repairs of the storage base**, at `8a39340d4`, all classes of both modules in 96 processes of 1.8 GB and four of 5 GB, beside the mutation run: 35,959 tests passed. Every class of the two
 modules has a result, but for two whose tests are commented out (`LockManagerTest`, `EncryptionMainTest`). Seven tests failed, in four classes, and none of them for the code:
