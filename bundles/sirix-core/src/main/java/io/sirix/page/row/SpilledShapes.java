@@ -80,14 +80,13 @@ public final class SpilledShapes {
     return numbers[at] - 1;
   }
 
+  /** The third byte is 0 before and after: a table, that of a spill file too, has at most 65,536 shapes (FMT-266). */
   private static int number(final MemorySegment image, final long at) {
-    return image.get(ValueLayout.JAVA_BYTE, at) & 0xFF | (image.get(ValueLayout.JAVA_BYTE, at + 1) & 0xFF) << 8
-        | (image.get(ValueLayout.JAVA_BYTE, at + 2) & 0xFF) << 16;
+    return image.get(ValueLayout.JAVA_BYTE, at) & 0xFF | (image.get(ValueLayout.JAVA_BYTE, at + 1) & 0xFF) << 8;
   }
 
   private static void setNumber(final MemorySegment image, final long at, final int number) {
     image.set(ValueLayout.JAVA_BYTE, at, (byte) number);
     image.set(ValueLayout.JAVA_BYTE, at + 1, (byte) (number >>> 8));
-    image.set(ValueLayout.JAVA_BYTE, at + 2, (byte) (number >>> 16));
   }
 }

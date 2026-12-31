@@ -298,6 +298,19 @@ final class RowPageConformanceTest {
     page.close();
   }
 
+  /** FMT-262: removed records are in rows of powers of two up to 64. Those of a page before in the same encoder do not count. */
+  @Test
+  void rowsOfRemovedRecordsEndWithThePage() {
+    for (final int removed : new int[] {1_024, 5, 3, 1_023, 66, 1}) {
+      final List<RowRecordFixture> records = new ArrayList<>();
+      for (int slot = 0; slot < removed; slot++) {
+        records.add(RowRecordFixture.removed(slot));
+      }
+      // The model divides them itself and compares.
+      model(0, records);
+    }
+  }
+
   /** The links and counts of a row that does not start at slot 0 and has more than 64 records. */
   @Test
   void whatLeavesARowIsInItsShapeAsFarAsTheRulesSay() {

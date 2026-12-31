@@ -92,6 +92,7 @@ final class RowCopyConformanceTest {
   private static final long OTHER_BYTES = 0xA5A5_A5A5_A5A5_A5A5L;
   /** Bits of an entry for a text column that keep its places inside a frame and its codes short, so that it gives a length. */
   private static final long LEADS_INTO_THE_FRAME = ~(0x3F000L | 0xFL << 31);
+  private static final long SMALL_PLACE_OF_A_CODE = Long.MAX_VALUE & ~(0xFL << 17);
   /** More than any page has, and than an error with its stack trace takes. */
   private static final long MORE_THAN_A_PAGE = 1 << 20;
 
@@ -182,6 +183,11 @@ final class RowCopyConformanceTest {
 
   /** All pages but that of the last record are given back, and their memory gets other bytes. */
   private static void giveBackAllPages(final long content) {
+    giveBackAllPages(content, content);
+  }
+
+  /** The same with two longs in turn, as an entry for a text column has them. */
+  private static void giveBackAllPages(final long first, final long second) {
     Databases.clearGlobalCaches();
     final MemorySegmentAllocator allocator = Allocators.getInstance();
     final List<MemorySegment> frames = new ArrayList<>();
@@ -189,7 +195,9 @@ final class RowCopyConformanceTest {
       for (int i = 0; i < 8; i++) {
         final MemorySegment frame = allocator.allocate(bytes);
         for (long at = 0; at < bytes; at += Long.BYTES) {
-          frame.set(ValueLayout.JAVA_LONG_UNALIGNED, at, content);
+          frame.set(ValueLayout.JAVA_LONG_UNALIGNED, at, (at & Long.BYTES) == 0
+              ? first
+              : second);
         }
         frames.add(frame);
       }
@@ -436,6 +444,13 @@ final class RowCopyConformanceTest {
       }
       for (int i = 0; i < 25; i++) {
         final long content = random.nextLong() & LEADS_INTO_THE_FRAME;
+        // One long for all says that texts are packed. Every second time the entry is that of a dictionary, whose texts can be longer.
+        final long where = (i & 1) == 0
+            ? content
+            : random.nextLong() & LEADS_INTO_THE_FRAME & SMALL_PLACE_OF_A_CODE;
+        final long texts = (i & 1) == 0
+            ? content
+            : content | Long.MIN_VALUE;
         for (int read = 1; read < 100; read++) {
           final ValueNode copy = (ValueNode) record(rows, key);
           record(rows, KEYS + 5);
@@ -443,7 +458,7 @@ final class RowCopyConformanceTest {
           final long[] since = {0};
           RowFormDiagnostics.atPageRead(() -> {
             if (--left[0] == 0) {
-              giveBackAllPages(content);
+              giveBackAllPages(texts, where);
               since[0] = threads.getCurrentThreadAllocatedBytes();
             }
           });
@@ -458,7 +473,7 @@ final class RowCopyConformanceTest {
             break;
           }
           final long taken = threads.getCurrentThreadAllocatedBytes() - since[0];
-          assertTrue(taken < MORE_THAN_A_PAGE, "node " + key + ", given back at read " + read + ", memory of " + content
+          assertTrue(taken < MORE_THAN_A_PAGE, "node " + key + ", given back at read " + read + ", memory of " + texts + " and " + where
               + ": " + taken + " bytes");
         }
       }
@@ -565,6 +580,43 @@ final class RowCopyConformanceTest {
         }
       }
     }
+  }
+
+  /** Rule 8: whoever has the text of a copy already is told too when the page is given back while the rest is read. */
+  @Test
+  void aCopyWhoseTextWasAskedSaysThatItsPageWasGivenBack() {
+    assertTrue(RowFormDiagnostics.ENABLED, "nobody would be told of a read");
+    int refused = 0;
+    for (final long key : keys()) {
+      if (!(expected(key) instanceof ValueNode)) {
+        continue;
+      }
+      final byte[] text = ((ValueNode) expected(key)).getRawValue();
+      final String image = Arrays.toString(image((FlyweightNode) expected(key)));
+      for (int read = 1;; read++) {
+        final DataRecord copy = record(rows, key);
+        record(rows, KEYS + 5);
+        assertArrayEquals(text, ((ValueNode) copy).getRawValue());
+        final int[] left = {read};
+        RowFormDiagnostics.atPageRead(() -> {
+          if (--left[0] == 0) {
+            giveBackAllPages(OTHER_BYTES);
+          }
+        });
+        final String node = "node " + key + ", given back at read " + read;
+        try {
+          assertEquals(image, Arrays.toString(image((FlyweightNode) copy)), node);
+          assertTrue(left[0] > 0, node);
+          break;
+        } catch (final IllegalStateException refusal) {
+          assertTrue(left[0] <= 0 && refusal.getMessage().contains("was given back"), node + ": " + refusal);
+          refused++;
+        } finally {
+          RowFormDiagnostics.atPageRead(null);
+        }
+      }
+    }
+    assertTrue(refused > 50, "only " + refused);
   }
 
   /** What can be asked of a node like this, each with an answer that has an equality. */

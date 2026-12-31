@@ -294,6 +294,24 @@ final class RowFragmentMergePropertyTest {
     }
   }
 
+  /** What a page notes behind its slots, here that it only keeps slot 0, is no slot of the merged page. */
+  @Test
+  void slotsThatAFragmentOnlyKeepsAreNotMerged() {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final KeyValueLeafPage slots = page(shapes, false, object(3, 6), object(1_023, 7));
+    PageLayout.markSlotPreserved(slots.getSlottedPage(), 0);
+    final KeyValueLeafPage newer = page(shapes, true, object(5, 4));
+    final KeyValueLeafPage merged = RowLeaf.merge(List.of(newer, slots), 3, shapes.table());
+    assertEquals(3, merged.size());
+    assertNull(merged.getSlotAsByteArray(0));
+    assertArrayEquals(object(3, 6).image(0), merged.getSlotAsByteArray(3));
+    assertArrayEquals(object(5, 4).image(0), merged.getSlotAsByteArray(5));
+    assertArrayEquals(object(1_023, 7).image(0), merged.getSlotAsByteArray(1_023));
+    for (final KeyValueLeafPage page : List.of(slots, newer, merged)) {
+      page.close();
+    }
+  }
+
   /** The slots beside the rows are in the memory of the page and take no more of it than they need. */
   @Test
   void theMemoryOfAMergedPageIsCounted() {

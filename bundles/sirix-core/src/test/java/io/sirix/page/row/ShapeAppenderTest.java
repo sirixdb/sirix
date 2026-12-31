@@ -163,6 +163,53 @@ final class ShapeAppenderTest {
     assertEquals(shapes, ShapeFixture.shapes(appender.table()));
   }
 
+  /** FMT-266: a table has up to 65,536 shapes, and up to 1,048,576 records. The last one that fits is taken, and none after it. */
+  @Test
+  void aTableTakesShapesUpToItsLimits() {
+    final ShapeAppender many = new ShapeAppender(ShapeTable.EMPTY);
+    for (int name = 0; name < 65_536; name++) {
+      assertTrue(many.append(ShapeFixture.named(name).longs(), ShapeFixture.named(name).entries().size()), "shape " + name);
+    }
+    final Shape further = ShapeFixture.named(65_536);
+    assertFalse(many.append(further.longs(), further.entries().size()));
+    assertEquals(65_536, many.table().size());
+
+    final ShapeAppender large = new ShapeAppender(ShapeTable.EMPTY);
+    for (int name = 0; name < 1_024; name++) {
+      final Shape shape = ofRecords(1_024, name);
+      assertTrue(large.append(shape.longs(), 1_024), "shape " + name);
+    }
+    assertFalse(large.append(ofRecords(1, 5_000).longs(), 1));
+    assertEquals(1_024, large.table().size());
+  }
+
+  private static Shape ofRecords(final int records, final int name) {
+    final List<Entry> entries = new ArrayList<>();
+    entries.add(Entry.leaf(51, 0, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, name, 0));
+    while (entries.size() < records) {
+      entries.add(Entry.leaf(51, 0, ShapeFixture.NONE, ShapeFixture.NONE, ShapeFixture.NONE, 0, 0));
+    }
+    return new Shape(entries);
+  }
+
+  /** A path and a value class are one field in all shapes that have them, however many fields there are. */
+  @Test
+  void aFieldHasOneNumberInAllShapes() {
+    final int fields = 1_500;
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    for (int name = 0; name < 3; name++) {
+      for (int first = 0; first < fields; first += 100) {
+        final List<Entry> entries = new ArrayList<>();
+        for (int path = first; path < first + 100; path++) {
+          entries.add(Entry.leaf(49, 2, ShapeFixture.LANE, ShapeFixture.LANE, ShapeFixture.LANE, name, path));
+        }
+        final Shape shape = new Shape(entries);
+        assertTrue(appender.append(shape.longs(), 100));
+      }
+    }
+    assertEquals(fields, appender.table().store().fields);
+  }
+
   /** A shape that takes so many bytes: leaves of 6, and up to 4 more in each of the last two with a long name key. */
   private static Shape shapeOf(final int bytes, final int name) {
     final List<Entry> entries = new ArrayList<>();

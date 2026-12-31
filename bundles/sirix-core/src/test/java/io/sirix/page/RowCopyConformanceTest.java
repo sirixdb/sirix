@@ -3,6 +3,10 @@
  */
 package io.sirix.page;
 
+import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
+import io.sirix.cache.PageContainer;
+import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesIn;
@@ -11,14 +15,17 @@ import io.sirix.page.pax.RegionTable;
 import io.sirix.page.row.RowRecordFixture;
 import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
+import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -31,6 +38,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * FMT-265 and FMT-272: a transaction that changes a row page takes its rows as slots into the page it
@@ -399,6 +409,43 @@ final class RowCopyConformanceTest {
     }
   }
 
+  /** Fragments whose records do not fit into one page together: the page that a change starts from has all of them, those without room in pages of their own. */
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = {"DIFFERENTIAL", "INCREMENTAL", "SLIDING_SNAPSHOT"})
+  void rowsWithoutRoomInTheFrameAreTakenToo(final VersioningType versioning) {
+    final KeyValueLeafPage older = texts(300, 200);
+    final KeyValueLeafPage newer = texts(0, 200);
+    final KeyValueLeafPage olderRows = rows(older);
+    final KeyValueLeafPage newerRows = rows(newer);
+    final ResourceSession<?, ?> session = mock(ResourceSession.class);
+    when(session.getResourceConfig()).thenReturn(RowPageFixture.CONFIG);
+    final StorageEngineReader reader = mock(StorageEngineReader.class);
+    doReturn(session).when(reader).getResourceSession();
+    when(reader.getRevisionNumber()).thenReturn(3);
+    when(reader.getUberPage()).thenReturn(new UberPage(3));
+    final PageContainer container = versioning.combineRecordPagesForModification(List.of(newerRows, olderRows), 2, reader,
+        new PageReference().setKey(99), mock(TransactionIntentLog.class));
+    final KeyValueLeafPage merged = (KeyValueLeafPage) container.getComplete();
+    int behind = 0;
+    for (final KeyValueLeafPage fragment : List.of(newer, older)) {
+      for (final int slot : fragment.populatedSlots()) {
+        if (merged.hasSlot(slot)) {
+          assertArrayEquals(fragment.getSlotAsByteArray(slot), merged.getSlotAsByteArray(slot), "slot " + slot);
+          assertEquals(fragment.getSlotNodeKindId(slot), merged.getSlotNodeKindId(slot), "kind of slot " + slot);
+        } else {
+          final OverflowPage record = (OverflowPage) merged.getPageReference(slot).getPage();
+          assertTrue(new String(record.getDataBytes(), StandardCharsets.ISO_8859_1).contains(textOf(slot)), "slot " + slot);
+          behind++;
+        }
+      }
+    }
+    assertEquals(400, merged.populatedSlotCount() + behind);
+    assertTrue(behind > 0, "all of them have room");
+    for (final KeyValueLeafPage page : List.of((KeyValueLeafPage) container.getModified(), merged, olderRows, newerRows, older, newer)) {
+      page.close();
+    }
+  }
+
   /** Rows that fill a frame to its last byte have room in it: in the first one, and in the largest that there is. */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
@@ -451,11 +498,15 @@ final class RowCopyConformanceTest {
     }
   }
 
+  private static String textOf(final int slot) {
+    return String.valueOf((char) ('a' + slot % 26)).repeat(900);
+  }
+
   private static KeyValueLeafPage texts(final int from, final int count) {
     final List<RowRecordFixture> records = new ArrayList<>();
     for (int slot = from; slot < from + count; slot++) {
       records.add(new RowRecordFixture(slot, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, -1, -1, -1, 1,
-          RowRecordFixture.text(("" + (char) ('a' + slot % 26)).repeat(900))));
+          RowRecordFixture.text(textOf(slot))));
     }
     return RowPageFixture.page(0, 1, records);
   }
