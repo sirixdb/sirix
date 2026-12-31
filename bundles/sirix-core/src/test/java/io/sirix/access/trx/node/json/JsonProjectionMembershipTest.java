@@ -5,6 +5,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
@@ -24,6 +25,8 @@ import net.jqwik.api.EdgeCasesMode;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -35,27 +38,155 @@ import java.util.Set;
 
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Verifies("TXN-914")
 class JsonProjectionMembershipTest {
+  // TXN-914 oracle: scan the document's direct array elements at every committed revision.
+  // Rejects phantom descendant rows, dropped scalar rows, and stale presence after field changes.
+  @Test
+  void fixedMixedShapeHistories() throws Exception {
+    final List<String> versions = List.of("null", "{}", "{\"Aa\":1}", "[]", "[[]]", "[[[]],null,1]",
+        "[{\"Aa\":1},{\"Aa\":[]}]", "[{\"Aa\":[1]},{\"Aa\":{\"b\":2}}]", "[{\"Aa\":[]},{\"Aa\":2}]", "{\"Aa\":[]}",
+        "[null,{\"Aa\":3}]", "[[{\"Aa\":7}],{\"Aa\":4}]", "[]", "false");
+    for (final VersioningType versioning : VersioningType.values()) {
+      history(versions, versioning, true);
+      history(versions, versioning, false);
+    }
+  }
+
+  @Test
+  void initialBuildTraversalParity() throws Exception {
+    final String previous = System.getProperty("sirix.projection.builder");
+    try {
+      for (final String mode : new String[] {"generic", "pruned"}) {
+        System.setProperty("sirix.projection.builder", mode);
+        for (final String json : List.of("{}", "{\"Aa\":1}", "[[],{\"Aa\":1},null]")) {
+          withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+            try (final var writer = session.beginNodeTrx()) {
+              writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json), JsonNodeTrx.Commit.NO);
+              final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+              controller.createIndexes(Set.of(JsonIdentityIndexOracle.projection()), writer);
+              writer.commit();
+            }
+            check(session, 1);
+          });
+        }
+      }
+    } finally {
+      if (previous == null) {
+        System.clearProperty("sirix.projection.builder");
+      } else {
+        System.setProperty("sirix.projection.builder", previous);
+      }
+    }
+  }
+
+  @Test
+  void exactObjectRootBuildAndMaintenance() throws Exception {
+    for (final boolean nested : new boolean[] {false, true}) {
+      for (final boolean streaming : new boolean[] {false, true}) {
+        withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+          final var definition = IndexDefs.createProjectionIdxDef(parse(nested
+              ? "/[]/record"
+              : "/record", PathParser.Type.JSON), List.of(
+                  parse(nested
+                      ? "/[]/record/Aa"
+                      : "/record/Aa", PathParser.Type.JSON)),
+              List.of(Type.LON), 0, IndexDef.DbType.JSON);
+          try (final var writer = session.beginNodeTrx()) {
+            final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+            if (streaming) {
+              controller.createProjectionIndexAtLoadStart(definition, writer, -1);
+            }
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(nested
+                ? "[{\"record\":{\"Aa\":1}}]"
+                : "{\"record\":{\"Aa\":1}}"), JsonNodeTrx.Commit.NO);
+            if (!streaming) {
+              controller.createIndexes(Set.of(definition), writer);
+            }
+            writer.commit();
+            writer.moveToDocumentRoot();
+            while (!writer.isNumberValue() && writer.moveToFirstChild()) {
+              // Each fixture has one child at every level before its single numeric field.
+            }
+            assertTrue(writer.isNumberValue());
+            writer.setNumberValue(2);
+            writer.commit();
+          }
+          for (int revision = 1; revision <= 2; revision++) {
+            final var page = singlePage(session, revision, definition);
+            assertEquals(1, page.getRowCount(), "the exact-path object remains one record");
+            assertEquals(1L, page.presenceColumnBits(0)[0] & 1L);
+            assertEquals(revision, page.numericColumn(0)[0]);
+          }
+        });
+      }
+    }
+  }
+
+  @Test
+  void fieldsOutsideRecordSetStayAbsent() throws Exception {
+    for (final boolean topArray : new boolean[] {false, true}) {
+      withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+        final String prefix = topArray
+            ? "/[]"
+            : "";
+        final var definition = IndexDefs.createProjectionIdxDef(parse(prefix + "/records/[]", PathParser.Type.JSON),
+            List.of(parse(prefix + "/records/[]/Aa", PathParser.Type.JSON),
+                parse(prefix + "/outside/x", PathParser.Type.JSON)),
+            List.of(Type.LON, Type.LON), 0, IndexDef.DbType.JSON);
+        try (final var writer = session.beginNodeTrx()) {
+          final String object = "{\"outside\":{\"x\":5},\"records\":[{\"Aa\":1}]}";
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(topArray
+              ? "[" + object + "]"
+              : object), JsonNodeTrx.Commit.NO);
+          final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+          controller.createIndexes(Set.of(definition), writer);
+          writer.commit();
+        }
+        final var page = singlePage(session, 1, definition);
+        assertEquals(1, page.getRowCount());
+        assertEquals(1L, page.numericColumn(0)[0]);
+        assertEquals(0L, page.presenceColumnBits(1)[0] & 1L, "a field outside the row cannot supply its value");
+      });
+    }
+  }
+
+  private static ProjectionIndexRowGroupPage singlePage(final JsonResourceSession session, final int revision,
+      final IndexDef definition) {
+    ProjectionIndexCatalog.clearCache();
+    final var handle = ProjectionIndexCatalog.load(session, revision, definition);
+    assertNotNull(handle);
+    assertEquals(1, handle.rowGroupCount());
+    return ProjectionIndexRowGroupPage.deserialize(handle
+                                                         .rowGroupPayloads(ProjectionIndexCatalog.rowGroupMaterializer(
+                                                             session, revision, 0, handle.rowGroupCount()))
+                                                         .iterator()
+                                                         .next());
+  }
+
   @Provide
   Arbitrary<List<String>> histories() {
     return new JsonNewVersionOraclePropertyTest().indexableVersions();
   }
 
+  @Tag("benchmark")
   @Property(tries = 400, seed = "42", edgeCases = EdgeCasesMode.NONE)
   void importedBaseline(@ForAll("histories") final List<String> versions) throws Exception {
     history(versions, VersioningType.SLIDING_SNAPSHOT, true);
   }
 
+  @Tag("benchmark")
   @Property(tries = 400, seed = "44", edgeCases = EdgeCasesMode.NONE)
   void importedHistories(@ForAll("histories") final List<String> versions, @ForAll final VersioningType versioning)
       throws Exception {
     history(versions, versioning, true);
   }
 
+  @Tag("benchmark")
   @Property(tries = 400, seed = "43", edgeCases = EdgeCasesMode.NONE)
   void editedHistories(@ForAll("histories") final List<String> versions, @ForAll final VersioningType versioning)
       throws Exception {
@@ -177,6 +308,59 @@ class JsonProjectionMembershipTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
+  void namedArrayFieldPresenceChangesInPlace(final VersioningType versioning) throws Exception {
+    for (final boolean initiallyPresent : new boolean[] {false, true}) {
+      withSession(versioning, false, session -> {
+        try (final var writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(initiallyPresent
+              ? "[{\"Aa\":[],\"b\":1}]"
+              : "[{\"b\":1}]"), JsonNodeTrx.Commit.NO);
+          final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+          controller.createIndexes(Set.of(JsonIdentityIndexOracle.projection()), writer);
+          writer.commit();
+          check(session, 1);
+          writer.moveToDocumentRoot();
+          assertTrue(writer.moveToFirstChild());
+          assertTrue(writer.moveToFirstChild());
+          final long row = writer.getNodeKey();
+          if (initiallyPresent) {
+            assertTrue(writer.moveToFirstChild());
+            assertEquals("Aa", writer.getName().getLocalName());
+            writer.remove();
+          } else {
+            writer.insertObjectRecordAsFirstChild("Aa", new ArrayValue());
+          }
+          writer.commit();
+          check(session, 2);
+
+          assertTrue(writer.moveTo(row));
+          if (initiallyPresent) {
+            writer.insertObjectRecordAsFirstChild("Aa", new ArrayValue());
+          } else {
+            assertTrue(writer.moveToFirstChild());
+            assertEquals("Aa", writer.getName().getLocalName());
+            writer.remove();
+          }
+          writer.commit();
+          check(session, 3);
+          assertTrue(writer.moveTo(row));
+          if (initiallyPresent) {
+            assertTrue(writer.moveToFirstChild());
+            writer.remove();
+            assertTrue(writer.moveTo(row));
+          }
+          writer.insertObjectRecordAsFirstChild("Aa", new NumberValue(7));
+          writer.commit();
+        }
+        for (int revision = 1; revision <= 4; revision++) {
+          check(session, revision);
+        }
+      });
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
   void mixedArrayInitialBuild(final VersioningType versioning) throws Exception {
     withSession(versioning, false, session -> {
       try (final var writer = session.beginNodeTrx()) {
@@ -217,8 +401,13 @@ class JsonProjectionMembershipTest {
       try (final var writer = session.beginNodeTrx()) {
         final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
         final var load = controller.createProjectionIndexAtLoadStart(JsonIdentityIndexOracle.projection(), writer, -1);
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[],{\"Aa\":1},null,2,{\"Aa\":[]}]"),
-            JsonNodeTrx.Commit.NO);
+        assertFalse(load.isArrayRootInstance(-1), "the absent-container sentinel is not an array");
+        assertFalse(load.isArrayRootInstance(0), "the document root is not an array");
+        writer.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[[[{\"Aa\":8}]],{\"Aa\":1},null,2,{\"Aa\":[]}]"), JsonNodeTrx.Commit.NO);
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(load.isArrayRootInstance(writer.getNodeKey()));
         writer.commit();
         assertEquals(5, load.rowsEmitted());
       }
@@ -260,6 +449,35 @@ class JsonProjectionMembershipTest {
             assertEquals(2, page.presenceColumnBits(1)[0] & 3L);
             assertEquals(revision * 2L, page.numericColumn(1)[1]);
           }
+        }
+      });
+    }
+  }
+
+  @Test
+  void descendantFieldMatchesInsideObjectButNotNestedArrayElement() throws Exception {
+    for (final boolean streaming : new boolean[] {false, true}) {
+      withSession(VersioningType.SLIDING_SNAPSHOT, false, session -> {
+        final var definition = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+            List.of(parse("//Aa", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
+        try (final var writer = session.beginNodeTrx()) {
+          final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+          if (streaming) {
+            controller.createProjectionIndexAtLoadStart(definition, writer, -1);
+          }
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[{\"Aa\":1}],{\"nested\":{\"Aa\":2}}]"),
+              JsonNodeTrx.Commit.NO);
+          if (!streaming) {
+            controller.createIndexes(Set.of(definition), writer);
+          }
+          writer.commit();
+        }
+        JsonNewVersion.store(session, "[[{\"Aa\":9}],{\"nested\":{\"Aa\":4}}]");
+        for (int revision = 1; revision <= 2; revision++) {
+          final var page = singlePage(session, revision, definition);
+          assertEquals(2, page.getRowCount());
+          assertEquals(2L, page.presenceColumnBits(0)[0] & 3L);
+          assertEquals(revision * 2L, page.numericColumn(0)[1]);
         }
       });
     }

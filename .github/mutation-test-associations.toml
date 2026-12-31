@@ -1214,19 +1214,19 @@ tests = ["io.sirix.index.projection.PackedDictionaryPredicateTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexBuilder"
-tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
+tests = ["io.sirix.index.projection.ProjectionStreamingGlobalDictionaryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionBulkLoad"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest", "io.sirix.index.projection.ProjectionBulkLoadFailureTest", "io.sirix.index.projection.ProjectionBulkLoadTransactionLifecycleTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
+tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest", "io.sirix.index.projection.ProjectionIndexParentKeyNotificationTest"]
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexRowExtractor"
-tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
+tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest", "io.sirix.index.projection.ProjectionIndexNestedPathTest", "io.sirix.index.projection.ProjectionIndexXmlIntegrationTest", "io.sirix.index.projection.ProjectionIndexIntegrationTest"]
 
 # TXN-311 / JAPI-111 / REST-204: the conditional-write check is specified by conformance suites
 # named after the contract, not after the classes that carry it.

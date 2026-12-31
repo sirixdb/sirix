@@ -555,7 +555,7 @@ public final class ProjectionBulkLoad {
 
   /** Whether {@code nodeKey} is a known record-set array instance. */
   public boolean isArrayRootInstance(final long nodeKey) {
-    return nodeKey >= 0 && nodeKey == activeArrayRootKey;
+    return nodeKey != Fixed.NULL_NODE_KEY.getStandardProperty() && nodeKey == activeArrayRootKey;
   }
 
   /** Remember an array instance whose elements are records. */

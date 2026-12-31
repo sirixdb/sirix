@@ -37,19 +37,19 @@ import java.util.List;
 public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
 
   @BeforeEach
-  public void clearProjectionStateBefore() {
+  void clearProjectionStateBefore() {
     ProjectionIndexRegistry.clear();
     SequentialPipelineStrategy.setVectorizedExecutor(null);
   }
 
   @AfterEach
-  public void clearProjectionStateAfter() {
+  void clearProjectionStateAfter() {
     ProjectionIndexRegistry.clear();
     SequentialPipelineStrategy.setVectorizedExecutor(null);
   }
 
   @Test
-  public void bareCountServedFromDescriptorsWithoutHydrating() throws IOException {
+  void bareCountServedFromDescriptorsWithoutHydrating() throws IOException {
     query("""
           jn:store('json-path1','sales.jn','[
             {"age": 30, "active": true,  "dept": "Eng"},
@@ -105,7 +105,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void segmentSlotLayoutBuildsAndServesCountFromDescriptors() throws IOException {
+  void segmentSlotLayoutBuildsAndServesCountFromDescriptors() throws IOException {
     // P1 production slice: with the segment-slot layout enabled the builder writes one HOT slot per
     // column segment and stamps the layout flag; the descriptor-tier count dispatches on that flag
     // and serves from the segment-slot descriptors — no hydrate, byte-identical serving contract.
@@ -151,7 +151,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void segmentSlotLayoutServesColumnPrunedAndWholeLeafShapes() throws IOException {
+  void segmentSlotLayoutServesColumnPrunedAndWholeLeafShapes() throws IOException {
     // A segment-slot store builds a COLUMN-PRUNED handle
     // (readAllRowGroupDirectoriesFromColumnSegmentSlots):
     // numeric/boolean aggregates serve from column slices — reading only the queried column's
@@ -255,7 +255,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void segmentSlotProjectionStaysSegmentSlotAndServesAfterUpdateInsertDelete() throws IOException {
+  void segmentSlotProjectionStaysSegmentSlotAndServesAfterUpdateInsertDelete() throws IOException {
     // P1 production slice, maintenance half: the change listener cannot patch a segment-slot
     // store in place (its descriptors live at composite slotKind-0 keys), so it forces a full
     // rebuild — and buildAndPersist derives the layout from the store's own metadata, so the
@@ -332,7 +332,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void segmentSlotLayoutServesAcrossMultipleLeaves() throws IOException {
+  void segmentSlotLayoutServesAcrossMultipleLeaves() throws IOException {
     // Multi-leaf keying proof: single-record fixtures only exercise rowGroupId=1, so the
     // (rowGroupId<<8)|(columnSegmentId+1) composite key and the readAllRowGroupsFromColumnSegmentSlots
     // enumeration
@@ -412,7 +412,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void numericAggregateServesFromColumnSlicesWithoutMaterializing() throws IOException {
+  void numericAggregateServesFromColumnSlicesWithoutMaterializing() throws IOException {
     // P5b stages 2-3: a numeric aggregate must be served from the lazy handle's column
     // slices — whole raw leaves must NOT materialize. A group-by (string column) then
     // materializes transparently on the same handle.
@@ -497,7 +497,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void lazyHandleServesAfterOriginSessionCloses() throws IOException {
+  void lazyHandleServesAfterOriginSessionCloses() throws IOException {
     // Lifecycle regression: a column-lazy handle lives in the STATIC decode cache and its
     // fetch/materialize closures initially bind to the session that built it. Once that
     // session closes, a later session's lookup must re-bind the sources to itself — column
@@ -565,7 +565,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void orPredicateTreesServeCountsAndAggregates() throws IOException {
+  void orPredicateTreesServeCountsAndAggregates() throws IOException {
     // P5b stage 6: AND/OR predicate trees serve through the fold kernels' tree path;
     // NOT falls back to the generic pipeline (missing-semantics flip) but stays correct;
     // several aggregate functions over the same (field, predicate) share ONE kernel scan.
@@ -659,7 +659,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void perGroupAggregatesServeAndMatchTheGenericPipeline() throws IOException {
+  void perGroupAggregatesServeAndMatchTheGenericPipeline() throws IOException {
     // P5b stage 7a: group-by with per-group aggregates. The SAME compiled shape runs
     // twice — once with the executor registered (projection-served, counter-proven) and
     // once without (generic pipeline) — and the outputs must be identical.
@@ -785,7 +785,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void numericKeyGroupAggregatesServeInDocumentFirstAppearanceOrder() throws IOException {
+  void numericKeyGroupAggregatesServeInDocumentFirstAppearanceOrder() throws IOException {
     // The NUMERIC_LONG twin of perGroupAggregatesServeAndMatchTheGenericPipeline. The exact-string
     // assertion is the point: the differential harnesses elsewhere normalize by sorting and are
     // therefore blind to emission ORDER, and order (document first appearance, with the null-key
@@ -853,7 +853,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void numericTopKGroupAggregatesServeFromColumnSlices() throws IOException {
+  void numericTopKGroupAggregatesServeFromColumnSlices() throws IOException {
     // The SLICED twin of the numeric group test above: an ordered + capped (top-K) numeric
     // single-key grouping over a PERSISTED catalog must be served by the column-slice group
     // kernel — no whole-leaf payload assembly. The dedicated counter is the proof: the byte
@@ -962,7 +962,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void stringTopKGroupAggregatesServeFromColumnSlices() throws IOException {
+  void stringTopKGroupAggregatesServeFromColumnSlices() throws IOException {
     // The STRING flat twin: group identity is the FNV of the slice dict entry's bytes, winners
     // materialize from the slice dict (no payload assembly), strlen operands fold codepoint
     // counts from the slice dict, and a regex-transformed key hashes the TRANSFORMED bytes.
@@ -1053,7 +1053,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void anOverBudgetColumnServesThroughWindowedSlicesInsteadOfDecliningOrFailing() throws IOException {
+  void anOverBudgetColumnServesThroughWindowedSlicesInsteadOfDecliningOrFailing() throws IOException {
     // A whole-column slice fill declines through the store's budget door. Kind-sliceability knows
     // nothing about that budget, so a planner that resolved resident arrays on kind alone would
     // throw inside the arm, land in the group route's fail-soft catch — GROUP_AGG_FAILED, documented
@@ -1131,7 +1131,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void compositeTopKGroupAggregatesServeFromColumnSlices() throws IOException {
+  void compositeTopKGroupAggregatesServeFromColumnSlices() throws IOException {
     // Unit 4 twin: the COMPOSITE flat arm (Q11 shape — numeric + string 2-key, COUNT(DISTINCT),
     // ordered + capped) must serve from column slices. The record missing `model` exercises the
     // MISSING-component sentinel as part of the composite identity (not a side group), and the
@@ -1200,7 +1200,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void multiKeyGroupAggregatesServeAndMatchTheGenericPipeline() throws IOException {
+  void multiKeyGroupAggregatesServeAndMatchTheGenericPipeline() throws IOException {
     // Gap item 1a: N group keys. Fixture exercises every composite-missing combination
     // (both present / missing city / missing dept / missing both), plus a filtered
     // variant, reversed key order in the record, and a 3-key grouping. All differential
@@ -1291,7 +1291,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void groupAggregateShadowingAndRegroupShapesDecline() throws IOException {
+  void groupAggregateShadowingAndRegroupShapesDecline() throws IOException {
     // Review findings (gap 1). Shadowed let: Brackit RENAMES shadowed variables at parse
     // time, so `let $d := ... let $d := ...` reaches detection as two DISTINCT vars and
     // the group spec resolves to the LAST binding — served correctly (the stage's
@@ -1385,7 +1385,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void groupAggregateSumOverflowDeclinesToPromotingInterpreter() throws IOException {
+  void groupAggregateSumOverflowDeclinesToPromotingInterpreter() throws IOException {
     // Review finding (gap 1): a per-group long sum that overflows must DECLINE — the
     // interpreter promotes to exact decimal; a wrapped long would silently serve a
     // wrong total. Applies to single- AND multi-key paths (shared exact-sum kernels).
@@ -1452,7 +1452,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void computedExpressionAggregatesServeAndMatchTheGenericPipeline() throws IOException {
+  void computedExpressionAggregatesServeAndMatchTheGenericPipeline() throws IOException {
     // Gap item 2: aggregates over +/-/* trees of covered numeric fields. Rows missing any
     // operand contribute nothing (empty arithmetic); count counts only fully-present
     // rows. All differential; all SERVED.
@@ -1584,7 +1584,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void perGroupAggregatesSurviveMultiLeafParallelMerge() throws IOException {
+  void perGroupAggregatesSurviveMultiLeafParallelMerge() throws IOException {
     // 70k rows ≈ 69 leaves → chunked parallel kernels + cross-thread merge + global
     // first-seen ordinals actually engage (single-leaf fixtures never reach them).
     // Deterministic data; covers avg, duplicate (func, field) pairs under two names,
@@ -1679,7 +1679,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void sortedScansServeAndMatchTheGenericPipeline() throws IOException {
+  void sortedScansServeAndMatchTheGenericPipeline() throws IOException {
     // P5b stage 7b: `order by $r.f [descending] return $r` served as a pre-sorted
     // record-key stream. Fixture covers duplicate sort values (stability!), predicates
     // (asc and desc), and top-K via subsequence. Missing-order-field declines and
@@ -1739,7 +1739,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void catalogServesAggregateThroughTheVectorizedExecutor() throws IOException {
+  void catalogServesAggregateThroughTheVectorizedExecutor() throws IOException {
     query("""
           jn:store('json-path1','sales.jn','[
             {"age": 30, "active": true,  "dept": "Eng"},
@@ -1791,7 +1791,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void incrementallyMaintainedProjectionStillServesAfterUpdateInsertDelete() throws IOException {
+  void incrementallyMaintainedProjectionStillServesAfterUpdateInsertDelete() throws IOException {
     // The change listener patches the persisted leaves at commit time
     // (update → leaf rebuild, insert → tail append, delete → row drop), so
     // after three maintenance commits the SAME catalogued projection —
@@ -1860,7 +1860,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void recordSetReplacementIsMaintainedWithoutRecreate() throws IOException {
+  void recordSetReplacementIsMaintainedWithoutRecreate() throws IOException {
     // The parity guarantee with the other index families: deleting the
     // whole record set (rows drop out via the records' own post-order
     // notifications) and inserting a fresh one at the same path (a NEW
@@ -1922,7 +1922,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void sessionBoundNodeAndJsonStoreChainServesAnalyticsAutomatically() throws IOException {
+  void sessionBoundNodeAndJsonStoreChainServesAnalyticsAutomatically() throws IOException {
     // The REST layer's compile-chain shape: BOTH stores plus a session pinned to an explicit
     // revision. Queries compiled through it must receive the analytical fast paths WITHOUT any
     // manual executor registration — the incrementally maintained projection serves the
@@ -1984,7 +1984,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void singleProjectionOverDifferentRecordSetIsNotServed() throws IOException {
+  void singleProjectionOverDifferentRecordSetIsNotServed() throws IOException {
     // ONE projection over /a/[] must never answer for /b/[] — root matching
     // is exact, so the /b query falls back to the generic pipeline and
     // returns the correct sum.
@@ -2031,7 +2031,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
 
 
   @Test
-  public void sortedScanMultiLeafStabilityMatchesGenericPipeline() throws IOException {
+  void sortedScanMultiLeafStabilityMatchesGenericPipeline() throws IOException {
     // 3000 rows = 3 leaves with duplicate sort values STRADDLING leaf boundaries —
     // cross-leaf document-order stability differentially proven, parallel collect engaged.
     final StringBuilder big = new StringBuilder(200_000).append('[');
@@ -2084,7 +2084,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void stringSortedScansServeAndMatchTheGenericPipeline() throws IOException {
+  void stringSortedScansServeAndMatchTheGenericPipeline() throws IOException {
     // String ORDER BY keys (gap 1b widened to STRING_DICT) + `return $r.field` (gap 1c).
     // The corpus plants the collation adversary pair U+FF01 (3-byte UTF-8, high UTF-16
     // unit) vs U+10400 (4-byte UTF-8, surrogate pair): codepoint order disagrees with
@@ -2158,7 +2158,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void overflowingSumServesThroughTheWideAccumulator() throws IOException {
+  void overflowingSumServesThroughTheWideAccumulator() throws IOException {
     // 64-bit-id-scale values: the exact long sum overflows after two rows, where the
     // interpreter promotes to big-integer arithmetic. The 128-bit-sum fallback must serve
     // the identical digits for sum and avg (and untouched min/max/count) instead of
@@ -2218,7 +2218,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void sortedScanReturnFieldGuardsTheSubsequenceWindow() throws IOException {
+  void sortedScanReturnFieldGuardsTheSubsequenceWindow() throws IOException {
     // fn:subsequence counts ITEMS, not rows: a top-K winner whose return field is
     // MISSING yields empty and shifts the window into rows the scan never fetched.
     // The expr must fail LOUD into the generic fallback there — a silent skip returns
@@ -2284,7 +2284,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void anOverBudgetSortedScanReEntersTheWholeLeafArmInsteadOfCountingAsCorruption() throws IOException {
+  void anOverBudgetSortedScanReEntersTheWholeLeafArmInsteadOfCountingAsCorruption() throws IOException {
     // The sorted scan performs an unmasked whole-column fill of its ORDER columns, so an
     // over-budget column reaches the store's decline door. That decline used to escape to the
     // route's generic RuntimeException handler, which ticks SORTED_SCAN_FAILED — a defect signal —
@@ -2355,7 +2355,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void anOverBudgetPredicateColumnServesWindowedInsteadOfCountingAsCorruption() throws IOException {
+  void anOverBudgetPredicateColumnServesWindowedInsteadOfCountingAsCorruption() throws IOException {
     // A CONTAINS literal cannot be bloom-pruned (fingerprints hash whole values), so the predicate
     // column takes the UNMASKED door and the store prices it against the fill budget. That decline
     // used to land in the group arm's generic RuntimeException handler, whose own comment says an
@@ -2458,7 +2458,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void aBloomPrunedPointLookupStillServesWhenTheWholeColumnFillIsOverBudget() throws IOException {
+  void aBloomPrunedPointLookupStillServesWhenTheWholeColumnFillIsOverBudget() throws IOException {
     // A predicate column is fetched MASKED once the bloom fingerprints prune leaves — a fraction of
     // the column, and no budget door stands in front of it. Gating that route on the WHOLE-column
     // fill projection therefore refuses a point lookup that would have read almost nothing, and the
@@ -2543,7 +2543,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void predicateScansServeFilteredRowsInDocumentOrder() throws IOException {
+  void predicateScansServeFilteredRowsInDocumentOrder() throws IOException {
     // Stage 7d: `for $r in P where p return $r [.field]` — record keys straight from the
     // predicate mask, materialized per record. Document order is the contract; multi-match
     // predicates prove it, zero-match proves the empty serve, and the unfiltered shape must
@@ -2622,7 +2622,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void predicateValueEmissionServesEveryProjectedKindAtEverySelectivity() throws IOException {
+  void predicateValueEmissionServesEveryProjectedKindAtEverySelectivity() throws IOException {
     // Stage 7e: `for $r in P where p return $r.field` emits the FIELD's values straight off the
     // predicate mask — no record key, no record page, no deref. Three things this corpus is
     // built to catch:
@@ -2724,7 +2724,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void predicateValueEmissionSkipsAbsentCellsAndDeclinesUnderACap() throws IOException {
+  void predicateValueEmissionSkipsAbsentCellsAndDeclinesUnderACap() throws IOException {
     // An emitted field the matching row does NOT have: the interpreter's deref is empty, so the
     // row contributes nothing. Unbounded, emission reproduces that by skipping the row. Under a
     // fn:subsequence cap it cannot — the window counts ITEMS, and a skipped row shifts it past
@@ -2782,7 +2782,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void predicateValueEmissionDeclinesOnNullCellsAndUnprojectedFields() throws IOException {
+  void predicateValueEmissionDeclinesOnNullCellsAndUnprojectedFields() throws IOException {
     // Two declines that must leave the RECORD-materializing predicate scan in charge:
     //
     // 1. A JSON null is present-but-unrepresentable, which clears the column's sparse-clean bit.
@@ -2840,7 +2840,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void stringSortedScanDeclinesOnMissingOrderCells() throws IOException {
+  void stringSortedScanDeclinesOnMissingOrderCells() throws IOException {
     // A matched row without the string order key can only be placed by the interpreter
     // (empty-least semantics) — the scan must return null, never invent a position.
     query("""
@@ -2885,7 +2885,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void multiLeafStringSortedScansMatchTheGenericPipeline() throws IOException {
+  void multiLeafStringSortedScansMatchTheGenericPipeline() throws IOException {
     // 2500 rows = 3 leaves: the same string interns to DIFFERENT dict ids per leaf, so
     // packed (leaf,dictId) heap keys for equal values differ as longs and MUST compare
     // equal through entry bytes, then fall to the document-order rank — cross-leaf
@@ -2947,7 +2947,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void predicatedTopKSweepsSelectivityAndSkipsLeaves() throws IOException {
+  void predicatedTopKSweepsSelectivityAndSkipsLeaves() throws IOException {
     // The ClickBench `SELECT * WHERE <p> ORDER BY <col> LIMIT k` family. Four things have to hold
     // at once, and each has burned this route before:
     //
@@ -3052,7 +3052,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void predicatedTopKDeclinesWhenTheOrderKeyIsMissingInALateLeaf() throws IOException {
+  void predicatedTopKDeclinesWhenTheOrderKeyIsMissingInALateLeaf() throws IOException {
     // The hazard the best-first stop introduces: a matching row whose order key is ABSENT sorts
     // FIRST in ascending order (empty least), and it sits in the LAST leaf — precisely the leaf an
     // early stop would never open. Serving must decline outright and let the interpreter place it.
@@ -3116,7 +3116,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void multiKeySortedScansServeAndMatchTheGenericPipeline() throws IOException {
+  void multiKeySortedScansServeAndMatchTheGenericPipeline() throws IOException {
     // Gap item 1b: N order-by keys with per-key direction. Ties on the primary key
     // exercise the secondary key; exact ties on BOTH keys exercise document-order
     // stability. All differential against the generic pipeline; all must be SERVED.
@@ -3206,7 +3206,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void lossyLongColumnsDeclineValueServing() throws IOException {
+  void lossyLongColumnsDeclineValueServing() throws IOException {
     // Review findings: (a) out-of-long-range integers WRAP through longValue() at
     // extraction — 2^63 stored as Long.MIN_VALUE would serve wrong min/sum/order; (b) a
     // Double-typed but integral-valued cell (6.0E6) types the interpreter's fold in
@@ -3304,7 +3304,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void topKSubsequencePushdownServesViaBoundedSelection() throws IOException {
+  void topKSubsequencePushdownServesViaBoundedSelection() throws IOException {
     // Gap item 3: a sole-consumer fn:subsequence with literal bounds caps the sorted
     // pipe at start+len-1 rows — served via bounded heap selection, not a full sort.
     // 2000 rows across multiple leaves with heavy duplicate keys prove the kept set
@@ -3381,7 +3381,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void sortedScanDeclinesOnMissingOrderCells() throws IOException {
+  void sortedScanDeclinesOnMissingOrderCells() throws IOException {
     // Rows lacking the order field: the interpreter sorts empty order keys empty-least
     // (no error) — the served path cannot represent that placement, so it must DECLINE,
     // reproduce the interpreter outcome exactly, and must NOT be counted as served.
@@ -3439,7 +3439,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   }
 
   @Test
-  public void coveredRowsServeAndMatchTheGenericPipeline() throws IOException {
+  void coveredRowsServeAndMatchTheGenericPipeline() throws IOException {
     // P5b stage 7c: record-constructor returns over covered fields serve straight from
     // projection segments. Fixture covers missing fields (JSON null emission), booleans,
     // longs, doubles, strings, and a predicate; differential vs the generic pipeline.
@@ -3556,7 +3556,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
 
   @Test
   @Verifies("TXN-914")
-  public void mixedArrayCoveredRowsAgreeWithDocument() throws IOException {
+  void mixedArrayCoveredRowsAgreeWithDocument() throws IOException {
     query("jn:store('json-path1','mixed.jn','[{\"age\":1},null,{}]')");
     query("""
           let $doc := jn:doc('json-path1','mixed.jn')

@@ -1227,6 +1227,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
     }
   }
 
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private void onChangeInternal(final IndexController.ChangeType type, final long nodeKey, final NodeKind kind,
       final long parentKey, final long pathNodeKey) {
     final ProjectionBulkLoad load = activeBulkLoad();
@@ -1256,11 +1258,10 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       // Positive knowledge wins: a class can enter the negative cache first and be PROVEN
       // relevant later (an ancestor registered when a younger column class appears), so
       // relevance is consulted before irrelevance.
-      if (irrelevantPcrs.contains(pathNodeKey) || !classifyUnseenPcr(pathNodeKey)) {
-        // A nested array element has its own PCR and may not intersect any indexed field.
-        if (!arrayElementRoot || kind != NodeKind.ARRAY) {
-          return;
-        }
+      // A nested array element has its own PCR and may not intersect any indexed field.
+      if ((irrelevantPcrs.contains(pathNodeKey) || !classifyUnseenPcr(pathNodeKey))
+          && (!arrayElementRoot || kind != NodeKind.ARRAY)) {
+        return;
       }
     }
     // pathNodeKey <= 0 (kinds without a PCR, e.g. plain OBJECT provenance)
@@ -1346,6 +1347,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * is kept: at load scale the maintenance path's node→record memo would grow to its million-entry
    * cap and stay there.
    */
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private void onChangeDuringBulkLoad(final ProjectionBulkLoad load, final long nodeKey, final NodeKind kind,
       final long parentKey, final long pathNodeKey) {
     if (!seeded) {
@@ -1426,6 +1429,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    *
    * @return the record's nodeKey, or {@link #NOT_UNDER_RECORD_SET} / {@link #UNRESOLVED}
    */
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private long resolveRecordKeyDuringBulkLoad(final ProjectionBulkLoad load, final long nodeKey, final NodeKind kind,
       long parentKey, final long pathNodeKey) {
     final boolean atRootPcr = pathNodeKey > 0 && rootPcrs.contains(pathNodeKey);
@@ -1558,14 +1563,18 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
       for (final LongIterator it = fieldPcrs.iterator(); it.hasNext();) {
         final long pcr = it.nextLong();
         registerColumnPcrAndAncestors(pcr, column);
-        if (pathSummary.getPathNodeForPathNodeKey(pcr).getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
-          final long arrayPcr = pathSummary.findChild(pcr, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
-          if (arrayPcr >= 0) {
-            registerColumnPcrAndAncestors(arrayPcr, column);
-          }
-        }
+        registerNamedArrayColumn(pcr, column);
       }
       column++;
+    }
+  }
+
+  private void registerNamedArrayColumn(final long pcr, final int column) {
+    if (pathSummary.getPathNodeForPathNodeKey(pcr).getPathKind() == NodeKind.OBJECT_NAMED_OBJECT) {
+      final long arrayPcr = pathSummary.findChild(pcr, PathSummaryWriter.ARRAY_PATH_QNM, NodeKind.ARRAY);
+      if (arrayPcr >= 0) {
+        registerColumnPcrAndAncestors(arrayPcr, column);
+      }
     }
   }
 
@@ -1735,6 +1744,8 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
    * @return the record's nodeKey, or one of the negative verdicts ({@link #NOT_UNDER_RECORD_SET} /
    *         {@link #UNRESOLVED})
    */
+  // Keep attribution and its primitive ancestor walk together on the notification hot path.
+  @SuppressWarnings("java:S3776")
   private long resolveRecordKey(final long nodeKey, final NodeKind kind, long parentKey, final long pathNodeKey) {
     final boolean atRootPcr = pathNodeKey > 0 && rootPcrs.contains(pathNodeKey);
     if (atRootPcr && isArrayLike(kind) && (!arrayElementRoot || isStoredArrayRoot(nodeKey))) {

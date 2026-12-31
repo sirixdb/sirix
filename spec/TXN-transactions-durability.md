@@ -1993,7 +1993,10 @@ type. In particular, replacing a matching array or its elements, moving a subtre
 ancestor MUST preserve the membership rule. Arrays containing both objects and other kinds of
 elements MUST remain maintainable. A query whose source semantics cannot be answered completely
 from the maintained rows, including the document route’s error semantics, MUST use the document.
-Mixed element kinds alone MUST NOT invalidate the projection.
+Mixed element kinds alone MUST NOT invalidate the projection. Field path classes outside the
+selected array cannot supply values to its rows. Each live field path class links to a live
+parent path class or to the synthetic document root (key 0). A missing or negative parent
+of a live path class is inconsistent persistent state.
 
 If the writer cannot establish correct maintenance for a supported document, the projection MUST
 be marked unavailable from that revision onward, with a diagnostic and an explicit rebuild route.

@@ -119,6 +119,46 @@ final class ProjectionIndexParentKeyNotificationTest {
   }
 
   @Test
+  void nestedArrayNotificationWithEnclosingPcrStillStartsARow() {
+    final var database = JsonTestHelper.getDatabaseWithDeweyIdsEnabled(JsonTestHelper.PATHS.PATH1.getFile());
+    try (final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[],{\"value\":1}]"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+      writer.moveToDocumentRoot();
+      assertTrue(writer.moveToFirstChild());
+      final long root = writer.getNodeKey();
+      final long rootPcr = writer.getPathNodeKey();
+      assertTrue(writer.moveToFirstChild());
+      final long nested = writer.getNodeKey();
+      final long nestedPcr = writer.getPathNodeKey();
+      final IndexDef definition = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+          List.of(parse("/[]/value", PathParser.Type.JSON)), List.of(Type.LON), INDEX_NUMBER, IndexDef.DbType.JSON);
+      final var load = ProjectionBulkLoad.begin(definition, session.getResourceConfig().getResource().toString(),
+          writer.getPathSummary(), writer.getStorageEngineWriter());
+      try {
+        final var listener = new ProjectionIndexChangeListener(writer.getStorageEngineWriter(), writer.getPathSummary(),
+            definition, writer, load);
+        listener.listen(IndexController.ChangeType.INSERT, root, NodeKind.ARRAY, 0, rootPcr, null, null);
+        assertTrue(load.isArrayRootInstance(root));
+        assertEquals(-1L, load.currentRecordKey());
+        // The writer's first insert notification carries the enclosing PCR; the stored array has its own
+        // PCR.
+        listener.listen(IndexController.ChangeType.INSERT, nested, NodeKind.ARRAY, root, rootPcr, null, null);
+        assertEquals(nested, load.currentRecordKey());
+        assertTrue(load.isArrayRootInstance(root));
+        assertFalse(load.isArrayRootInstance(nested));
+        listener.listen(IndexController.ChangeType.INSERT, nested, NodeKind.ARRAY, root, nestedPcr, null, null);
+        assertEquals(nested, load.currentRecordKey());
+        assertTrue(load.isArrayRootInstance(root));
+      } finally {
+        load.abort();
+        writer.rollback();
+      }
+    }
+  }
+
+  @Test
   void parentAwareListenerDefaultKeepsLegacyImplementationsCompatible() {
     final LegacyPrimitiveListener listener = new LegacyPrimitiveListener();
 

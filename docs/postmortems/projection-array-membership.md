@@ -27,3 +27,18 @@
 - Lesson: determine membership using the actual parent array and its path. Keep rows for all
   direct elements, and verify query eligibility against document semantics.
   See [Lessons](../LESSONS.md).
+
+## CI follow-up: deterministic mutation evidence
+
+The 400-history runs did not distinguish every changed attribution decision. Fixed shape
+transitions are needed alongside randomized exploration. `fixedMixedShapeHistories` now exercises
+fixed document, field and element kind transitions through imports and direct edits, using the
+same independent direct-child document oracle. `initialBuildTraversalParity` applies that oracle
+to the generic and pruned builders. The named-array field edit test verifies presence changes
+without replacing its enclosing row. The descendant field test verifies that only an object row
+supplies a nested field, and the parent-key notification test verifies that a stored nested array
+reported with its enclosing array PCR still starts a row. The mutation associations include
+existing nested path, exact-root, load lifecycle and XML integration contracts.
+The randomized properties carry the mutation lane's `benchmark` exclusion tag; the normal core
+test task still executes them. The builder checks that a projection root is declared before
+classifying its final path step.

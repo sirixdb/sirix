@@ -978,17 +978,10 @@ public final class ProjectionIndexRowExtractor {
   // refresh, so cursor and parallel chunk extraction retain the same per-row hot path.
   private boolean underArrayElement(final PathSummaryReader summary, final PathNode field) {
     PathNode current = field;
-    while (current != null) {
-      final long parent = current.getParentKey();
-      if (isRecordRoot(parent)) {
-        return current.getPathKind() == NodeKind.ARRAY;
-      }
-      if (parent <= 0) {
-        return false;
-      }
-      current = summary.getPathNodeForPathNodeKey(parent);
+    while (current.getParentKey() != 0 && !isRecordRoot(current.getParentKey())) {
+      current = summary.getPathNodeForPathNodeKey(current.getParentKey());
     }
-    return false;
+    return current.getPathKind() == NodeKind.ARRAY;
   }
 
   private boolean isRecordRoot(final long pathNodeKey) {

@@ -649,7 +649,8 @@ public final class ProjectionIndexBuilder {
     this.globalDictionaryMode = globalDictionaryMode();
     this.streaming = streaming;
     this.orderLabelResolver = orderLabelResolver;
-    this.arrayElementRoot = isArrayLayerPath(indexDef.getProjectionRootPath());
+    this.arrayElementRoot =
+        isArrayLayerPath(Objects.requireNonNull(indexDef.getProjectionRootPath(), "projection root path"));
     if (streaming) {
       this.rootPathNodeKeys = LongSets.EMPTY_SET;
       this.rootAncestorPathNodeKeys = LongSets.EMPTY_SET;
@@ -1442,6 +1443,9 @@ public final class ProjectionIndexBuilder {
    * the projection root, processing each root-matching node. Returns true if any record(s) were
    * processed.
    */
+  // Keep the existing primitive traversal together; extracting its branches changes hot-loop
+  // inlining.
+  @SuppressWarnings("java:S3776")
   private boolean descendToRoots(final JsonNodeReadOnlyTrx rtx, final long parentKey) {
     rtx.moveTo(parentKey);
     if (!rtx.moveToFirstChild())
