@@ -992,15 +992,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     state = State.COMMITTED;
     withdrawCommit(pending.takeAnnouncement());
     final SirixIOException failure;
-    // The part cannot pass on to its next step in here, so it finds the resource fenced if the outcome
-    // is unknown.
+    // The part cannot pass on to its next step in here, so whoever sees it given up sees why. If the
+    // outcome is unknown, the call that reports it fences the resource, and so does the part if it goes
+    // on,
+    // both in front of the close of the storage writer.
     synchronized (pending) {
       final BackgroundCommit.Step reached = pending.giveUp();
       failure = new SirixIOException("The background part of the commit of revision " + pending.revision()
           + " was given up in step " + reached + ": " + reason);
       if (reached != BackgroundCommit.Step.DURABLE) {
         asyncCommitFailure = failure;
-        fenceIfOutcomeUnknown(pending, failure);
       }
     }
     LOGGER.error("Pipelined commit given up; this transaction accepts nothing but its close.", failure);

@@ -13,7 +13,10 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.io.bytepipe.ByteHandler;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
+import io.sirix.io.bytepipe.FFILz4Compressor;
+import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
+import io.sirix.io.fault.ObservedHandler;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.Arbitraries;
@@ -360,6 +363,7 @@ final class BackgroundCommitFailureConformanceTest {
       }
       memoryIsBack.set(true);
       final CommitOutcomeUnknownException unknown = assertThrowsUnknown(store.close(store.wtx));
+      store.assertNoWriterHoldsAFile();
       assertSame(injected, unknown.getCause());
       assertThrows(CommitOutcomeUnknownException.class, store.session::beginNodeTrx);
       store.assertReopened(Outcome.UNKNOWN, CANDIDATE);
@@ -464,6 +468,32 @@ final class BackgroundCommitFailureConformanceTest {
       store.assertPublished(CANDIDATE);
       store.wtx.rollback();
       assertNull(store.close(store.wtx));
+    }
+  }
+
+  /** TXN-305: a page that cannot be encoded ends nothing but the commit; the transaction goes on. */
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
+  void aFailureOfThePageWritesLeavesTheTransactionAsItWas(final Flavor flavor) throws Exception {
+    final OutOfMemoryError injected = new OutOfMemoryError("injected");
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, NODE_LIMIT)) {
+      store.insertUntilPipelined(1);
+      store.wtx.awaitPendingAsyncCommit();
+      final ResourceConfiguration configuration = store.session.getResourceConfig();
+      final ByteHandlerPipeline healthy = configuration.byteHandlePipeline;
+      setPipeline(configuration, new ByteHandlerPipeline(new ObservedHandler(new FFILz4Compressor(), () -> {
+        throw injected;
+      })));
+      try {
+        for (int attempt = 0; attempt < 2; attempt++) {
+          assertSame(injected, assertThrows(OutOfMemoryError.class, () -> store.insertUntilPipelined(2)));
+        }
+      } finally {
+        setPipeline(configuration, healthy);
+      }
+      store.insertUntilPipelined(3);
+      store.wtx.awaitPendingAsyncCommit();
+      store.assertPublished(4);
     }
   }
 
