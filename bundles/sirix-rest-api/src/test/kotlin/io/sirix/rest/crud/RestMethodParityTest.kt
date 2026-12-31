@@ -111,11 +111,10 @@ class RestMethodParityTest {
                 .map { DescendantCountRestSupport.resolve(document, it!!)["name"] as String }.toSet()
         }
         val get = parameters("get")
-        // HEAD refuses the diff parameters (REST-301), and a query's result is not HEAD's to shape.
-        val diff = setOf("diffAgainst", "rootSide", "startNodeSide", "lastChildKey", "lastChildSide", "changeBudget", "runMin")
+        // A query's result is not HEAD's to shape.
         val result = setOf("nodeIdentity", "plan", "planStage")
-        assertTrue(get.containsAll(diff + result))
-        assertEquals(get - diff - result, parameters("head"))
+        assertTrue(get.containsAll(result))
+        assertEquals(get - result, parameters("head"))
     }
 
     /**

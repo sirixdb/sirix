@@ -26,8 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Isolated
 final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
   private static final int ROOT = 0, A = 1, B = 2, C = 3, X = 4, D = 5, F = 6, E = 7, G = 8;
-  private static final Set<String> ENVELOPE = Set.of("version", "database", "resource", "old-revision", "new-revision",
-      "totalChanges", "totalChangeCounts", "grouped", "hashed");
+  private static final Set<String> ENVELOPE = Set.of("format", "version", "database", "resource", "old-revision",
+      "new-revision", "totalChanges", "totalChangeCounts", "grouped", "hashed");
 
   /** REST-302/303/305: a delete and an insert in one gap pair as a replacement by position. */
   @PlannedCoreDiffRead({"REST-301", "REST-302", "REST-303", "REST-304", "REST-305"})
@@ -53,8 +53,9 @@ final class CoreDiffReadConformanceTest extends CoreDiffReadFixture {
     assertEquals(List.of(old[0], fresh[0], old[1], old[2]), keys(records));
     assertEquals(List.of("replaced-old", "replaced-new", "unchanged", "unchanged"), changes(records));
     assertEquals(ENVELOPE, diff(response).keySet());
-    assertFields(diff(response), "version", 1, "database", "db", "resource", "res", "old-revision", 1, "new-revision",
-        2, "totalChanges", 1, "totalChangeCounts", counts(0, 0, 0, 1), "grouped", false, "hashed", true);
+    assertFields(diff(response), "format", "sirix-diff-tree", "version", 1, "database", "db", "resource", "res",
+        "old-revision", 1, "new-revision", 2, "totalChanges", 1, "totalChangeCounts", counts(0, 0, 0, 1), "grouped",
+        false, "hashed", true);
     final JsonObject ghost = records.get(0);
     final JsonObject replacement = records.get(1);
     assertFields(ghost, "value", 0);

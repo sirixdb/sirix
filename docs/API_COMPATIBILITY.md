@@ -49,15 +49,14 @@ The schema covers:
   (`{"sirix": [{"revisionNumber", "revisionTimestamp", "revision"}, …]}`,
   XML: `<sdb:sirix>`), the history entries
   (`{"history": [{revision, revisionTimestamp, author, commitMessage}]}`),
-  the diff document
+  the flat diff document
   (`{database, resource, "old-revision", "new-revision", diffs: [{insert|delete|update|replace: …}]}`),
   and the error envelope (`{"statusCode", "message"}`, with `commitOutcome`, `database`,
   `resource`, `revision` and `commitTimestamp` added when a commit's outcome is unknown).
-* The diff-annotated JSON resource read: `diffAgainst` together with full
-  `withMetaData`, its scope, range and grouping parameters, the
-  `Sirix-Diff-Source` response header and the aggregated-tree records — see the
-  [diff-annotated read guide](DIFF_READ.md), which owns the request shape and
-  the response contract.
+* The diff tree: `GET /{database}/{resource}/diff` with `format=tree`, its scope, range and
+  grouping parameters, the `Sirix-Diff-Source` response header, the `sirix-diff-tree`
+  object and its records — see the [guide to the diff tree](DIFF_READ.md), which owns the
+  request shape and the response contract.
 * `ETag`/`If-Match` optimistic concurrency on node-targeted updates/deletes, on the delete of a
   whole resource, on the revert route and on the create-or-replace `PUT`, with the conditional-write
   token: 412 for a stale token, 428 for a missing required one. On `PUT` the token is checked
@@ -257,14 +256,30 @@ The executable form of these guarantees is `io.sirix.format.FormatCompatibilityF
   paginated read (`nextTopLevelNodes`, `startNodeKey`) carried
   `"descendantCount":0` for a leaf node, which the unbounded and
   `maxLevel`/`maxChildren` reads never did. With `descendantCounts` false no
-  response carries the field, at either hash kind. A diff-annotated read
-  (`diffAgainst`) now derives count availability from the same setting: on the
+  response carries the field, at either hash kind. A diff tree
+  now derives count availability from the same setting: on the
   default settings every container carries `descendantCount`, and `size`,
   `oldSize`, `descs` and `mods` are exact with `exact` true — `size` and
   `oldSize` from the stored counts — where that read used to report lower bounds
   with `exact` false and no `descendantCount` on an unhashed resource. Only
   `descendantCounts` false still gives those lower bounds — see the
   [count-source seam](DIFF_READ.md#sources-and-concurrency).
+* **One diff endpoint.** The tree of the changes between two revisions moved from the
+  resource read (`GET /{database}/{resource}?diffAgainst=M`) to
+  `GET /{database}/{resource}/diff?format=tree`. `diffAgainst`, `rootSide`, `startNodeSide`,
+  `lastChildKey`, `lastChildSide`, `changeBudget` and `runMin` mean nothing to the resource read any
+  more, on GET and on HEAD, which answer as if they were absent. The answer is an object with
+  the root record under `root`. The flat list stays the default of the diff route, unchanged, and
+  refuses the parameters of the tree with 400. Both forms now accept `first-revision-timestamp`
+  and `second-revision-timestamp` instead of the numbers. The guide has a
+  [table of the renames](DIFF_READ.md#from-diffagainst-to-formattree) — see
+  [REST-312](../spec/REST-api.md#rest-312--one-diff-route-the-revision-pair-and-the-form-of-the-answer).
+* **A query needs the right on the database it changes, and opens no server file.** An updating
+  query used to need the server-wide `modify`; a role for the one database is now enough, and
+  `jn:drop-database` needs `delete` alone. The functions of the namespace `io`, `bit:mkdir`,
+  `bit:load` and `xn:serialize` with a file argument answer 403 for every caller of the server; the
+  command line and embedded queries are unchanged — see
+  [REST-226](../spec/REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes).
 * **`endResultSeqIndex` requires `startResultSeqIndex`.** The end bound alone
   used to be ignored, so a query answered with its whole result sequence (and an
   updating one committed once per request); it is now refused with 400 naming

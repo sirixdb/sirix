@@ -66,8 +66,8 @@ final class DiffReadFixedPositionRunWorkBudgetTest {
           assertTrue(oracle.reads > width, "comparison control must actually visit the wide list");
           final JsonObject response =
               JsonParser.parseString(new String(recorded.body, StandardCharsets.UTF_8)).getAsJsonObject();
-          assertEquals(ENTRIES, response.getAsJsonObject("diff").get("totalChanges").getAsInt());
-          final var children = response.getAsJsonArray("value");
+          assertEquals(ENTRIES, response.get("totalChanges").getAsInt());
+          final var children = response.getAsJsonObject("root").getAsJsonArray("value");
           final var suffix = children.get(children.size() - 1).getAsJsonObject().getAsJsonObject("metadata");
           assertEquals("unchanged-run", suffix.get("kind").getAsString());
           assertEquals(width - LAST_CHANGED - 1, suffix.get("runLength").getAsLong());

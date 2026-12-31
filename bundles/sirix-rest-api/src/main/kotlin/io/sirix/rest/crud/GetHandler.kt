@@ -28,8 +28,7 @@ import java.util.stream.Collectors
 class GetHandler(
     private val location: Path,
     private val keycloak: OAuth2Auth,
-    private val authz: AuthorizationProvider,
-    private val diffAccumulationMaxOperations: Long = 0
+    private val authz: AuthorizationProvider
 ) {
     suspend fun handle(ctx: RoutingContext) {
         val context = ctx.vertx().orCreateContext
@@ -46,12 +45,7 @@ class GetHandler(
         if (databaseName != null && resourceName != null) {
             val observer = DiffReadObservers.lookup(ctx)
             try {
-                if (ctx.queryParam("diffAgainst").isNotEmpty()) {
-                    DiffReadHandler(location, diffAccumulationMaxOperations).handle(ctx, databaseName, resourceName, observer)
-                } else {
-                    DiffReadHandler.rejectWithoutDiff(ctx)
-                    dispatchByAcceptHeader(ctx)
-                }
+                dispatchByAcceptHeader(ctx)
                 return
             } finally {
                 observer?.requestFinished()

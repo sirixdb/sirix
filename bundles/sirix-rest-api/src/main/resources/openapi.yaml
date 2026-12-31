@@ -89,7 +89,7 @@ info:
     existence preconditions map to 412; a missing precondition on a resource
     that requires one maps to 428;
     missing/invalid tokens to 401; missing roles to 403; unknown
-    databases/resources/nodes to 404 (500 on the history route and for the flat diff); stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
+    databases/resources/nodes to 404; stale revert heads to 409 and pruned revert targets to 410; everything unexpected to 500.
 
     A write whose commit has an unknown outcome (the force of the commit failed)
     is answered 500 with five more members: `commitOutcome` (`"unknown"`),
@@ -645,10 +645,9 @@ paths:
         response has no `ETag` where the matching GET has none: when more than
         one revision is selected, and with a non-empty `query`.
 
-        Two differences: a `query` is not evaluated, so a fault that only its
+        One difference: a `query` is not evaluated, so a fault that only its
         evaluation finds is not reported and the `Sirix-Snapshot` and
-        `Sirix-Result-More` headers are absent; and `diffAgainst` is refused
-        with 400.
+        `Sirix-Result-More` headers are absent.
       operationId: headResource
       parameters:
         - $ref: '#/components/parameters/query'
@@ -707,9 +706,8 @@ paths:
         `startResultSeqIndex`/`endResultSeqIndex`, continued at the same
         revisions with `snapshot` (see `POST /`; without `revision` or
         `revision-timestamp` the context item is pinned too). An empty `query`
-        counts as absent and the stored document is serialized as above, except
-        together with `diffAgainst`, which refuses `query` even when it is
-        empty. A query may be sent with `If-Match`; see the query notes of
+        counts as absent and the stored document is serialized as above. A query
+        may be sent with `If-Match`; see the query notes of
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
@@ -717,43 +715,8 @@ paths:
         (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
         pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
         node-key attributes).
-        With `diffAgainst` and full `withMetaData`, returns the aggregated tree
-        of two JSON revisions, including deleted ghosts, endpoint change counts,
-        collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
-        is the depth cap from the scope root (1 returns only that root), and
-        `startNodeKey`/`startNodeSide` and `lastChildKey`/`lastChildSide` select
-        an inclusive, side-qualified aggregated child range.
-        The ordinary `maxChildren`, `numberOfNodes` and `nextTopLevelNodes` are refused.
       operationId: getResource
       parameters:
-        - name: diffAgainst
-          in: query
-          description: Old revision for a JSON-only diff-annotated read with full metadata. Must be less than the selected single new revision. No query, revision ranges or ordinary count-based pagination.
-          schema: { type: integer, format: int32, minimum: 1 }
-        - name: rootSide
-          in: query
-          description: Revision in which nodeId is resolved; retained nodes are always returned from the new revision. Requires diffAgainst.
-          schema: { type: string, enum: [old, new], default: new }
-        - name: startNodeSide
-          in: query
-          description: Side of the first aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise. On an ordinary read, defaults to new (the selected revision).
-          schema: { type: string, enum: [old, new] }
-        - name: lastChildKey
-          in: query
-          description: Inclusive last aggregated child for a diff read; requires startNodeKey and both bound sides.
-          schema: { type: integer, format: int64, minimum: 0 }
-        - name: lastChildSide
-          in: query
-          description: Side of the last aggregated child in a diff range; required with both diff bounds, old for a ghost and new otherwise.
-          schema: { type: string, enum: [old, new] }
-        - name: changeBudget
-          in: query
-          description: Maximum number of change records in the diff response; hidden changes are counted in groups.
-          schema: { type: integer, minimum: 4, default: 5000 }
-        - name: runMin
-          in: query
-          description: Maximal unchanged sibling sequences longer than this value are represented as one run. Requires diffAgainst.
-          schema: { type: integer, minimum: 0, default: 8 }
         - $ref: '#/components/parameters/query'
         - $ref: '#/components/parameters/nodeIdentity'
         - $ref: '#/components/parameters/revision'
@@ -784,12 +747,8 @@ paths:
           description: |
             Serialized resource data or query result. A direct read of one
             revision carries that revision's conditional-write token in `ETag`.
-            A read of several revisions, a query result and a diff-annotated
-            read carry no ETag.
+            A read of several revisions and a query result carry no ETag.
           headers:
-            Sirix-Diff-Source:
-              description: Source of a successful diff-annotated read; absent otherwise.
-              schema: { type: string, enum: [recorded, accumulated, computed] }
             ETag:
               $ref: '#/components/headers/ETag'
             Sirix-Result-More:
@@ -811,7 +770,6 @@ paths:
                     description: The stored JSON, without metadata (default).
                   - $ref: '#/components/schemas/MetadataWrappedNode'
                   - $ref: '#/components/schemas/ExhaustedRecordPage'
-                  - $ref: '#/components/schemas/DiffReadRecord'
                   - $ref: '#/components/schemas/MultiRevisionEnvelope'
                   - $ref: '#/components/schemas/QueryResult'
                   - $ref: '#/components/schemas/QueryResultWithPlan'
@@ -1229,7 +1187,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1239,51 +1197,123 @@ paths:
       - $ref: '#/components/parameters/resource'
     get:
       tags: [versioning]
-      summary: Diff two revisions of a JSON resource
+      summary: Changes between two revisions of a JSON resource
       description: |
-        Computes (or serves pre-computed) update operations transforming
-        `first-revision` into `second-revision`. JSON resources only: for an
-        XML resource the request is refused with 400 and a message saying so.
-        Constraint: `1 ≤ first-revision < second-revision`.
+        The changes that lead from the older revision to the newer one, as a flat
+        list (default) or, with `format=tree`, as a tree. JSON resources only:
+        for an XML resource the request is refused with 400 and a message saying
+        so.
 
-        Diffs of consecutive revisions are cached server-side; `include-data=true`
-        additionally embeds the serialized subtree for inserts/replaces
-        (default is the compact form without `data` for `jsonFragment` types).
+        Each revision is given either by its number or by a point in time, which
+        selects the revision that was the most recent one then. The first must
+        be older than the second.
+
+        **Flat list.** Update operations transforming the first revision into
+        the second. `include-data=true` additionally embeds the serialized
+        subtree for inserts/replaces (default is the compact form without `data`
+        for `jsonFragment` types). `startNodeKey`, `maxDepth` and `include-data`
+        belong to this form and are refused with 400 together with
+        `format=tree`.
+
+        **Tree** (`format=tree`). The aggregated tree of both revisions: every
+        node on the way to a change, deleted nodes at their old position,
+        endpoint change counts, unchanged subtrees collapsed. `nodeId` with
+        `rootSide` selects a subtree, the four child bounds select an inclusive
+        range of the children of its root, and `maxLevel`, `changeBudget` and
+        `runMin` bound the answer; what they hide is counted, never dropped.
+        `prettyPrint` indents the tree and has no effect on the flat list.
+        The parameters of the tree, `prettyPrint` excepted, are refused with 400
+        without `format=tree`, and the other parameters of the resource read are
+        refused with it. See
+        [DIFF_READ.md](https://github.com/sirixdb/sirix/blob/main/docs/DIFF_READ.md).
       operationId: getDiff
       parameters:
+        - name: format
+          in: query
+          description: "`tree` asks for the tree; absent, the flat list. Any other value is refused with 400."
+          schema: { type: string, enum: [tree] }
         - name: first-revision
           in: query
-          required: true
-          description: The older revision.
+          description: The older revision. Exactly one of this and `first-revision-timestamp` is required.
           schema: { type: integer, format: int32, minimum: 1 }
+        - name: first-revision-timestamp
+          in: query
+          description: A point in time that selects the older revision, in the forms of `revision-timestamp`.
+          schema: { type: string }
         - name: second-revision
           in: query
-          required: true
-          description: The newer revision (must be greater than `first-revision`).
+          description: The newer revision (must be greater than the first). Exactly one of this and `second-revision-timestamp` is required.
           schema: { type: integer, format: int32, minimum: 2 }
+        - name: second-revision-timestamp
+          in: query
+          description: A point in time that selects the newer revision, in the forms of `revision-timestamp`.
+          schema: { type: string }
         - name: startNodeKey
           in: query
-          description: Restrict the diff to the subtree rooted at this node key.
+          description: Flat list only. Restrict the diff to the subtree rooted at this node key.
           schema: { type: integer, format: int64 }
         - name: maxDepth
           in: query
-          description: Restrict the diff to nodes at most this deep below the start node.
+          description: Flat list only. Restrict the diff to nodes at most this deep below the start node.
           schema: { type: integer, format: int64 }
         - name: include-data
           in: query
-          description: Embed serialized subtree data for inserts/replaces of structural nodes.
+          description: Flat list only. Embed serialized subtree data for inserts/replaces of structural nodes.
           schema: { type: boolean, default: false }
+        - name: nodeId
+          in: query
+          description: Tree only. Root of the tree; absent or 0, the root value of the document.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: rootSide
+          in: query
+          description: Tree only. Revision in which `nodeId` is resolved, `old` for a deleted node; retained nodes are always returned from the new revision.
+          schema: { type: string, enum: [old, new], default: new }
+        - name: firstChildKey
+          in: query
+          description: Tree only. Inclusive first child of a range of the root's children. The four child bounds are given together.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: firstChildSide
+          in: query
+          description: Tree only. Side of the first child, `old` for a deleted child and `new` otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: lastChildKey
+          in: query
+          description: Tree only. Inclusive last child of the range.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: lastChildSide
+          in: query
+          description: Tree only. Side of the last child, `old` for a deleted child and `new` otherwise.
+          schema: { type: string, enum: [old, new] }
+        - name: maxLevel
+          in: query
+          description: Tree only. Depth cap from the root of the tree; 1 returns only that root.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: changeBudget
+          in: query
+          description: Tree only. Maximum number of change records in the answer; hidden changes are counted in groups.
+          schema: { type: integer, minimum: 4, default: 5000 }
+        - name: runMin
+          in: query
+          description: Tree only. A sequence of more unchanged siblings than this is represented as one run.
+          schema: { type: integer, minimum: 0, default: 8 }
+        - $ref: '#/components/parameters/prettyPrint'
       responses:
         '200':
-          description: The diff.
+          description: The changes in the form asked for. The response carries no ETag, because no single revision identifies it.
+          headers:
+            Sirix-Diff-Source:
+              description: Where the changes of a tree came from; absent on the flat list.
+              schema: { type: string, enum: [recorded, accumulated, computed] }
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Diff'
+                oneOf:
+                  - $ref: '#/components/schemas/Diff'
+                  - $ref: '#/components/schemas/DiffTree'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NoSuchRoute' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '410': { $ref: '#/components/responses/RevisionPruned' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -1388,8 +1418,7 @@ components:
       description: |
         JSONiq / XQuery expression to evaluate. An empty value (`?query=`, or a
         valueless `?query`) counts as absent: the route answers its non-query
-        response instead. A diff-annotated read (`diffAgainst`) is the
-        exception: it refuses the parameter with 400, with or without a value.
+        response instead.
       schema: { type: string }
     nodeIdentity:
       name: nodeIdentity
@@ -1998,16 +2027,20 @@ components:
         lastChildKey: { type: integer, format: int64 }
         lastChildSide: { type: string, enum: [old, new] }
 
-    DiffReadEnvelope:
+    DiffTree:
       type: object
-      required: [version, database, resource, old-revision, new-revision, totalChanges, totalChangeCounts, grouped, hashed]
+      description: The changes between two revisions as a tree (`format=tree`).
+      required: [format, version, database, resource, old-revision, new-revision, root, totalChanges, totalChangeCounts, grouped, hashed]
       additionalProperties: false
       properties:
+        format: { type: string, enum: [sirix-diff-tree] }
         version: { type: integer, enum: [1] }
         database: { type: string }
         resource: { type: string }
         old-revision: { type: integer, minimum: 1 }
         new-revision: { type: integer, minimum: 2 }
+        root:
+          $ref: '#/components/schemas/DiffReadRecord'
         childRange:
           $ref: '#/components/schemas/DiffChildRange'
         totalChanges: { type: integer, format: int64, minimum: 0 }
@@ -2019,7 +2052,7 @@ components:
     DiffReadRecord:
       type: object
       required: [metadata]
-      description: Node or synthetic record in an aggregated tree. Only the scope root has diff; synthetic records have only metadata.
+      description: Node or synthetic record in an aggregated tree. Synthetic records have only metadata.
       properties:
         key: { type: string }
         metadata:
@@ -2035,8 +2068,6 @@ components:
             - type: number
             - type: boolean
             - type: 'null'
-        diff:
-          $ref: '#/components/schemas/DiffReadEnvelope'
 
     ExhaustedRecordPage:
       type: object

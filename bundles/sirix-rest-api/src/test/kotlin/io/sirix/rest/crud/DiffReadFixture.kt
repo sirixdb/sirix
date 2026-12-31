@@ -89,11 +89,28 @@ internal abstract class DiffReadFixture {
             client.get(port, "127.0.0.1", path).send().coAwait()
 
         suspend fun read(extra: String = "", old: Int = 1, new: Int = 2, resource: String = "res"): JsonObject {
-            val response = get("/db/$resource?withMetaData=all&diffAgainst=$old&revision=$new$extra")
+            val response = get(tree(resource, old, new) + extra)
             assertEquals(200, response.statusCode(), response.bodyAsString())
             assertEquals("application/json", response.getHeader("Content-Type")?.substringBefore(';'))
             assertNull(response.getHeader("ETag"))
-            return response.bodyAsJsonObject()!!
+            return rooted(response)
+        }
+    }
+
+    /** The scope root's record of a tree answer, with the other members of the answer under `diff`. */
+    fun rooted(response: HttpResponse<Buffer>): JsonObject = Companion.rooted(response)
+
+    companion object {
+        /** REST-301: the tree of the changes of [resource] between two revisions. */
+        fun tree(resource: String, old: Any, new: Any): String =
+            "/db/$resource/diff?format=tree&first-revision=$old&second-revision=$new"
+
+        fun rooted(response: HttpResponse<Buffer>): JsonObject = rooted(response.bodyAsBuffer()!!.bytes)
+
+        fun rooted(body: ByteArray): JsonObject {
+            val answer = JsonObject(Buffer.buffer(body))
+            val root = answer.remove("root") as JsonObject
+            return root.put("diff", answer)
         }
     }
 
@@ -112,7 +129,7 @@ internal abstract class DiffReadFixture {
      * and neither bound may be given by key alone.
      */
     fun drill(first: Long, firstSide: String, last: Long, lastSide: String): String =
-        "&startNodeKey=$first&startNodeSide=$firstSide&lastChildKey=$last&lastChildSide=$lastSide"
+        "&firstChildKey=$first&firstChildSide=$firstSide&lastChildKey=$last&lastChildSide=$lastSide"
 
     fun childRange(first: Long, firstSide: String, last: Long, lastSide: String): JsonObject =
         JsonObject().put("firstChildKey", first).put("firstChildSide", firstSide)

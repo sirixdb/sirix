@@ -1,32 +1,55 @@
-# Diff-annotated JSON reads
+# The diff tree
 
-[REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope)
-define the wire contract, cost bounds and acceptance tests. The diff tree is an
-opt-in extension to the resource read, not a replacement for the flat diff.
+[REST-301 through REST-312](../spec/REST-api.md#rest-301--diff-tree-request-and-envelope)
+define the wire contract, cost bounds and acceptance tests. The diff route answers with a flat
+list of operations by default and with the tree on `format=tree`.
 
 ## Requests and navigation
 
 ```http
-GET /database/resource?withMetaData=all&revision=7&diffAgainst=6
-GET /database/resource?withMetaData=all&revision=7&diffAgainst=6&maxLevel=3&changeBudget=5000&runMin=8
-GET /database/resource?withMetaData=all&revision=7&diffAgainst=6&nodeId=42&rootSide=old
-GET /database/resource?withMetaData=all&revision=7&diffAgainst=6&nodeId=42&startNodeKey=44&startNodeSide=new&lastChildKey=50&lastChildSide=old
+GET /database/resource/diff?format=tree&first-revision=6&second-revision=7
+GET /database/resource/diff?format=tree&first-revision=6&second-revision=7&maxLevel=3&changeBudget=5000&runMin=8
+GET /database/resource/diff?format=tree&first-revision=6&second-revision=7&nodeId=42&rootSide=old
+GET /database/resource/diff?format=tree&first-revision=6&second-revision=7&nodeId=42&firstChildKey=44&firstChildSide=new&lastChildKey=50&lastChildSide=old
+GET /database/resource/diff?format=tree&first-revision-timestamp=2026-12-01T00:00:00Z&second-revision=7
 ```
 
+The answer is one object: `format` (`sirix-diff-tree`), `version`, `database`, `resource`,
+`old-revision`, `new-revision`, `root` with the record of the scope root, `childRange` for a range request,
+`totalChanges`, `totalChangeCounts`, `grouped` and `hashed`.
+
 The keys in the navigation examples are illustrative; clients obtain them from
-the response. The old revision must precede the selected revision. The default
-scope is the document root value. Select a collapsed node by `nodeId` and
+the response. The first revision must precede the second; each is given by number or by a point in
+time. The default scope is the document root value. Select a collapsed node by `nodeId` and
 `rootSide` to expand it, or a synthetic group or run by its inclusive first and
 last child bounds. Include the side of **each** bound; a moved key can occur
-both as an old ghost and as a new record. Do not reuse the ordinary read's
-exclusive-start paging semantics for a diff range.
+both as an old ghost and as a new record. The four bounds are inclusive, unlike the exclusive
+`startNodeKey` cursor of a paged resource read.
+
+### From `diffAgainst` to `format=tree`
+
+Until 1.0 the resource read served the tree. The records are unchanged; the request and the object around
+the root record are not:
+
+| Before | Now |
+|---|---|
+| `GET /{database}/{resource}` | `GET /{database}/{resource}/diff` with `format=tree` |
+| `diffAgainst=6` | `first-revision=6` |
+| `revision=7`, or absent for the most recent | `second-revision=7`, always given |
+| `revision-timestamp=T` | `second-revision-timestamp=T` |
+| `withMetaData=all` | leave it out; it is refused |
+| `startNodeKey`, `startNodeSide` | `firstChildKey`, `firstChildSide` |
+| the root record with a `diff` member | an object with the root record under `root` and the members of `diff` beside it |
+
+A server that does not know `diffAgainst` answers it with the plain read. A client tells a tree by
+`"format": "sirix-diff-tree"`.
 
 For per-node history fields and their snapshot selection, see
 [REST-222](../spec/REST-api.md#rest-222--node-revision-metadata).
 
 Records retain the metadata-mode representation, with `change`, four
 `changeCounts`, `changes`, `size`, `oldSize` where applicable, `mods`,
-`descs`, `exact` and `collapsed`. The root's diff envelope carries scope
+`descs`, `exact` and `collapsed`. The object around the root carries the scope's
 totals. Updated records expose the original type and value (and original name
 for object members); deleted records and replaced-old records retain their
 old position and old value. Unchanged descendants are collapsed. Hidden
@@ -58,8 +81,7 @@ The computed path uses immutable page/fragment identity or conservative slot
 comparison where sufficient, not equal ROLLING hashes alone. No per-request
 computation lock serializes independent diffs. Closing a connection, also
 before its worker starts, cancels its own worker and releases its readers without publishing a diff cache or
-rewriting a sidecar. Ordinary GET without `diffAgainst` and the existing
-flat `/diff` remain available.
+rewriting a sidecar.
 
 Computed subtree and child-range reads also use identical immutable document-index
 and name-page references as order-covering evidence. If that proof is absent,

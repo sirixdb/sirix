@@ -6,7 +6,6 @@ import io.sirix.rest.coroutineHandler
 import io.vertx.core.Promise
 import io.vertx.core.Vertx
 import io.vertx.ext.auth.authorization.AuthorizationProvider
-import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.Router
 import io.vertx.kotlin.coroutines.coAwait
 import io.vertx.kotlin.coroutines.dispatcher
@@ -40,7 +39,7 @@ internal class DiffEarlyDisconnectTest : DiffReadFixture() {
         runBlocking {
             for (stored in listOf(false, true)) {
                 val resource = "stored$stored"
-                for (path in listOf("/db/$resource?revision=2&diffAgainst=1&withMetaData=all",
+                for (path in listOf("/db/$resource/diff?format=tree&first-revision=1&second-revision=2",
                     "/db/$resource/diff?first-revision=1&second-revision=2")) {
                     val counters = leaveDuringAuthentication(path)
                     assertEquals(0L, counters.recordReads, path)
@@ -67,10 +66,7 @@ internal class DiffEarlyDisconnectTest : DiffReadFixture() {
                 while (!ctx.response().closed()) delay(1)
                 ctx.next()
             }
-            router.get("/:database/:resource/diff").coroutineHandler(scope) { DiffHandler(location, authz).handle(it) }
-            router.get("/:database/:resource").coroutineHandler(scope) {
-                GetHandler(location, mock(OAuth2Auth::class.java), authz, 99).handle(it)
-            }
+            router.get("/:database/:resource/diff").coroutineHandler(scope) { DiffHandler(location, authz, 99).handle(it) }
             val server = vertx.createHttpServer().requestHandler(router).listen(0).coAwait()
             DiffReadObservation.binding().observe("left").use { monitor ->
                 withContext(Dispatchers.IO) {

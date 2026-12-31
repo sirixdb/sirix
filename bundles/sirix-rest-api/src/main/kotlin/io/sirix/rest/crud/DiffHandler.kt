@@ -13,13 +13,9 @@ import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import io.sirix.access.DatabaseType
-import io.sirix.access.Databases.getDatabaseType
 import io.sirix.access.Databases.openJsonDatabase
-import io.sirix.access.Databases.openXmlDatabase
 import io.sirix.access.DatabasesInternals
 import io.sirix.access.ResourceConfiguration
-import io.sirix.api.Database
 import io.sirix.api.json.JsonResourceSession
 import io.sirix.diff.JsonDiffIntegrity
 import io.sirix.diff.JsonDiffSerializer
@@ -47,25 +43,14 @@ private val logger =
     LogWrapper(LoggerFactory.getLogger(DiffHandler::class.java))
 
 /**
- * REST-208: `first-revision` and `second-revision`, both required, with
- * `1 <= first-revision < second-revision`. A malformed or reversed pair is a client error; a reversed
- * one must not produce a diff in the wrong direction.
+ * `GET /{database}/{resource}/diff`: the flat list of REST-208, or with `format=tree` the tree of
+ * REST-301. Both read the revision pair here and stop when their client leaves (REST-310).
  */
-private fun requireRevisionPair(ctx: RoutingContext): Pair<Int, Int> {
-    val firstRevision = ctx.queryParam("first-revision").firstOrNull()
-    val secondRevision = ctx.queryParam("second-revision").firstOrNull()
-    require(firstRevision != null && secondRevision != null) {
-        "first-revision and second-revision must be specified."
-    }
-    val first = requireIntParam("first-revision", firstRevision)
-    val second = requireIntParam("second-revision", secondRevision)
-    // second-revision >= 2 follows from this bound and the ordering check below.
-    require(first >= 1) { "first-revision ($first) must be >= 1." }
-    require(first < second) { "first-revision ($first) must be less than second-revision ($second)." }
-    return first to second
-}
-
-class DiffHandler(private val location: Path, private val authz: AuthorizationProvider) {
+class DiffHandler(
+    private val location: Path,
+    private val authz: AuthorizationProvider,
+    private val diffAccumulationMaxOperations: Long = 0
+) {
 
     suspend fun handle(ctx: RoutingContext): Route {
         val databaseName = ctx.pathParam("database")
@@ -81,9 +66,29 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         val user = ctx.get<User>("user")!!
         Auth.checkIfAuthorized(user, databaseName, AuthRole.VIEW, authz)
 
+        val observer = DiffReadObservers.lookup(ctx)
+        try {
+            val format = ctx.queryParam("format").firstOrNull()
+            require(format == null || format == "tree") { "format must be tree, or absent for the flat list" }
+            if (format == "tree") {
+                DiffReadHandler(location, diffAccumulationMaxOperations)
+                    .handle(ctx, databaseName, resourceName, observer)
+            } else {
+                DiffReadHandler.rejectWithoutTree(ctx)
+                respondFlat(ctx, databaseName, resourceName, observer)
+            }
+        } finally {
+            observer?.requestFinished()
+        }
+        return ctx.currentRoute()!!
+    }
+
+    private suspend fun respondFlat(
+        ctx: RoutingContext, databaseName: String, resourceName: String,
+        observer: DiffReadWork.Observer?
+    ) {
         logger.debug("Open databases before: ${DatabasesInternals.getOpenDatabases()}")
 
-        val observer = DiffReadObservers.lookup(ctx)
         val cancelled = DiffReadHandler.cancelledOnClose(ctx, observer)
         val work = DiffReadWork(cancelled::get, observer)
         try {
@@ -110,60 +115,44 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         } catch (_: DiffReadCancelledException) {
             // Only this request's work throws it, and only after its close handler set the flag,
             // which is never reset: the connection is gone, so there is no response to write.
-        } finally {
-            observer?.requestFinished()
         }
-        return ctx.currentRoute()!!
     }
 
-    private fun compute(ctx: RoutingContext, databaseName: String, resourceName: String, work: DiffReadWork, deferCache: (PendingCache) -> Unit): String {
-        var diffString: String? = null
-        openDatabase(databaseName).use { database ->
-            val resourceSession = database.beginResourceSession(resourceName)
+    private fun compute(
+        ctx: RoutingContext, databaseName: String, resourceName: String, work: DiffReadWork,
+        deferCache: (PendingCache) -> Unit
+    ): String {
+        val diff = withJsonSession(location, ctx, databaseName, resourceName) { resourceSession, revisions ->
+            val (firstRevisionNumber, secondRevisionNumber) = revisions.resolve(resourceSession)
 
-            resourceSession.use {
-                if (resourceSession is JsonResourceSession) {
-                    val (firstRevisionNumber, secondRevisionNumber) = requireRevisionPair(ctx)
+            val startNodeKey = ctx.queryParam("startNodeKey").firstOrNull()?.let { requireLongParam("startNodeKey", it) }
+            val maxDepth = ctx.queryParam("maxDepth").firstOrNull()?.let { requireLongParam("maxDepth", it) }
+            // include-data controls whether full subtree data is included for inserts
+            // Default is false (compact mode) for scalability with large resources
+            val includeData: Boolean = ctx.queryParam("include-data").getOrNull(0)?.toBoolean() ?: false
 
-                    val startNodeKey: String? = ctx.queryParam("startNodeKey").getOrNull(0)
-                    val maxDepth: String? = ctx.queryParam("maxDepth").getOrNull(0)
-                    // include-data controls whether full subtree data is included for inserts
-                    // Default is false (compact mode) for scalability with large resources
-                    val includeData: Boolean = ctx.queryParam("include-data").getOrNull(0)?.toBoolean() ?: false
+            val isConsecutive = secondRevisionNumber - 1 == firstRevisionNumber
+            val isFiltered = startNodeKey != null || maxDepth != null
 
-                    val startNodeKeyAsLong = startNodeKey?.let { startNodeKey.toLong() } ?: 0
-                    val maxDepthAsLong = maxDepth?.let { maxDepth.toLong() } ?: Long.MAX_VALUE
+            // The per-revision diff file written at commit time (if the resource
+            // stores diffs and no crash got in between).
+            val diffPath = resourceSession.getResourceConfig()
+                .resource
+                .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.path)
+                .resolve("diffFromRev${firstRevisionNumber}toRev${secondRevisionNumber}.json")
 
-                    val isConsecutive = secondRevisionNumber - 1 == firstRevisionNumber
-                    val isFiltered = startNodeKey != null || maxDepth != null
-
-                    // The per-revision diff file written at commit time (if the resource
-                    // stores diffs and no crash got in between).
-                    val diffPath = resourceSession.getResourceConfig()
-                        .resource
-                        .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.path)
-                        .resolve("diffFromRev${firstRevisionNumber}toRev${secondRevisionNumber}.json")
-
-                    diffString = diffForCurrentIncarnation(
-                        resourceSession, databaseName, resourceName, firstRevisionNumber, secondRevisionNumber,
-                        includeData, isConsecutive && !isFiltered, work,
-                        { path, content, incarnation -> deferCache(PendingCache(path, content, incarnation)) }
-                    ) {
-                        computeFlatDiff(resourceSession, databaseName, resourceName, firstRevisionNumber,
-                            secondRevisionNumber, diffPath, startNodeKeyAsLong, maxDepthAsLong, includeData,
-                            isConsecutive && (isFiltered || includeData), work)
-                    }
-                } else {
-                    // Diff is only implemented for JSON resources. Without this the XML branch
-                    // left diffString null and the response path dereferenced diff!!, producing
-                    // an opaque 500. Fail with a clear 400 instead.
-                    throw IllegalArgumentException("Diffing is only supported for JSON resources.")
-                }
+            diffForCurrentIncarnation(
+                resourceSession, databaseName, resourceName, firstRevisionNumber, secondRevisionNumber,
+                includeData, isConsecutive && !isFiltered, work,
+                { path, content, incarnation -> deferCache(PendingCache(path, content, incarnation)) }
+            ) {
+                computeFlatDiff(resourceSession, databaseName, resourceName, firstRevisionNumber,
+                    secondRevisionNumber, diffPath, startNodeKey ?: 0, maxDepth ?: Long.MAX_VALUE, includeData,
+                    isConsecutive && (isFiltered || includeData), work)
             }
         }
-
         logger.debug("Open databases after: ${DatabasesInternals.getOpenDatabases()}")
-        return requireNotNull(diffString)
+        return diff
     }
 
     private data class PendingCache(val target: Path, val content: String, val incarnation: Long)
@@ -442,14 +431,6 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
             work?.fileWritten()
         } catch (e: IOException) {
             logger.warn("Could not persist diff file $target — serving the computed diff anyway.", e)
-        }
-    }
-
-    private fun openDatabase(databaseName: String): Database<*> {
-        @Suppress("WHEN_ENUM_CAN_BE_NULL_IN_JAVA")
-        return when (getDatabaseType(location.resolve(databaseName).toAbsolutePath())) {
-            DatabaseType.JSON -> openJsonDatabase(location.resolve(databaseName))
-            DatabaseType.XML -> openXmlDatabase(location.resolve(databaseName))
         }
     }
 

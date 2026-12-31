@@ -213,11 +213,11 @@ internal class DiffReadHistoryTest : DiffReadFixture() {
         }
         Files.write(file, stale)
         http {
-            val path = "/db/res?diffAgainst=1&withMetaData=all"
+            val path = "/db/res/diff?format=tree&first-revision=1&second-revision=2"
             val response = get(path)
             assertEquals(200, response.statusCode())
             assertEquals("computed", response.getHeader("Sirix-Diff-Source"))
-            response.bodyAsJsonObject()!!.diff.assertFields("totalChanges" to 1, "totalChangeCounts" to counts(d = 1))
+            response.bodyAsJsonObject()!!.assertFields("totalChanges" to 1, "totalChangeCounts" to counts(d = 1))
             assertArrayEquals(stale, Files.readAllBytes(file))
         }
     }

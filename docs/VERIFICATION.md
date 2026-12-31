@@ -167,7 +167,7 @@ For the harness regressions and the history of its recovery, accounting and canc
 see the [diff-read oracle postmortem](postmortems/diff-read-test-oracles.md).
 
 The authoritative requirement-to-test inventory and conformance plan are in
-[REST-301 through REST-311](../spec/REST-api.md#rest-301--diff-annotated-read-request-and-envelope).
+[REST-301 through REST-312](../spec/REST-api.md#rest-301--diff-tree-request-and-envelope).
 For the separate REST-311 harness and its dedicated timing-slot setup, follow the
 [HTTP timing protocol](../bundles/sirix-benchmarks/src/test/python/DIFF_READ_PROTOCOL.md).
 

@@ -6,6 +6,7 @@ import io.sirix.access.Databases
 import io.sirix.access.trx.node.InternalResourceSession
 import io.sirix.api.Database
 import io.sirix.api.ResourceSession
+import io.sirix.exception.SirixRuntimeException
 import io.sirix.exception.SirixUsageException
 import io.vertx.core.http.HttpHeaders
 import io.vertx.ext.web.RoutingContext
@@ -45,11 +46,20 @@ internal suspend fun isReadAsXml(ctx: RoutingContext, databasePath: Path): Boole
  */
 internal fun <D> openDatabaseOrNotFound(databasePath: Path, open: () -> D): D = try {
     open()
-} catch (e: SirixUsageException) {
+} catch (e: SirixRuntimeException) {
     if (Databases.existsDatabase(databasePath)) {
         throw e
     }
     throw HttpException(HttpResponseStatus.NOT_FOUND.code(), "Database '${databasePath.fileName}' not found.", e)
+}
+
+/** Opens the database a request addresses in the format it is stored in; see [openDatabaseOrNotFound]. */
+internal fun openStoredDatabaseOrNotFound(databasePath: Path): Database<*> = openDatabaseOrNotFound(databasePath) {
+    if (Databases.getDatabaseType(databasePath) == DatabaseType.XML) {
+        Databases.openXmlDatabase(databasePath)
+    } else {
+        Databases.openJsonDatabase(databasePath)
+    }
 }
 
 /** Opens the resource a request addresses; a missing one answers 404, as in [openDatabaseOrNotFound]. */

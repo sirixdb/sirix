@@ -13,7 +13,7 @@ import java.nio.file.Path
  * Answers HEAD with the status, `Content-Type` and `ETag` of the GET of the same request (REST-203,
  * REST-205), from the readers GET uses and in GET's order, so that a request with two faults gets the
  * same refusal. It serializes nothing and evaluates no query: what only that can find out is the one
- * difference, besides `diffAgainst`, which HEAD refuses (REST-301).
+ * difference.
  */
 abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val location: Path) {
 
@@ -28,8 +28,6 @@ abstract class AbstractHeadHandler<T : ResourceSession<*, *>>(private val locati
         PathValidation.validatePathParam(databaseName, "database")
         PathValidation.validatePathParam(resource, "resource")
 
-        require(ctx.queryParam("diffAgainst").isEmpty()) { "HEAD does not support diffAgainst" }
-        DiffReadHandler.rejectWithoutDiff(ctx)
         // ordered = false, as for GET: a read does not wait for the other blocking work of the server.
         ctx.vertx().executeBlocking({ head(databaseName, ctx, resource) }, false).coAwait()
 

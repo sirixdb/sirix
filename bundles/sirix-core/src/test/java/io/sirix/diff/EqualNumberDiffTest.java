@@ -116,7 +116,7 @@ class EqualNumberDiffTest {
             false, Long.MAX_VALUE, 5000, 8, false, output, new DiffReadWork(() -> false, null)).serialize();
       }
       final JsonObject read = JsonParser.parseString(output.toString(StandardCharsets.UTF_8)).getAsJsonObject();
-      assertEquals(expected, read.getAsJsonObject("diff").get("totalChanges").getAsInt(), "diff read " + pair);
+      assertEquals(expected, read.get("totalChanges").getAsInt(), "diff read " + pair);
     }
   }
 

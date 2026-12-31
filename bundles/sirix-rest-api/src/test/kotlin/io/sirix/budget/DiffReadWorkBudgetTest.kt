@@ -35,7 +35,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             assertEquals(200, response.statusCode(), path)
             assertEquals(source, response.getHeader("Sirix-Diff-Source"), path)
             monitor.awaitFinished()
-            val root = response.bodyAsJsonObject()!!
+            val root = rooted(response)
             fun records(node: JsonObject): Int = 1 + node.children.sumOf(::records)
             val work = monitor.snapshot()
             assertTrue(work.recordReads > 0, "inactive record counter for $path")
@@ -208,7 +208,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                             val prunable = unchangedRoots.all { key ->
                                 DiffReadObservation.binding().hasOrderedSubtreeEvidence(databasePath, name, 1, newRevision, key)
                             }
-                            val sample = measure("/db/$name?revision=$newRevision&diffAgainst=1&withMetaData=all&maxLevel=2", source)
+                            val sample = measure("/db/$name/diff?format=tree&first-revision=1&second-revision=$newRevision&maxLevel=2", source)
                             assertEquals(3, sample.records)
                             sample.root.diff.assertFields("totalChanges" to if (inserted) 2 else 1,
                                 "totalChangeCounts" to counts(i = if (inserted) 1 else 0, u = 1))
@@ -291,7 +291,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                     if (source == "computed")
                         Files.delete(steps.parent.parent.resolve("$resource/update-operations/diffFromRev1toRev2.json"))
                     val new = endpoint(resource, revision)
-                    val base = "/db/$resource?revision=$revision&diffAgainst=1&withMetaData=all"
+                    val base = "/db/$resource/diff?format=tree&first-revision=1&second-revision=$revision"
                     // This full read is outside the scoped request's observation window.
                     val full = read("&runMin=1000", new = revision, resource = resource)
                     full.diff.assertFields("totalChanges" to 2, "totalChangeCounts" to counts(i = 1, d = 1))
@@ -346,7 +346,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                 for (source in listOf("accumulated", "computed")) {
                     if (source == "computed")
                         Files.delete(steps.parent.parent.resolve("$resource/update-operations/diffFromRev1toRev2.json"))
-                    val sample = measure("/db/$resource?revision=3&diffAgainst=1&withMetaData=all", source)
+                    val sample = measure("/db/$resource/diff?format=tree&first-revision=1&second-revision=3", source)
                     assertEquals(3, sample.records)
                     sample.root.diff.assertFields("totalChanges" to 0, "totalChangeCounts" to counts())
                     for (child in sample.root.children)
@@ -388,7 +388,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             }
             http {
                 for ((old, side) in listOf(1 to "new", 2 to "old")) {
-                    val path = "/db/$resource?diffAgainst=$old&revision=${old + 1}&withMetaData=all&nodeId=$scope&rootSide=$side"
+                    val path = "/db/$resource/diff?format=tree&first-revision=$old&second-revision=${old + 1}&nodeId=$scope&rootSide=$side"
                     val sample = measure(path, "recorded")
                     assertEquals(width + 1, sample.records)
                     // One subtree operation at document depth 2, no entry in this scope and no retained path.
@@ -407,14 +407,16 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             at(1); remove(); commit()
         }
         http(config) {
-            val result = measure("/db/res?diffAgainst=1&revision=3&withMetaData=all", "accumulated")
+            val result = measure("/db/res/diff?format=tree&first-revision=1&second-revision=3", "accumulated")
             // One insert and one delete target the same absent endpoint key, at most one seek per operation.
             assertTrue(result.work.positions.getOrDefault(ephemeral, 0) <= 2)
             assertEquals(2, result.work.fileReads.size)
             assertTrue(result.work.fileReads.values.all { it == 1 })
-            for ((query, status) in listOf("withMetaData=all" to 200, "withMetaData=all&diffAgainst=9" to 400)) {
+            for ((query, status) in listOf("?withMetaData=all" to 200,
+                "/diff?format=tree&first-revision=9&second-revision=10" to 400,
+                "/diff?format=tree&first-revision=2&second-revision=2" to 400)) {
                 DiffReadObservation.binding().observe("no-diff").use { observation ->
-                    val response = client.get(port, "127.0.0.1", "/db/res?$query")
+                    val response = client.get(port, "127.0.0.1", "/db/res$query")
                         .putHeader("X-Test-Observation", "no-diff").send().coAwait()
                     assertEquals(status, response.statusCode())
                     observation.awaitFinished()
@@ -461,7 +463,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                     }
                     val samples = mutableListOf<Sample>()
                     for ((size, hiddenKeys) in hidden) {
-                        val base = "/db/${hash.name}$size?revision=$new&diffAgainst=1&withMetaData=all"
+                        val base = "/db/${hash.name}$size/diff?format=tree&first-revision=1&second-revision=$new"
                         val bound = changed.getValue(size)
                         // Positive control: a scoped full read of the unchanged array actually visits its children.
                         val control = measure("$base&nodeId=${innerRoot.getValue(size)}&runMin=$size", source)
@@ -568,7 +570,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                     val evidence = unchanged.mapValues { (key, _) ->
                         DiffReadObservation.binding().hasOrderedSubtreeEvidence(databasePath, resource, 1, new, key)
                     }
-                    val base = "/db/$resource?revision=$new&diffAgainst=1&withMetaData=all"
+                    val base = "/db/$resource/diff?format=tree&first-revision=1&second-revision=$new"
                     for ((query, emitted, lowerSize) in listOf(Triple("", 20, 20), Triple("&maxLevel=1", 1, 1),
                         Triple("&maxLevel=2", 8, 8), Triple("&changeBudget=4", 4, 2))) {
                         val sample = measure(base + query, source)
@@ -679,7 +681,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
                         val path = steps.parent.parent.resolve("$resource/update-operations/$file")
                         JsonObject(Files.readString(path)).getJsonArray("diffs").size()
                     }
-                    val sample = measure("/db/$resource?revision=$new&diffAgainst=$old&withMetaData=all", source)
+                    val sample = measure("/db/$resource/diff?format=tree&first-revision=$old&second-revision=$new", source)
                     assertEquals(3, sample.records)
                     sample.root.diff.assertFields("totalChanges" to 0, "totalChangeCounts" to counts(), "grouped" to false)
                     sample.root.meta.assertFields("changes" to 0, "changeCounts" to counts(), "exact" to withCounts,
@@ -735,7 +737,7 @@ internal class DiffReadWorkBudgetTest : DiffReadFixture() {
             }
         }
         http {
-            val paths = (1..2).map { width -> "/db/w$width?diffAgainst=1&withMetaData=all" }
+            val paths = (1..2).map { width -> "/db/w$width/diff?format=tree&first-revision=1&second-revision=2" }
             repeat(8) { for (path in paths) measure(path, "recorded") }
             val windows = paths.map { mutableListOf<Sample>() }
             repeat(8) { for ((index, path) in paths.withIndex()) windows[index].add(measure(path, "recorded")) }

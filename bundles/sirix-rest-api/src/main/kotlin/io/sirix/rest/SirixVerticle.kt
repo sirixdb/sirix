@@ -414,14 +414,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+                GetHandler(location, keycloak, authz).handle(it)
             }
 
         get("/").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+            GetHandler(location, keycloak, authz).handle(it)
         }
 
         delete("/").coroutineHandler {
@@ -459,7 +459,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+            GetHandler(location, keycloak, authz).handle(it)
         }
 
         put("/:database")
@@ -521,14 +521,14 @@ class SirixVerticle : CoroutineVerticle() {
                 Auth(keycloak, authz, AuthRole.VIEW).handle(it)
                 it.next()
             }.coroutineHandler {
-                GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+                GetHandler(location, keycloak, authz).handle(it)
             }
 
         get("/:database/:resource").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            GetHandler(location, keycloak, authz, diffAccumulationMaxOperations).handle(it)
+            GetHandler(location, keycloak, authz).handle(it)
         }
 
         put("/:database/:resource").consumes("application/xml").coroutineHandler {
@@ -572,7 +572,7 @@ class SirixVerticle : CoroutineVerticle() {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)
             it.next()
         }.coroutineHandler {
-            DiffHandler(location, authz).handle(it)
+            DiffHandler(location, authz, diffAccumulationMaxOperations).handle(it)
         }
         get("/:database/:resource/pathSummary").produces("application/json").coroutineHandler {
             Auth(keycloak, authz, AuthRole.VIEW).handle(it)

@@ -1,16 +1,12 @@
 package io.sirix.rest.crud
 
-import io.sirix.access.DatabaseType
-import io.sirix.access.Databases
 import io.sirix.access.trx.node.InternalResourceSession
 import io.sirix.service.json.serialize.DiffReadCancelledException
 import io.sirix.service.json.serialize.DiffReadSerializer
 import io.sirix.service.json.serialize.DiffReadWork
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.http.HttpHeaders
-import io.vertx.core.http.HttpMethod
 import io.vertx.ext.web.RoutingContext
-import io.vertx.ext.web.handler.HttpException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
@@ -18,42 +14,35 @@ import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.withLock
 
-/** REST-301: the opt-in diff metadata mode on the existing resource GET route. */
+/** REST-301: the `format=tree` answer of the diff route. */
 internal class DiffReadHandler(private val location: Path, private val accumulationLimit: Long) {
-    /** The validated question. The new revision stays unresolved until a session is open. */
+    /** The validated question. */
     private class Request(
-        val database: String, val resource: String, val oldRevision: Int, val newRevision: String?,
-        val newTimestamp: String?, val nodeId: Long, val oldSide: Boolean,
+        val database: String, val resource: String, val nodeId: Long, val oldSide: Boolean,
         val first: Long, val firstOld: Boolean, val last: Long, val lastOld: Boolean,
         val maxLevel: Long, val budget: Int, val runMin: Int, val pretty: Boolean
     )
 
-    suspend fun handle(ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?) {
-        require(ctx.request().method() == HttpMethod.GET) { "diffAgainst is supported on GET only" }
-        val oldRevision = requireIntParam("diffAgainst", ctx.queryParam("diffAgainst").first())
-        require(oldRevision >= 1) { "diffAgainst must be at least 1" }
-        val metadata = ctx.queryParam("withMetaData").firstOrNull()
-        require(metadata != null && metadata != "nodeKey" && metadata != "nodeKeyAndChildCount") {
-            "diffAgainst requires full withMetaData"
-        }
-        // A body `query` cannot arrive: only GET reaches this point, and its route has no body handler.
+    suspend fun handle(
+        ctx: RoutingContext, database: String, resource: String, observer: DiffReadWork.Observer?
+    ) {
         for (parameter in REFUSED) {
-            require(ctx.queryParam(parameter).isEmpty()) { "$parameter is not supported with diffAgainst" }
+            require(ctx.queryParam(parameter).isEmpty()) { "$parameter is not supported with format=tree" }
         }
 
         val nodeId = ctx.queryParam("nodeId").firstOrNull()?.let { requireLongParam("nodeId", it) } ?: 0L
         val rootSide = ctx.queryParam("rootSide").firstOrNull() ?: "new"
         require(rootSide == "old" || rootSide == "new") { "rootSide must be old or new" }
-        val first = ctx.queryParam("startNodeKey").firstOrNull()?.let { requireLongParam("startNodeKey", it) }
+        val first = ctx.queryParam("firstChildKey").firstOrNull()?.let { requireLongParam("firstChildKey", it) }
         val last = ctx.queryParam("lastChildKey").firstOrNull()?.let { requireLongParam("lastChildKey", it) }
-        val firstSide = ctx.queryParam("startNodeSide").firstOrNull()
+        val firstSide = ctx.queryParam("firstChildSide").firstOrNull()
         val lastSide = ctx.queryParam("lastChildSide").firstOrNull()
         val hasRange = first != null || last != null || firstSide != null || lastSide != null
         if (hasRange) {
             require(first != null && first >= 0 && last != null && last >= 0) {
-                "startNodeKey and lastChildKey must specify a non-negative child range together"
+                "firstChildKey and lastChildKey must specify a non-negative child range together"
             }
-            require(firstSide == "old" || firstSide == "new") { "startNodeSide must be old or new" }
+            require(firstSide == "old" || firstSide == "new") { "firstChildSide must be old or new" }
             require(lastSide == "old" || lastSide == "new") { "lastChildSide must be old or new" }
         }
         val maxLevel = ctx.queryParam("maxLevel").firstOrNull()?.let { requireLongParam("maxLevel", it) }
@@ -65,8 +54,7 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         require(budget >= 4) { "changeBudget must be at least 4" }
         require(runMin >= 0) { "runMin must be non-negative" }
         respond(ctx, observer, Request(
-            database, resource, oldRevision, ctx.queryParam("revision").firstOrNull(),
-            ctx.queryParam("revision-timestamp").firstOrNull(), nodeId, rootSide == "old",
+            database, resource, nodeId, rootSide == "old",
             first ?: -1L, firstSide == "old", last ?: -1L, lastSide == "old", maxLevel, budget, runMin,
             ctx.queryParam("prettyPrint").isNotEmpty()
         ))
@@ -81,7 +69,7 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
                 observer?.workerStarted()
                 try {
                     work.check()
-                    read(request, work)
+                    read(ctx, request, work)
                 } finally {
                     observer?.workerFinished()
                 }
@@ -112,60 +100,49 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         }
     }
 
-    private fun read(request: Request, work: DiffReadWork): Result {
+    private fun read(ctx: RoutingContext, request: Request, work: DiffReadWork): Result {
         val database = request.database
         val resource = request.resource
-        val oldRevision = request.oldRevision
-        val path = location.resolve(database)
-        if (!Databases.existsDatabase(path)) throw HttpException(404, "Database not found")
-        require(Databases.getDatabaseType(path) == DatabaseType.JSON) {
-            "Diffs support JSON resources only"
-        }
-        return Databases.openJsonDatabase(path).use { db ->
-            if (!db.existsResource(resource)) throw HttpException(404, "Resource not found")
-            db.beginResourceSession(resource).use sessionScope@ { session ->
-                val lock = (session as InternalResourceSession<*, *>).commitLock
-                for (attempt in 0..1) {
-                    val incarnation = lock.withLock { session.resourceConfig.incarnationId }
-                    val revision = Revisions.getRevisionNumber(request.newRevision, request.newTimestamp, session)[0]
-                    require(oldRevision < revision) { "diffAgainst must be less than the new revision" }
-                    val old = session.beginNodeReadOnlyTrx(oldRevision)
+        return withJsonSession(location, ctx, database, resource) { session, revisions ->
+            val lock = (session as InternalResourceSession<*, *>).commitLock
+            for (attempt in 0..1) {
+                val incarnation = lock.withLock { session.resourceConfig.incarnationId }
+                val (oldRevision, revision) = revisions.resolve(session)
+                val old = session.beginNodeReadOnlyTrx(oldRevision)
+                work.readerOpened()
+                val result = try {
+                    val new = session.beginNodeReadOnlyTrx(revision)
                     work.readerOpened()
-                    val result = try {
-                        val new = session.beginNodeReadOnlyTrx(revision)
-                        work.readerOpened()
-                        try {
-                            if (request.nodeId != 0L) {
-                                val selected = if (request.oldSide) old else new
-                                work.position(request.nodeId, selected)
-                                selected.moveToOrNotFound(request.nodeId)
-                            }
-                            val source = DiffReadSource.select(session.resourceConfig, database, resource,
-                                incarnation, oldRevision, revision, accumulationLimit, work)
-                            val output = ResponseOutput()
-                            DiffReadSerializer(
-                                old, new, database, resource, request.nodeId, request.oldSide,
-                                request.first, request.firstOld, request.last, request.lastOld, request.maxLevel,
-                                request.budget, request.runMin, request.pretty, output, work, source?.candidates
-                            ).serialize()
-                            Result(output.buffer, source?.name ?: "computed")
-                        } finally {
-                            new.close()
-                            work.readerClosed()
+                    try {
+                        if (request.nodeId != 0L) {
+                            val selected = if (request.oldSide) old else new
+                            work.position(request.nodeId, selected)
+                            selected.moveToOrNotFound(request.nodeId)
                         }
+                        val source = DiffReadSource.select(session.resourceConfig, database, resource,
+                            incarnation, oldRevision, revision, accumulationLimit, work)
+                        val output = ResponseOutput()
+                        DiffReadSerializer(
+                            old, new, database, resource, request.nodeId, request.oldSide,
+                            request.first, request.firstOld, request.last, request.lastOld, request.maxLevel,
+                            request.budget, request.runMin, request.pretty, output, work, source?.candidates
+                        ).serialize()
+                        Result(output.buffer, source?.name ?: "computed")
                     } finally {
-                        old.close()
+                        new.close()
                         work.readerClosed()
                     }
-                    // Do not hold the commit lock during reader admission or comparison:
-                    // history retirement fences readers before acquiring this lock.
-                    if (lock.withLock { session.resourceConfig.incarnationId == incarnation }) {
-                        return@sessionScope result
-                    }
+                } finally {
+                    old.close()
+                    work.readerClosed()
                 }
-                throw IllegalStateException("Resource history changed repeatedly while computing the diff")
-
+                // Do not hold the commit lock during reader admission or comparison:
+                // history retirement fences readers before acquiring this lock.
+                if (lock.withLock { session.resourceConfig.incarnationId == incarnation }) {
+                    return@withJsonSession result
+                }
             }
+            throw IllegalStateException("Resource history changed repeatedly while computing the diff")
         }
     }
 
@@ -174,11 +151,17 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
         private const val CHANGE_BUDGET = 5000
         private const val RUN_MIN_PARAMETER = "runMin"
         private const val RUN_MIN = 8
+
+        /** Parameters of the flat list and of the resource read: ignoring one would answer another question. */
         private val REFUSED = arrayOf(
-            "query", "maxChildren", "numberOfNodes", "nextTopLevelNodes",
+            "startNodeKey", "maxDepth", "include-data", "withMetaData", "startNodeSide", "query",
+            "maxChildren", "numberOfNodes", "nextTopLevelNodes", "revision", "revision-timestamp",
             "start-revision", "end-revision", "start-revision-timestamp", "end-revision-timestamp"
         )
-        private val DIFF_ONLY = arrayOf("rootSide", "lastChildKey", "lastChildSide", CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER)
+        private val TREE_ONLY = arrayOf(
+            "nodeId", "rootSide", "firstChildKey", "firstChildSide", "lastChildKey", "lastChildSide", "maxLevel",
+            CHANGE_BUDGET_PARAMETER, RUN_MIN_PARAMETER
+        )
 
         /**
          * REST-310: a flag that turns true once the client of [ctx] is gone. The notification runs on the
@@ -195,14 +178,10 @@ internal class DiffReadHandler(private val location: Path, private val accumulat
             return cancelled
         }
 
-        fun rejectWithoutDiff(ctx: RoutingContext) {
-            for (parameter in DIFF_ONLY) {
-                require(ctx.queryParam(parameter).isEmpty()) { "$parameter requires diffAgainst" }
-            }
-            ctx.queryParam("startNodeSide").firstOrNull()?.let {
-                require(it == "new" && ctx.queryParam("startNodeKey").isNotEmpty()) {
-                    "startNodeSide on a plain read must be new and accompany startNodeKey"
-                }
+        /** The flat list has none of the tree's parameters; dropping one silently would widen the answer. */
+        fun rejectWithoutTree(ctx: RoutingContext) {
+            for (parameter in TREE_ONLY) {
+                require(ctx.queryParam(parameter).isEmpty()) { "$parameter requires format=tree" }
             }
         }
     }

@@ -24,8 +24,8 @@ import static io.sirix.service.json.serialize.DiffReadTree.RETAINED;
 import static io.sirix.service.json.serialize.DiffReadTree.UPDATED;
 
 /**
- * Diff-annotated metadata read (REST-301..309). The caller owns both immutable read transactions;
- * an output is written only after classification and grouping have succeeded.
+ * The tree of changes between two revisions (REST-301..309). The caller owns both immutable read
+ * transactions; an output is written only after classification and grouping have succeeded.
  */
 public final class DiffReadSerializer {
   private static final String[] CHANGE_NAMES =
@@ -73,7 +73,7 @@ public final class DiffReadSerializer {
     if (first == 0 || last == 0) {
       // The document node is never a child, so this bound is malformed without reading a record
       // (REST-301).
-      throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+      throw new IllegalArgumentException(DiffReadTree.INVALID_RANGE);
     }
     this.first = first;
     this.last = last;
@@ -103,9 +103,20 @@ public final class DiffReadSerializer {
     return config.hasDescendantCounts();
   }
 
+  /** Write the {@code sirix-diff-tree} object of REST-301 with the record of the scope root. */
   public void serialize() {
     try {
+      writer.object();
+      writer.field("format", "sirix-diff-tree");
+      writer.field("version", 1);
+      writer.field("database", database);
+      writer.field("resource", resource);
+      writer.field("old-revision", oldReader.getRevisionNumber());
+      writer.field("new-revision", newReader.getRevisionNumber());
+      writer.name("root");
       record(0);
+      totals((int) display.get(0, DiffReadDisplay.SOURCE));
+      writer.endObject();
       writer.flush();
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
@@ -213,9 +224,6 @@ public final class DiffReadSerializer {
       // kept on the new side.
       value(reader, kind);
     }
-    if (row == 0) {
-      envelope(source);
-    }
     writer.endObject();
   }
 
@@ -288,7 +296,7 @@ public final class DiffReadSerializer {
     }
   }
 
-  private void envelope(final int source) throws IOException {
+  private void totals(final int source) throws IOException {
     long inserted = display.get(0, DiffReadDisplay.COUNT_INSERTED);
     long updated = display.get(0, DiffReadDisplay.COUNT_UPDATED);
     long deleted = display.get(0, DiffReadDisplay.COUNT_DELETED);
@@ -303,13 +311,6 @@ public final class DiffReadSerializer {
         }
       }
     }
-    writer.name("diff");
-    writer.object();
-    writer.field("version", 1);
-    writer.field("database", database);
-    writer.field("resource", resource);
-    writer.field("old-revision", oldReader.getRevisionNumber());
-    writer.field("new-revision", newReader.getRevisionNumber());
     if (first >= 0) {
       writer.name("childRange");
       writer.object();
@@ -324,7 +325,6 @@ public final class DiffReadSerializer {
     counts(inserted, updated, deleted, replaced);
     writer.field("grouped", display.grouped);
     writer.field("hashed", hashed);
-    writer.endObject();
   }
 
   private static String side(final boolean old) {

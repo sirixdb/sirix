@@ -397,16 +397,16 @@ internal class RestOpenApiConformance {
             "getHistory" to mapOf(
                 200 to scenario { send("GET", "$RESOURCE/history") },
                 400 to scenario { send("GET", "$RESOURCE/history?revisions=abc") },
-                404 to scenario { send("GET", "$RESOURCE/history", null, JSON, "Accept" to "text/csv") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/history") },
-                500 to scenario { send("GET", "/db/absent/history") },
+                404 to scenario { send("GET", "/db/absent/history") },
+                500 to scenario { damageDatabase(); send("GET", "$RESOURCE/history") },
             ),
             "getDiff" to mapOf(
                 200 to scenario { send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
                 400 to scenario { send("GET", "$RESOURCE/diff?first-revision=2&second-revision=1") },
-                404 to scenario { send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2", null, JSON, "Accept" to "text/csv") },
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
-                500 to scenario { send("GET", "/db/absent/diff?first-revision=1&second-revision=2") },
+                404 to scenario { send("GET", "/db/absent/diff?first-revision=1&second-revision=2") },
+                500 to scenario { damageDatabase(); send("GET", "$RESOURCE/diff?first-revision=1&second-revision=2") },
             ),
             "getPathSummary" to mapOf(
                 410 to scenario { pruneFirstRevision(); send("GET", "$RESOURCE/pathSummary?revision=1") },

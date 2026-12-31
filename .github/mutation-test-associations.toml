@@ -166,7 +166,15 @@ tests = ["io.sirix.rest.CommitTimestampOutputTest"]
 # FMT-218 spans compact/enriched cache reads and publication across truncate/reissue.
 [[association]]
 class = "io.sirix.rest.crud.DiffHandler"
-tests = ["io.sirix.rest.crud.DiffCacheIdentityHttpTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.FlatDiffReplayTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest"]
+tests = ["io.sirix.rest.crud.DiffCacheIdentityHttpTest", "io.sirix.rest.crud.DiffReadConcurrencyTest", "io.sirix.rest.crud.FlatDiffReplayTest", "io.sirix.rest.crud.DiffEarlyDisconnectTest", "io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.XmlDiffRefusalTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.RevisionPair"
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.XmlDiffRefusalTest"]
+
+[[association]]
+class = "io.sirix.rest.crud.RevisionPairKt"
+tests = ["io.sirix.rest.crud.DiffReadRequestTest", "io.sirix.rest.crud.XmlDiffRefusalTest"]
 
 # CONV-301: distinguish document ownership work from XML name-dictionary initialization.
 [[association]]
@@ -1402,7 +1410,7 @@ tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryCo
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
 class = "io.sirix.rest.crud.QueryRights"
-tests = ["io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsAllocationBudgetTest"]
+tests = ["io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.rest.crud.QueryRightsTest", "io.sirix.budget.QueryRightsAllocationBudgetTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]

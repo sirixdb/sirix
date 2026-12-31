@@ -214,8 +214,8 @@ final class DiffReadTreePropertyTest {
   }
 
   private static String actual(final String answer, final int old, final int recent) {
-    final JsonObject root = JsonParser.parseString(answer).getAsJsonObject();
-    final JsonObject diff = root.getAsJsonObject("diff");
+    final JsonObject diff = JsonParser.parseString(answer).getAsJsonObject();
+    assertEquals("sirix-diff-tree", diff.get("format").getAsString());
     assertEquals(1, diff.get("version").getAsInt());
     assertEquals("db", diff.get("database").getAsString());
     assertEquals("r", diff.get("resource").getAsString());
@@ -223,7 +223,7 @@ final class DiffReadTreePropertyTest {
     assertEquals(recent, diff.get("new-revision").getAsInt());
     final StringBuilder text = new StringBuilder("total ").append(diff.get("totalChanges").getAsInt());
     counts(diff.getAsJsonObject("totalChangeCounts"), text).append('\n');
-    render(root, 0, text);
+    render(diff.getAsJsonObject("root"), 0, text);
     return text.toString();
   }
 

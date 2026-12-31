@@ -283,7 +283,7 @@ class ReadAnswerParityTest {
             gone += "/diff?first-revision=1&second-revision=2"
             gone += "/diff?first-revision=2&second-revision=3"
             served += "/diff?first-revision=3&second-revision=4"
-            gone += "?diffAgainst=2&withMetaData=true"
+            gone += "/diff?format=tree&first-revision=2&second-revision=3"
         }
         runBlocking {
             OfflineRestServer.withHttp(directory) { client, port ->

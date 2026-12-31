@@ -108,7 +108,7 @@ final class DiffReadTrieHeightWorkBudgetTest {
             for (int pair = 0; pair < pairs.length; pair++) {
               final Work work = read(session, pairs[pair][0], pairs[pair][1], keys);
               final String message = resource + " " + pairs[pair][0] + ".." + pairs[pair][1];
-              final JsonObject diff = work.body.getAsJsonObject("diff");
+              final JsonObject diff = work.body;
               assertEquals(APPENDED, diff.get("totalChanges").getAsInt(), message);
               assertEquals(APPENDED, diff.getAsJsonObject("totalChangeCounts")
                                          .get(pair == 0

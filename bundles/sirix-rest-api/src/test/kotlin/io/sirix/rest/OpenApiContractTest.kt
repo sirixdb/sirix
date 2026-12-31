@@ -76,7 +76,7 @@ class OpenApiContractTest {
         check("GET", "/db/res", 200, decimalHash)
         rejected("violates") { check("GET", "/db/res?withMetaData=true", 200, decimalHash) }
         rejected("violates") { check("GET", "/db/res?query=1", 200, "[1]") }
-        rejected("violates") { check("GET", "/db/res?withMetaData=all&diffAgainst=1", 200, "{}") }
+        rejected("violates") { check("GET", "/db/res/diff?format=tree&first-revision=1&second-revision=2", 200, "{}") }
     }
 
     @Test

@@ -14,6 +14,10 @@ import java.util.Arrays;
  * child matching storage is reused by depth; no tree-node objects or boxed keys are built.
  */
 final class DiffReadTree {
+  /**
+   * The refusal of a child range whose bounds are not children, or are in the wrong order (REST-307).
+   */
+  static final String INVALID_RANGE = "Invalid firstChildKey/firstChildSide or lastChildKey/lastChildSide range";
   static final byte UNCHANGED = DiffReadChildren.RETAINED;
   static final byte INSERTED = DiffReadChildren.INSERTED;
   static final byte DELETED = DiffReadChildren.DELETED;
@@ -267,7 +271,7 @@ final class DiffReadTree {
           }
         }
         if (first < 0 || last < first || children.type(first) == REPLACED_NEW || children.type(last) == REPLACED_OLD) {
-          throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+          throw new IllegalArgumentException(INVALID_RANGE);
         }
       }
       for (int i = first; i <= last; i++) {
@@ -301,7 +305,7 @@ final class DiffReadTree {
         used = row + 1;
       }
     } else if (root && childRange) {
-      throw new IllegalArgumentException("Invalid startNodeKey/startNodeSide or lastChildKey/lastChildSide range");
+      throw new IllegalArgumentException(INVALID_RANGE);
     }
     if (retained && withCounts && !(root && childRange)) {
       set(row, DESCS, get(row, SIZE) - 1 + get(row, OLD_DESCENDANTS));

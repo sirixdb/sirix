@@ -143,7 +143,7 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
             drilled.diff.assertFields("totalChanges" to 0, "grouped" to false,
                 "childRange" to childRange(keys[9], "new", keys[17], "new"))
             // Every record of a run is read from the new revision, so no old-side bound names one.
-            assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1" +
+            assertEquals(400, get("/db/res/diff?format=tree&first-revision=1&second-revision=2" +
                 drill(keys[9], "old", keys[17], "new")).statusCode())
         }
     }
@@ -306,11 +306,11 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
             // The last bound of the first group by key alone would name a(new) and reproduce both
             // groups unchanged, which is why REST-307 refuses a bound without its side.
             assertEquals(grouped.children, read("&changeBudget=4" + drill(u, "new", a, "new")).children)
-            val refused = listOf("&startNodeKey=$u&lastChildKey=$a", "&lastChildKey=$a&lastChildSide=old",
+            val refused = listOf("&firstChildKey=$u&lastChildKey=$a", "&lastChildKey=$a&lastChildSide=old",
                 drill(a, "new", a, "old"), drill(a, "old", u, "new"), drill(u, "old", a, "old"),
                 drill(d, "old", a, "new"), drill(a, "old", d, "old"))
             for (query in refused)
-                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1&changeBudget=4$query")
+                assertEquals(400, get("/db/res/diff?format=tree&first-revision=1&second-revision=2&changeBudget=4$query")
                     .statusCode(), query)
         }
     }
@@ -340,9 +340,9 @@ internal class DiffReadGroupingTest : DiffReadFixture() {
             range.diff.assertFields("childRange" to childRange(old[1], "old", fresh[2], "new"),
                 "totalChanges" to 2, "totalChangeCounts" to counts(r = 2))
             // Its own bounds, by key alone or with the sides exchanged, divide a replacement or name nothing.
-            for (query in listOf("&startNodeKey=${old[1]}&lastChildKey=${fresh[2]}",
+            for (query in listOf("&firstChildKey=${old[1]}&lastChildKey=${fresh[2]}",
                 drill(old[1], "new", fresh[2], "new"), drill(old[1], "old", fresh[2], "old")))
-                assertEquals(400, get("/db/res?withMetaData=all&diffAgainst=1&changeBudget=4$query").statusCode(), query)
+                assertEquals(400, get("/db/res/diff?format=tree&first-revision=1&second-revision=2&changeBudget=4$query").statusCode(), query)
         }
     }
 

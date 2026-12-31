@@ -479,8 +479,8 @@ class AuthNegativeTest {
         @PlannedDiffRead
         @Test
         @Timeout(value = 30, timeUnit = TimeUnit.SECONDS)
-        @DisplayName("REST-301: diff read accepts the view role and requires authentication")
-        fun diffReadUsesPlainReadAuthorization(vertx: Vertx, testContext: VertxTestContext) {
+        @DisplayName("REST-301: the diff tree accepts the view role and requires authentication")
+        fun theDiffTreeNeedsTheViewRight(vertx: Vertx, testContext: VertxTestContext) {
             GlobalScope.launch(vertx.dispatcher()) {
                 testContext.verifyCoroutine {
                     adminAccessToken = obtainAccessToken("admin", "admin")
@@ -494,12 +494,12 @@ class AuthNegativeTest {
                     val token: String? = created.getHeader("ETag")
                     if (token != null) update.putHeader("If-Match", token)
                     assertEquals(200, update.sendBuffer(Buffer.buffer("[1]")).coAwait().statusCode())
-                    val uri = "$resource?diffAgainst=1&revision=2&withMetaData=all"
+                    val uri = "$resource/diff?format=tree&first-revision=1&second-revision=2"
                     assertEquals(401, client.getAbs(uri).send().coAwait().statusCode())
                     val viewer = obtainAccessToken("viewer", "viewer")
                     val result = client.getAbs(uri).putHeader(auth, "Bearer $viewer").send().coAwait()
                     assertEquals(200, result.statusCode())
-                    assertEquals(2, result.bodyAsJsonObject()!!.getJsonObject("diff").getInteger("new-revision"))
+                    assertEquals(2, result.bodyAsJsonObject()!!.getInteger("new-revision"))
                     testContext.completeNow()
                 }
             }
