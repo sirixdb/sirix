@@ -8,7 +8,9 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
+import io.sirix.page.pax.RegionTable;
 import io.sirix.page.row.RowRecordFixture;
+import io.sirix.settings.RegionCompressionType;
 
 import java.io.ByteArrayOutputStream;
 import java.lang.foreign.MemorySegment;
@@ -33,6 +35,22 @@ final class RowPageFixture {
       "2024-01-01t00:00:00Z", "2024-01-01T00:00:00z", "2024-01-01 00:00:00Z", "+024-01-01", "1", "-0", "1e5", ""};
 
   private RowPageFixture() {}
+
+  /** The bytes of a page in the slotted form without its body, after the page was written so. */
+  static long bytesWithoutBody(final KeyValueLeafPage page) {
+    final RegionTable regions = page.getRegionTable();
+    if (regions == null) {
+      return RowFormChoice.bytesWithoutBody(page, Integer.BYTES);
+    }
+    final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
+    regions.write(sink, CONFIG.regionCompressionType == RegionCompressionType.LZ77);
+    return RowFormChoice.bytesWithoutBody(page, sink.writePosition());
+  }
+
+  /** What the slotted form of a page counts for (FMT-265), after the page was written so with {@code image} bytes. */
+  static long slottedCount(final KeyValueLeafPage page, final long image) {
+    return Math.max(image, bytesWithoutBody(page) + page.getCachedPopulatedCount() / 4);
+  }
 
   /** A page of the document index with these records and an overflow reference where one needs it. */
   static KeyValueLeafPage page(final long pageKey, final int revision, final List<RowRecordFixture> records) {

@@ -28,7 +28,7 @@
 
 package io.sirix.page;
 
-import static io.sirix.page.RowFormChoice.leastSlottedBytes;
+import static io.sirix.page.RowFormChoice.bytesWithoutBody;
 import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
@@ -1902,7 +1902,7 @@ public enum PageKind {
       } else {
         boolean rows = false;
         try {
-          rows = choice.isRowsFirst() && choice.isCertain(leastSlottedBytes(keyValueLeafPage, Integer.BYTES))
+          rows = choice.isRowsFirst() && choice.isCertain(bytesWithoutBody(keyValueLeafPage, Integer.BYTES))
               || !writeSlottedPage(resourceConfig, sink, keyValueLeafPage, slottedPage, disposableWriterTable,
                   chunkedBody, choice);
           if (rows) {
@@ -1995,13 +1995,14 @@ public enum PageKind {
       // The bytes of the regions go behind the body. For a page that was encoded as rows they come first: they
       // are often enough to know that the page takes the row form, and the body is not needed then.
       PooledGrowingSegment regionWire = null;
+      long regionBytes = Integer.BYTES;
       boolean installed = false;
       try {
         if (regionTable != null && choice != null && choice.isRowsFirst()) {
           regionWire = PooledGrowingSegment.forPage();
           regionTable.write(new PooledBytesOut(regionWire),
               resourceConfig.regionCompressionType == RegionCompressionType.LZ77);
-          if (choice.isCertain(leastSlottedBytes(keyValueLeafPage, regionWire.position()))) {
+          if (choice.isCertain(bytesWithoutBody(keyValueLeafPage, regionWire.position()))) {
             return false;
           }
         }
@@ -2081,6 +2082,7 @@ public enum PageKind {
         if (regionTable == null) {
           sink.writeInt(0);
         } else {
+          final long regionStart = sink.writePosition();
           if (sectionDiag) {
             for (byte kind = 0; kind < RegionTable.KIND_COUNT; kind++) {
               final MemorySegment payload = regionTable.payload(kind);
@@ -2094,6 +2096,7 @@ public enum PageKind {
           } else {
             sink.writeSegment(regionWire.getCurrentSegment(), 0, regionWire.position());
           }
+          regionBytes = sink.writePosition() - regionStart;
         }
 
         final long afterRegionTable = sectionDiag
@@ -2124,7 +2127,8 @@ public enum PageKind {
           PageSectionDiag.recordRecords(populatedCount);
         }
 
-        if (choice != null && choice.takesRows(sink.writePosition() - start)) {
+        if (choice != null
+            && choice.takesRows(sink.writePosition() - start, bytesWithoutBody(keyValueLeafPage, regionBytes))) {
           sink.writePosition(start);
           return false;
         }

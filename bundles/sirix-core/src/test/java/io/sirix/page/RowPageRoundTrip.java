@@ -68,7 +68,7 @@ final class RowPageRoundTrip {
     slottedBytes += imageBytes;
     rowBytes += image.length;
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    final String reason = RowFormChoice.write(sink, config, page, 0, chosen, imageBytes);
+    final String reason = RowFormChoice.write(sink, config, page, 0, chosen, imageBytes, 0);
     if (reason == null) {
       rowPages++;
       chosenBytes += sink.writePosition();
@@ -81,7 +81,7 @@ final class RowPageRoundTrip {
 
   static byte[] encode(final ResourceConfiguration config, final KeyValueLeafPage page, final ShapeAppender shapes) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    assertNull(RowFormChoice.write(sink, config, page, 0, shapes, ALWAYS), "page " + page.getPageKey());
+    assertNull(RowFormChoice.write(sink, config, page, 0, shapes, ALWAYS, 0), "page " + page.getPageKey());
     return sink.toByteArray();
   }
 

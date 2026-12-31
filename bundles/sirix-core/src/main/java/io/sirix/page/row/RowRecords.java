@@ -57,6 +57,7 @@ final class RowRecords {
   private static final int TEXT_COMPRESSED = 1;
   private static final int TEXT_OVERFLOW = 2;
   // The first byte of a stored number (FMT-219).
+  static final String NOT_EXACT = "a record is not in the form that the row form gives back";
   static final String NOT_ONE_NUMBER = "the bytes of a number are not one number";
 
   private static final int NUMBER_DOUBLE = 0;
@@ -99,6 +100,10 @@ final class RowRecords {
   private MemorySegment plainMemory = MemorySegment.ofArray(new byte[0]);
   private byte[] storedText = new byte[0];
 
+  // Where to read on in the bitmap of the page: a word, and which of its slots are left.
+  private int word;
+  private long slotsLeft;
+
   // The record image being read. After an image that is not in the expected form nothing is read.
   private MemorySegment source = MemorySegment.NULL;
   private long start;
@@ -112,52 +117,75 @@ final class RowRecords {
   }
 
   /**
-   * Read every record of a page in the slotted form.
+   * Start to read the records of a page in the slotted form. {@link #readUpTo} reads them and {@link #finish} follows.
    *
-   * @return {@code null}, or why the row form cannot hold the page exactly
+   * @param parsedSymbols the symbol table of the page if it can have texts compressed with FSST, which the records get as
+   *        they were before; or {@code null}
    */
-  @Nullable String parse(final MemorySegment page, final long pageKey) {
-    symbols = null;
+  void start(final MemorySegment page, final long pageKey, final byte @Nullable [][] parsedSymbols) {
+    symbols = parsedSymbols;
+    source = page;
     texts = page;
-    return parseRecords(page, pageKey);
+    plainTexts.size = 0;
+    firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
+    count = 0;
+    word = 0;
+    slotsLeft = PageLayout.getBitmapWord(page, 0);
   }
 
   /**
-   * Read every record of a page in the slotted form that can have texts compressed with FSST. The records get
-   * the texts as they were before.
+   * Read on until so many records are read, or all.
    *
-   * @param parsedSymbols the symbol table of the page
+   * @return {@code false} if the row form cannot hold a record exactly; there is no record then
    */
-  @Nullable String parse(final MemorySegment page, final long pageKey, final byte[][] parsedSymbols) {
-    symbols = parsedSymbols;
-    texts = MemorySegment.NULL;
-    plainTexts.size = 0;
-    final String reason = parseRecords(page, pageKey);
-    symbols = null;
-    takePlainMemory();
-    texts = plainMemory;
-    return reason;
+  boolean readUpTo(final int most) {
+    final MemorySegment page = source;
+    int recordIndex = count;
+    int at = word;
+    long slots = slotsLeft;
+    while (recordIndex < most) {
+      while (slots == 0) {
+        if (++at == PageLayout.BITMAP_WORDS) {
+          word = at - 1;
+          slotsLeft = 0;
+          count = recordIndex;
+          return true;
+        }
+        slots = PageLayout.getBitmapWord(page, at);
+      }
+      final int found = at << 6 | Long.numberOfTrailingZeros(slots);
+      slots &= slots - 1;
+      final long entry = PageLayout.getDirEntry(page, found);
+      final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
+      if (!parse(recordIndex, found, image, PageLayout.dirEntryDataLength(entry), firstKey + found)
+          || directoryKind(recordIndex) != PageLayout.dirEntryNodeKindId(entry)) {
+        count = 0;
+        return false;
+      }
+      recordIndex++;
+    }
+    word = at;
+    slotsLeft = slots;
+    count = recordIndex;
+    return true;
   }
 
-  private @Nullable String parseRecords(final MemorySegment page, final long pageKey) {
-    source = page;
-    firstKey = pageKey << PageLayout.SLOT_COUNT_EXPONENT;
-    int recordIndex = 0;
-    for (int word = 0; word < PageLayout.BITMAP_WORDS; word++) {
-      for (long slots = PageLayout.getBitmapWord(page, word); slots != 0; slots &= slots - 1) {
-        final int found = word << 6 | Long.numberOfTrailingZeros(slots);
-        final long entry = PageLayout.getDirEntry(page, found);
-        final long image = PageLayout.heapAbsoluteOffset(PageLayout.dirEntryHeapOffset(entry));
-        if (!parse(recordIndex, found, image, PageLayout.dirEntryDataLength(entry), firstKey + found)
-            || directoryKind(recordIndex) != PageLayout.dirEntryNodeKindId(entry)) {
-          count = 0;
-          return "a record is not in the form that the row form gives back";
-        }
-        recordIndex++;
-      }
+  /** Whether the page has records that are not read yet. */
+  boolean hasMore() {
+    long slots = slotsLeft;
+    for (int next = word + 1; slots == 0 && next < PageLayout.BITMAP_WORDS; next++) {
+      slots = PageLayout.getBitmapWord(source, next);
     }
-    count = recordIndex;
-    return null;
+    return slots != 0;
+  }
+
+  /** The page is read, as far as it has to be. */
+  void finish() {
+    if (symbols != null) {
+      symbols = null;
+      takePlainMemory();
+      texts = plainMemory;
+    }
   }
 
   /**

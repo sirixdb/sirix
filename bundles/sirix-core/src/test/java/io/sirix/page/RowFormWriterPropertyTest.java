@@ -48,7 +48,7 @@ final class RowFormWriterPropertyTest {
 
   /** What came out, to see that a run has met every case. */
   private enum Outcome {
-    ROWS, SLOTTED, NO_ROW_FORM, NEAR_THE_LIMIT, PAID_BY_OTHERS, COMPRESSED_ROWS, COMPRESSED_SLOTTED
+    ROWS, SLOTTED, NO_ROW_FORM, NO_SHAPE_SHARED, NEAR_THE_LIMIT, PAID_BY_OTHERS, COMPRESSED_ROWS, COMPRESSED_SLOTTED
   }
 
   private static final Map<Outcome, Integer> OUTCOMES = new EnumMap<>(Outcome.class);
@@ -85,18 +85,24 @@ final class RowFormWriterPropertyTest {
         final String where = "seed " + seed + ", page " + number;
         final long salt = random.nextLong() | 1;
 
-        final byte[] slotted = image(page(pageKey, records, table, salt, withoutRowForm), null, null);
+        final KeyValueLeafPage other = page(pageKey, records, table, salt, withoutRowForm);
+        final byte[] slotted = image(other, null, null);
+        final long known = RowPageFixture.bytesWithoutBody(other);
+        other.close();
         final BytesOut<?> plain = Bytes.elasticOffHeapByteBuffer();
         // The records of the page before any compression, so this way needs nothing that knows about it.
         final KeyValueLeafPage raw = page(pageKey, records, null, salt, withoutRowForm);
-        final String declined = RowFormChoice.write(plain, RowPageFixture.CONFIG, raw, salt, expected, slotted.length);
+        final String declined = RowFormChoice.write(plain, RowPageFixture.CONFIG, raw, salt, expected, slotted.length,
+            known);
         raw.close();
         final byte[] right = declined == null
             ? plain.toByteArray()
             : slotted;
 
         final boolean rowsFirst = random.nextBoolean();
-        final byte[] image = image(page(pageKey, records, table, salt, withoutRowForm), shapes, rowsFirst);
+        final KeyValueLeafPage written = page(pageKey, records, table, salt, withoutRowForm);
+        final byte[] image = image(written, shapes, rowsFirst);
+        written.close();
         assertEquals(right[0], image[0], () -> where + ", form, rows first " + rowsFirst + ", " + declined);
         assertArrayEquals(right, image, () -> where + ", rows first " + rowsFirst + ", " + declined);
         assertEquals(expected.table().size(), shapes.table().size(), where);
@@ -115,7 +121,11 @@ final class RowFormWriterPropertyTest {
   private static void count(final @Nullable String declined, final byte[] right, final byte[] slotted,
       final byte @Nullable [] table) {
     final boolean rows = declined == null;
-    if (!rows && !"the row form does not save a tenth".equals(declined)) {
+    if (RowPageEncoder.NO_SHAPE_SHARED.equals(declined)) {
+      OUTCOMES.merge(Outcome.NO_SHAPE_SHARED, 1, Integer::sum);
+      return;
+    }
+    if (!rows && !"the row form takes more than the slotted one".equals(declined)) {
       OUTCOMES.merge(Outcome.NO_ROW_FORM, 1, Integer::sum);
       return;
     }
@@ -128,10 +138,10 @@ final class RowFormWriterPropertyTest {
           : Outcome.COMPRESSED_SLOTTED, 1, Integer::sum);
     }
     final long rowBytes = 10L + RowPageEncoder.current().bodyBytes();
-    if (Math.abs(rowBytes * 100 - slotted.length * 90L) < slotted.length * 3L) {
+    if (Math.abs(rowBytes - slotted.length) * 100 < slotted.length * 3L) {
       OUTCOMES.merge(Outcome.NEAR_THE_LIMIT, 1, Integer::sum);
     }
-    if (rows && right.length * 100L > slotted.length * 80L) {
+    if (rows && right.length * 100L > slotted.length * 90L) {
       OUTCOMES.merge(Outcome.PAID_BY_OTHERS, 1, Integer::sum);
     }
   }
@@ -160,12 +170,8 @@ final class RowFormWriterPropertyTest {
       page.setDocumentPageForms(new DocumentPageForms(() -> shapes, guess));
     }
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-    try {
-      new PagePersister().serializePage(RowPageFixture.CONFIG, sink, page, SerializationType.DATA);
-      return sink.toByteArray();
-    } finally {
-      page.close();
-    }
+    new PagePersister().serializePage(RowPageFixture.CONFIG, sink, page, SerializationType.DATA);
+    return sink.toByteArray();
   }
 
   /** One table for the pages of a revision, as a writer has it. */

@@ -2517,9 +2517,19 @@ and compare. The property test of FMT-262 covers arbitrary mixtures.
 A page that a transaction is changing has the slotted form in memory. The form on storage is chosen
 each time the page is written. It decides about bytes only: whichever form a page gets, every read gives the
 same answer (FMT-272). A writer MUST take the row form when none of the following holds and the
-image of the row page, together with the bytes that its new shapes count for, takes at
-most 90 % of the bytes of the slotted form, both before the byte pipeline of the resource. It MUST take the slotted form otherwise. The choice of one
+image of the row page, together with the bytes that its new shapes count for, takes no more bytes than the slotted form
+counts for, both before the byte pipeline of the resource. It MUST take the slotted form otherwise. The choice of one
 page never fails a commit. No setting of a user decides about it.
+
+The slotted form counts for the larger one of these two:
+
+- the bytes of its image;
+- the bytes of that image without its body, which are the fields that every page has, the regions with their table and the references of
+  overflow pages, and a quarter of a byte for each record on the page, all of them together rounded down.
+
+The second one is known before the body is made, and the body is about half of the work. It makes a store larger only where the body of the slotted form has less than a quarter
+of a byte for each record, and then by at most 256 bytes for a page. A body has the kinds, links, revisions and names of the records;
+the smallest one that was measured had 0.42 bytes for each.
 
 | Limit | At the limit |
 |---|---|
@@ -2532,6 +2542,7 @@ page never fails a commit. No setting of a user decides about it.
 | a link to a node key below 0, or a page key above 2^53 - 1 | slotted form |
 | a body of more than 262,080 bytes, which with its table would not fit the largest frame of page memory | slotted form |
 | a record in the overflow-slot sidecar of FMT-201's record page | slotted form |
+| rows that share no shape, as told below | slotted form |
 | a text compressed with FSST (string payload flag 1) | the row form has the text as it was before; with more than 1,023 bytes then, or without its symbol table: slotted form |
 | a value above the inline limit of 1,023 bytes | overflow page, as in the slotted form |
 | a record in the general form, without a field table and with kind 0 in the slot directory. The writer gives it to a record that fits into 1,023 bytes only so, such as a text of 1,009 to 1,014 bytes | slotted form |
@@ -2559,8 +2570,8 @@ again before it commits. Such an image MUST NOT add a shape to the table, put an
 slotted form for want of room in the table. A commit that makes its images one after the other MUST store the
 same forms, shape numbers and table whether pages were spilled before it or not.
 
-When a page is spilled it therefore gets the row form if its image takes at most 90 % of the bytes of the slotted
-form, whatever its shapes would cost, and names them by numbers that mean something in this transaction only. When
+When a page is spilled it therefore gets the row form if its image takes no more bytes than the slotted form counts for,
+whatever its shapes would cost or share, and names them by numbers that mean something in this transaction only. When
 the commit copies the image, in the order of the tree, it MUST put the numbers of the table into it if the table has
 all of its shapes. Otherwise the page is asked again as if it had not been spilled. No number of the first kind may
 reach the data file.
@@ -2591,7 +2602,7 @@ shapes take, although all pages together save much more. Were each page declined
 would ever get into the table. The writer therefore MUST keep an account for the shapes that declined
 pages asked for:
 
-- *Saved* is 90 % of the bytes of the slotted form, rounded down, less the image of the row page.
+- *Saved* is what the slotted form counts for, less the image of the row page.
 - A new shape counts with its bytes less what its account holds, and not at all when the account holds them.
 - A page whose new shapes count for more than it saves is declined. If it saves something, this amount is
   put on the accounts of its new shapes, in proportion to what each still counts for, rounded up.
@@ -2605,9 +2616,16 @@ of known shapes get the row form at once; a shape that was not yet paid for begi
 slotted form. Two processes that write the same history can therefore store different forms, and never different answers. They hold a limited number of shapes. A new one takes the place of the smallest account of four that its
 hash allows, of the first of equal ones, and a shape that is pushed out begins again.
 
+*Rows that share no shape.* Where nearly every object has fields of its own, no shape ever pays for itself, and a page would be made in
+both forms to find that out. The writer therefore looks at the rows that end within the first 256 records of a page, in the order of their
+keys. If there are at least eight, and for fewer than one in eight of them its shape is known, the page MUST get the slotted form, and no more of its row
+form is made. A shape is known if a row in front of it on the page has it, if the table has it, or if there is an account for it. Every shape of these rows that has no
+account and is not in the table gets one of a single byte, so that it is known when it comes again. A page that is being spilled is not looked at in this way.
+
 **Acceptance criteria.** For each row of the table build the page on both sides of the limit. Require
-the choice for sizes of exactly 90 % and one byte more, and for a page that is smaller only without its
-shapes. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
+the choice for a row page of exactly the bytes that the slotted form counts for and one byte more, by either of the two numbers, and for a page that is smaller only without its
+shapes. For the rows of the first 256 records require it with seven and eight rows, and with a share of known shapes of one in eight and one row fewer, for each of the three ways in which a shape is
+known; and that such a page is asked in full when its shapes come again. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
 also over several commits. Require that a page that saves nothing without its shapes puts nothing on an
 account, and that a store without a repeated shape gets no shape. In a store of objects with 105 fields
 require the row form for all but the first pages. For arbitrary pages compare form, image, shapes and accounts

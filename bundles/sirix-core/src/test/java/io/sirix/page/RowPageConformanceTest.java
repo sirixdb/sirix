@@ -93,7 +93,7 @@ final class RowPageConformanceTest {
     final KeyValueLeafPage page = RowPageFixture.page(pageKey, revision, records);
     try {
       final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
-      assertNull(RowFormChoice.write(sink, RowPageFixture.CONFIG, page, salt, shapes, RowPageRoundTrip.ALWAYS));
+      assertNull(RowFormChoice.write(sink, RowPageFixture.CONFIG, page, salt, shapes, RowPageRoundTrip.ALWAYS, 0));
       final byte[] image = sink.toByteArray();
       new RowPageRoundTrip().requireSame(page, image, shapes.table());
       return image;

@@ -38,10 +38,35 @@ final class RowSplitter {
   final long[] listedKeys = new long[RowPageLayout.MAX_LISTED];
   final long[] listedValues = new long[RowPageLayout.MAX_LISTED];
 
-  void split(final RowRecords records) {
+  /**
+   * Divide the records that were read so far, to look at the first rows with {@link #hasShapeInFront}.
+   *
+   * @return how many rows have ended. The last one has not if the page has more records
+   */
+  int startProbe(final RowRecords records) {
+    start(records);
+    return records.hasMore()
+        ? rows - 1
+        : rows;
+  }
+
+  /** Take the shape of the next row, and say whether a row in front of it has the same; else it is the last of the batch. */
+  boolean hasShapeInFront(final RowRecords records, final int row) {
+    final int known = shapes.size;
+    final int first = firstRecord[row];
+    final int end = firstRecord[row + 1];
+    describe(records, first, end);
+    return shapes.add(end - first) < known;
+  }
+
+  private void start(final RowRecords records) {
     divide(records);
     shapes.clear();
     listed = 0;
+  }
+
+  void split(final RowRecords records) {
+    start(records);
     for (int row = 0; row < rows; row++) {
       final int first = firstRecord[row];
       final int end = firstRecord[row + 1];

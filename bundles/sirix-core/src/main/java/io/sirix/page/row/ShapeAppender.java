@@ -95,6 +95,20 @@ public final class ShapeAppender {
         batch.hashes[shape], known);
   }
 
+  /** Whether the table has a shape, or an account is kept for it. */
+  boolean isKnown(final ShapeBatch batch, final int shape) {
+    return find(store, batch, shape, visible) >= 0 || credits.has(batch.hashes[shape]);
+  }
+
+  /** Keep an account for each shape that is not known, so that it is when it comes again. */
+  void remember(final ShapeBatch batch) {
+    for (int shape = 0; shape < batch.size; shape++) {
+      if (!isKnown(batch, shape)) {
+        credits.add(batch.hashes[shape], 1);
+      }
+    }
+  }
+
   /**
    * Whether a page pays for its new shapes, together with the pages that were declined because of them
    * before. If not, what it would have saved is put on the accounts of these shapes.

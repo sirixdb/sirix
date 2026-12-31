@@ -245,20 +245,21 @@ final class SpilledPageConformanceTest {
     return RowPageFixture.page(pageKey, 1, records);
   }
 
-  /** FMT-265 lets a page have nine tenths of its slotted form, and one byte more is too much; spilled or not. */
+  /** FMT-265 lets a page have as many bytes as its slotted form, and one byte more is too much; spilled or not. */
   @Test
-  void aSpilledPageOfExactlyNineTenthsGetsTheRowForm() {
+  void aSpilledPageAsLargeAsItsSlottedFormGetsTheRowForm() {
     int atTheLimit = 0;
     int above = 0;
     final ShapeAppender table = table(0);
-    for (int count = 1; count <= 300; count++) {
-      for (int length = 0; length < 60; length += 7) {
-        final KeyValueLeafPage page = texts(count, length);
-        final long saved = 9L * written(page, null).length / 10 - RowPageRoundTrip.encode(CONFIG, page, table).length;
+    for (int count = 40; count <= 90; count++) {
+      for (int alike = 0; alike <= count; alike++) {
+        final KeyValueLeafPage page = texts(count, alike);
+        final long saved = RowPageFixture.slottedCount(page, written(page, null).length)
+            - RowPageRoundTrip.encode(CONFIG, page, table).length;
         if (saved == 0 || saved == -1) {
           final DocumentPageForms spill =
               new DocumentPageForms(() -> table, new Guess()).ofSpilledPages(table.table());
-          assertEquals(saved == 0, written(page, spill)[0] == ROW_PAGE, count + " texts of " + length);
+          assertEquals(saved == 0, written(page, spill)[0] == ROW_PAGE, count + " texts, alike " + alike);
           atTheLimit += saved == 0
               ? 1
               : 0;
@@ -272,12 +273,21 @@ final class SpilledPageConformanceTest {
     assertTrue(atTheLimit > 0 && above > 0, atTheLimit + " pages at the limit, " + above + " above it");
   }
 
-  private static KeyValueLeafPage texts(final int count, final int length) {
-    final Random random = new Random(31L * count + length);
+  /** Texts that differ, of which some have the same front: the slotted form is smaller for these and rows for the others. */
+  private static KeyValueLeafPage texts(final int count, final int alike) {
+    final Random random = new Random(61L * count + alike);
+    final byte[] front = new byte[40 + random.nextInt(30)];
+    random.nextBytes(front);
     final List<RowRecordFixture> records = new ArrayList<>();
     for (int i = 0; i < count; i++) {
-      final byte[] text = new byte[length + random.nextInt(4)];
-      random.nextBytes(text);
+      final byte[] text = i < alike
+          ? front.clone()
+          : new byte[20 + random.nextInt(4)];
+      if (i < alike) {
+        text[text.length - 1] = (byte) i;
+      } else {
+        random.nextBytes(text);
+      }
       records.add(new RowRecordFixture(i, 30, new long[] {5_000, -1, -1, -1, -1}, 0, 0, 0, 0, -1, 1,
           RowRecordFixture.text(text)));
     }

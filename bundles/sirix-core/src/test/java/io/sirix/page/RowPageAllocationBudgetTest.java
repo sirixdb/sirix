@@ -62,7 +62,7 @@ final class RowPageAllocationBudgetTest {
           long bytes = 0;
           for (int i = 0; i < operations; i++) {
             sink.clear();
-            if (RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 7, shapes, RowPageRoundTrip.ALWAYS) != null) {
+            if (RowFormChoice.write(sink, RowPageFixture.CONFIG, page, 7, shapes, RowPageRoundTrip.ALWAYS, 0) != null) {
               return -1;
             }
             bytes += sink.writePosition();

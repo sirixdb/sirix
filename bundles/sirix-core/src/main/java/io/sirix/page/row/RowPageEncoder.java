@@ -19,6 +19,16 @@ public final class RowPageEncoder {
   /** The page has more bytes than the caller asked for. */
   public static final String TOO_LARGE = "the row form is too large";
 
+  /** Nearly every row of the page has a shape of its own, which nobody has seen before. */
+  public static final String NO_SHAPE_SHARED = "the rows of the page share no shape";
+
+  /** The rows that end within so many records are looked at in front of the others. */
+  private static final int PROBED_RECORDS = 256;
+  /** Fewer rows say nothing. */
+  private static final int LEAST_PROBED_ROWS = 8;
+  /** One row of so many has to have a known shape. */
+  private static final int ROWS_FOR_A_KNOWN_SHAPE = 8;
+
   // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
   // allocates it again.
   @SuppressWarnings("java:S5164")
@@ -61,10 +71,19 @@ public final class RowPageEncoder {
    */
   public @Nullable String encode(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
       final long mostBytes, final long valueBytes) {
+    return encode(page, pageKey, symbols, mostBytes, valueBytes, null);
+  }
+
+  /**
+   * As {@link #encode(MemorySegment, long, byte[][], long, long)}, for a page whose shapes would have to be paid.
+   *
+   * @param shapes looks at the first rows; {@code null} if the page is encoded whatever shapes it has
+   * @return also {@link #NO_SHAPE_SHARED}
+   */
+  public @Nullable String encode(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
+      final long mostBytes, final long valueBytes, final @Nullable ShapeAppender shapes) {
     finished = false;
-    final String reason = symbols == null
-        ? records.parse(page, pageKey)
-        : records.parse(page, pageKey, symbols);
+    final String reason = read(page, pageKey, symbols, shapes);
     if (reason != null) {
       return reason;
     }
@@ -80,6 +99,46 @@ public final class RowPageEncoder {
     return limited
         ? TOO_LARGE
         : "the row form is larger than a page may be";
+  }
+
+  private @Nullable String read(final MemorySegment page, final long pageKey, final byte @Nullable [][] symbols,
+      final @Nullable ShapeAppender shapes) {
+    records.start(page, pageKey, symbols);
+    try {
+      if (shapes != null) {
+        if (!records.readUpTo(PROBED_RECORDS)) {
+          return RowRecords.NOT_EXACT;
+        }
+        if (!shareShapes(shapes)) {
+          return NO_SHAPE_SHARED;
+        }
+      }
+      return records.readUpTo(RowRecords.SLOTS)
+          ? null
+          : RowRecords.NOT_EXACT;
+    } finally {
+      records.finish();
+    }
+  }
+
+  /** Whether enough of the rows that were read so far have a shape that is known, or there are too few of them. */
+  private boolean shareShapes(final ShapeAppender shapes) {
+    final RowSplitter rows = encoder.rows;
+    final int ended = rows.startProbe(records);
+    if (ended < LEAST_PROBED_ROWS) {
+      return true;
+    }
+    int known = 0;
+    for (int row = 0; row < ended; row++) {
+      if (rows.hasShapeInFront(records, row) || shapes.isKnown(rows.shapes, rows.shapes.size - 1)) {
+        known++;
+        if (known * ROWS_FOR_A_KNOWN_SHAPE >= ended) {
+          return true;
+        }
+      }
+    }
+    shapes.remember(rows.shapes);
+    return false;
   }
 
   /**

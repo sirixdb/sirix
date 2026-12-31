@@ -27,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,13 +82,15 @@ final class RowFormWriterConformanceTest {
   }
 
   /**
-   * Objects with one field each, of the same value: rows save most of it. Or random values in one object, of which no form
-   * saves anything.
+   * Objects with one field each, of the same value: rows save most of it. Or values in one object that repeat what stands
+   * far in front of them, which the regions of the slotted form make small and the columns of rows do not.
    */
   private static KeyValueLeafPage values(final int kind, final boolean different) {
     final Random random = new Random(kind);
     final List<RowRecordFixture> records = new ArrayList<>();
     final long first = PAGE << 10;
+    final long[] repeated = random.longs(40).toArray();
+    final String front = random.ints(60, 33, 123).mapToObj(Character::toString).collect(Collectors.joining());
     for (int slot = 0; slot < 1_000; slot++) {
       final long key = first + slot;
       if (slot == 0 || !different && (slot & 1) == 0) {
@@ -99,18 +102,12 @@ final class RowFormWriterConformanceTest {
       final byte[] value;
       if (kind == NUMBER) {
         value = RowRecordFixture.number(3, different
-            ? random.nextLong()
+            ? repeated[slot % repeated.length]
             : 7);
       } else {
-        final byte[] text = new byte[different
-            ? 60 + random.nextInt(20)
-            : 60];
-        for (int i = 0; i < text.length; i++) {
-          text[i] = (byte) (different
-              ? 33 + random.nextInt(90)
-              : 'a');
-        }
-        value = RowRecordFixture.text(text);
+        value = RowRecordFixture.text(different
+            ? front + slot
+            : "a".repeat(60));
       }
       records.add(new RowRecordFixture(slot, kind, new long[] {different
           ? first
@@ -242,7 +239,7 @@ final class RowFormWriterConformanceTest {
           long left = -1;
           for (final long pageKey : new long[] {0, 1, 300, 1L << 30}) {
             try (final KeyValueLeafPage page = pageWith(pageKey, references, checksums, older)) {
-              final long least = RowFormChoice.leastSlottedBytes(page, Integer.BYTES);
+              final long least = RowFormChoice.bytesWithoutBody(page, Integer.BYTES);
               final long image = slotted(page).length;
               final String where = "page " + pageKey + ", " + references + " references, checksums " + checksums + ", "
                   + older + " older fragments: " + least + " of " + image;
@@ -250,7 +247,7 @@ final class RowFormWriterConformanceTest {
               assertTrue(least <= image && image - least < 192, where);
               assertTrue(left < 0 || left == image - least, where);
               left = image - least;
-              assertEquals(least + 1_000, RowFormChoice.leastSlottedBytes(page, Integer.BYTES + 1_000), where);
+              assertEquals(least + 1_000, RowFormChoice.bytesWithoutBody(page, Integer.BYTES + 1_000), where);
             }
           }
         }
@@ -287,7 +284,7 @@ final class RowFormWriterConformanceTest {
   private static byte[] rowImage(final KeyValueLeafPage page, final long salt) {
     final BytesOut<?> sink = Bytes.elasticOffHeapByteBuffer();
     assertNull(RowFormChoice.write(sink, SALTED, page, salt, new ShapeAppender(ShapeTable.EMPTY),
-        RowPageRoundTrip.ALWAYS));
+        RowPageRoundTrip.ALWAYS, 0));
     return sink.toByteArray();
   }
 

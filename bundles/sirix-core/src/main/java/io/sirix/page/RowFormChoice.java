@@ -25,19 +25,19 @@ import static java.util.Objects.requireNonNull;
  *
  * <p>
  * The rule compares the images of both forms. {@link #write} does that. The writer of a store works on one
- * object for each page it encodes and stops as soon as the answer is certain: a lower bound of the slotted
- * form can be enough for the row form, and a lower bound of the row form for the slotted one. The answer,
+ * object for each page it encodes and stops as soon as the answer is certain: what is known of the slotted
+ * form before its body can be enough for the row form, and a lower bound of the row form for the slotted one. The answer,
  * the shapes and their accounts are those of {@link #write}.
  */
 final class RowFormChoice {
 
-  /** The row form and what the page pays for its shapes take at most so many tenths of the slotted form. */
-  private static final int MOST_TENTHS = 9;
+  /** The body of the slotted form counts for one byte for each so many records, before it is made: a power of two. */
+  private static final int RECORDS_FOR_A_BYTE = 4;
 
   /** So many bytes of the slotted form that every page with a row form takes it. */
   private static final long ALWAYS = Long.MAX_VALUE / 16;
 
-  private static final String TOO_LARGE = "the row form does not save a tenth";
+  private static final String TOO_LARGE = "the row form takes more than the slotted one";
   private static final String TABLE_FULL = "the shape table is full";
 
   // Sonar S5164: scratch space of a thread, kept for the life of the thread so that no read or commit
@@ -120,29 +120,32 @@ final class RowFormChoice {
   }
 
   /**
-   * Whether the page takes the row form already because its slotted form has at least {@code slottedBytes}. It has no
-   * image then, and the shapes are added.
+   * Whether the page takes the row form already because of what is known of its slotted form. It has no image then, and
+   * the shapes are added.
+   *
+   * @param knownBytes the bytes of the slotted form without its body, or fewer
    */
-  boolean isCertain(final long slottedBytes) {
+  boolean isCertain(final long knownBytes) {
     if (!encoded && declined == null) {
       declined = encode(Long.MAX_VALUE);
     }
-    return declined == null && wouldPay(saved(front + encoder.bodyBytes(), forced
+    return declined == null && wouldPay((forced
         ? ALWAYS
-        : slottedBytes)) && addShapes();
+        : withLeastBody(knownBytes, records)) - front - encoder.bodyBytes()) && addShapes();
   }
 
   /**
    * The answer of the rule. If it is yes the shapes are added.
    *
    * @param slottedBytes the bytes of the image of the page in the slotted form
+   * @param knownBytes the bytes of that image without its body
    */
-  boolean takesRows(final long slottedBytes) {
+  boolean takesRows(final long slottedBytes, final long knownBytes) {
     slotted = true;
     if (declined != null) {
       return false;
     }
-    final long most = saved(front, slottedBytes);
+    final long most = counted(slottedBytes, knownBytes, records) - front;
     if (!encoded) {
       if (bounded && bound.bytes() > most) {
         declined = TOO_LARGE;
@@ -173,7 +176,9 @@ final class RowFormChoice {
     encoded = true;
     return encode(encoder, requirePage(), mostBytes, bounded
         ? bound.valueBytes()
-        : 0);
+        : 0, forced || requireForms().isForSpilledPages()
+            ? null
+            : requireForms().shapes());
   }
 
   private boolean addShapes() {
@@ -246,18 +251,22 @@ final class RowFormChoice {
    * @param salt the salt of the page, 0 for none
    * @param shapes adds the shapes of the page, in the row form only
    * @param slottedBytes the bytes of the image of the page in the slotted form
+   * @param knownBytes the bytes of that image without its body
    * @return {@code null} if the image was written, or why the page keeps the slotted form
    * @throws IllegalStateException if the records and the overflow references of the page contradict each
    *         other; nothing may be stored then
    */
   static @Nullable String write(final BytesOut<?> sink, final ResourceConfiguration config,
-      final KeyValueLeafPage page, final long salt, final ShapeAppender shapes, final long slottedBytes) {
+      final KeyValueLeafPage page, final long salt, final ShapeAppender shapes, final long slottedBytes,
+      final long knownBytes) {
     if (!hasRowForm(page, config)) {
       return "the resource or the index has no row form";
     }
     page.ensureAllChunks();
     final RowPageEncoder encoder = RowPageEncoder.current();
-    final String reason = encode(encoder, page, Long.MAX_VALUE, 0);
+    final String reason = encode(encoder, page, Long.MAX_VALUE, 0, slottedBytes >= ALWAYS
+        ? null
+        : shapes);
     if (reason != null) {
       return reason;
     }
@@ -265,7 +274,7 @@ final class RowFormChoice {
     final Map<Long, PageReference> references = page.getReferencesMap();
     final long bytes = RowPageImage.bytes(pageKey, page.getRevision(), salt, references,
         page.getOlderFragmentChecksums(), encoder.bodyBytes());
-    if (!encoder.paysForShapes(shapes, saved(bytes, slottedBytes))) {
+    if (!encoder.paysForShapes(shapes, counted(slottedBytes, knownBytes, encoder.records()) - bytes)) {
       return TOO_LARGE;
     }
     if (!encoder.addShapes(shapes)) {
@@ -280,35 +289,45 @@ final class RowFormChoice {
    * bitmap and salt; the body with its counts, codec and lengths, of which a chunked one has more; the
    * bitmap and number of the overflow pages; the marker of the symbol table.
    */
-  private static final int LEAST_SLOTTED_BYTES = 3 + Integer.BYTES + 1 + PageLayout.DISK_HEADER_BITMAP_SIZE
+  private static final int BYTES_WITHOUT_BODY = 3 + Integer.BYTES + 1 + PageLayout.DISK_HEADER_BITMAP_SIZE
       + (4 * Integer.BYTES + 2) + (Short.BYTES + Integer.BYTES) + Integer.BYTES;
 
   /**
-   * Fewer bytes than this the slotted form of a page does not have.
+   * The bytes of the slotted form of a page without its body.
    *
    * @param regionBytes the bytes of its regions and of their number, which every page has
    */
-  static long leastSlottedBytes(final KeyValueLeafPage page, final long regionBytes) {
+  static long bytesWithoutBody(final KeyValueLeafPage page, final long regionBytes) {
     final Map<Long, PageReference> references = page.getReferencesMap();
-    return LEAST_SLOTTED_BYTES + OlderFragmentChecksums.bytes(page.getOlderFragmentChecksums())
+    return BYTES_WITHOUT_BODY + OlderFragmentChecksums.bytes(page.getOlderFragmentChecksums())
         + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references.isEmpty()
         ? 0
         : 2 + references.size() * (long) OverflowReferences.bytesPerReference(references.values()));
   }
 
-  /** How many bytes a row page may still spend on shapes, below 0 if it is too large itself. */
-  static long saved(final long rowBytes, final long slottedBytes) {
-    return slottedBytes * MOST_TENTHS / 10 - rowBytes;
+  /**
+   * The bytes that the slotted form counts for: a row page and its shapes may take as many.
+   *
+   * @param slottedBytes the bytes of the image of the page in the slotted form
+   * @param knownBytes the bytes of that image without its body
+   * @param records the records of the page
+   */
+  static long counted(final long slottedBytes, final long knownBytes, final int records) {
+    return Math.max(slottedBytes, withLeastBody(knownBytes, records));
+  }
+
+  private static long withLeastBody(final long knownBytes, final int records) {
+    return knownBytes + records / RECORDS_FOR_A_BYTE;
   }
 
   private static @Nullable String encode(final RowPageEncoder encoder, final KeyValueLeafPage page,
-      final long mostBytes, final long valueBytes) {
+      final long mostBytes, final long valueBytes, final @Nullable ShapeAppender probed) {
     if (page.getSideSlotCount() != 0 || page.getPageKey() > RowPageImage.MAX_PAGE_KEY) {
       return "the page has records beside its heap, or its key is too large";
     }
     final String reason = encoder.encode(page.getSlottedPage(), page.getPageKey(), page.getFsstSymbolTable() == null
         ? null
-        : page.parsedFsstSymbols(), mostBytes, valueBytes);
+        : page.parsedFsstSymbols(), mostBytes, valueBytes, probed);
     return reason != null
         ? reason
         : compareReferences(page, encoder);

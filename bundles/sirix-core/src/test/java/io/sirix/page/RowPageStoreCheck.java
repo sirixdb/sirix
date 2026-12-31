@@ -33,7 +33,7 @@ public final class RowPageStoreCheck {
       StoredDocumentPages.visit(resource, (page, bytes) -> {
         if (hasNoRecord(page) || hasRecordInGeneralForm(page)) {
           assertNotNull(RowFormChoice.write(Bytes.elasticOffHeapByteBuffer(), config, page, 0,
-              new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS));
+              new ShapeAppender(ShapeTable.EMPTY), RowPageRoundTrip.ALWAYS, 0));
         } else {
           roundTrip.require(config, page, bytes);
         }

@@ -34,6 +34,16 @@ public final class ShapeCredits {
         : (int) Math.max(0, bytes - (table[at] & CREDIT));
   }
 
+  /** Whether there is an account with something on it. */
+  synchronized boolean has(final long hash) {
+    final long[] table = entries;
+    if (table == null) {
+      return false;
+    }
+    final int at = find(table, hash);
+    return at >= 0 && (table[at] & CREDIT) != 0;
+  }
+
   /** Put an amount on the account of a shape. */
   synchronized void add(final long hash, final int bytes) {
     long[] table = entries;
