@@ -38,6 +38,7 @@ public final class ShapeReader {
   private int windowAt;
   private int windowEnd;
   private int position;
+  private int pieces;
 
   private long[] entries = {};
 
@@ -268,6 +269,7 @@ public final class ShapeReader {
     if (position == length) {
       throw damage("the last shape is cut");
     }
+    pieces++;
     windowAt = position;
     windowEnd = Math.min(length, position + window.length);
     MemorySegment.copy(bytes, ValueLayout.JAVA_BYTE, windowAt, window, 0, windowEnd - windowAt);
@@ -280,6 +282,11 @@ public final class ShapeReader {
       // The next byte is read into the window.
       windowEnd = start;
     }
+  }
+
+  /** How often a piece of the bytes was copied to the heap. */
+  int pieces() {
+    return pieces;
   }
 
   /** How many bytes are read. */

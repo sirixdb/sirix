@@ -342,6 +342,26 @@ final class ShapeLoadingConformanceTest {
     }
   }
 
+  /** Whoever goes through a segment copies each of its bytes once, up to the start of a record that reaches into the next piece. */
+  @Test
+  void aSegmentIsCopiedOnceByWhoeverGoesThroughIt() {
+    final Store store = new Store();
+    final ShapeTablePage page = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 1_000).getLast().page;
+    final int bytes = (int) page.storedShapes().byteSize();
+    assertTrue(bytes > 50 * 4_096, bytes + " bytes");
+    final ShapeReader decoded = new ShapeReader(page.storedShapes());
+    final ShapeReader readOver = new ShapeReader(page.storedShapes());
+    for (int shape = 0; shape < 1_000; shape++) {
+      decoded.next();
+      readOver.readOver();
+    }
+    decoded.requireEnd(1_000);
+    readOver.requireEnd(1_000);
+    assertEquals(Math.ceilDiv(bytes, 4_096), decoded.pieces());
+    assertTrue(readOver.pieces() >= decoded.pieces() && readOver.pieces() <= Math.ceilDiv(bytes, 4_096 - 64),
+        readOver.pieces() + " pieces for " + bytes + " bytes");
+  }
+
   /** FMT-268: the same where the bytes end far behind the start, so that what the reader has of an earlier piece stands behind them. */
   @Test
   void bytesThatEndWithinALaterShapeAreRefused() {
