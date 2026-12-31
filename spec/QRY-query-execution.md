@@ -948,7 +948,7 @@ Placing the cursor MUST NOT open a transaction or allocate.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [JsonItemPaths.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonItemPaths.java); [GetPath.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetPath.java)
-- **Verified by:** [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [JsonItemPathsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonItemPathsTest.java) (cursor moves); [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [GetPathTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/GetPathTest.java)
+- **Verified by:** [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [JsonItemPathsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonItemPathsTest.java) (cursor moves); [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [GetPathTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/GetPathTest.java); [GetPathNodeStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/sdb/trx/GetPathNodeStoreTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. A query that asks for the elements of an array in no order at all still counts from the start of the array or from the element asked last, whichever is nearer. Choice: an array ends its path with `/[]`, as named arrays already did, so that the text without its numbers is the path an index definition uses. Ending it with the array's own name or position would be shorter, but `/a` would then be the array where a definition says `/a/[]`. The path a revision diff reports is not changed.
 
@@ -1024,7 +1024,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
 | QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
-| QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest` | partial |
+| QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

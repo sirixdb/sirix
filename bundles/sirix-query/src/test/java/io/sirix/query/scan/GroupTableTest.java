@@ -41,7 +41,9 @@ final class GroupTableTest {
                 i -> "the same beginning " + i * 7 + " and the same end"), LAST_BYTE_OF_A_WORD(
                     i -> new String(new char[] {'a', 'b', 'c', 'd', 'e', 'f', (char) ('0' + (i >>> 6)),
                         (char) ('0' + (i & 63)), 't', 'a', 'i', 'l', 'e', 'n', 'd', 's'})), OF_ANY_LENGTH(
-                            i -> "x".repeat(i % 40) + i), OTHER_SCRIPTS(i -> "\u00fc\u4e2d" + (char) (0x4e00 + i));
+                            i -> "x".repeat(i % 40) + i), LAST_BYTES_OF_TWO_WORDS(
+                                i -> "abcdefg" + (char) ('0' + (i >>> 6)) + "hijklmn" + (char) ('0' + (i & 63))
+                                    + "the same end"), OTHER_SCRIPTS(i -> "\u00fc\u4e2d" + (char) (0x4e00 + i));
 
     private final IntFunction<String> key;
 

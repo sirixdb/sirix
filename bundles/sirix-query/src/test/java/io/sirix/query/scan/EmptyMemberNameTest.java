@@ -4,9 +4,16 @@
 package io.sirix.query.scan;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.brackit.query.QueryException;
+import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexType;
+import io.sirix.index.ProjectionSortedSpec;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -21,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -117,6 +125,49 @@ final class EmptyMemberNameTest {
       final long before = ProjectionIndexCatalog.servedCount();
       assertEquals(List.of("6"), QryRows.wired(fixture, named("sum(for $r in D[] where $r.c ge 20 return $r.N)", "")));
       assertTrue(ProjectionIndexCatalog.servedCount() > before, "the projection answers");
+    } finally {
+      fixture.drop();
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"/[]/[], true", "/[]/[]/[], true", "/[]/I/[], false", "/[]/P, false", "/c, false"})
+  @DisplayName("a field of a projection ends in a member, by whatever name, or in the elements of one")
+  void aProjectedFieldIsAMember(final String field, final boolean refusedAsNoMember) throws Exception {
+    final QryFixture fixture = new QryFixture(directory.resolve("fields"), DATABASE, VersioningType.FULL, null, true);
+    try {
+      fixture.store("d.jn", "[{\"\":[1,2],\"c\":10}]");
+      String refusal = "";
+      try {
+        QryRows.update(fixture, named("let $d := D let $i := jn:create-projection-index($d, '/[]', ('" + field
+            + "', '/[]/b'), ('string', 'long')) return sdb:commit($d)", ""));
+      } catch (final QueryException e) {
+        refusal = String.valueOf(e.getMessage());
+      }
+      assertEquals(refusedAsNoMember, refusal.contains("must end in an object-key step"), refusal);
+    } finally {
+      fixture.drop();
+    }
+  }
+
+  @Test
+  @DisplayName("a projection is sorted by the column of the empty name, and by a declared one only")
+  void aProjectionIsSortedByTheEmptyName() throws Exception {
+    final Path place = directory.resolve("sorted");
+    final QryFixture fixture = new QryFixture(place, DATABASE, VersioningType.FULL, null, true);
+    try {
+      fixture.store("d.jn", "[{\"\":2,\"c\":10},{\"\":1,\"c\":20}]");
+      final String create = "let $d := D let $i := jn:create-projection-index($d, '/[]', ('/[]/c', '/[]/P'), "
+          + "('long', 'long'), '%s') return sdb:commit($d)";
+      assertThrows(QueryException.class, () -> QryRows.update(fixture, named(create.formatted("/[]/x"), "")));
+      QryRows.update(fixture, named(create.formatted("/[]/P"), ""));
+      try (Database<JsonResourceSession> database = Databases.openJsonDatabase(place.resolve(DATABASE));
+          JsonResourceSession session = database.beginResourceSession("d.jn")) {
+        final IndexDef projection = session.getRtxIndexController(session.getMostRecentRevisionNumber())
+                                           .getIndexes()
+                                           .getIndexDef(0, IndexType.PROJECTION);
+        assertEquals(new ProjectionSortedSpec(List.of(1)), projection.getProjectionSortedSpec());
+      }
     } finally {
       fixture.drop();
     }

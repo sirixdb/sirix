@@ -446,14 +446,16 @@ public final class CreateProjectionIndex extends AbstractFunction {
   /** Whether the last step in front of the trailing array layers names a member, by whatever name. */
   private static boolean endsInMember(final Path<QNm> fieldPath) {
     final List<Step<QNm>> steps = fieldPath.steps();
-    int last = steps.size() - 1;
-    while (last >= 0 && steps.get(last).getAxis() == Axis.CHILD_ARRAY) {
-      last--;
+    for (int i = steps.size() - 1; i >= 0; i--) {
+      final Axis axis = steps.get(i).getAxis();
+      if (axis != Axis.CHILD_ARRAY) {
+        return switch (axis) {
+          case CHILD, CHILD_OBJECT_FIELD, DESC, DESC_OBJECT_FIELD -> true;
+          default -> false;
+        };
+      }
     }
-    return last >= 0 && switch (steps.get(last).getAxis()) {
-      case CHILD, CHILD_OBJECT_FIELD, DESC, DESC_OBJECT_FIELD -> true;
-      default -> false;
-    };
+    return false;
   }
 
   /** Column name = the final object-key step of the (canonical) field path. */

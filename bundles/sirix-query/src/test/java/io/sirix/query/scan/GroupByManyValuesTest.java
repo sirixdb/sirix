@@ -103,6 +103,36 @@ final class GroupByManyValuesTest {
     assertEquals(QryRows.interpreter(fixture, countByText()), QryRows.wired(fixture, countByText()));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"1", "true", "null", "1.5", "\"1\"", "\"\"", "1,\"in\":{\"t\":\"1\"}", "\"1\",\"in\":{\"t\":1}",
+      "true,\"in\":{\"t\":\"true\"}"})
+  @Verifies("QRY-206")
+  @DisplayName("a value of another type is no text, with a path summary and without one")
+  void valuesOfOtherTypesAreNoTexts(final String value) throws Exception {
+    for (final boolean summary : new boolean[] {true, false}) {
+      final Path place = dir.resolve("types-" + summary);
+      final QryFixture types = new QryFixture(place, "qry-types", VersioningType.SLIDING_SNAPSHOT, null, summary);
+      try {
+        final String odd = "{\"t\":" + value + "}";
+        int number = 0;
+        // The kind of the first value chooses the way through the pages, so each order is one of its own.
+        for (final String records : List.of(odd + "," + odd, odd + ",{\"t\":\"a\"}", "{\"t\":\"a\"}," + odd,
+            "{\"t\":\"1\"}," + odd, "{\"t\":\"a\"}," + odd + ",{\"t\":\"1\"}")) {
+          final String resource = "types-" + number++ + ".jn";
+          types.store(resource, "[" + records + "]");
+          for (final String query : List.of(
+              "for $r in SRC let $t := $r.t group by $t return {\"t\": $t, \"count\": count($r)}",
+              "count(distinct-values(for $r in SRC return $r.t))")) {
+            final String asked = query.replace(QryFixture.SRC, types.src(resource));
+            assertEquals(QryRows.interpreter(types, asked), QryRows.wired(types, asked), records + " " + summary);
+          }
+        }
+      } finally {
+        types.drop();
+      }
+    }
+  }
+
   @Test
   @Verifies("QRY-206")
   @DisplayName("a projection index answers for many distinct values")

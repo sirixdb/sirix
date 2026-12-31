@@ -1617,7 +1617,7 @@ tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
-tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+tests = ["io.sirix.query.JsonIntegrationTest", "io.sirix.query.scan.EmptyMemberNameTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreatePathIndex"
@@ -1654,6 +1654,7 @@ tests = [
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetPath"
 tests = [
+  "io.sirix.query.function.sdb.trx.GetPathNodeStoreTest",
   "io.sirix.query.function.sdb.trx.GetPathTest",
   "io.sirix.query.scan.StoredItemPositionTest",
 ]
@@ -1744,3 +1745,7 @@ tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest"]
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexMetadata"
 tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.SirixValidTimeScanExpr"
+tests = ["io.sirix.query.budget.TemporalAggregateSourceWorkBudgetTest"]
