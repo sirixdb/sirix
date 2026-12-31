@@ -4128,3 +4128,31 @@ justification = """TXN-921: a named object or array copied to a place for values
 kind that the choice yields goes to validateCopyPosition alone. That method refuses the document and the
 unknown kind, asks whether the kind has a name, and nothing else of it, so OBJECT and ARRAY get the same
 answer at every place. JsonResourceCopy makes the copy from the kind of the source, not from this one."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Layout"
+method = "lengths"
+descriptor = "(Ljava/lang/foreign/MemorySegment;I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f065e0b3ba802de0dd27bea26572e8c98b7d7a0e"
+justification = """FMT-601: the lengths of a lent chunk, read as those of an array. beyond <= 0 becomes < 0, which
+differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals start, so the
+mutant loads the same word and shifts it by 0. The result is the same after one load in either form."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Builder"
+method = "mergeOpened"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateParts$Part;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f065e0b3ba802de0dd27bea26572e8c98b7d7a0e"
+justification = """FMT-601: endpointCount > 1 becomes >= 1, which differs only for a part with exactly one endpoint. No
+writer stores one: every change adds at its start and takes the same away at its later end, and an
+endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
+endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
+the mutant allocates one row that it does not read, once for the part."""
