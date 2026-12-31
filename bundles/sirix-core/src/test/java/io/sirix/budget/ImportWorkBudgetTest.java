@@ -1,10 +1,10 @@
 package io.sirix.budget;
 
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
-import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.diff.importing.ImportFixture;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -81,7 +81,8 @@ final class ImportWorkBudgetTest {
     final Calls calls = new Calls();
     if (xml) {
       ImportFixture.xml(directory, VersioningType.SLIDING_SNAPSHOT, stored, imported,
-          writer -> calls.count(XmlNodeTrx.class, writer), reader -> calls.count(XmlNodeReadOnlyTrx.class, reader));
+          writer -> calls.count(InternalXmlNodeTrx.class, (InternalXmlNodeTrx) writer),
+          reader -> calls.count(XmlNodeReadOnlyTrx.class, reader));
     } else {
       ImportFixture.json(directory, VersioningType.SLIDING_SNAPSHOT, stored, imported,
           writer -> calls.count(JsonNodeTrx.class, writer), reader -> calls.count(JsonNodeReadOnlyTrx.class, reader));
