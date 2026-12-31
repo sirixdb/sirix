@@ -1503,6 +1503,57 @@ final class TemporalAggregatePartFormatConformanceTest {
   }
 
   /**
+   * A reader answers every point for itself: not what it had collected for a point that was refused,
+   * or that asked for no extrema, reaches the next one.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aPointLeavesNothingForTheNextOneOfItsReader() {
+    final List<Lane> lanes = List.of(ALL);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final byte[] small =
+        TemporalAggregatePartImage.of(8, lanes, List.of(new Change(10, 20, List.of(-7L), 1)), true).encode();
+    final byte[] middle =
+        TemporalAggregatePartImage.of(8, lanes, List.of(new Change(10, 20, List.of(50L), 1)), true).encode();
+    final byte[] large =
+        TemporalAggregatePartImage.of(8, lanes, List.of(new Change(10, 20, List.of(700L), 1)), true).encode();
+    final long all = -1L;
+    final TemporalAggregateParts.PointReader reader = parts.reader(store(small, middle, large, new byte[20]));
+    assertOnlyFifty(reader);
+    assertEquals(700, reader.point(new long[] {1, 3}, 15).max(0));
+    assertOnlyFifty(reader);
+    assertThrows(IllegalStateException.class, () -> reader.point(new long[] {1, 3, 4}, 15));
+    assertOnlyFifty(reader);
+
+    final TemporalAggregateParts.SummaryBuilder more = parts.summaryBuilder();
+    more.add(10, 20, new long[] {-9}, 1, 1);
+    more.add(12, 20, new long[] {900}, 1, 1);
+    assertEquals(3, reader.point(new long[] {2}, 15, more.snapshot(), all, all, 0).count());
+    assertOnlyFifty(reader);
+
+    // It adds one record and takes away three, where the part has one.
+    final TemporalAggregateParts.SummaryBuilder less = parts.summaryBuilder();
+    less.add(10, 20, new long[] {-9}, 1, 1);
+    for (long value = 900; value < 903; value++) {
+      less.add(12, 20, new long[] {value}, 1, -1);
+    }
+    for (final long extremes : new long[] {0, all}) {
+      assertThrows(IllegalStateException.class,
+          () -> reader.point(new long[] {2}, 15, less.snapshot(), all, all, extremes));
+      assertOnlyFifty(reader);
+    }
+  }
+
+  private static void assertOnlyFifty(final TemporalAggregateParts.PointReader reader) {
+    final AggregateSummary answer = reader.point(new long[] {2}, 15);
+    assertEquals(1, answer.count());
+    assertEquals(1, answer.present(0));
+    assertEquals(50, answer.sumLongExact(0));
+    assertEquals(50, answer.min(0));
+    assertEquals(50, answer.max(0));
+  }
+
+  /**
    * A length above 8 with as many bytes as it says. A read checks every length first, also that of a
    * number it was not asked for.
    */

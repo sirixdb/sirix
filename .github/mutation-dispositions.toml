@@ -64,20 +64,6 @@ checked_at = "4d916091eedce88e0b027528ed847ba54a6db9c2"
 justification = """contentEnd is -1, or the end of the last record or the offset of the bracket that closes the array.
 Both lie behind the opening bracket, so it is never 0, the one value for which the two differ."""
 
-[[mutant]]
-class = "io.sirix.access.trx.node.xml.XmlDeweyIDManager"
-method = "persistUpdatedRecord"
-descriptor = "(Lio/sirix/node/interfaces/DataRecord;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [28]
-description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
-kind = "equivalent"
-checked_at = "dfd145f83998028ac6b9ac3849fdace9ba4b6c76"
-justification = """The record comes from prepareRecordForModification. When it is not bound to the bytes of its page
-(those return before the call), that method took it from the record table of the modified page or put it there,
-so the call stores the same object in the same slot. XmlMovedSubtreeDeweyIDsTest reaches the call with a text
-longer than a page and reads every ID after reopening; without the call it reads the same."""
-
 # REST-309/310: individually reviewed identities from PR #1552's complete PIT report.
 [[mutant]]
 class = "io.sirix.service.json.serialize.DiffReadWork"
@@ -4185,3 +4171,31 @@ justification = """FMT-605: only a field of no bits starts at the end of its chu
 first < size becomes <=, which differs only there. The mutant then loads the last word of the chunk, and
 the mask of a field of no bits makes it 0, the answer without the load. At this one place the mutant
 makes one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
+method = "replaceNode"
+descriptor = "(Lio/sirix/api/xml/XmlNodeReadOnlyTrx;)Lio/sirix/api/xml/XmlNodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [154]
+description = "removed call to io/sirix/access/trx/node/xml/XmlNodeTrxImpl::checkName"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """TXN-921: the name comes from the cursor of a reader that stands on a stored namespace. Every stored
+namespace name passed the same checkName: insertNamespace and setName, the only two calls that store
+one, ask it before they store. So the check never refuses here, and without it insertNamespace asks it
+once more behind the removal. Answers and stored bytes are the same, with one test less."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
+method = "copyNodeWithKey"
+descriptor = "(Lio/sirix/api/json/JsonNodeReadOnlyTrx;Lio/sirix/service/InsertPosition;)Lio/sirix/api/json/JsonNodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [131]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "6504635abb140023ee884f105478c004e3496883"
+justification = """TXN-921: a named object or array copied to a place for values is judged as a value without a name. The
+kind that the choice yields goes to validateCopyPosition alone. That method refuses the document and the
+unknown kind, asks whether the kind has a name, and nothing else of it, so OBJECT and ARRAY get the same
+answer at every place. JsonResourceCopy makes the copy from the kind of the source, not from this one."""

@@ -73,6 +73,48 @@ final class AggregateSummaryTest {
     assertEquals(7, maximum[0]);
   }
 
+  /**
+   * Each lane is merged by itself, in place and in a table, and its sum is the exact sum of the two.
+   */
+  @Test
+  void mergingAddsEveryLaneExactly() {
+    final BigInteger[] values = {BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE.negate(),
+        BigInteger.valueOf(Long.MAX_VALUE), BigInteger.valueOf(Long.MIN_VALUE), BigInteger.ONE.shiftLeft(64),
+        BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE), BigInteger.valueOf(-3).shiftLeft(70)};
+    for (int lanes = 1; lanes <= 16; lanes++) {
+      for (int shift = 0; shift < values.length; shift++) {
+        final AggregateSummary merged = lanes(lanes, 1, 0, values);
+        final AggregateSummary added = lanes(lanes, 100, shift, values);
+        final AggregateSummary.Table table = new AggregateSummary.Table(lanes, 1);
+        table.append(merged);
+        table.add(0, added);
+        merged.add(added);
+        final AggregateSummary row = new AggregateSummary(lanes);
+        table.read(0, row);
+        assertEquals(101, merged.count());
+        assertEquals(101, row.count());
+        for (int lane = 0; lane < lanes; lane++) {
+          final String context = lanes + " lanes, shift " + shift + ", lane " + lane;
+          assertEquals(101 + 2 * lane, merged.present(lane), context);
+          assertEquals(values[lane % values.length].add(values[(lane + shift) % values.length]), merged.sum(lane),
+              context);
+          assertEquals(1 - lane, merged.min(lane), context);
+          assertEquals(100 + lane, merged.max(lane), context);
+          assertEquals(values[(lane + shift) % values.length], added.sum(lane), context);
+          final BigInteger sum = merged.sum(lane);
+          assertEquals(sum.bitLength() < Long.SIZE, merged.sumFitsLong(lane), context);
+          if (merged.sumFitsLong(lane)) {
+            assertEquals(sum.longValueExact(), merged.sumLongExact(lane), context);
+          }
+          assertEquals(merged.present(lane), row.present(lane), context);
+          assertEquals(sum, row.sum(lane), context);
+          assertEquals(merged.min(lane), row.min(lane), context);
+          assertEquals(merged.max(lane), row.max(lane), context);
+        }
+      }
+    }
+  }
+
   @Test
   void tableCopiesRowsAndSupportsGrowthAndMergingWithoutEscapingState() {
     final AggregateSummary.Table table = new AggregateSummary.Table(1, 0);
@@ -134,6 +176,22 @@ final class AggregateSummaryTest {
     wide.read(0, destination);
     assertEquals(Long.MAX_VALUE, destination.min(15));
     assertEquals(Long.MIN_VALUE, destination.max(15));
+  }
+
+  private static AggregateSummary lanes(final int lanes, final int base, final int shift, final BigInteger[] values) {
+    final long[] sums = new long[1 + 3 * lanes];
+    final long[] minimum = new long[lanes];
+    final long[] maximum = new long[lanes];
+    sums[0] = base;
+    for (int lane = 0; lane < lanes; lane++) {
+      final BigInteger value = values[(lane + shift) % values.length];
+      sums[1 + 3 * lane] = base + lane;
+      sums[2 + 3 * lane] = value.longValue();
+      sums[3 + 3 * lane] = value.shiftRight(64).longValue();
+      minimum[lane] = base - lane;
+      maximum[lane] = base + lane;
+    }
+    return summary(sums, minimum, maximum);
   }
 
   private static AggregateSummary summary(final long[] sums, final long[] minimum, final long[] maximum) {

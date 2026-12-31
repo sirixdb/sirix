@@ -4,6 +4,7 @@
 package io.sirix.access.trx.node;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -33,7 +34,7 @@ import io.sirix.settings.Fixed;
 import io.sirix.spec.Verifies;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -66,7 +67,7 @@ final class MutationAdmissionTest {
   }
 
   record XmlCall(String name, Effect effect, Consumer<XmlNodeTrx> position,
-      BiConsumer<XmlNodeTrx, XmlNodeReadOnlyTrx> action) {
+      BiFunction<XmlNodeTrx, XmlNodeReadOnlyTrx, XmlNodeTrx> action) {
     @Override
     public String toString() {
       return name;
@@ -74,7 +75,7 @@ final class MutationAdmissionTest {
   }
 
   record JsonCall(String name, Effect effect, Consumer<JsonNodeTrx> position,
-      BiConsumer<JsonNodeTrx, JsonNodeReadOnlyTrx> action) {
+      BiFunction<JsonNodeTrx, JsonNodeReadOnlyTrx, JsonNodeTrx> action) {
     @Override
     public String toString() {
       return name;
@@ -114,22 +115,22 @@ final class MutationAdmissionTest {
   }
 
   private static XmlCall xml(final String name, final Consumer<XmlNodeTrx> position,
-      final BiConsumer<XmlNodeTrx, XmlNodeReadOnlyTrx> action) {
+      final BiFunction<XmlNodeTrx, XmlNodeReadOnlyTrx, XmlNodeTrx> action) {
     return new XmlCall(name, Effect.CHANGE, position, action);
   }
 
   private static XmlCall xml(final String name, final Effect effect, final Consumer<XmlNodeTrx> position,
-      final BiConsumer<XmlNodeTrx, XmlNodeReadOnlyTrx> action) {
+      final BiFunction<XmlNodeTrx, XmlNodeReadOnlyTrx, XmlNodeTrx> action) {
     return new XmlCall(name, effect, position, action);
   }
 
   private static JsonCall json(final String name, final Consumer<JsonNodeTrx> position,
-      final BiConsumer<JsonNodeTrx, JsonNodeReadOnlyTrx> action) {
+      final BiFunction<JsonNodeTrx, JsonNodeReadOnlyTrx, JsonNodeTrx> action) {
     return new JsonCall(name, Effect.CHANGE, position, action);
   }
 
   private static JsonCall json(final String name, final Effect effect, final Consumer<JsonNodeTrx> position,
-      final BiConsumer<JsonNodeTrx, JsonNodeReadOnlyTrx> action) {
+      final BiFunction<JsonNodeTrx, JsonNodeReadOnlyTrx, JsonNodeTrx> action) {
     return new JsonCall(name, effect, position, action);
   }
 
@@ -162,13 +163,13 @@ final class MutationAdmissionTest {
             (w, r) -> w.insertSubtreeAsRightSibling(XmlShredder.createStringReader("<x/>"), XmlNodeTrx.Commit.No)),
         xml("copy first", d, (w, r) -> {
           go(r, 0, 1);
-          w.copySubtreeAsFirstChild(r);
+          return w.copySubtreeAsFirstChild(r);
         }), xml("copy left", d, (w, r) -> {
           go(r, 0, 1);
-          w.copySubtreeAsLeftSibling(r);
+          return w.copySubtreeAsLeftSibling(r);
         }), xml("copy right", d, (w, r) -> {
           go(r, 0, 1);
-          w.copySubtreeAsRightSibling(r);
+          return w.copySubtreeAsRightSibling(r);
         }), xml("move first", d, (w, r) -> w.moveSubtreeToFirstChild(key(r, 0, 3))),
         xml("move left", d, (w, r) -> w.moveSubtreeToLeftSibling(key(r, 0, 3))),
         xml("move left of the first", w -> go(w, 0, 0), (w, r) -> w.moveSubtreeToLeftSibling(key(r, 0, 3))),
@@ -187,20 +188,20 @@ final class MutationAdmissionTest {
             (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x><y/></x>"))),
         xml("replace element by element", Effect.COMPOUND, d, (w, r) -> {
           go(r, 0, 0);
-          w.replaceNode(r);
+          return w.replaceNode(r);
         }), xml("replace element by comment", Effect.COMPOUND, d, (w, r) -> {
           go(r, 0, 2);
-          w.replaceNode(r);
+          return w.replaceNode(r);
         }), xml("replace first element by instruction", Effect.COMPOUND, w -> go(w, 0, 0), (w, r) -> {
           go(r, 0, 4);
-          w.replaceNode(r);
+          return w.replaceNode(r);
         }), xml("replace text by text", Effect.COMPOUND, w -> go(w, 0, 0, 0), (w, r) -> {
           go(r, 0, 5, 0);
-          w.replaceNode(r);
+          return w.replaceNode(r);
         }), xml("replace attribute by attribute", Effect.COMPOUND, attribute, (w, r) -> {
           go(r, 0, 3);
           assertTrue(r.moveToAttribute(0));
-          w.replaceNode(r);
+          return w.replaceNode(r);
         }), xml("replace attribute", Effect.COMPOUND, attribute,
             (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(name, "v")));
   }
@@ -256,13 +257,13 @@ final class MutationAdmissionTest {
             JsonNodeTrx.Commit.NO)),
         json("copy first", array, (w, r) -> {
           go(r, 0, 1);
-          w.copySubtreeAsFirstChild(r);
+          return w.copySubtreeAsFirstChild(r);
         }), json("copy left", item, (w, r) -> {
           go(r, 0, 1);
-          w.copySubtreeAsLeftSibling(r);
+          return w.copySubtreeAsLeftSibling(r);
         }), json("copy right", item, (w, r) -> {
           go(r, 0, 1);
-          w.copySubtreeAsRightSibling(r);
+          return w.copySubtreeAsRightSibling(r);
         }), json("move first", array, (w, r) -> w.moveSubtreeToFirstChild(key(r, 0, 3))),
         json("move left", item, (w, r) -> w.moveSubtreeToLeftSibling(key(r, 0, 0))),
         json("move left of the first", w -> go(w, 0, 0), (w, r) -> w.moveSubtreeToLeftSibling(key(r, 0, 3))),
@@ -380,12 +381,12 @@ final class MutationAdmissionTest {
     withXml(-1, (session, writer, source) -> {
       call.position.accept(writer);
       final State before = State.of(writer);
-      refuse(writer, () -> call.action.accept(writer, source));
+      refuse(writer, () -> assertSame(writer, call.action.apply(writer, source)));
       assertEquals(before, State.of(writer));
 
       writer.rollback();
       call.position.accept(writer);
-      call.action.accept(writer, source);
+      assertSame(writer, call.action.apply(writer, source));
       writer.commit();
     });
   }
@@ -414,12 +415,12 @@ final class MutationAdmissionTest {
     withJson(-1, (session, writer, source) -> {
       call.position.accept(writer);
       final State before = State.of(writer);
-      refuse(writer, () -> call.action.accept(writer, source));
+      refuse(writer, () -> assertSame(writer, call.action.apply(writer, source)));
       assertEquals(before, State.of(writer));
 
       writer.rollback();
       call.position.accept(writer);
-      call.action.accept(writer, source);
+      assertSame(writer, call.action.apply(writer, source));
       writer.commit();
     });
   }
@@ -436,7 +437,7 @@ final class MutationAdmissionTest {
       final int revision = session.getMostRecentRevisionNumber();
       call.position.accept(writer);
       final long sequence = writer.getMutationSequence();
-      call.action.accept(writer, source);
+      assertSame(writer, call.action.apply(writer, source));
       final String after = dump(writer);
       assertEquals(call.effect != Effect.NOTHING, writer.getMutationSequence() > sequence);
       if (call.effect == Effect.CHANGE) {
@@ -470,7 +471,7 @@ final class MutationAdmissionTest {
       final int revision = session.getMostRecentRevisionNumber();
       call.position.accept(writer);
       final long sequence = writer.getMutationSequence();
-      call.action.accept(writer, source);
+      assertSame(writer, call.action.apply(writer, source));
       final String after = dump(writer);
       assertEquals(call.effect != Effect.NOTHING, writer.getMutationSequence() > sequence);
       if (call.effect == Effect.CHANGE) {
