@@ -31,6 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * JAPI-304 clause 6: whether the document has a root element is asked for an element at the top
  * level and for no other one. A top level of many comments makes the question expensive, so an edit
  * below the root element that asked it would read more pages there than in a document without them.
+ * The suite runs in the lane without a top compilation tier: escape analysis removes an allocation
+ * in one of the two compared documents and not in the other, which says nothing about the rule.
  */
 @Isolated
 @Verifies(value = "JAPI-304", kind = "budget")
@@ -38,7 +40,10 @@ final class XmlRootElementGuardBudgetTest {
 
   private static final int COMMENTS = 300;
   private static final int EDITS = 512;
-  private static final int WARM_UPS = 6;
+
+  /** Not measured: the first pass of a transaction allocates another number of bytes. */
+  private static final int WARM_UPS = 2;
+  private static final int MEASURED = 4;
   private static final QNm NAME = new QNm("n");
 
   /** The edits below the root element; each leaves the cursor on the element it is about. */
@@ -146,12 +151,15 @@ final class XmlRootElementGuardBudgetTest {
     open("bytes" + comments, comments, (writer, root) -> {
       final long child = writer.insertElementAsFirstChild(NAME).getNodeKey();
       final long other = writer.insertElementAsRightSibling(NAME).getNodeKey();
-      for (int pass = 0; pass < WARM_UPS; pass++) {
+      for (int pass = 0; pass < WARM_UPS + MEASURED; pass++) {
         final long before = counter.getThreadAllocatedBytes(thread);
         for (int i = 0; i < EDITS; i++) {
           edit.run(writer, root, child, other);
         }
-        bytes[0] = Math.min(bytes[0], counter.getThreadAllocatedBytes(thread) - before);
+        final long used = counter.getThreadAllocatedBytes(thread) - before;
+        if (pass >= WARM_UPS) {
+          bytes[0] = Math.min(bytes[0], used);
+        }
       }
     });
     return bytes[0];

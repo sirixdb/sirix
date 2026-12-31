@@ -427,6 +427,8 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
     filter {
         // Paired HOT puts must not count one-off top-tier compile-request allocations.
         includeTestsMatching 'io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest'
+        // Its two documents are compared in bytes: escape analysis must not differ between them.
+        includeTestsMatching 'io.sirix.budget.XmlRootElementGuardBudgetTest'
         includeTestsMatching 'io.sirix.budget.ZeroAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DeweyIdAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.DiffReadWorkObservationAllocationTest'
@@ -813,6 +815,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
     exclude 'io/sirix/index/hot/HOTCommitAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/HotWriterLeafRetentionAllocationBudgetTest*.class'
+    exclude 'io/sirix/budget/XmlRootElementGuardBudgetTest*.class'
     exclude 'io/sirix/budget/HOTBoundSeekAllocationBudgetTest*.class'
     exclude 'io/sirix/index/name/NameIndexRecheckAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
