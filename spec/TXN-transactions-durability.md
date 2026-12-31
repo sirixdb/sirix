@@ -1404,7 +1404,7 @@ called and what a caller has to do about it is TXN-305, TXN-307 and TXN-705.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PreCommitHook.java](../bundles/sirix-core/src/main/java/io/sirix/api/PreCommitHook.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`commitInternal`; [DatabaseHandle.java](../bundles/sirix-core/src/main/java/io/sirix/access/DatabaseHandle.java):`close`; [AbstractResourceSession.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractResourceSession.java):`close`
-- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`preHookVetoRemainsSynchronousAndRetryable`, `allLifecycleEntryPointsRejectCallbackReentry`, `timedCommitResumesAfterTemporaryAdmissionRefusal`
+- **Verified by:** [DatabaseNotificationLifecycleTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DatabaseNotificationLifecycleTest.java):`preHookVetoRemainsSynchronousAndRetryable`, `allLifecycleEntryPointsRejectCallbackReentry`, `timedCommitResumesAfterTemporaryAdmissionRefusal`; [PreCommitHookChangesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/PreCommitHookChangesTest.java): a change of a record is not permitted, and an import that commits by itself stays as it is
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Synchronous veto, callback guards and skipped scheduled ticks have source-mapped regressions. Full default-CI conformance is not asserted here.
 

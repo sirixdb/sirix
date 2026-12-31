@@ -1241,7 +1241,7 @@ The scans were written before the packed columns, and the packed columns before 
 ### For the sessions whose branches are part of this one
 
 This branch puts the row form together as one change. It has the reader (`464892f9d`), the packed columns (`c03ce3c20`), the scans (`8d3dfe0fe`), the
-joined format with main (`43d70d7c9`), the storage base (`ce77744c8`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
+joined format with main (`43d70d7c9`), the storage base (`6504635ab`, see [STORAGE_BASE.md](STORAGE_BASE.md)) and the lean lookup of pages (`ce6dd39de`). Whoever goes on with one of them takes this branch first. What is different here:
 
 - **Reader.** Its tables of counts stand; those of the writer for the same reads are gone. The test of the slot lookup that no longer exists was not taken over.
 - **Scans.** The requirement of the scans is FMT-279 here; its number on the branch belongs to the value page. `RowLanes.textsOfPage` opens packed columns:
@@ -1574,7 +1574,7 @@ stay, and each entry names the rule that needs it.
 
 Mutants that change nothing that can be observed have an entry with the reason in
 [`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the
-lane of a pull request can confirm them. An entry that came with the storage base, for `XmlDeweyIDManager.persistUpdatedRecord`, is deleted here: #1738 removed the method.
+lane of a pull request can confirm them.
 
 ### Mutants of the writer
 
