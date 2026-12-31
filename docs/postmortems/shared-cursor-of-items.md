@@ -27,5 +27,8 @@
   or the session. The valid-time scan does so for every row.
 - Fix: `getTrxUnpositioned()` gives the transaction without moving it, and those callers use it. `getTrx()` keeps
   placing the cursor, so that a caller that does not choose gets the right answer.
+- The budgets of the valid-time slice and of the temporal aggregate watch the reader through a mocked item. They
+  hand the watched reader out by both methods now; otherwise their upper bounds hold because nothing is seen. Their
+  lower bounds showed it.
 - Why it was missed: the repair was checked with the tests of the functions it changed, not with the budget package.
 - Lesson: a getter that begins to do work is a change to all of its callers; run the budget tests of the module.

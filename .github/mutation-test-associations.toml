@@ -212,7 +212,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedLookupTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
@@ -1068,7 +1068,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 # QRY-801: a document read refuses a resolved empty revision instead of dereferencing nothing.
 [[association]]
 class = "io.sirix.query.function.jn.diff.Diff"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.diff.DiffTest", "io.sirix.query.function.jn.diff.JsonDiffFunctionPropertyTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.jn.diff.DiffTest", "io.sirix.query.function.jn.diff.JsonDiffFunctionPropertyTest", "io.sirix.query.function.jn.diff.DiffReaderReleaseTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.diff.Diff"
@@ -1340,7 +1340,7 @@ tests = ["io.sirix.page.pax.HeapBitsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.TemporalAggregateRoute"
-tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest", "io.sirix.query.TemporalAggregateSingleFunctionTest", "io.sirix.query.TemporalAggregateDerivedLagTest"]
+tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest", "io.sirix.query.TemporalAggregateSingleFunctionTest", "io.sirix.query.TemporalAggregateDerivedLagTest", "io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwnershipTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
@@ -1529,11 +1529,11 @@ tests = ["io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.si
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidAt"
-tests = ["io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+tests = ["io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwnershipTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.OpenBitemporal"
-tests = ["io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+tests = ["io.sirix.query.function.jn.temporal.BitemporalQueryIntegrationTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwnershipTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidTimeIndexScan"
@@ -1669,11 +1669,11 @@ tests = [
 
 [[association]]
 class = "io.sirix.query.json.JsonDBObject"
-tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+tests = ["io.sirix.query.scan.StoredItemPositionTest", "io.sirix.query.json.ItemsOfSeveralRevisionsTest"]
 
 [[association]]
 class = "io.sirix.query.json.AbstractJsonDBArray"
-tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+tests = ["io.sirix.query.scan.StoredItemPositionTest", "io.sirix.query.json.ItemsOfSeveralRevisionsTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.scan.AbstractScanIndex"
@@ -1748,12 +1748,16 @@ tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixValidTimeScanExpr"
-tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexOptimizerRewriteTest", "io.sirix.query.function.jn.temporal.ValidTimeEmptySourceTest"]
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexOptimizerRewriteTest", "io.sirix.query.function.jn.temporal.ValidTimeEmptySourceTest", "io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwnershipTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidTimeKeySequence"
-tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexScanDifferentialTest", "io.sirix.query.function.jn.temporal.ValidTimeLazySliceTest"]
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexScanDifferentialTest", "io.sirix.query.function.jn.temporal.ValidTimeLazySliceTest", "io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwnershipTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.temporal.ValidTimeFilter"
 tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexScanDifferentialTest", "io.sirix.query.function.jn.temporal.ValidTimeLazySliceTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.RoutedGroupRequest"
+tests = ["io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwnershipTest"]
