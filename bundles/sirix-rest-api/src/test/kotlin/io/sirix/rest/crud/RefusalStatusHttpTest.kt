@@ -1,5 +1,6 @@
 package io.sirix.rest.crud
 
+import io.sirix.access.openDatabasesBelow
 import io.sirix.exception.SirixIOException
 import io.sirix.spec.Verifies
 import io.vertx.core.buffer.Buffer
@@ -165,19 +166,28 @@ internal class RefusalStatusHttpTest {
                 assertEquals(400, send(Case(HttpMethod.PUT, "/$database/$resource", "<a>[", type)).statusCode(), database)
                 assertEquals(400, send(Case(HttpMethod.POST, "/$database/r?nodeId=1&insert=asFirstChild", "<a>[", type)).statusCode(), database)
             }
+            if (database == "j") {
+                for (query in listOf("", "&format=tree", "&second-revision=9")) {
+                    send(Case(HttpMethod.GET, "/j/r/diff?first-revision=1&second-revision=2$query"))
+                }
+            }
+            assertEquals(emptySet<Path>(), openDatabasesBelow(directory), database)
             assertTrue(send(Case(HttpMethod.PUT, "/$database/new", valid, type)).statusCode() in 200..201, database)
             assertEquals(204, send(Case(HttpMethod.DELETE, "/$database")).statusCode(), database)
         }
         assertEquals("""{"databases":[]}""", listing())
     }
 
-    /** This client writes its whole request before it reads a byte, as a script that uploads a file may. */
+    /**
+     * This client writes its whole request before it reads a byte, as a script that uploads a file may. The
+     * fault is at the start, and behind more values than the import buffers.
+     */
     @Test
     @Verifies("REST-227")
     fun aClientThatWritesTheWholeBodyFirstSeesTheRefusal() = runBlocking {
         OfflineRestServer.withHttp(directory) { _, port -> withContext(Dispatchers.IO) {
-            val body = ("[1] [" + "1,".repeat(8_000_000) + "1]").toByteArray()
-            Socket(CommitMetadataSupport.HOST, port).use { socket ->
+            for (first in listOf("[1]", "[" + "1,".repeat(400_000) + "1]")) Socket(CommitMetadataSupport.HOST, port).use { socket ->
+                val body = ("$first [" + "1,".repeat(8_000_000) + "1]").toByteArray()
                 socket.soTimeout = 60_000
                 val head = "PUT /j/new HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: ${body.size}\r\n\r\n"
                 val written = async { runCatching { socket.getOutputStream().run { write(head.toByteArray()); write(body); flush() } } }

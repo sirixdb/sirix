@@ -192,6 +192,33 @@ class RestMethodParityTest {
         }
     }
 
+    /** The element arrives where the mode puts it: below, before, behind or in place of `<a>`. */
+    @Test
+    @Verifies("REST-223")
+    fun everyInsertedElementIsReadBackAtItsPlace() = runBlocking {
+        val format = WriteFormat.XML
+        val a = "<a><x/></a>"
+        OfflineRestServer.withHttp(directory) { client, port ->
+            var row = 0
+            for (payload in format.payloads) {
+                val expected = mapOf(
+                    "asFirstChild" to "<r><a>$payload<x/></a><b/></r>", "asLeftSibling" to "<r>$payload$a<b/></r>",
+                    "asRightSibling" to "<r>$a$payload<b/></r>", "replace" to "<r>$payload<b/></r>", null to "<r>$payload<b/></r>"
+                )
+                assertEquals(expected.keys, format.modes.toSet())
+                for ((mode, document) in expected) {
+                    val path = "/db/v${row++}"
+                    CommitMetadataSupport.create(client, port, format, path, "")
+                    val written = CommitMetadataSupport.update(client, port, format, path, mode, "", payload)
+                    assertEquals(200, written.statusCode(), "$mode $payload: ${written.bodyAsString()}")
+                    val stored = client.get(port, HOST, path).putHeader("Accept", format.contentType).send().coAwait()
+                    val answer = stored.bodyAsString()!!.replace(Regex("\\s+rest:id=\"\\d+\"|\\n\\s*"), "")
+                    assertTrue(document in answer, "$mode $payload: expected $document in $answer")
+                }
+            }
+        }
+    }
+
     /** A writer that commits automatically would publish parts of a subtree of this size. */
     @ParameterizedTest(name = "{0}")
     @EnumSource(WriteFormat::class)

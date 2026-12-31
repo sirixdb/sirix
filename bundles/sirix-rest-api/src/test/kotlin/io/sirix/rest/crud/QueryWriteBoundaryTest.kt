@@ -19,7 +19,9 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.mockito.Mockito
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.HexFormat
 
 /**
  * REST-226: a change that asks for no right of its own, as a function added later may forget to, is
@@ -44,6 +46,13 @@ class QueryWriteBoundaryTest {
     }
 
     private fun remove(path: Path, resource: String) = Databases.openJsonDatabase(path).use { it.removeResource(resource) }
+
+    /** The files below [path] with their contents, the settings of the database among them. */
+    private fun files(path: Path): Map<String, String> = Files.walk(path).use { found ->
+        found.filter(Files::isRegularFile).toList().associate { file ->
+            file.toString() to HexFormat.of().formatHex(Files.readAllBytes(file))
+        }
+    }
 
     /** Runs [block] as one query of a caller with [roles]. */
     private fun query(vararg roles: String, ifMatch: String? = null, addressed: JsonResourceSession? = null, block: () -> Unit) {
@@ -104,7 +113,9 @@ class QueryWriteBoundaryTest {
         Databases.openJsonDatabase(foreign).use { database ->
             database.beginResourceSession("r").use { session ->
                 query("create", "modify", "delete", ifMatch = "*", addressed = session) {
+                    val before = files(foreign)
                     refused(409) { database.createResource(ResourceConfiguration.newBuilder("new").build()) }
+                    assertEquals(before, files(foreign), "a refused creation leaves every file as it was")
                     refused(409) { database(directory.resolve("new")) }
                     refused(409) { Databases.removeDatabase(foreign) }
                 }
