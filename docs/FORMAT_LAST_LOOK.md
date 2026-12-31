@@ -181,9 +181,9 @@ FMT-227 tells a later release to take "the next one". **Change:** one table each
 |---|---|---|---|
 | K1 | A region kind that the reader does not know is stepped over, not refused | FMT-245, clause 4; region table of a record page | Tried with every kind. If the records had left their values to the region, the read is refused ("elides a number the page has no region for"); if not, the answer is the same. No wrong answer. But the table of FMT-403 does not list it; sentence G9 does |
 | K2 | The length word of a frame and the zeros between frames have no checksum | 4 bytes in front of each page | a changed length gives other bytes to the checksum of the parent, so it is found; the zeros carry nothing |
-| K3 | Links that form a circle in undamaged pages | any link of a record | a walk of the document does not end: 217 of about 23,000 changed bytes. Needs a faulty writer, since a checksum stops damage. A check for each step would cost every read |
+| K3 | Links that form a circle in undamaged pages | any link of a record | a walk of the document does not end: 217 of 23,560 changed bytes. Needs a faulty writer, since a checksum stops damage. A check for each step would cost every read |
 | K4 | 8 bytes of salt, zero by default | bytes 33 to 40 of a record page | specified (FMT-206). A value that is not zero is no fault, so nothing can be refused |
-| K5 | A page of node identifiers is written again by commits that do not change it | page kind 11, 28 bytes; 544 of 705 equal to the one before | its height says 1, though its only child is a record page. Costs 40 bytes a commit |
+| K5 | A page of node identifiers is written again by commits that do not change it | page kind 11, 28 bytes; 544 of 705 equal to the one before | its height says 1, though its only child is a record page. Costs 32 bytes a commit |
 | K6 | Whole pages written again with the same bytes but for their references | name page 312 of 2,410, path summary 873 of 2,592, value and path indexes about 22 % | bytes per commit, not a fault of the format: a later writer may leave them out |
 | K7 | Numbers that are no integers stand in the record and in region 11 | record page | deliberate, for scans. The second copy is what a scan answers from, so a fault of the writer in one of them would show as two answers. They agreed in all 51,412 values of the corpus |
 | K8 | The key of an encrypted resource lies readable beside the data | `encryption/encryptionKey.json` | specified in CONF-113; a user may take encryption for more than it is |
@@ -311,8 +311,10 @@ there and not in an exception.
 - **Checksums.** Each page is covered by the reference that names it, the root by its revision record.
 - **Unknown values.** 162 targeted cases on `json-values`: every unknown page version, page kind,
   envelope flag and region codec that the driver read was refused with an error that names it.
-- **Changed bytes with checksums put right.** Of about 23,000, none crashed the process, and where the
-  engine gave another document it was the one the changed bytes say.
+- **Changed bytes with checksums put right.** 23,560 variants of four revisions in three stores: 9,139
+  refused, 6,782 with another answer, 217 without an end (K3), 7,422 with the same answer. The last
+  number is mostly pages the driver did not read, and the fields named in S2 and K4. I did not judge
+  each of the other answers: a changed character of a text is another text and no fault.
 - **Text files.** Checksums and member names of 176 databases.
 
 ## Not checked
@@ -326,6 +328,8 @@ there and not in an exception.
   read count as "same" in the runs, so these say nothing about them.
 - Windows, ARM, and the platform's LZ4 and Deflate against the Java ones.
 - Speed. Nothing here changes product code.
+- Mutation of the reader itself. Its test found one fault of the reader: it did not compare a revision
+  root with the hash in its revision record. It does now, and all stores were read again.
 
 ## Choices a maintainer could take differently
 

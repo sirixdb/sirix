@@ -55,11 +55,14 @@ class StoreTest(unittest.TestCase):
         raw[offset] ^= bit
         file.write_bytes(raw)
 
-    # @Verifies("FMT-102", "FMT-103", "FMT-201")
+    # @Verifies("FMT-102")
+    # @Verifies("FMT-103")
+    # @Verifies("FMT-201")
     def test_every_revision_reads_as_described(self):
         self.assertEqual(DOCUMENTS, self.documents())
 
-    # @Verifies("FMT-101", "FMT-103")
+    # @Verifies("FMT-101")
+    # @Verifies("FMT-103")
     def test_every_page_is_named_by_a_revision_and_every_other_byte_is_zero(self):
         account = Account(Resource(str(self.directory)))
         self.assertEqual([], account.unread)
