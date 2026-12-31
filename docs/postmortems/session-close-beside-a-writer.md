@@ -89,3 +89,7 @@ counted before a load gave way between two records; only loads run that code.
   `IllegalStateException` for every writer, no longer for self-committing ones only.
 - Code that takes the `StorageEngineWriter` out of a transaction and writes through it is not seen by the
   close, unless it does so inside `runLocked`. The Javadoc says so.
+- A commit callback that changes a writer waits while another thread is inside a change or a commit of
+  that writer. XML writers and those with a timed commit always did; a JSON writer went on beside the other
+  thread. Two callbacks that change each other's committing writers wait for each other without end. A
+  commit or a close from a callback is refused at once, as before (TXN-804).

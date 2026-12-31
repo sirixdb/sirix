@@ -182,8 +182,8 @@ final class DatabaseNotificationLifecycleTest {
       final AutoCloseable hold;
       if (operation.equals("resource-create")) {
         hold = MutationGate.acquireDatabase(fixture.path);
-      } else if (operation.equals("auto-commit") && writer instanceof XmlNodeTrx) {
-        // XML takes execution at mutator entry; JSON below isolates the inner commit preflight.
+      } else if (operation.equals("auto-commit")) {
+        // The change that triggers the commit is no lifecycle call and takes execution itself (TXN-506).
         hold = () -> {
         };
       } else {
