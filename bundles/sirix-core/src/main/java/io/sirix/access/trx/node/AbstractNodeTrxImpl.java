@@ -994,8 +994,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     final SirixIOException failure;
     // The part cannot pass on to its next step in here, so whoever sees it given up sees why. If the
     // outcome is unknown, the call that reports it fences the resource, and so does the part if it goes
-    // on,
-    // both in front of the close of the storage writer.
+    // on; the storage writer stays open until one of them has.
     synchronized (pending) {
       final BackgroundCommit.Step reached = pending.giveUp();
       failure = new SirixIOException("The background part of the commit of revision " + pending.revision()
@@ -1012,7 +1011,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @SuppressWarnings("java:S1181")
   private void retireAbandonedBackgroundCommit(final BackgroundCommit pending) {
     try {
-      resourceSession.requireCommitRecovery();
+      // The marker of the commit is still there: only the hardening that has ended removes it.
       resourceSession.clearPendingRevisionRoot(pending.revision());
       closeCommittingWriter(pending);
     } catch (final RuntimeException | Error failure) {
@@ -1281,9 +1280,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       failure = ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);
     }
     try {
-      if (!durable) {
-        fenceIfOutcomeUnknown(commit, requireNonNull(failure));
-      }
+      // If the outcome is unknown, this waits for the fence; see backgroundCommitFailed.
       closeCommittingWriter(commit);
     } catch (final Throwable cleanupFailure) {
       failure = ShardedPageCache.retainCleanupFailure(failure, cleanupFailure);

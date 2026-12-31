@@ -3,12 +3,15 @@
  */
 package io.sirix.access.trx.page;
 
+import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.Allocators;
+import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -136,6 +139,8 @@ final class FlushSerializerFailureTest {
           }
         }
       });
+      Databases.clearGlobalCaches();
+      final long frames = liveFrames();
       final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
       try {
         assertThrows(RuntimeException.class, () -> {
@@ -167,8 +172,20 @@ final class FlushSerializerFailureTest {
         }
       }
       assertEquals(0, inside.get());
+      Databases.clearGlobalCaches();
+      assertEquals(frames, liveFrames(), "every page of the flush has given its memory back");
       assertNextWriterCommits(session);
     }
+  }
+
+  /** The page frames in use outside the heap. */
+  private static long liveFrames() {
+    final FrameSlotAllocator allocator = (FrameSlotAllocator) Allocators.getInstance();
+    long live = 0L;
+    for (int sizeClass = 0; sizeClass < FrameSlotAllocator.SIZE_CLASSES.length; sizeClass++) {
+      live += allocator.liveSlotCount(sizeClass);
+    }
+    return live;
   }
 
   /** Whether the thread that encodes a page now fails. */

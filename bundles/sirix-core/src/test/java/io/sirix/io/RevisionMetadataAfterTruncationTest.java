@@ -39,10 +39,13 @@ final class RevisionMetadataAfterTruncationTest {
         writer.commit();
       }
       final ResourceConfiguration configuration = session.getResourceConfig();
-      try (final Reader reader = type.getInstance(configuration).createReader()) {
+      final IOStorage storage = type.getInstance(configuration);
+      try (final Reader reader = storage.createReader()) {
         final Instant kept = reader.readRevisionRootPageCommitTimestamp(2);
         final Instant removed = reader.readRevisionRootPageCommitTimestamp(4);
+        assertEquals(5, storage.getRevisionIndexHolder().get().size());
         writer.truncateTo(2);
+        assertEquals(3, storage.getRevisionIndexHolder().get().size(), "the times of revision 0 to 2");
         assertEquals(kept, reader.readRevisionRootPageCommitTimestamp(2));
         for (int revision = 3; revision <= 4; revision++) {
           final int gone = revision;

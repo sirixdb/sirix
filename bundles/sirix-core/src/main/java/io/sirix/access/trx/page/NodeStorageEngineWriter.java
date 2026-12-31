@@ -3578,40 +3578,22 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         } finally {
           // On failure mid-flight, wait out the helpers inside the serialization (their copies must
           // not leak or race the cleanup below), then release everything still open.
-          if (serialization != null) {
-            final long cleanupJoinStart = HFT_TELEMETRY_ENABLED
-                ? System.nanoTime()
-                : 0L;
-            try {
-              serialization.abandon(asyncFlushStallNanos());
-            } catch (final Throwable ignored) {
-              // The primary failure is already propagating, and the check below sees who is inside.
-            } finally {
-              if (HFT_TELEMETRY_ENABLED) {
-                serializeJoinWaitNanos += System.nanoTime() - cleanupJoinStart;
-              }
-            }
-            if (!serialization.isQuiescent()) {
-              // spec: TXN-708 clause 3 -- the helper may still put a page into its window.
-              final KeyValueLeafPage[] window = serializationWindow;
-              unfinishedWindow = window;
-              unfinishedSerialization = serialization;
-              if (window == currentWindow) {
-                currentWindow = null;
-              } else {
-                nextWindow = null;
-              }
-            }
+          final long cleanupJoinStart = HFT_TELEMETRY_ENABLED
+              ? System.nanoTime()
+              : 0L;
+          final KeyValueLeafPage[] occupied = endSerialization(serialization, serializationWindow);
+          if (HFT_TELEMETRY_ENABLED) {
+            serializeJoinWaitNanos += System.nanoTime() - cleanupJoinStart;
           }
           Throwable cleanupFailure = null;
-          if (currentWindow != null) {
+          if (currentWindow != null && currentWindow != occupied) {
             try {
               closeWindowLeftovers(currentWindow);
             } catch (final Throwable cleanup) {
               cleanupFailure = cleanup;
             }
           }
-          if (nextWindow != null) {
+          if (nextWindow != null && nextWindow != occupied) {
             try {
               closeWindowLeftovers(nextWindow);
             } catch (final Throwable cleanup) {
@@ -4170,6 +4152,34 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     });
     pass.start(SNAPSHOT_FLUSH_POOL, SNAPSHOT_FLUSH_POOL.getParallelism());
     return pass;
+  }
+
+  /**
+   * Ends the serialization that a failed flush leaves behind. {@code spec: TXN-708} clause 3
+   *
+   * @param serialization the pass that was not finished, or {@code null} if there is none
+   * @param window where it puts its pages
+   * @return the window if a helper may still put a page into it; it is then released with the writer,
+   *         and otherwise {@code null}
+   */
+  // The failure of the flush is already propagating; whether a helper is inside is what counts here.
+  @SuppressWarnings("java:S1181")
+  private KeyValueLeafPage @Nullable [] endSerialization(final @Nullable BoundedParallelPass serialization,
+      final KeyValueLeafPage @Nullable [] window) {
+    if (serialization == null) {
+      return null;
+    }
+    try {
+      serialization.abandon(asyncFlushStallNanos());
+    } catch (final Throwable stalled) {
+      LOGGER.debug("A helper of an abandoned page serialization has not left.", stalled);
+    }
+    if (serialization.isQuiescent()) {
+      return null;
+    }
+    unfinishedWindow = window;
+    unfinishedSerialization = serialization;
+    return window;
   }
 
   /**

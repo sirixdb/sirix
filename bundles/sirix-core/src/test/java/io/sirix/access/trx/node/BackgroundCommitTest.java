@@ -5,6 +5,7 @@ package io.sirix.access.trx.node;
 
 import io.sirix.access.trx.node.BackgroundCommit.Step;
 import io.sirix.access.trx.node.BackgroundCommitFixture.Outcome;
+import io.sirix.access.trx.page.CommitStallTime;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixIOException;
@@ -19,15 +20,19 @@ import org.junit.jupiter.api.Timeout.ThreadMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.MockedStatic;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -155,6 +160,57 @@ final class BackgroundCommitTest {
         candidate = 4;
       }
       store.assertReopened(outcome, candidate);
+    }
+  }
+
+  /**
+   * The background part has ended, and its slot is not free: the part gives it back in a moment, or
+   * the page writes of a commit on another thread have it. The caller waits, and nothing is given up.
+   */
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
+  void aSlotThatAnotherCommitHoldsIsWaitedFor(final Flavor flavor) throws Exception {
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, 3)) {
+      store.insertUntilPipelined(1);
+      final Semaphore slot = store.slot();
+      slot.acquire();
+      final AtomicReference<Throwable> failure = new AtomicReference<>();
+      final Thread waiting = new Thread(() -> store.wtx.awaitPendingAsyncCommit());
+      waiting.setUncaughtExceptionHandler((_, reported) -> failure.set(reported));
+      waiting.start();
+      while (waiting.isAlive() && waiting.getState() != Thread.State.TIMED_WAITING) {
+        Thread.onSpinWait();
+      }
+      slot.release();
+      waiting.join();
+      assertNull(failure.get());
+      store.insertUntilPipelined(2);
+      store.wtx.awaitPendingAsyncCommit();
+      store.assertPublished(3);
+    }
+  }
+
+  /**
+   * The other thread does not come back: the call ends with an error, and the commit before is no
+   * failure.
+   */
+  @ParameterizedTest
+  @EnumSource(Flavor.class)
+  void aSlotThatNobodyGivesBackEndsTheWait(final Flavor flavor) throws Exception {
+    try (BackgroundCommitFixture store = new BackgroundCommitFixture(flavor, VersioningType.INCREMENTAL, 3)) {
+      store.insertUntilPipelined(1);
+      final Semaphore slot = store.slot();
+      slot.acquire();
+      System.setProperty(CommitStallTime.PROPERTY, "200");
+      try {
+        assertThrows(SirixIOException.class, store.wtx::awaitPendingAsyncCommit);
+      } finally {
+        System.clearProperty(CommitStallTime.PROPERTY);
+        slot.release();
+      }
+      store.insertUntilPipelined(2);
+      store.wtx.awaitPendingAsyncCommit();
+      store.assertPublished(3);
     }
   }
 }
