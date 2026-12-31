@@ -970,11 +970,11 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.AbstractJsonPathWalker"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.scan.IndexUpdatesTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.scan.IndexUpdatesTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASSourceStep"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.budget.CASLookupWorkBudgetTest", "io.sirix.query.budget.CASMultiMatchWorkBudgetTest", "io.sirix.query.function.jn.index.CASSourceSemanticsTest", "io.sirix.query.scan.IndexAnswersTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.budget.CASLookupWorkBudgetTest", "io.sirix.query.budget.CASMultiMatchWorkBudgetTest", "io.sirix.query.function.jn.index.CASSourceSemanticsTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonValidTimeStep"
@@ -1663,11 +1663,11 @@ tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryCo
 # CONF-116: an empty member name on the routes that read or compare paths.
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonSteps"
-tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest"]
+tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonCASStep"
-tests = ["io.sirix.query.JsonIntegrationTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest"]
+tests = ["io.sirix.query.JsonIntegrationTest", "io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreatePathIndex"
@@ -1815,9 +1815,9 @@ tests = ["io.sirix.query.ReaderOwnershipTest", "io.sirix.query.RoutedReaderOwner
 # QRY-940: an index gives what the scan gives.
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonPathStep"
-tests = ["io.sirix.query.scan.IndexAnswersTest"]
+tests = ["io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
 
 # QRY-940: an index gives what the scan gives.
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonObjectKeyNameStep"
-tests = ["io.sirix.query.scan.IndexAnswersTest"]
+tests = ["io.sirix.query.scan.IndexAnswersTest", "io.sirix.query.budget.IndexRouteWorkBudgetTest"]
