@@ -113,6 +113,12 @@ final class ValueKindsOfNamesTest {
     withoutNames.noteValueKinds(directory(NodeKind.OBJECT_NAMED_STRING), 1);
     assertFalse(withoutNames.knowsValueKinds());
     assertFalse(withoutNames.holdsOnlyTextOrNull(NAME));
+
+    final RegionTable emptyNames = new RegionTable();
+    emptyNames.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, new byte[0]);
+    emptyNames.noteValueKinds(directory(NodeKind.OBJECT_NAMED_STRING), 1);
+    assertFalse(emptyNames.knowsValueKinds());
+    assertFalse(emptyNames.holdsOnlyTextOrNull(NAME));
   }
 
   @Test

@@ -4469,12 +4469,12 @@ neighbour. No answer, refusal, stored byte or page read differs. The report meas
 [[mutant]]
 class = "io.sirix.access.trx.node.json.JsonHashingMutation"
 method = "addToParent"
-descriptor = "(JLjava/lang/Runnable;)V"
+descriptor = "(JLit/unimi/dsi/fastutil/longs/LongArrayList;Ljava/lang/Runnable;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [113]
+indexes = [108]
 description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
 kind = "equivalent"
-checked_at = "118e6711bf2c6df997658bace9ae2be46d0bae60"
+checked_at = "0be1113fd58992951f29c60ca09314861b87ffae"
 justification = """TXN-709: the hash of a container after an import. The node comes from
 prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
 stored the count and the hash at once and for which persistRecord returns without a change, or the object

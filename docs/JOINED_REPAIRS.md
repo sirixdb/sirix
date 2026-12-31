@@ -86,44 +86,50 @@ Against `0e82d80411`, with [count.sh](model-checking/cost/README.md). The store 
 
 ### Allocation
 
-Bytes of the calling thread for one operation, the least of several, with the simple compiler alone; two processes each. No operation takes a byte more
+Bytes of the calling thread for one operation, the least of several, with the simple compiler alone; eight processes each. No operation takes a byte more
 than on the base.
 
 | Operation | Base | Joined |
 |---|---:|---:|
 | 1,000 ordinary inserts | 95,440 | 95,440 |
-| Commit of 1 record | 387,944 and 387,280 | 386,904 and 386,776 |
-| Commit of 200 records | 1,289,032 and 1,289,368 | 1,288,792 and 1,288,920 |
+| Commit of 1 record | 386,992 to 387,960 | 386,728 to 387,312 |
+| Commit of 200 records | 1,288,712 to 1,289,384 | 1,288,400 to 1,288,904 |
 | Open and close a storage reader | 2,016 | 2,016 |
 | Open and close a node reader | 2,816 | 2,816 |
 | Open a node reader, empty caches | 79,248 | 79,176 |
 | 1,000 point reads | 172,592 | 172,592 |
 | Scan of all nodes | 3,488 | 3,488 |
 | 1,000 steps to the right sibling | 552 | 552 |
-| Scan of all nodes, empty caches | 213,048 and 213,016 | 212,992 and 212,928 |
+| Scan of all nodes, empty caches | 213,016 to 213,144 | 212,864 to 212,992 |
 
 The first count found 488 bytes more in each commit. Every commit makes a new writer, and since TXN-709 and TXN-710 it came with a buffer for the
 open containers of a subtree and a set of parked index leaves. Both are made with the first subtree and the first parked leaf now, and
 `WriterStateAllocationBudgetTest` holds that. A new transaction log takes 7,120 bytes and new hash maintenance 1,904, on the base 7,104 and 1,904; the merge had 7,168 and 2,328.
 
+The second round of the query branch brought 88 bytes more for a scan with empty caches, eight for each page read: the regions of every page had room for the
+kinds of the values, which only a condition on a text asks for (QRY-208). They hang on a reference now that fits into the padding of the object, and take
+24 bytes for a page that is asked. `ValueKindsAllocationBudgetTest` holds the size: 160 bytes before, 152 here and on the base.
+
 ### Instructions
 
-Counted with callgrind on the calling thread, the least of the runs. A commit differs by up to 80 % from one to the next, so its rows compare the least of
-3 and of 14 commits in the same place of the history.
+Counted with callgrind on the calling thread, the least of the runs. One commit differs from the next by up to 80 %, and the same code from one process to
+the next by up to 1.5 %, because the compiler is ready at other times; so the rows of the commits are the least of three processes with 14 commits each.
+The commits of 200 records in the same place of the history differ from the base by +1.2, +1.0 and −0.3 % in the middle of the three pairs of processes. The
+[bytecodes](#work), which do not depend on the compiler, are the same within 0.01 %.
 
 | Operation | Compiler | Base | Joined | Difference |
 |---|---|---:|---:|---:|
-| 1,000 ordinary inserts | Simple | 31,692,208 | 31,792,398 | +0.32 % |
-| Commit of 1 record | Simple | 44,417,919 | 44,356,256 | −0.14 % |
-| Commit of 200 records | Simple | 77,956,060 | 77,876,574 | −0.10 % |
-| Open and close a storage reader | Simple | 87,283 | 50,830 | not steady on the base |
-| Open and close a node reader | Simple | 46,596 | 44,659 | −4.2 % |
-| Open a node reader, empty caches | Simple | 30,770,592 | 30,827,925 | +0.19 % |
+| 1,000 ordinary inserts | Simple | 31,686,093 | 31,824,766 | +0.44 % |
+| Commit of 1 record | Simple | 39,606,186 | 39,310,289 | −0.75 % |
+| Commit of 200 records | Simple | 67,300,398 | 67,430,628 | +0.19 % |
+| Open and close a storage reader | Simple | 154,147 | 150,349 | −2.46 % |
+| Open and close a node reader | Simple | 215,262 | 212,165 | −1.44 % |
+| Open a node reader, empty caches | Simple | 29,616,627 | 29,428,411 | −0.64 % |
 | 1,000 point reads | Optimizing | 1,470,598 | 1,470,769 | +0.01 % |
-| 1,000 point reads | Simple | 6,177,925 | 6,266,191 | **+1.43 %** |
+| 1,000 point reads | Simple | 6,177,925 | 6,266,560 | **+1.43 %** |
 | Scan of all nodes | Optimizing | 10,248,410 | 10,152,428 | −0.94 % |
 | 1,000 steps to the right sibling | Optimizing | 528,753 | 526,751 | −0.38 % |
-| Scan of all nodes, empty caches | Simple | 305,237,420 | 303,927,513 | −0.43 % |
+| Scan of all nodes, empty caches | Simple | 282,992,338 | 282,884,588 | −0.04 % |
 
 **A point read is above one percent in code of the simple compiler only.** A read of another page puts the guard of that page in place with one atomic
 exchange, once in the cursor and once in the storage reader. That is the repair of a session that closes beside a reader
@@ -141,16 +147,16 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 | operation | bytecodes | volatile accesses | atomic calls | monitor enters | allocations | channel forces | channel writes | channel reads | bytes written |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1000 ordinary inserts | 8,851,580 → 8,928,623 | 35,092 → 36,092 | 15,106 → 19,114 | 0 | 3,029 | 0 | 0 | 0 | 0 |
-| commit of 1 records | 6,543,861 → 6,544,440 | 20,871 → 20,923 | 3,994 → 4,109 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
-| commit of 200 records | 12,477,393 → 12,477,334 | 37,723 → 41,954 | 42,322 → 47,209 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
+| 1000 ordinary inserts | 8,851,408 → 8,928,494 | 35,092 → 36,092 | 15,104 → 19,106 | 0 | 3,029 | 0 | 0 | 0 | 0 |
+| commit of 1 records | 6,543,740 → 6,544,179 | 20,871 → 20,923 | 3,988 → 4,097 | 27 | 1,006 → 1,007 | 4 | 12 | 38 | 21,968 |
+| commit of 200 records | 12,476,959 → 12,476,902 | 37,723 → 41,954 | 42,302 → 47,191 | 27 | 12,176 → 12,177 | 4 | 12 | 38 | 22,128 |
 | open and close a storage reader | 3,258 → 3,213 | 67 → 70 | 11 | 4 | 31 → 30 | 0 | 0 | 0 | 0 |
 | open and close a node reader | 5,445 → 5,312 | 88 → 89 | 26 → 27 | 5 | 40 → 39 | 0 | 0 | 0 | 0 |
-| open a node reader, cold caches | 5,919,465 → 5,919,400 | 5,988 → 5,989 | 22,906 → 22,909 | 7 | 223 → 222 | 0 | 0 | 9 | 0 |
-| 1000 point reads | 2,060,294 → 2,052,833 | 3,814 → 5,690 | 16,008 → 17,886 | 0 | 4,690 | 0 | 0 | 0 | 0 |
-| scan of all nodes | 13,538,693 → 13,538,506 | 64,148 → 64,184 | 16,319 → 16,353 | 0 | 91 | 0 | 0 | 0 | 0 |
+| open a node reader, cold caches | 5,919,416 → 5,919,299 | 5,988 → 5,989 | 22,904 → 22,905 | 7 | 223 → 222 | 0 | 0 | 9 | 0 |
+| 1000 point reads | 2,060,294 → 2,052,790 | 3,814 → 5,690 | 16,008 → 17,884 | 0 | 4,690 | 0 | 0 | 0 | 0 |
+| scan of all nodes | 13,538,650 → 13,538,420 | 64,148 → 64,184 | 16,317 → 16,349 | 0 | 91 | 0 | 0 | 0 | 0 |
 | 1000 steps to the right sibling | 558,258 → 558,234 | 4,019 → 4,025 | 1,051 → 1,057 | 0 | 15 | 0 | 0 | 0 | 0 |
-| scan of all nodes, cold caches | 71,696,800 → 71,697,690 | 82,194 → 82,232 | 274,945 → 275,024 | 17 | 882 → 881 | 0 | 0 | 44 | 0 |
+| scan of all nodes, cold caches | 71,696,228 → 71,696,262 | 82,194 → 82,232 | 274,921 → 274,959 | 17 | 882 → 881 | 0 | 0 | 44 | 0 |
 
 - An ordinary insert takes the lock of the transaction: one volatile access, four atomic calls and 77 bytecodes more (+0.9 %).
 - The atomic calls of a commit of 200 records are the exchanges of the page guard and the lock for each of its changes.
@@ -158,7 +164,7 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 ## Tests
 
-@TESTS@
+The results of the last state come with the next commit.
 
 ## Commits of the older pull requests
 
