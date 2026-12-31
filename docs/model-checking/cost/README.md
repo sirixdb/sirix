@@ -37,6 +37,27 @@ Before is `80103e384`, the code before the repairs of findings 1, 3, 4, 5, 7, 8 
 - The allocated bytes are those of the calling thread. `ReaderAdmissionAllocationBudgetTest` holds the admission of a
   reader at zero, and `ReaderOpenWorkBudgetTest` bounds the work of opening one.
 
+## All repairs of the branch together
+
+Before is the storage base `0e82d8041`, after is the branch with the repairs of all findings, of the background commit, of the waiting
+writer and of the derived maintenance. Each number is the smallest of five runs.
+
+| operation | bytecodes | atomic calls | allocations | bytes allocated by the thread | forces, writes, reads, bytes written |
+|---|---|---|---|---|---|
+| FILE_CHANNEL commit of 1 record | 6,543,861 → 6,543,951 | 3,994 → 4,030 | 1,006 → 1,007 | 387,328 → 386,904 | equal |
+| FILE_CHANNEL commit of 200 records | 12,477,393 → 12,477,483 | 42,304 → 42,336 | 12,176 → 12,177 | 1,278,960 → 1,278,824 | equal |
+| FILE_CHANNEL 1000 point reads | 2,060,294 | 16,008 | 4,690 | 172,592 | none |
+| FILE_CHANNEL scan of all nodes | 13,538,650 | 16,317 | 91 | 3,488 | none |
+| FILE_CHANNEL open and close a node reader | 5,445 → 5,313 | 26 → 24 | 40 → 39 | 2,832 | none |
+| MEMORY_MAPPED commit of 1 record | 6,522,759 → 6,522,826 | 3,521 → 3,551 | 989 → 990 | 383,360 → 382,880 | equal |
+| MEMORY_MAPPED commit of 200 records | 12,245,584 → 12,245,695 | 41,966 → 41,998 | 12,159 → 12,160 | 1,268,184 → 1,273,936 | equal |
+
+- The first three columns count the code of `io.sirix` only. `BoundedParallelPass` replaces a parallel stream of the JDK, whose bytecodes and atomic calls the
+  base spends uncounted. That is the difference of about 90 bytecodes, 30 atomic calls and one allocation in a commit, so these columns do not compare the two fairly.
+- The allocated bytes include the JDK. They depend on how many leaves the calling thread takes itself: for 200 records they range
+  from 1,268,184 to 1,287,768 in five runs of the base and from 1,273,936 to 1,287,520 in five runs of the branch.
+- No time was measured.
+
 A truncation and a recovery do cost more: a truncation sets a marker and, if the two beacons differ, writes and forces one of
 them; a recovery with an unsettled frontier writes at most 16 records and forces them once.
 
