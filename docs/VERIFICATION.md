@@ -1021,6 +1021,15 @@ until then the test writes the stores with the current code and reads them back.
 BASE_SHA="$(git rev-parse origin/main)" python3 .github/scripts/frozen_corpus.py check
 ```
 
+A second reader in Python, [`tools/format-reader`](../tools/format-reader/README.md), shares no code with
+the engine. The `Python mutation tooling` job runs its test on the compatibility store of FMT-403, without
+counting its coverage. Run it over generated members when a form is added: it refuses what it does not know.
+
+```bash
+python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
+FORMAT_CORPUS=<directory of members> python3 -B -m unittest discover -s tools/format-reader/tests -p 'test_*.py'
+```
+
 ## Evidence manifest
 
 `Evidence manifest` in [gradle.yml](../.github/workflows/gradle.yml) binds evidence that is not a

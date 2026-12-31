@@ -1,14 +1,38 @@
 # A last look at the storage format
 
-Work in progress. Base: `0e82d80411`. The reader is `tools/format-reader/`.
+Base: `0e82d80411`, 31 December 2026. The question: what in the 1.0 bytes would have to stay for years
+although it is wrong, unnamed or closed to growth. The means: a reader written in Python from the
+specification, [`tools/format-reader/`](../tools/format-reader/README.md), and stores written by the
+engine. No product code was changed.
+
+**Answer.** The bytes themselves hold: every revision of every store read back equal, every byte of
+every file has a meaning, and I found no case where the engine gives a wrong answer from undamaged
+bytes. What is not ready is the record of them. Two things have to change before the freeze: the
+corpus did not hold five forms that its inventory says it holds, and the inside of a record page is
+written down nowhere but in the Java code.
+
+## Contents
+
+- [Where the reader's knowledge comes from](#where-the-readers-knowledge-comes-from)
+- [Must change before the freeze](#must-change-before-the-freeze)
+- [Should change](#should-change)
+- [May stay](#may-stay)
+- [Sentences that close the gaps](#sentences-that-close-the-gaps)
+- [The layout of a record page](#the-layout-of-a-record-page)
+- [The questions, structure by structure](#the-questions-structure-by-structure)
+- [Limits a user can reach](#limits-a-user-can-reach)
+- [Checked and found right](#checked-and-found-right)
+- [Not checked](#not-checked)
+- [Choices a maintainer could take differently](#choices-a-maintainer-could-take-differently)
 
 ## Where the reader's knowledge comes from
 
-The reader was to be written from the specification alone. That holds with one exception, which
-limits what the reader proves:
+The reader was to be written from the specification alone. That holds with exceptions, which limit
+what the reader proves:
 
 - **Specification and the documents it points to:** superblock, root copies, revision records,
-  envelope, reference blocks, HOT pages, checksums, codecs, the frame of a chunked record page.
+  envelope, reference blocks, HOT pages, node-history pages, change log, projections, temporal
+  aggregates, checksums, codecs, the frame of a chunked record page.
 - **Bytes of stores with known content**, where no document names the layout. Each such place is a
   gap of the specification and is listed below.
 - **The Java writer, for the body of a record page.** `PageKind.encodeBody`, `stageEncodedHeap` and
@@ -16,5 +40,299 @@ limits what the reader proves:
   sections (with the two sibling columns between the parent and the path column), the four-byte
   length in front of each column, and the ranges cut out of a record. For these the reader is no
   independent witness: an error shared by writer and specification would not show.
+- **The source of the RoaringBitmap library**, for its internal serialized form (S3).
+- **After the reader was finished** it was compared with the Java codecs. That added two key column
+  forms and the 4-byte path numbers, which no store of mine held, one run count that is a varint and
+  not a byte, and the checks of regions 8, 10 and 11, which only repeat what the records say.
 
-No Java reader and no existing test reader was opened before this reader was finished.
+No Java reader and no existing test reader was opened before that comparison. The readers in the
+test tree are not independent of the engine: `StoredForms`, `NodeHistoryCensus`, `ParentPageStores`
+and `CorpusReader` decode with its classes. Only `StoreFrames` has no import of the engine, and it
+reads the page frames alone.
+
+## Must change before the freeze
+
+### M1. The corpus lacks five forms that its inventory lists
+
+*Status: repaired on this branch, in test code only.*
+
+FMT-405 wants a member for each form, and `everyMemberHoldsWhatTheInventorySays` checks it. The check
+looked at the wrong byte. A column of node keys starts `[length: i32][form: u8][records: u16 BE]`.
+`StoredForms.structuralColumn` took byte 6, the low byte of the number of records, for the form, which
+is byte 4. For the column of paths, `[length: i32][0][form: u8][paths: u8]`, it took the number of
+paths. A bit of a count then passed for a form.
+
+What the 66 members hold, read with the independent reader:
+
+| Form of a key column | Inventory said | Members that hold it |
+|---|---|---|
+| `0x01` none for all | `json-temporal-aggregate`, `xml-incremental` | 0 |
+| `0x02` one key for all | the same | 0 |
+| `0x04` each one more | `json-projection-of-inserts`, `xml-full` | 0 |
+| `0x08` a bit for "as before" | `json-temporal-aggregate`, `xml-incremental` | 0 |
+| `0x20` the codes as runs | the same | 0 |
+| `0x10` a code for each | the same | 62 |
+
+An ordinary document gives four of the five missing ones: an array of 2,500 numbers holds `0x02` from
+its second page on. After the freeze the archives are never written again, so a later release could
+have lost these forms and the corpus test would have stayed green, while the stores of users no
+longer opened.
+
+- **Failed before:** with the two offsets put right and nothing else,
+  `everyMemberHoldsWhatTheInventorySays` reports 11 false statements of the inventory.
+- **Change:** the two offsets; two members with one script, `json-key-columns` (default writer) and
+  `json-sibling-key-columns` (columns for the siblings, the only way to form `0x01`); six rows of the
+  inventory.
+- **Open:** no XML member holds a form other than `0x10`, though XML stores can (mine did for `0x08`).
+
+### M2. The body of a record page is specified nowhere
+
+Position: every page of kind 1, from the byte behind its head to its end. Example:
+`json-values`, page at 14856.
+
+[DISK_FORMAT.md](DISK_FORMAT.md) names the parts in one paragraph; no document gives their order,
+their fields, their byte order, or the forms of a column. This is the page that holds the
+documents. A second reader cannot be written from the documents, and a later release cannot tell a
+rule from an accident of the writer. The same holds for the records inside it: no table gives the
+fields of a record kind.
+
+- **Change:** take [the layout below](#the-layout-of-a-record-page) into the FMT chapter as
+  requirements of their own, with the refusals the engine already makes, and add a table with the fields
+  of each record kind. No byte changes. The layout below is what my reader needs to read all stores of
+  this report; it has not been reviewed against the engine line by line.
+
+## Should change
+
+### S1. Lengths of strings and arrays that are not compared with what remains
+
+FMT-246 asks it "for the length of a string […] in any page". With valid checksums and one changed
+byte, these allocate by the stored number and end in `NegativeArraySizeException`. A large positive
+number would allocate that much. In a compressed page the changed byte is not the length itself but
+changes it on decoding:
+
+| Store, page, changed byte | Field | Where it ends |
+|---|---|---|
+| random JSON store 1, record page 21336, 258 (compressed) | length of a string value | `StringNode`, the lazy read of the value |
+| `json-values`, overflow page 13544, 20 (compressed) | length of the value of an object field | `NodeKind.OBJECT_NAMED_STRING`, `deserialize` |
+| `json-values`, path summary page 16256, 30 | largest path number, 2^31 or more | `PathSummaryReader`, constructor |
+| `json-values`, record page 14856, 875 (compressed) | level of a path | `PathSummaryReader#getPath` |
+
+**Change:** compare before allocating, as `PageKind.readCount` does for metadata pages; and name the
+last two fields in FMT-246. Reader only, no byte changes. The checksum hides this from random damage;
+it shows with a faulty writer.
+
+### S2. A second copy that is not compared
+
+The head of a record page stores the end of the heap and the bytes used in it, always equal (bytes 23
+to 30 of the page image when its key takes one byte), and no reader compares them with anything: each
+changed value was accepted. The number of records and the kind of each record also stand twice.
+FMT-245 compares only key, revision and index type.
+
+**Change:** one more clause in FMT-245: *refuse a head whose heap end and used bytes differ from each
+other or from the size of the heap that follows.* If that is not wanted, the two fields should be
+written as zero and be named reserved, so that a later release can use them.
+
+### S3. Bytes that belong to the version of a library
+
+The postings of an index above the plain form (tag `ff`) and the live keys of a name page are the
+*internal* serialization of `Roaring64Bitmap`, not the portable one. It contains a radix tree and
+arrays of its bookkeeping. Example: name page at 23504 of a random JSON store, bytes 72 to 153: 82
+bytes for 12 keys. The format of these bytes is what the pinned version of the library happens to
+write; FMT-246 already notes that it allocates by them without a check.
+
+**Change:** at least a sentence that fixes the byte layout by library version and class, and a golden
+vector. The better change, a layout of our own or the portable form, changes bytes and needs a
+decision before the freeze. For the name page there is a cheaper way: its live keys were in every
+store exactly the keys of the name records it points to, so they are stored twice.
+
+### S4. The byte handlers are named, not specified
+
+A resource with `deflate`, `lz4` or `encryptor` wraps every page and also the payload of the root
+copies. No document says what they produce: the frame of the LZ4 stream, the zlib header, the segments
+of the encrypted stream and its associated data, or that the order of the list is the order of
+writing. Examples: `json-deflate`, `json-lz4`, `json-encrypted`. For encryption that is a question
+of getting data back at all. **Change:** one requirement with three paragraphs; my `pipeline.py` has
+the content.
+
+### S5. Statements that contradict each other or the bytes
+
+| Where | Says | On disk |
+|---|---|---|
+| DISK_FORMAT, *Endianness* | page and record scalars are little-endian; the checksum behind a root copy is not in the list of exceptions | big-endian, as FMT-107 says |
+| DISK_FORMAT, projection section | a fence entry has 144 bytes, the order header 32 | 244 and 132, as SEGMENT_PROJECTION_INDEXES says, which also notes the contradiction |
+| ROWSTORE_RANGED_DECODE_PLAN | the fields of a chunk are big-endian | little-endian |
+| DISK_FORMAT, *Compatibility* of projections | what the previous release does with these stores | there is no earlier format |
+| CONF, `hashFunction` | also accepts older spellings that contain `xx3` | a reader for older stores; the same line is in `ResourceConfiguration#deserialize` |
+| FMT chapter and others, nine places | freeze on about 9 December 2026 | the date has passed |
+| FMT-601, notes | the corpus has no temporal aggregate | it has two |
+
+**Change:** correct the text, and drop the tolerance of `hashFunction` (product code, so not done here).
+
+### S6. No table of the assigned numbers
+
+FMT-201 says that identifiers are fixed, and refers to the code for them. No document lists the page
+kinds, record kinds, index types or slots of the revision root with their numbers in one place, though
+FMT-227 tells a later release to take "the next one". **Change:** one table each, generated from
+`DeclaredForms`, which already reads them from the compiled code.
+
+## May stay
+
+| # | What | Where | Why it may stay |
+|---|---|---|---|
+| K1 | A region kind that the reader does not know is stepped over, not refused | FMT-245, clause 4; region table of a record page | Tried with every kind. If the records had left their values to the region, the read is refused ("elides a number the page has no region for"); if not, the answer is the same. No wrong answer. But the table of FMT-403 does not list it; sentence G9 does |
+| K2 | The length word of a frame and the zeros between frames have no checksum | 4 bytes in front of each page | a changed length gives other bytes to the checksum of the parent, so it is found; the zeros carry nothing |
+| K3 | Links that form a circle in undamaged pages | any link of a record | a walk of the document does not end: 217 of about 23,000 changed bytes. Needs a faulty writer, since a checksum stops damage. A check for each step would cost every read |
+| K4 | 8 bytes of salt, zero by default | bytes 33 to 40 of a record page | specified (FMT-206). A value that is not zero is no fault, so nothing can be refused |
+| K5 | A page of node identifiers is written again by commits that do not change it | page kind 11, 28 bytes; 544 of 705 equal to the one before | its height says 1, though its only child is a record page. Costs 40 bytes a commit |
+| K6 | Whole pages written again with the same bytes but for their references | name page 312 of 2,410, path summary 873 of 2,592, value and path indexes about 22 % | bytes per commit, not a fault of the format: a later writer may leave them out |
+| K7 | Numbers that are no integers stand in the record and in region 11 | record page | deliberate, for scans. The second copy is what a scan answers from, so a fault of the writer in one of them would show as two answers. They agreed in all 51,412 values of the corpus |
+| K8 | The key of an encrypted resource lies readable beside the data | `encryption/encryptionKey.json` | specified in CONF-113; a user may take encryption for more than it is |
+| K9 | A crash between writing and renaming a change log leaves `diffFrom….json.tmp<n>` for good | `update-operations/`; crash stores 4 and 6 | small, never read. No document names the file, and a reopened resource with five more commits still had it |
+| K10 | One comparison byte is stored twice in an inner index page, and the number of its children in 4 bytes for 2 to 32 | HOT inner page | 4 bytes a page |
+
+## Sentences that close the gaps
+
+Each is the smallest I found that let the reader go on without guessing. M2 needs more than a sentence
+and has a section of its own.
+
+| # | Belongs to | Sentence |
+|---|---|---|
+| G1 | FMT-228 | The fields behind the references are, for a revision root: revision i32, largest node key i64, largest history key i64, time i64, height of the document and of the history tree u8 each, a flag and the text of the commit message (length i32), a flag, the user's name and the 36 characters of its UUID (length i32 each) |
+| G2 | FMT-228 | A name page has behind its references: a count i32 and that many largest keys i64; a count and (index i32, next page key i64); a count and heights u8; a count and (length i32, bitmap of the live keys) |
+| G3 | FMT-228 | A path summary page has a count and largest keys i64, and a count and heights u8. A page of node identifiers has one largest key i64 and one height u8, 1 when its child is a record page |
+| G4 | FMT-107 | The payload of a root copy goes through the byte handlers like a page |
+| G5 | FMT-216 | A record with a value on an overflow page is stored whole there, and once more in its page without the value |
+| G6 | number region | Where a column spans 2^56 or more, its codes are the 64-bit values themselves and not distances (width 57 and above) |
+| G7 | record kinds | The byte in front of a stored text is 1 when it is compressed: with the symbol table of the page in JSON, with zlib in XML |
+| G8 | node history | The list of a node that was removed stays, and a change of its links alone adds no entry |
+| G9 | FMT-403, first row of the table | … or a region of a record page that repeats what the records hold: no bit |
+| G10 | FMT-101 | A crash can leave files `*.tmp<n>` in `update-operations/`; they are not part of the resource |
+| G11 | DISK_FORMAT, change log | The digest `operations-sha256` is of these bytes: … (the "canonical typed representation" is not described, so my reader cannot check it) |
+| G12 | value dictionaries | The rank record holds its second lane under its key plus one, without a reference; each lane ends with 14 zero bytes |
+| G13 | FMT-248 | Links that form a circle in undamaged pages are not found; a walk of such a document does not end |
+
+## The layout of a record page
+
+Little-endian unless it says BE. `uvarint` and `svarint` are the stop-bit integers of FMT-228, signed
+ones as zigzag.
+
+1. **Head.** Envelope (FMT-201), page key uvarint, revision i32, index type u8. Then 32 bytes: key i64,
+   revision i32, records u16, heap end i32, heap used i32, index type u8, flags u8 (1 node
+   identifiers, 2 string table, 4 every value is in a column), salt u64. Then a bitmap of 1,024 slots.
+2. **Sizes.** Records i32, heap bytes i32, templates u8. With templates: structural flags u8 and, with
+   bit `0x80`, extended flags u8. Then the bytes of the templates i32.
+3. **Body.** Length i32, codec u8 and the coded bytes; or, with page flag `0x01`, the frame of chunks,
+   whose codec 4 means stored as it is.
+4. **Inside the decoded body**, each part only if its flag is set: a directory of u16 BE for each
+   record (length in the low 10 bits, kind in the high 6); the templates; a template number u8 for
+   each record; a bitmap of hashes that are zero (`0x01`); the columns, each with its length i32 BE: parent
+   (`0x02`), right sibling (extended `0x01`), left sibling (extended `0x02`), path (`0x04`); the
+   section of values that stand in a region (`0x08`) and of names (`0x10`), both in the derived form with
+   `0x20`; then the records.
+5. **Behind the body.** The table of regions; the overflow references; with page flag `0x02` the slots
+   that do not fit a record, as (0, length i32, bytes); the symbol table.
+
+**Column of node keys:** form u8, records u16 BE, then
+
+| Form | Content |
+|---|---|
+| `0x01` | nothing: no record has the key |
+| `0x02` | i64 BE: all have this one |
+| `0x04` | i64 BE: the first; each next is one more |
+| `0x08` | a bit for each record, lowest first: as the record before; else an svarint step from it. Before the first stands -1, which means none |
+| `0x10` | svarint distance; 2 bits for each record: 0 none, 1 its own key plus the distance, 2 as before, 3 its own key plus an svarint of its own |
+| `+0x20` | the bits or codes as runs: uvarint number, then code u8 and uvarint length of each |
+
+**Column of paths:** number of paths u8 and an i32 for each; or 0, a form u8, the number u8, the lowest
+i32 and the others in 1, 2 or 4 bytes (bits 0 and 1), as distances to the lowest or, with bit 3, the
+first so and the rest as zigzag steps. Then records u16, a bitmap of 1,024 slots, and the number of the
+path for each: u8, or with bit 2 runs of (svarint step, uvarint length).
+
+The numbers of the flags are those of `PageKind.STRUCT_FLAG_*`, `StructuralKeyColumnCodec` and
+`PathNodeKeyRegion`.
+
+## The questions, structure by structure
+
+*Room* asks for reserved bits or an extension block whose unknown values are refused by name. *Refuses*
+is what the engine did when I wrote such a value and put every checksum right.
+
+| Structure | Room | Bounds checked | Checksum | Refuses what 1.1 could write | Twice | Readable alone |
+|---|---|---|---|---|---|---|
+| Superblock | layout version, 3 zero bytes | yes | yes | yes, by its own tests | in both files, compared | yes |
+| Root copy | three feature words, extension block | yes | yes | yes, by its own tests | two copies on purpose | yes |
+| Revision record | none; the time and offset fill it | yes | yes | layout version | in the ring beside the root, on purpose | yes |
+| Frame | none | yes | not the length word (K2) | — | no | yes |
+| Envelope | version, four free flags, extension block | yes | parent | **yes**: version, each free flag and an unknown kind, for all page kinds the driver read | no | yes |
+| Record page | flags, two flag bytes, codec, region kinds | most (S1) | parent | yes: flags and codecs by name; a region kind is stepped over (K1) | S2, K7 | no: an older fragment needs the newer ones |
+| Overflow page | envelope | S1 | CRC32C in the reference | yes | G5 | needs its record for the kind |
+| Reference block | form byte | yes | parent | yes | no | yes |
+| Index leaf, inner page | envelope | yes | parent | yes for the envelope | K10 | side pages need the index type |
+| Node history | envelope | yes | parent | yes | no | no: joined lists |
+| Name, path, value-index page | slots | yes, but not inside Roaring bitmaps | parent | yes | live keys (S3) | heights are needed to read the children |
+| Projection, aggregate, change log | versions, magics | yes in my reader | parent and own hashes | not tried by mutation | hash also in the descriptor | the descriptor is needed |
+| Settings, catalogue | `extensions`, version | yes | yes (CONF-114) | yes by their tests | UUID, compared | yes |
+
+"By its own tests" means that the repository has a test for it, which I did not judge anew.
+
+## Limits a user can reach
+
+| What | Limit of the bytes | Stated? | Tried |
+|---|---|---|---|
+| Revisions | 2^31 - 2 | FMT-247 | 520 |
+| Nodes | i64 keys; the trees have six levels of 1,024 at most | no | 2.1 million |
+| Length of a value | i32, and it is one page frame, so just below 2 GiB; less by what the engine can hold in one array | no | 64 MiB string |
+| Length of a name | i32 | no | 1,000,000 characters |
+| Distinct names and paths | i32 | no | 70,000 names |
+| Size of the data file | offsets are frames of 8 bytes in varints; no limit in the bytes | no | 75 MB |
+| Older fragments of a page | 255, whatever restore window is set | VER chapter | 320 commits with a window of 400, all four types equal |
+| Depth of a document | none in the bytes; the JSON parser refuses more than 255 | no | 100 |
+
+**Change:** one table in the FMT chapter. A user meets the length of a value first, and should read it
+there and not in an exception.
+
+## Checked and found right
+
+- **Content.** Every revision of every store equals the document that the engine or its recorded
+  answers give:
+
+  | Stores | Revisions equal |
+  |---|---|
+  | 66 members of the corpus | 597 of 597 |
+  | 68 random JSON and XML stores of all four versioning types, with inserts, removals, renames, reverts, truncation and rollbacks | 2,075 of 2,075 |
+  | 8 stores whose process was killed at a random moment | about 3,266 of 3,271; the rest are last commits whose text the driver had not yet written down |
+  | 420,000 records, 2.1 million nodes | 4 of 4 |
+  | 28 stores of special shapes, number widths, extremes and long fragment chains | all; one number with the exponent 30,000 is printed in another spelling |
+  | 14 random projections | about 1.0 million cells, none missing, none extra |
+  | 2 temporal aggregates | 1,334 of 1,334 groups |
+
+- **Every byte is explained** in all of them: each page is named by a revision, every other byte is zero.
+  After a kill, up to 8 pages and one revision record lay behind the last root copy; the next open
+  removed them.
+- **Checksums.** Each page is covered by the reference that names it, the root by its revision record.
+- **Unknown values.** 162 targeted cases on `json-values`: every unknown page version, page kind,
+  envelope flag and region codec that the driver read was refused with an error that names it.
+- **Changed bytes with checksums put right.** Of about 23,000, none crashed the process, and where the
+  engine gave another document it was the one the changed bytes say.
+- **Text files.** Checksums and member names of 176 databases.
+
+## Not checked
+
+- The row form, beyond that slot 14 and page kind 22 are free for it in the base.
+- That a 1.0 *writer* refuses what a 1.1 wrote.
+- Values between 64 MiB and 2 GiB, more than 2.1 million nodes, files above 4 GB.
+- `operations-sha256` (G11); the hashes of nodes, which my reader reads and does not compute.
+- Power loss. The kills were of a process, so the system still wrote what it had.
+- Byte mutation of projections, aggregates, change logs and vector pages. Pages the driver did not
+  read count as "same" in the runs, so these say nothing about them.
+- Windows, ARM, and the platform's LZ4 and Deflate against the Java ones.
+- Speed. Nothing here changes product code.
+
+## Choices a maintainer could take differently
+
+| Choice taken | Other choice | Its price |
+|---|---|---|
+| M1 is repaired here, since it is test code and the archives are final after the freeze | report only | the corpus could be frozen with the false rows |
+| Two small members were added | lengthen existing members | changes the files of members others may have compared |
+| The layout of M2 stands in this report, not in the FMT chapter | write the requirements now | normative text with a Java writer as its only source needs a review by its owner |
+| The test of the reader runs in the Python job of the CI, outside its coverage | leave it to be run by hand | it would stop working unnoticed |
+| K1 stays | refuse unknown region kinds | a later release would need a feature bit for each new column, though the old reader answers right without it |

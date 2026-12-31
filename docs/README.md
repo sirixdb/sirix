@@ -109,6 +109,7 @@ proposals alongside the descriptions of implemented designs.
 | [BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md](BINARY_ENCODING_FUTURE_PROOFING_AUDIT.md) | Report | The audit of the binary encoding's forward compatibility: what was found, what was fixed, and what stays open. |
 | [CHANGE_LOG_ENCODING.md](CHANGE_LOG_ENCODING.md) | Report | Stored bytes of the projection change log, lane by lane, before and after its column form, and the layouts that were counted. |
 | [FORMAT_FREEZE_AUDIT.md](FORMAT_FREEZE_AUDIT.md) | Report | The audit of the 1.0 on-disk format before its freeze: what has to change first, what should, what may stay, and what each region of a store does when it is damaged. |
+| [FORMAT_LAST_LOOK.md](FORMAT_LAST_LOOK.md) | Report | A second reader of the 1.0 format, written from the specification: what the documents leave open, what the frozen corpus lacked, the layout of a record page, and the limits a user can reach. |
 | [STORAGE_COST.md](STORAGE_COST.md) | Report | The 2026-06 baseline decomposition of per-revision storage cost, and the reductions measured against it. |
 | [HOT_HISTORY_READ_VERIFICATION.md](HOT_HISTORY_READ_VERIFICATION.md) | Report | The verification of historical HOT last-key reads, including the accepted parent p99 straddle. |
 
