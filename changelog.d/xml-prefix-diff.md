@@ -1,2 +1,6 @@
-XML diffs report prefix-only namespace renames, and `xn:diff` scripts reproduce prefix-only
-element and attribute renames as well as namespace-binding changes (QRY-901).
+---
+section: Fixed
+---
+- **`xn:diff` reports a rename that changes only the prefix** of an element or an attribute, and the
+  full XML diff reports one of a namespace. Such a rename is stored since this version, and the script
+  brings the new prefix (QRY-901).
