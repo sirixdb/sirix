@@ -504,6 +504,10 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           "truncateTo(" + revision + ")");
       final long newSize = frame.frameEnd();
 
+      if (rewriteBoth) {
+        rewriteUnprovenRecords(revision);
+      }
+
       // A failed truncateTo may have left only the cached primary pointing at this lower revision.
       // Settle both beacons before removing any page the on-device primary might still reference.
       alignBeaconSlots(revision, rewriteBoth);
@@ -527,6 +531,70 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // remembers of them must not answer for the commits that take them next.
       forgetRevisionsAfter(revision, keptDataEnd);
     }
+  }
+
+  /**
+   * Writes again, and forces, every record that a failed force may have left in the page cache only.
+   * Such a page is readable and clean: no later force covers it, and no read tells it from a durable
+   * one. Each record that no force has covered has a copy in the tail log, so its entries name the
+   * records in question. The superblock is written with them, because the same force covers it. This
+   * precedes the first beacon write, so a second failure still finds the tail log.
+   * {@code spec: TXN-705} clause 5
+   */
+  private void rewriteUnprovenRecords(final int revision) throws IOException {
+    tailLog = new byte[IOStorage.REVISION_RECORD_TAIL_LOG_BYTES];
+    tailLogView = ByteBuffer.wrap(tailLog).order(ByteOrder.LITTLE_ENDIAN);
+    mergeSlotTailLog(IOStorage.PRIMARY_BEACON_OFFSET, revision);
+    mergeSlotTailLog(IOStorage.SECONDARY_BEACON_OFFSET, revision);
+
+    final ByteBuffer record = ByteBuffer.allocate(IOStorage.REVISIONS_FILE_RECORD_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    boolean rewritten = false;
+    for (int i = 0; i < IOStorage.REVISION_RECORD_TAIL_LOG_CAPACITY; i++) {
+      final long entryRevision = tailLogEntryRevision(i);
+      if (entryRevision < 0) {
+        continue;
+      }
+      final long position = IOStorage.revisionsFileOffset((int) entryRevision);
+      if (readsIntactRecord(record, position, (int) entryRevision)) {
+        writeFully(revisionsFileChannel, record, position);
+      } else {
+        writeRecordFromTailLog(i, (int) entryRevision);
+      }
+      rewritten = true;
+    }
+    if (rewritten) {
+      writeFully(revisionsFileChannel, Superblock.build(Superblock.ROLE_REVISIONS, resourceUuidMsb, resourceUuidLsb),
+          0L);
+      revisionsFileChannel.force(true);
+    }
+  }
+
+  /** Reads a record; a slot that compaction has pruned holds a tombstone, which stays. */
+  private boolean readsIntactRecord(final ByteBuffer record, final long position, final int revision)
+      throws IOException {
+    record.clear();
+    while (record.hasRemaining()) {
+      final int read = readAt(revisionsFileChannel, record, position + record.position());
+      if (read <= 0) {
+        return false;
+      }
+    }
+    record.flip();
+    final long offset = record.getLong(0);
+    final long timestampMicros = record.getLong(8);
+    final long checksum = record.getLong(16);
+    final long pageHash = record.getLong(24);
+    if (offset == IOStorage.PRUNED_REVISION_OFFSET || pageHash == IOStorage.PRUNED_REVISION_TAG) {
+      IOStorage.decodeRevisionRecord(revision, offset, timestampMicros, checksum, pageHash);
+    }
+    return checksum == IOStorage.expectedRevisionRecordChecksum(offset, timestampMicros, pageHash);
+  }
+
+  private void writeRecordFromTailLog(final int ringIndex, final int entryRevision) throws IOException {
+    final ByteBuffer record =
+        ByteBuffer.wrap(tailLog, ringIndex * IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES + Long.BYTES,
+            IOStorage.REVISIONS_FILE_RECORD_SIZE).slice();
+    writeFully(revisionsFileChannel, record, IOStorage.revisionsFileOffset(entryRevision));
   }
 
   /**
@@ -2018,11 +2086,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           healedAny = true;
           writeRevisionsSuperblockIfMissing(resourceConfiguration);
         }
-        final ByteBuffer heal =
-            ByteBuffer.wrap(tailLog, i * IOStorage.REVISION_RECORD_TAIL_LOG_ENTRY_BYTES + Long.BYTES,
-                IOStorage.REVISIONS_FILE_RECORD_SIZE).slice();
-        final long recordOffset = IOStorage.revisionsFileOffset((int) entryRevision);
-        writeFully(revisionsFileChannel, heal, recordOffset);
+        writeRecordFromTailLog(i, (int) entryRevision);
       }
     }
     if (healedAny) {
