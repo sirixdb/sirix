@@ -42,6 +42,7 @@ import io.sirix.io.Superblock;
 import io.sirix.io.Writer;
 import io.sirix.io.file.StorageProfile;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OverflowPage;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.PageSectionDiag;
@@ -716,16 +717,18 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           if (keyValueLeafPage.isClosed()) {
             throw new IllegalStateException("cannot spill a closed key-value leaf page");
           }
-          pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding);
+          pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding,
+              pageReference.usesOverflowChecksum());
         }
       } else {
-        pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding);
+        pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding,
+            pageReference.usesOverflowChecksum());
       }
       if (bufferedBytes.writePosition() > FLUSH_SIZE) {
         flushSpillBuffer(bufferedBytes);
       }
       pageReference.setKey(IOStorage.spillKey(spillGeneration, offset + pageAlignmentPadding));
-      pageReference.setHash(pageHash);
+      pageReference.setWrittenHash(pageHash);
       return this;
     } catch (final IOException e) {
       throw new SirixIOException(e);
@@ -1285,10 +1288,12 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
           if (keyValueLeafPage.isClosed()) {
             throw new IllegalStateException("cannot append a closed key-value leaf page");
           }
-          pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding);
+          pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding,
+              pageReference.usesOverflowChecksum());
         }
       } else {
-        pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding);
+        pageHash = bufferSerializedPage(resourceConfiguration, page, bufferedBytes, pageAlignmentPadding,
+            pageReference.usesOverflowChecksum());
       }
 
       if (bufferedBytes.writePosition() > FLUSH_SIZE) {
@@ -1298,7 +1303,7 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
       // Remember page coordinates only after its append buffer has been flushed successfully when
       // required. A failed flush must not publish a durable-looking key/hash pair.
       pageReference.setKey(referenceOffset);
-      pageReference.setHash(pageHash);
+      pageReference.setWrittenHash(pageHash);
 
       if (serializationType == SerializationType.DATA && page instanceof RevisionRootPage revisionRootPage) {
         // DETERMINISTIC slot (the shared layout formula) — append-at-file-size shifted every
@@ -1379,7 +1384,8 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
   // compiler inlines on that path.
   @SuppressWarnings("java:S3776")
   private long bufferSerializedPage(final ResourceConfiguration resourceConfiguration, final Page page,
-      final BytesOut<?> bufferedBytes, final int pageAlignmentPadding) throws IOException {
+      final BytesOut<?> bufferedBytes, final int pageAlignmentPadding, final boolean overflowChecksum)
+      throws IOException {
     final var pipeline = resourceConfiguration.byteHandlePipeline;
     final boolean storageProfileEnabled = StorageProfile.isEnabled();
     byte[] serializedPageBytes = null;
@@ -1525,7 +1531,20 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     // BEFORE buffering: the uber beacon slot embeds it as an integrity trailer.
     final long pageHash;
     boolean payloadBuffered = false;
-    if (serializedPageBorrowsScratch) {
+    if (overflowChecksum) {
+      if (!(page instanceof OverflowPage)) {
+        throw new IllegalStateException("Only record overflow pages may use CRC32C");
+      }
+      if (serializedPageBorrowsScratch) {
+        pageHash = PageHasher.computeOverflowChecksum(byteBufferBytes.readableByteBuffer());
+      } else if (serializedPageSegment != null) {
+        pageHash = PageHasher.computeOverflowChecksum(serializedPageSegment);
+      } else if (serializedPageBytes != null) {
+        pageHash = PageHasher.computeOverflowChecksum(serializedPageBytes);
+      } else {
+        throw new IllegalStateException("Failed to compute page checksum due to missing payload");
+      }
+    } else if (serializedPageBorrowsScratch) {
       if (PageHasher.DEFAULT_ALGORITHM != HashAlgorithm.XXH3) {
         throw new IllegalStateException("The scratch-range hasher must track the default page-hash algorithm");
       }

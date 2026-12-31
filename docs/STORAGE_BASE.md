@@ -16,6 +16,7 @@ In the order of their merges.
 | Path summary: a flush keeps pages that go on changing | TXN-314 | `9d42da2ff` | [postmortem](postmortems/flush-stores-records-again.md) |
 | Checksums of older fragments in the page that follows them | FMT-249 | `015c7c201` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
 | Joined format, as it went on | | `43d70d7c9` | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) |
+| Overflow references: CRC32C in four bytes, frame numbers of a shared width | FMT-249 | `82a9028b7` | [FRAGMENT_CHECKSUMS.md](FRAGMENT_CHECKSUMS.md) |
 
 No requirement had to take another number: FMT-274 to FMT-277 are free on `main`.
 
@@ -142,6 +143,7 @@ with warm caches load none. Commits load the same pages as on main, with the exc
 | New reader in a store with symbol tables, bytes allocated | 4,512 | 4,520 | The reference to the value page in the revision root |
 | Commit of new texts under a projection, pages read | 44.3 | 45.3 | The value page is a page of its own; such a commit loads the name page as before |
 | Moves and scans, instructions | 17,766,719, 24,960,232 | 17,766,945, 24,961,612 | 0.001 % and 0.006 % |
+| An overflow page read from a mapped file, or written through a compressing byte handler: bytes allocated by its checksum | 0 | 64 | The CRC32C of the JDK takes a `ByteBuffer`, so the memory segment needs a view. A read from a file channel and a write without compression allocate nothing |
 
 What the parts list for their own kits stays true: [value page](VALUE_PAGE.md#counts),
 [checksums](FRAGMENT_CHECKSUMS.md#what-was-counted), with the bytes that a cold read of the newest revision copies when reads over small gaps
@@ -249,7 +251,8 @@ leaves of 4,128 bytes, and the merge of its limit for large values on the heap. 
 | Query suite, 6,785 tests in 473 classes (34 skipped) | the merged head | passed |
 | Clean processes of core and query, 476 tests; MCP, 165; REST without a network, 1,259 | the merged head | passed |
 | The proof, full size, new seeds | the merged head | 0 wrong, see below |
-| Mutation lane over all lines since `f1eddc979` | the merged head | query, REST, MCP and CLI done; core running, see [the mutants](#mutants-of-the-added-lines) |
+| Mutation lane over all lines since `f1eddc979` | the merged head and the repairs that the lane led to | done, no mutant left, see [the mutants](#mutants-of-the-added-lines) |
+| Core tests of XML, projections, DeweyIDs and node transactions, 7,781 tests (3 skipped); 178 allocation tests in clean processes | after the last repair | passed |
 
 The proof on the merged head has the sizes of the table above:
 
@@ -267,6 +270,51 @@ The aggregates are part of the JSON histories, and their leaves of up to 4,128 b
 ([MEM-204](../spec/MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget)) is an eighth of the heap, and the histories never
 reach it. The last two rows therefore ran with a build whose limit is 12,000 bytes: it took a value out of the heap more than 188,000 and
 102,000 times, and every revision was whole.
+
+### The final form, 31 December
+
+After the table above came the [shorter overflow references](../spec/FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) with CRC32C, and `main` at
+`834756bda`. The proof ran on `661230fe2`, from a fresh checkout for each command, with JDK 25.0.5.1:
+
+| What ran | Seeds | Size | Wrong |
+|---|---|---:|---:|
+| A crash at every write and every sync, with and without a value page | 45000, 4 for each setting | 256 histories, 37,308 crashed stores | 0 |
+| The same with a value page | 42000, 3 for each setting | 96 histories, 14,164 crashed stores | 0 |
+| The same without one | 43000, 3 for each setting | 96 histories, 14,096 crashed stores | 0 |
+| Histories: JSON over all indexes, JSON values, XML | 41000, 12 for each setting | 672 histories, 213,631,928 answers | 0 |
+| The same, 300 records and 15 steps | 46000, 6 for each setting | 336 histories, 2,276,943,496 answers | 0 |
+
+Damage, with 12 damages for each fragment (`FragmentReplacementTest`, `ValuePageFragmentChecksumsTest`, `OverflowChecksumConformanceTest` and the
+tests of the page formats, 294 tests):
+
+| What was damaged | How often | Answered |
+|---|---:|---:|
+| One changed byte in one of 377 page fragments, in chains of up to 8 | 4,524 | 0 |
+| One changed byte in the list of checksums that a fragment holds | 318 | 0 |
+| A fragment replaced by an intact older or newer one of the same page | 958 | 0 |
+| A fragment replaced by an intact page of another place | 2,030 | 0 |
+| The value page and its older fragments: a damaged list, another intact page in its place | 58, 335 | 0 |
+| Two overflow pages: each of their bytes; 32 bursts of each length from 1 to 32 bits; a cut end; the other page in its place | all, 2,048, 2, 2 | 0 |
+
+A damage counts as found when the read is refused. The tests also refuse a wrong width, a frame number of 0 or beyond the largest offset, the retired hash form,
+and a checksum of 0 that does not match. The suites ran on the same program code with the tests that the mutation lane led to:
+
+| Suite | Tests | Classes | Skipped | Failed at the end |
+|---|---:|---:|---:|---:|
+| Core | 28,120 | 1,589 | 97 | 0 |
+| Core, tests that need a process of their own | 390 | 20 tasks | 0 | 0 |
+| Query | 6,841 | 482 | 34 | 0 |
+| Query, tests that need a process of their own | 25 | 6 tasks | 1 | 0 |
+| REST without Docker | 1,550 | 100 | 16 | 0 |
+
+The REST tests that need Docker and Keycloak did not run here. The suites ran in many small processes; the classes that needed more heap or a property of the
+build ran again through Gradle.
+
+The full core suite showed 14 tests in four classes that wrote pages by hand with overflow references no commit writes: an offset that is no multiple of
+eight, or no offset at all. The writer or the reader refuses both now. The tests give those pages a place first (`OverflowPagePlaces`), and one
+expected image has the new bytes. The two archives of the format tests are written again, because the old ones hold the retired form.
+The REST suite showed that `openapi.yaml` of `main` promised 500 for a JSON body of `PUT` that is not well-formed, where this branch answers 400 since it stores
+numbers exactly; the document and its test say 400 now.
 
 ## Mutants of the added lines
 
@@ -296,27 +344,57 @@ cover both sides now.
 
 ### All lines since `f1eddc979`, on the merged head
 
-| Module | Changed lines | Mutants | Killed | Endless wait, stopped | Killed out of the lane, with an entry | Left |
+| Module | Changed lines | Mutants | Killed | Endless loop or wait, stopped | With an entry | Left |
 |---|---:|---:|---:|---:|---:|---:|
 | Query | 365 | 64 | 63 | 1 | 0 | 0 |
 | REST, tests without Docker | 98 | 13 | 12 | 1 | 0 | 0 |
 | MCP | 55 | 9 | 9 | 0 | 0 | 0 |
 | CLI | 66 | 11 | 10 | 0 | 1 | 0 |
+| Core | 4,072 | 1,523 | 1,503 | 5 | 15 | 0 |
 
 - The first run left nine mutants of the query module alive. They showed cases without a test, and no wrong answer: a request for a
   single function of a single field (`TemporalAggregateSingleFunctionTest`); a refused name conflict with the writer on the document, or
   with a writer that the call opened itself, and the node that a replacement returns (`XmlNameConflictTest`). One case had a test that the
   lane did not know (`TemporalAggregateDerivedLagTest`).
-- Both endless waits are the effect of the mutant: a released document that is never let go, and a request that never gets an answer.
+- The endless waits of the query module and REST are the effect of the mutant: a released document that is never let go, and a request that never gets an answer.
 - The first run of the core module stopped before its first mutant. A static mock of `DeweyIDEncoder` made the allocation tests behind it
   fail; [the post-mortem](postmortems/allocation-test-beside-mocks.md) says how the test counts the calls now.
-- The core module, 51 files, is still running. What it showed so far: cases without a test in the aggregate parts, in the merge of
-  aggregate summaries, in the checks and counts that every call of the two writers makes first, and in the place where a copied JSON node
-  may stand. Each has a test now.
+- The entry of the CLI is a mutant that a test outside the lane kills. The 15 entries of the core are equivalent mutants: the same
+  answers and refusals, and at most one more step or one more row in memory, once for a call. Each has its reason in
+  `.github/mutation-dispositions.toml`.
+- The core module has 51 changed files. The lane over all of them at once finished 11 of its 49 parts in five hours, because each mutant
+  met every test that reaches its line. The numbers above are from smaller runs of the same lane on the code after the last repair: every
+  changed file, against the tests that belong to it. A mutant that such a run killed is killed by the whole suite as well. A mutant
+  that it left was run against further tests of its requirement.
+  What this is not: one complete run of the lane. `pr_mutation.py dispositions --check` finds a living mutant for each of the 15 entries, and
+  withholds its judgement because the reports are not from one complete run. The lane of the continuous integration still has to give it.
+- An older entry, for the log line in `NodeStorageEngineReader`, pointed to a place that a new parameter had moved. It is confirmed at its new place.
+- Of the five stopped mutants of the core, four count without end in `TemporalAggregatePacking`, and one looks for a parent without end in
+  `JsonNodeTrxImpl`. Two of the killed ones ran out of memory in the same way.
+- The core run showed cases without a test: the aggregate parts and the merge of their summaries, the checks and counts that every call of
+  the two writers makes first, the place where a copied JSON node may stand, two HOT leaves whose union has exactly the largest size, the
+  release of an overflow page when its slot is written again, and the lending of a chunk by the page that holds it. Each has a test now.
 - It also found one wrong answer: an XML import with a comment or a processing instruction before its root element
   [stood in the wrong place](postmortems/xml-import-sibling-placement.md) when it was asked for as a sibling. It is repaired.
+- And one wrong count: a move or a new name in an XML document, refused while a projection was loading, had
+  [counted as a change before it was refused](postmortems/xml-refused-move-count.md). JSON already asked first. XML does now, at the price of
+  one pass over the listeners of the indexes for each move or new name.
 - Two pieces of code went because nothing depended on them: a second count of the lanes in `TemporalAggregateParts`, and a second store of
   a renumbered node in `XmlDeweyIDManager`, which the merge had brought back.
+
+### The lines of the shorter overflow references, 31 December
+
+The two commits that brought CRC32C and the frame numbers changed 362 lines in 16 files of the core. The lane makes 167 mutants of them; 165
+are killed, none left, and two have an entry: with exactly eight bytes left in a source, a number is read byte by byte instead of with one load.
+
+- The runs were small ones, as above: the changed classes against the tests of their requirement.
+- The first run left 19 alive. No wrong answer was among them, but cases without a test, which have one now: an offset without a frame number, a
+  checksum of another algorithm or one wider than four bytes, a page of another kind that asks for CRC32C (`OverflowReferenceRulesTest`,
+  `RAMStorageContractTest`, `FileChannelWriterEmptyPipelineTest`); a frame number read from an array with other bytes right behind it
+  (`BytesInReadUnsignedLongTest`); which pages the background writer marks for CRC32C (`AsyncFlushFailurePathTest`); and what the refusal of
+  a cut-off node-history page says.
+- A test of the store in memory had asked for the first page behind its array. Offsets in steps of eight had moved that page, so the test no longer
+  met it. It asks for the right one again.
 
 ## SonarQube
 

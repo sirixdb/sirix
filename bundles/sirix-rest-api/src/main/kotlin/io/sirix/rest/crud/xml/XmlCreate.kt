@@ -21,7 +21,7 @@ import io.sirix.rest.crud.AbstractCreateHandler.Companion.requestedHashKind
 import io.sirix.rest.crud.CreatePreconditions
 import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.RequestDispatchers
-import io.sirix.rest.crud.Revisions
+import io.sirix.rest.crud.requestedCommitTimestamp
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
@@ -136,12 +136,7 @@ class XmlCreate(
         ctx: RoutingContext
     ): ImportedResource {
         val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
-        val commitTimestampAsString = ctx.queryParam("commitTimestamp").getOrNull(0)
-        val commitTimestamp = if (commitTimestampAsString == null) {
-            null
-        } else {
-            Revisions.parseRevisionTimestamp(commitTimestampAsString).toInstant()
-        }
+        val commitTimestamp = requestedCommitTimestamp(ctx)
 
         val wtx = manager.beginNodeTrx()
         return wtx.use {

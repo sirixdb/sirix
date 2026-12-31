@@ -75,7 +75,7 @@ final class DiffReadChildren {
     identicalOrder = false;
     collect(oldReader, parent, oldKeys, work, purpose);
     collect(newReader, parent, newKeys, work, purpose);
-    matchCollected();
+    work.matchingSteps(parent, matchCollected());
   }
 
   /** Recorded-key or page evidence establishes identical child order. */
@@ -117,7 +117,11 @@ final class DiffReadChildren {
     }
   }
 
-  private void matchCollected() {
+  /**
+   * Returns the matching steps of REST-309 clause 8: one per stored and one per looked up position,
+   * and for a permutation one update and two queries of a subsequence length per new child.
+   */
+  private long matchCollected() {
     final int oldCount = oldKeys.size();
     final int newCount = newKeys.size();
     ensureMatching(newCount, oldCount);
@@ -136,8 +140,10 @@ final class DiffReadChildren {
         last = pos;
       }
     }
+    long steps = (long) oldCount + newCount;
     if (reordered) {
       findInPlaceSet(newCount, oldCount);
+      steps += 3L * newCount;
     }
 
     ensureOutput(Math.addExact(oldCount, newCount));
@@ -154,6 +160,7 @@ final class DiffReadChildren {
       }
     }
     appendGap(oldStart, oldCount, newStart, newCount);
+    return steps;
   }
 
   /**

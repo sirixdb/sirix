@@ -44,6 +44,16 @@ public class MemorySegmentBytesIn implements BytesIn<MemorySegment> {
   }
 
   @Override
+  public long readUnsignedLong(final int width) {
+    if (memorySegment.byteSize() - position >= Long.BYTES) {
+      final long value = SegmentAccess.getLongLE(memorySegment, position);
+      position += width;
+      return value & (-1L >>> ((Long.BYTES - width) * Byte.SIZE));
+    }
+    return BytesIn.super.readUnsignedLong(width);
+  }
+
+  @Override
   public byte readByte() {
     byte value = SegmentAccess.getByte(memorySegment, position);
     position += Byte.BYTES;

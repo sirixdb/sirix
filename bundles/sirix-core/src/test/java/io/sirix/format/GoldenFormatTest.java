@@ -312,8 +312,9 @@ public final class GoldenFormatTest {
     // The values the reservations sit beside: the hash forms 1.0 reads, the one feature bit it
     // knows and the slot count.
     assertEquals(0, SerializationType.HASH_FORM_NONE);
-    assertEquals(1, SerializationType.HASH_FORM_XXH3_64);
+    assertEquals(1, SerializationType.HASH_FORM_XXH3_64); // retired
     assertEquals(3, SerializationType.HASH_FORM_XXH3_64_OF_HEAD);
+    assertEquals(4, SerializationType.HASH_FORM_CRC32C);
     assertEquals(0x00000001, StoreFeatures.CONDITIONAL_WRITE_METADATA);
     assertEquals(14, FormatReservations.TAKEN_REVISION_ROOT_SLOT_SHAPE_TABLE);
     assertEquals(16, RevisionRootPage.REVISION_ROOT_PAGE_REFERENCE_COUNT);

@@ -24,6 +24,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.SplittableRandom;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -62,23 +64,40 @@ public final class StorageBackendInteropTest {
   @Test
   @DisplayName("Resource written via FILE_CHANNEL opens and grows via MEMORY_MAPPED")
   public void fileChannelResourceOpensViaMemoryMapped() throws IOException {
-    writtenWithOpensWith(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED);
+    writtenWithOpensWith(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED, JSON);
   }
 
   @Test
   @DisplayName("Resource written via MEMORY_MAPPED opens and grows via FILE_CHANNEL")
   public void memoryMappedResourceOpensViaFileChannel() throws IOException {
-    writtenWithOpensWith(StorageType.MEMORY_MAPPED, StorageType.FILE_CHANNEL);
+    writtenWithOpensWith(StorageType.MEMORY_MAPPED, StorageType.FILE_CHANNEL, JSON);
   }
 
-  private void writtenWithOpensWith(final StorageType writer, final StorageType reader) throws IOException {
+  @Test
+  void fileChannelOverflowRecordsOpenViaMemoryMapped() throws IOException {
+    writtenWithOpensWith(StorageType.FILE_CHANNEL, StorageType.MEMORY_MAPPED, overflowJson());
+  }
+
+  @Test
+  void mappedOverflowRecordsOpenViaFileChannel() throws IOException {
+    writtenWithOpensWith(StorageType.MEMORY_MAPPED, StorageType.FILE_CHANNEL, overflowJson());
+  }
+
+  private static String overflowJson() {
+    final byte[] payload = new byte[2048];
+    new SplittableRandom(817L).nextBytes(payload);
+    return "{\"overflow\":\"" + HexFormat.of().formatHex(payload) + "\"}";
+  }
+
+  private void writtenWithOpensWith(final StorageType writer, final StorageType reader, final String json)
+      throws IOException {
     Databases.createJsonDatabase(new DatabaseConfiguration(tempDir));
     final String goldenJson;
     try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(tempDir)) {
       db.createResource(ResourceConfiguration.newBuilder(RESOURCE).storageType(writer).build());
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
           final JsonNodeTrx wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(JSON), JsonNodeTrx.Commit.NO);
+        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json), JsonNodeTrx.Commit.NO);
         wtx.commit();
       }
       try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {

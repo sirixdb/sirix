@@ -90,6 +90,7 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         private var plain = false
         private val files = HashMap<String, Int>()
         private var readers = 0
+        private var opened = 0
         private var writes = 0L
         private var compared = false
         private var atClose: DiffReadObservation.AtClose? = null
@@ -144,7 +145,10 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
             if (hold == DiffReadObservation.Hold.COMPOSITION && files.values.sum() == 1) pause()
         }
 
-        override fun readerOpened() = trace { readers++ }
+        override fun readerOpened() = trace {
+            readers++
+            opened++
+        }
         override fun readerClosed() = trace { readers-- }
         override fun fileWritten() = trace { writes++ }
 
@@ -170,7 +174,7 @@ internal class DefaultDiffReadObservation : DiffReadObservation {
         override fun snapshot(): DiffReadObservation.Counters = synchronized(lock) {
             DiffReadObservation.Counters(reads, positions.toMap(),
                 byRevision.mapValues { entry -> entry.value.mapValues { it.value.toMap() } },
-                files.toMap(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose)
+                files.toMap(), if (plain) 0 else reads, allocated, readers, writes, compared, atClose, opened)
         }
 
         override fun close() {
