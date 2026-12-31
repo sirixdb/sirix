@@ -136,44 +136,49 @@ public final class IndexExpr implements Expr {
       return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision);
     }
     final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
-    boolean retained = false;
+    Item[] items = null;
     try {
-      final var controller = resourceSession.getRtxIndexController(resolvedRevision);
-      final IndexDef expected = requiredProperty("indexDef", IndexDef.class);
-      final IndexDef actual = controller.getIndexes().getIndexDef(expected.getID(), expected.getType());
-      if (actual == null || !actual.hasSameDefinition(expected) || !supportsNumericQuery(actual)) {
-        rtx.close();
-        return requireNonNull(fallback).evaluate(ctx, tuple);
-      }
-      // Share omitted-count resolutions across every posting list, regardless of posting order.
-      final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
-      final LongArrayList keys = switch (actual.getType()) {
-        case PATH -> pathNodes(controller, actual, rtx, steps, arrayLengths);
-        case NAME -> namedNodes(controller, actual, rtx, steps, arrayLengths);
-        case CAS -> filteredItems(controller, actual, rtx, steps, arrayLengths);
-        default -> throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + actual.getType());
-      };
-      if (keys == null) {
-        rtx.close();
-        return requireNonNull(fallback).evaluate(ctx, tuple);
-      }
-      final int position = actual.getType() == IndexType.CAS || steps.isName(steps.size() - 1)
-          ? THE_NODE
-          : steps.position(steps.size() - 1);
-      final Item[] items = itemsOf(keys, position, rtx, jsonCollection, arrayLengths);
-      if (items.length == 0) {
-        return null;
-      }
-      retained = true;
-      // One item is its own sequence: an array gives its elements to an iteration, as in a scan.
-      return items.length == 1
-          ? items[0]
-          : new ItemSequence(items);
+      items = lookup(resourceSession.getRtxIndexController(resolvedRevision), rtx, steps, jsonCollection);
     } finally {
-      if (!retained && !rtx.isClosed()) {
+      // The items read with the cursor; without one, nobody needs it.
+      if (items == null || items.length == 0) {
         rtx.close();
       }
     }
+    if (items == null) {
+      return requireNonNull(fallback).evaluate(ctx, tuple);
+    }
+    // One item is its own sequence: an array gives its elements to an iteration, as in a scan.
+    return switch (items.length) {
+      case 0 -> null;
+      case 1 -> items[0];
+      default -> new ItemSequence(items);
+    };
+  }
+
+  /** @return the items of the answer, or null if only the scan can give it */
+  private Item @Nullable [] lookup(final IndexController<?, ?> controller, final JsonNodeReadOnlyTrx rtx,
+      final JsonSteps steps, final JsonDBCollection collection) {
+    final IndexDef expected = requiredProperty("indexDef", IndexDef.class);
+    final IndexDef actual = controller.getIndexes().getIndexDef(expected.getID(), expected.getType());
+    if (actual == null || !actual.hasSameDefinition(expected) || !supportsNumericQuery(actual)) {
+      return null;
+    }
+    // Share omitted-count resolutions across every posting list, regardless of posting order.
+    final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
+    final LongArrayList keys = switch (actual.getType()) {
+      case PATH -> pathNodes(controller, actual, rtx, steps, arrayLengths);
+      case NAME -> namedNodes(controller, actual, rtx, steps, arrayLengths);
+      case CAS -> filteredItems(controller, actual, rtx, steps, arrayLengths);
+      default -> throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + actual.getType());
+    };
+    if (keys == null) {
+      return null;
+    }
+    final int position = actual.getType() == IndexType.CAS || steps.isName(steps.size() - 1)
+        ? THE_NODE
+        : steps.position(steps.size() - 1);
+    return itemsOf(keys, position, rtx, collection, arrayLengths);
   }
 
   /**

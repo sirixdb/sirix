@@ -69,6 +69,7 @@ final class IndexRouteWorkBudgetTest {
       CAS  | [].a.b[?$$.c gt 7 and $$.c lt 9]    | 100  | 600  | 0
       CAS  | [].a[?$$.s eq 's7']                 | 100  | 600  | 0
       CAS  | [].a[?$$.s lt 's1']                 | 100  | 600  | 1
+      CAS  | [].a[?$$.s lt 't']                  | 1000 | 6000 | 1
       CAS  | [].a.b[?$$.c lt 1]                  | 100  | 600  | 0
       CAS  | [5].a.b[?$$.c eq 5]                 | 1    | 906  | 0
       CAS  | [].a.o[0][?$$.p eq 7]               | 100  | 1200 | 0
@@ -86,7 +87,7 @@ final class IndexRouteWorkBudgetTest {
   Path directory;
 
   /** What the last of some evaluations of a query did. */
-  private record Work(String answer, List<JsonNodeReadOnlyTrx> cursors, int summaries) {
+  private record Work(String answer, List<JsonNodeReadOnlyTrx> cursors, boolean isFirstClosed, int summaries) {
     long calls(final Predicate<Invocation> kind) {
       return cursors.stream().flatMap(cursor -> mockingDetails(cursor).getInvocations().stream()).filter(kind).count();
     }
@@ -131,8 +132,7 @@ final class IndexRouteWorkBudgetTest {
     final Work work = work(query);
     assertEquals(expected, work.answer);
     assertFalse(work.cursors.isEmpty());
-    // The scan of an error holds the document open until the query context ends.
-    assertTrue(work.cursors.getFirst().isClosed(), "the cursor of the lookup");
+    assertTrue(work.isFirstClosed, "the cursor of the lookup");
   }
 
   @Test
@@ -143,7 +143,7 @@ final class IndexRouteWorkBudgetTest {
     final Work work = work("count(for $r in (1, 2) return jn:doc('d','r',$r)[].a.b)");
     assertEquals(Integer.toString(2 * RECORDS), work.answer);
     assertEquals(2, work.cursors.size(), "a lookup for each; the document of the scan stays open in the context");
-    assertTrue(work.cursors.getFirst().isClosed(), "the cursor of the lookup");
+    assertTrue(work.isFirstClosed, "the cursor of the lookup");
   }
 
   @Test
@@ -190,7 +190,9 @@ final class IndexRouteWorkBudgetTest {
         clearInvocations(session);
         final String answer = answer(compiled, context);
         assertEquals(first, answer);
-        return new Work(answer, List.copyOf(cursors), opened.size());
+        // Now, because the end of the context closes every cursor.
+        return new Work(answer, List.copyOf(cursors), !cursors.isEmpty() && cursors.getFirst().isClosed(),
+            opened.size());
       }
     }
   }

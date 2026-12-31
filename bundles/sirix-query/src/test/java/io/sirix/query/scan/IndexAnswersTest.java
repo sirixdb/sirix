@@ -242,6 +242,20 @@ final class IndexAnswersTest {
     }
   }
 
+  @Test
+  @DisplayName("a position in front of its array is an error, also for a name that no path has")
+  void aPositionInFrontOfItsArray() {
+    create(false, "NAME");
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      final String query = "jn:doc('d','r')[-9].a.nowhere";
+      final var scan = assertThrows(QueryException.class, () -> answer(new CompileChain(), context, query));
+      final var index = assertThrows(QueryException.class, () -> answer(indexed, context, query));
+      assertEquals(scan.getCode(), index.getCode());
+    }
+  }
+
   private static String answer(final CompileChain chain, final SirixQueryContext context, final String query) {
     final List<String> items = QryRows.unsortedTexts(new Query(chain, query).execute(context));
     return String.join(" ", items);

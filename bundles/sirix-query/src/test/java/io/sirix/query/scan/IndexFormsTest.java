@@ -71,11 +71,17 @@ final class IndexFormsTest {
       CAS  | A[].k[?$$.v gt 0][?$$.w ne 'b'].v                    | 3 1
       CAS  | A[].k[?$$.v gt 0][?$$.w eq 'c' and $$.v ne 0].v      | 3
       CAS  | A[].k[?$$.v gt 0][?$$.v gt 0 and $$.v lt 9 and $$.w lt 'b'].v | 1
+      CAS  | A[].k.l[?$$[].x eq 3]                                | error err:XPTY0004
+      CAS  | A[2].k[?$$.l[].x eq 2].v                             | error err:XPTY0004
+      CAS  | A[2].k[?$$.l[].x eq 3].v                             | error err:XPTY0004
+      CAS  | A[].k[?$$.v eq A[].k[?$$.w eq 'c'].v].w              | "c"
+      CAS  | A[].k[?$$.v gt 0 and $$.w eq A[].k[?$$.v eq 2].w].v  | 2
       CAS  | O.k[?$$.v eq 1].w                                    | "a"
       CAS  | O.k[?$$.v eq 2].w                                    | ``
       none | A[].k[?$$.u lt true()].v                             | ``
       none | A[].k[?$$.u ge false() and $$.u lt true()].v         | ``
       none | A[].k[?$$.w gt 'a' and $$.v lt 5].v                  | 3 2
+      none | A[].k[?$$.w gt 0 and $$.w lt 'b'].v                  | error err:XPTY0004
       none | A[].k[?$$.w gt 'a' and $$.w lt 5].v                  | error err:XPTY0004
       none | A[].k[?$$.v lt 3 and $$.v lt 2].w                    | "a"
       none | A[].k[?$$.v gt 1 and $$.v gt 2].w                    | "c"
@@ -95,6 +101,9 @@ final class IndexFormsTest {
       PATH | rename json A[1].k.l[0].x as 'y'                     | ``
       PATH | A[1].k.l[-3].x                                       | error err:FORG0006
       PATH | A[1].k.l[-2]                                         | error err:FORG0006
+      PATH | A[].k.l[-2]                                          | error err:FORG0006
+      PATH | count(let $d := O return jn:doc('d','a',$d.o[].v)[]) | 3
+      PATH | let $d := O return jn:doc('nowhere','a',$d.o[].v)[].k.v | error No valid arguments specified!
       PATH | A[-9].k.nowhere                                      | error err:FORG0006
       PATH | A[1].k.l[-1].x                                       | 1
       PATH | O.k.v                                                | 1 2
@@ -109,7 +118,7 @@ final class IndexFormsTest {
     final boolean isRepeatedName = query.equals("O.k.v");
     store("a", ARRAY, query);
     store("o", OBJECT, query);
-    final String text = query.replace("A", "jn:doc('d','a')").replace("O", "jn:doc('d','o')");
+    final String text = query.replaceAll("\\bA\\b", "jn:doc('d','a')").replaceAll("\\bO\\b", "jn:doc('d','o')");
     try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
