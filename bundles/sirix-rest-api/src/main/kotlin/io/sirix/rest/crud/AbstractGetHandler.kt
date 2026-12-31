@@ -184,8 +184,9 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 commitMessage,
                 commitTimestamp
             )
-            // REST-212: the engine asks this policy before every write the query performs.
-            val writePolicy = QueryWritePolicy(routingContext.request(), manager)
+            // REST-226, REST-212: the engine asks this policy before every write the query performs.
+            val writePolicy =
+                QueryWritePolicy(routingContext.request(), QueryRights(user, location), mutationRefused, manager)
             var body: Buffer? = null
             queryCtx.use {
                 if (manager != null && dbCollection != null && contextRevision != null) {

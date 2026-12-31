@@ -6,6 +6,7 @@ import io.sirix.api.ResourceSession;
 import io.sirix.api.WritePrecondition;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.io.StorageType;
@@ -448,6 +449,138 @@ final class ResourceAccessScopeWriteBoundaryTest {
       assertEquals(before, db.listResources().stream().map(path -> path.getFileName().toString()).toList());
       // Nothing was staged or reserved: an unbound replacement of the same target starts at once.
       db.beginResourceReplacement(RESOURCE).close();
+    }
+  }
+
+  /**
+   * REST-226: the engine says what it is about to do, and names what it created before writing it.
+   */
+  @Test
+  @DisplayName("a creation, a replacement and a removal are asked about as such")
+  void eachKindOfChangeIsAskedAboutAsSuch() {
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkDatabase(final Path database, final boolean write) {
+        if (write) {
+          calls.add("create database");
+        }
+      }
+
+      @Override
+      public void checkResource(final Path database, final String resource, final boolean write) {
+        if (write) {
+          calls.add("create resource");
+        }
+      }
+
+      @Override
+      public void checkDatabaseRemoval(final Path database) {
+        calls.add("remove database");
+      }
+
+      @Override
+      public void checkResourceRemoval(final Path database, final String resource) {
+        calls.add("remove " + resource);
+      }
+
+      @Override
+      public void checkResourceReplacement(final Path database, final String resource) {
+        calls.add("replace " + resource);
+      }
+
+      @Override
+      public void databaseCreated(final DatabaseConfiguration database) {
+        assertEquals(DatabaseConfiguration.deserialize(database.getDatabaseFile()).getDatabaseId(),
+            database.getDatabaseId());
+        calls.add("created database");
+      }
+
+      @Override
+      public void resourceCreated(final ResourceConfiguration resource) {
+        assertEquals(ResourceConfiguration.deserialize(resource.getResource()).getIncarnationId(),
+            resource.getIncarnationId());
+        calls.add("created " + resource.getName());
+      }
+
+      @Override
+      public void checkWrite(final ResourceSession<?, ?> session) {
+        final String write = "write " + session.getResourceConfig().getName();
+        if (!calls.getLast().equals(write)) {
+          calls.add(write);
+        }
+      }
+    };
+    final Path database = temporary.resolve("db");
+    ResourceAccessScope.where(policy).run(() -> {
+      assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(database)));
+      assertFalse(Databases.createJsonDatabase(new DatabaseConfiguration(database)));
+      try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+        assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+        assertFalse(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+        db.beginResourceReplacement(RESOURCE).close();
+        policy.calls.add("-");
+        db.removeResource(RESOURCE);
+      }
+      Databases.removeDatabase(database);
+    });
+    assertEquals(List.of("create database", "created database", "create database", "create resource",
+        "created " + RESOURCE, "write " + RESOURCE, "create resource", "replace " + RESOURCE, "-", "remove " + RESOURCE,
+        "remove " + RESOURCE, "remove database"), policy.calls);
+  }
+
+  /** A policy that does not tell the kinds apart is asked for every one of them as for a write. */
+  @Test
+  @DisplayName("a policy that knows only writes refuses every kind of change")
+  void aPolicyThatKnowsOnlyWritesRefusesEveryKindOfChange() {
+    final Path database = createDatabase();
+    final ResourceAccessScope.Policy policy = new RecordingPolicy() {
+      @Override
+      public void checkDatabase(final Path path, final boolean write) {
+        if (write) {
+          throw new Refusal("database");
+        }
+      }
+
+      @Override
+      public void checkResource(final Path path, final String resource, final boolean write) {
+        if (write) {
+          throw new Refusal("resource");
+        }
+      }
+    };
+    ResourceAccessScope.where(policy).run(() -> {
+      assertThrows(Refusal.class, () -> Databases.removeDatabase(database));
+      assertThrows(Refusal.class,
+          () -> Databases.createJsonDatabase(new DatabaseConfiguration(temporary.resolve("other"))));
+      try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+        assertThrows(Refusal.class, () -> db.removeResource(RESOURCE));
+        assertThrows(Refusal.class, () -> db.beginResourceReplacement(RESOURCE));
+        assertThrows(Refusal.class, () -> db.createResource(ResourceConfiguration.newBuilder("other").build()));
+        try (final JsonResourceSession session = db.beginResourceSession(RESOURCE)) {
+          assertThrows(Refusal.class, session::beginNodeTrx);
+        }
+      }
+    });
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      assertEquals(1, db.listResources().size());
+    }
+    assertFalse(Databases.existsDatabase(temporary.resolve("other")));
+  }
+
+  @Test
+  @DisplayName("the index controller of an XML writer is a write")
+  void theIndexControllerOfAnXmlWriterIsAWrite() {
+    final Path database = temporary.resolve("xml");
+    Databases.createXmlDatabase(new DatabaseConfiguration(database));
+    try (final Database<XmlResourceSession> db = Databases.openXmlDatabase(database)) {
+      assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+      try (final XmlResourceSession session = db.beginResourceSession(RESOURCE)) {
+        final RecordingPolicy policy = new RecordingPolicy();
+        ResourceAccessScope.where(policy).run(() -> session.getRtxIndexController(1));
+        assertEquals(List.of(), policy.calls);
+        ResourceAccessScope.where(policy).run(() -> session.getWtxIndexController(1));
+        assertEquals(List.of("resource xml/" + RESOURCE + " write=true"), policy.calls);
+      }
     }
   }
 }

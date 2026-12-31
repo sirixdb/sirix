@@ -40,14 +40,19 @@ info:
     the global roles. `/health`, `/metrics` and `/openapi.yaml` are
     unauthenticated.
 
-    Queries classified as XQuery Update expressions require the global
-    `modify` role before evaluation. Index creation/deletion, `sdb:commit`
-    and `sdb:rollback` also check permission at the mutation itself, before
-    opening, reverting or committing a write transaction, even when the query
-    is not classified as updating. These checks accept global `modify` or
-    `{database}-modify` for the target document's full collection name:
-    `orders-modify` does not authorize a mutation of `tenant-b/orders`.
-    Missing mutation permission returns 403 and leaves pending work intact.
+    What a query may change is decided where the engine changes it, whichever
+    function or expression asks: a writer on a resource, an index or a revert
+    needs `modify`, creating a resource or a database `create`, removing one
+    `delete`, and replacing a resource all three. Each right counts when it is
+    held globally or as `{database}-<role>` for the full name of the database
+    that changes: `orders-modify` does not authorize a mutation of
+    `tenant-b/orders`. A missing right returns 403 and changes nothing; an
+    updating query of a caller who holds none of the three rights anywhere is
+    refused before evaluation. A query that only reads needs `view` alone.
+
+    A query sent to the server opens no file, directory or URL there. The
+    functions of the namespace `io`, `bit:mkdir`, `bit:load` and `xn:serialize`
+    with a file argument return 403 for every caller.
 
     Resource PUT, multipart `POST /{database}` and the query functions
     `jn:store`, `jn:load`, `xn:store` and `xn:load` require `create` permission.

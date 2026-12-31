@@ -1,10 +1,8 @@
 package io.sirix.rest.crud
 
 import io.netty.handler.codec.http.HttpResponseStatus
-import io.sirix.rest.AuthRole
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
-import io.vertx.ext.auth.authorization.RoleBasedAuthorization
 import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.handler.HttpException
 import io.vertx.kotlin.coroutines.coAwait
@@ -74,14 +72,12 @@ class PermissionCheckingQuery {
         val body = module.body
             ?: throw QueryException(ErrorCode.BIT_DYN_INT_ERROR, "Module does not contain a query body.")
         if (body.isUpdating) {
-            // val isAuthorized = user.isAuthorizedAwait(role.databaseRole(name))
-
-            // FIXME: Better way?
-            runBlocking {
-                authz.getAuthorizations(user).coAwait()
-                if (!RoleBasedAuthorization.create(AuthRole.MODIFY.keycloakRole()).match(user)) {
-                    throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
-                }
+            // REST-226: which right an update needs is decided where the engine takes it, for the
+            // database it changes. A caller who may change nothing anywhere is refused before the
+            // query is evaluated.
+            runBlocking { authz.getAuthorizations(user).coAwait() }
+            if (!QueryRights.mayChangeAnything(user)) {
+                throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
             }
             // REST-219: every page re-evaluates the query, so a windowed updating query would apply
             // and commit its updates once per page. Refuse it before evaluation and before any effect.

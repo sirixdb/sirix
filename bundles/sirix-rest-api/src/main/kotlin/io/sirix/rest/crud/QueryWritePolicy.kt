@@ -1,20 +1,33 @@
 package io.sirix.rest.crud
 
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.access.DatabaseConfiguration
+import io.sirix.access.Databases
 import io.sirix.access.ResourceAccessScope
 import io.sirix.access.ResourceConfiguration
 import io.sirix.api.NodeCursor
 import io.sirix.api.NodeTrx
 import io.sirix.api.ResourceSession
 import io.sirix.index.aggregate.DerivedIndexMaintainer
+import io.sirix.rest.AuthRole
 import io.vertx.core.http.HttpServerRequest
 import io.vertx.ext.web.handler.HttpException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
+import java.util.IdentityHashMap
 
 /**
- * REST-212: what one query request may write, answered at the engine's own write boundary
+ * REST-226 and REST-212: what one query request may write, answered at the engine's own write boundary
  * ([ResourceAccessScope]) and therefore the same for an updating expression, a mutating function and
  * a store or collection call, however the query reaches the resource.
+ *
+ * The caller's right comes first ([rights], 403): MODIFY for a writer on a resource, CREATE to create
+ * one, DELETE to remove one, all three to replace one. What this request created is its own, by the
+ * persisted id and not by the name: writing and removing it needs no more than CREATE, which is what
+ * the first writer of a new resource and the rollback of a creation that failed are. Then a request
+ * served as a window of its result is refused (400, REST-219 and REST-404), because the server
+ * evaluates it again for every window.
  *
  * A request is *conditional* when it carries `If-Match` (or the legacy request `ETag`) on the
  * resource-scoped route, whose path names the [addressed] resource:
@@ -30,12 +43,16 @@ import java.nio.file.Path
  * Hidden derived-index resources are the engine's own maintenance and carry no token (CONF-109):
  * the write to the source resource that causes them is what is judged.
  *
- * Cost: [checkWrite] runs once per write a query performs and compares two references or reads one
- * field; it allocates nothing unless it refuses. The path-named checks run once per created,
- * replaced or removed resource or database.
+ * Cost: a query that only reads reaches none of the decisions. [checkWrite] runs once per write a
+ * query performs, looks the settings object of the session up in an identity set and reads one field;
+ * it allocates only for the first writer on each session, and when it refuses. The path-named checks
+ * run once per created, replaced or removed resource or database.
  */
 internal class QueryWritePolicy(
     private val request: HttpServerRequest,
+    private val rights: QueryRights,
+    /** Whether the request is served as a window of its result, or reads under a snapshot. */
+    private val resultWindow: Boolean,
     /** The open session of the resource the request path names; `null` on the database-wide route. */
     addressed: ResourceSession<*, *>?
 ) : ResourceAccessScope.Policy {
@@ -52,10 +69,32 @@ internal class QueryWritePolicy(
     /** The token is evaluated once: after this request's own commit the head is past it. */
     private var evaluated = false
 
+    // The sets below are created with their first element: a query that only reads allocates none.
+
+    /** The settings of sessions this request may write through, by identity: every session has its own. */
+    private var writable: MutableSet<ResourceConfiguration>? = null
+
+    /** The incarnation ids of the resources and the ids of the databases this request created. */
+    private var ownResources: MutableSet<Long>? = null
+    private var ownDatabases: MutableSet<Long>? = null
+
     override fun checkDatabase(database: Path, write: Boolean) {
-        if (!write) {
-            return
+        if (write) {
+            requireRight(database, AuthRole.CREATE)
+            requireDatabaseMayChange(database)
         }
+    }
+
+    override fun checkDatabaseRemoval(database: Path) {
+        requireRight(database, if (isOwnDatabase(database)) AuthRole.CREATE else AuthRole.DELETE)
+        requireDatabaseMayChange(database)
+    }
+
+    override fun databaseCreated(database: DatabaseConfiguration) {
+        (ownDatabases ?: HashSet<Long>(2).also { ownDatabases = it }).add(database.databaseId)
+    }
+
+    private fun requireDatabaseMayChange(database: Path) {
         if (conditional) {
             throw conflict("database '${database.fileName}'")
         }
@@ -64,9 +103,29 @@ internal class QueryWritePolicy(
     }
 
     override fun checkResource(database: Path, resource: String, write: Boolean) {
-        if (!write || DerivedIndexMaintainer.isDerivedResourceName(resource)) {
-            return
+        if (write && !DerivedIndexMaintainer.isDerivedResourceName(resource)) {
+            requireRight(database, AuthRole.CREATE)
+            requireResourceMayChange(database, resource)
         }
+    }
+
+    override fun checkResourceRemoval(database: Path, resource: String) {
+        if (!DerivedIndexMaintainer.isDerivedResourceName(resource)) {
+            requireRight(database, if (isOwnResource(database, resource)) AuthRole.CREATE else AuthRole.DELETE)
+            requireResourceMayChange(database, resource)
+        }
+    }
+
+    override fun checkResourceReplacement(database: Path, resource: String) {
+        requireRight(database, AuthRole.CREATE, AuthRole.MODIFY, AuthRole.DELETE)
+        requireResourceMayChange(database, resource)
+    }
+
+    override fun resourceCreated(resource: ResourceConfiguration) {
+        (ownResources ?: HashSet<Long>(2).also { ownResources = it }).add(resource.incarnationId)
+    }
+
+    private fun requireResourceMayChange(database: Path, resource: String) {
         if (conditional) {
             throw conflict("resource '$resource' of database '${database.fileName}'")
         }
@@ -82,6 +141,12 @@ internal class QueryWritePolicy(
         if (DerivedIndexMaintainer.isDerivedResourceName(config.name)) {
             return
         }
+        if (writable?.contains(config) != true) {
+            val own = ownResources?.contains(config.incarnationId) == true
+            requireRight(databaseOf(config), if (own) AuthRole.CREATE else AuthRole.MODIFY)
+            (writable ?: Collections.newSetFromMap(IdentityHashMap<ResourceConfiguration, Boolean>(2)).also { writable = it })
+                .add(config)
+        }
         if (conditional) {
             if (!isAddressed(config)) {
                 throw conflict("resource '${config.name}' of database '${databaseOf(config).fileName}'")
@@ -96,6 +161,34 @@ internal class QueryWritePolicy(
             checkWritePrecondition(request, writer, writer as NodeCursor, WriteTarget.RESOURCE)
             evaluated = true
         }
+    }
+
+    /** No role is a right to a file of the server: the data files of every database are such files. */
+    override fun checkServerFile() {
+        throw HttpException(
+            HttpResponseStatus.FORBIDDEN.code(),
+            "The query was refused: a query sent to the server cannot open a file, a directory or a URL there."
+        )
+    }
+
+    /** The right first, so a caller without it keeps receiving 403; then the window (REST-219, REST-404). */
+    private fun requireRight(database: Path, vararg roles: AuthRole) {
+        rights.require(database, *roles)
+        if (resultWindow) {
+            throw HttpException(HttpResponseStatus.BAD_REQUEST.code(), PermissionCheckingQuery.RESULT_WINDOW_MUTATION_MESSAGE)
+        }
+    }
+
+    private fun isOwnDatabase(database: Path): Boolean {
+        val own = ownDatabases ?: return false
+        return Databases.existsDatabase(database) && DatabaseConfiguration.deserialize(database).databaseId in own
+    }
+
+    private fun isOwnResource(database: Path, resource: String): Boolean {
+        val own = ownResources ?: return false
+        val directory = resourceDirectory(database, resource)
+        return Files.exists(directory.resolve(ResourceConfiguration.ResourcePaths.CONFIG_BINARY.path)) &&
+            ResourceConfiguration.deserialize(directory).incarnationId in own
     }
 
     /** Every session of one resource reads its settings from the same resource directory. */
