@@ -403,10 +403,26 @@ final class FailedWriteConformanceTest {
         shape.createDatabase(database);
       } else {
         shape.create(database, storage);
+        completeDerived(shape, database);
       }
       STORES.put(name, store);
     }
     return store;
+  }
+
+  /**
+   * Lets the maintenance finish the derived resource of a new store. Otherwise its worker starts on
+   * revision 1 in each open of a copy, and a case has a commit more or less, as the worker or the pause
+   * comes first.
+   */
+  private static void completeDerived(final FaultedShape shape, final Path database) {
+    if (shape != FaultedShape.JSON_DERIVED) {
+      return;
+    }
+    try (final Database<? extends ResourceSession<?, ?>> db = shape.open(database);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      requireNonNull(shape.pausedDerived(session)).drain();
+    }
   }
 
   private Path copyOf(final Path template) throws IOException {
