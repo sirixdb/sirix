@@ -1577,7 +1577,7 @@ tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.que
 # TXN-404: the reader fence and its refusals are tested through truncations.
 [[association]]
 class = "io.sirix.access.trx.node.TruncationFence"
-tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest"]
+tests = ["io.sirix.access.trx.node.TruncateReaderFenceConformanceTest", "io.sirix.access.DatabaseOwnershipTest"]
 
 [[association]]
 class = "io.sirix.exception.SirixRevisionInUseException"
