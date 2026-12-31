@@ -1220,20 +1220,8 @@ class = "io.sirix.index.projection.ProjectionIndexChangeListener"
 tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
 
 [[association]]
-class = "io.sirix.index.projection.ProjectionIndexCatalog"
-tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
-
-[[association]]
-class = "io.sirix.index.projection.ProjectionIndexMetadata"
-tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
-
-[[association]]
 class = "io.sirix.index.projection.ProjectionIndexRowExtractor"
 tests = ["io.sirix.access.trx.node.json.JsonProjectionMembershipTest"]
-
-[[association]]
-class = "io.sirix.index.projection.ProjectionRankPass"
-tests = ["io.sirix.index.projection.RankPassAnchorSurvivesMaintenanceTest"]
 
 # TXN-311 / JAPI-111 / REST-204: the conditional-write check is specified by conformance suites
 # named after the contract, not after the classes that carry it.

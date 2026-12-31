@@ -1,6 +1,6 @@
 ---
 section: Fixed
 ---
-- JSON array projections now maintain only direct object elements as rows, including when mixed
-  arrays are edited or replaced. Covering queries fall back to document reads when the source
-  includes non-object elements, without preventing revisions from being committed.
+- JSON array projections now maintain one row per direct element of the declared array,
+  including mixed arrays and array replacements. Nested descendants no longer create
+  spurious rows or prevent revisions from being committed.

@@ -1977,23 +1977,23 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java)
+- **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java)
 - **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`
 - **Evidence class:** code+test (source inspection and focused execution)
 - **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
 
 A JSON projection whose root path selects array elements MUST contain precisely one row for each
-direct object element of each matching array, in document order. Scalar, null and array elements
-have no row. A missing or differently typed field of an object follows the existing column
-presence and representability rules. If no array matches, the projection is empty or unavailable.
+direct element of each matching array, in document order. Scalar, null and nested array
+elements contribute rows with no declared fields present. Descendants of those elements and
+the matching array container itself do not contribute additional rows. A missing or differently
+typed field of an object follows the existing column presence and representability rules. If no array matches, the projection is empty or unavailable.
 
 Every committed revision MUST satisfy this rule independently of the mutation route or versioning
 type. In particular, replacing a matching array or its elements, moving a subtree and renaming an
 ancestor MUST preserve the membership rule. Arrays containing both objects and other kinds of
 elements MUST remain maintainable. A query whose source semantics cannot be answered completely
-from the maintained rows MUST use the document. The writer may conservatively retain evidence of
-incomplete source coverage until the projection is rebuilt; such evidence MUST NOT prevent
-maintenance of the object rows.
+from the maintained rows, including the document route’s error semantics, MUST use the document.
+Mixed element kinds alone MUST NOT invalidate the projection.
 
 If the writer cannot establish correct maintenance for a supported document, the projection MUST
 be marked unavailable from that revision onward, with a diagnostic and an explicit rebuild route.

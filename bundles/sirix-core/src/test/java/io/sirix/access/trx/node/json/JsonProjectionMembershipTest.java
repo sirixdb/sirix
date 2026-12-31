@@ -1,11 +1,17 @@
 package io.sirix.access.trx.node.json;
 
+import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.index.IndexDef;
+import io.sirix.index.IndexDefs;
+import io.sirix.index.projection.ProjectionIndexCatalog;
+import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.node.NodeKind;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.JsonNewVersion;
@@ -27,7 +33,9 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Verifies("TXN-914")
@@ -212,10 +220,49 @@ class JsonProjectionMembershipTest {
         writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[],{\"Aa\":1},null,2,{\"Aa\":[]}]"),
             JsonNodeTrx.Commit.NO);
         writer.commit();
-        assertEquals(2, load.rowsEmitted());
+        assertEquals(5, load.rowsEmitted());
       }
       check(session, 1);
     });
+  }
+
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void nestedArrayElementHasNoFields(final VersioningType versioning) throws Exception {
+    for (final boolean streaming : new boolean[] {false, true}) {
+      withSession(versioning, false, session -> {
+        final var definition = IndexDefs.createProjectionIdxDef(parse("/[]", PathParser.Type.JSON),
+            List.of(parse("/[]/[]/Aa", PathParser.Type.JSON), parse("/[]/b", PathParser.Type.JSON)),
+            List.of(Type.LON, Type.LON), 0, IndexDef.DbType.JSON);
+        try (final var writer = session.beginNodeTrx()) {
+          final var controller = (JsonIndexController) session.getWtxIndexController(writer.getRevisionNumber());
+          if (streaming) {
+            controller.createProjectionIndexAtLoadStart(definition, writer, -1);
+          }
+          writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[[{\"Aa\":1}],{\"b\":2}]"),
+              JsonNodeTrx.Commit.NO);
+          if (!streaming) {
+            controller.createIndexes(Set.of(definition), writer);
+          }
+          writer.commit();
+        }
+        JsonNewVersion.store(session, "[[{\"Aa\":9}],{\"b\":4}]");
+        for (int revision = 1; revision <= 2; revision++) {
+          ProjectionIndexCatalog.clearCache();
+          final var handle = ProjectionIndexCatalog.load(session, revision, definition);
+          assertNotNull(handle);
+          assertEquals(1, handle.rowGroupCount());
+          for (final byte[] payload : handle.rowGroupPayloads(
+              ProjectionIndexCatalog.rowGroupMaterializer(session, revision, 0, handle.rowGroupCount()))) {
+            final var page = ProjectionIndexRowGroupPage.deserialize(payload);
+            assertEquals(2, page.getRowCount());
+            assertEquals(0, page.presenceColumnBits(0)[0] & 3L);
+            assertEquals(2, page.presenceColumnBits(1)[0] & 3L);
+            assertEquals(revision * 2L, page.numericColumn(1)[1]);
+          }
+        }
+      });
+    }
   }
 
   private static void history(final List<String> versions, final VersioningType versioning,

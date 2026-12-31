@@ -75,7 +75,7 @@ projection of selected fields from a JSON record set. You name a *root path*
 SirixDB extracts those fields into column-major storage and serves matching
 analytical queries from it — without touching the document tree.
 
-Row membership, incomplete source coverage and the explicit rebuild procedure
+Row membership and the explicit rebuild procedure
 are described in [Array record membership](PROJECTION_INDEXES.md#array-record-membership).
 
 ```mermaid
@@ -527,8 +527,7 @@ Slot-0 states are deliberately distinct:
 
 | State | Representation | Meaning |
 |---|---|---|
-| Valid metadata | `PIXB` → current-version `PIXM`, stale bit clear | projection rows are valid; source-covering queries serve when coverage is complete |
-| Incomplete source coverage | see [metadata flags](DISK_FORMAT.md#projection-indexes-segment--slot-layout) | see [Array record membership](PROJECTION_INDEXES.md#array-record-membership) for serving and recovery |
+| Valid metadata | `PIXB` → current-version `PIXM`, stale bit clear | projection serves eligible queries |
 | Stale marker | `PIXB` → tiny `PIXM` with `FLAG_STALE`, plus the writer's `StaleReason` in the reason bits (see `DISK_FORMAT.md`) | an explicitly abandoned virgin build; the physical tree is not repaired or reused. Remove the catalog definition, commit, and create again to allocate a fresh physical index id |
 | Truthful empty store | valid metadata, `leafCount = 0` | zero-record root; still valid |
 | Unsupported/corrupt layout | slot-0 bytes are not `PIXB`, or the `PIXM` version is unsupported (see [wire versions](DISK_FORMAT.md#projection-indexes-segment--slot-layout)) | decline; maintenance fails closed |

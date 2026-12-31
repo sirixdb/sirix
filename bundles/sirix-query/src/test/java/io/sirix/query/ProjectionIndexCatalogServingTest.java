@@ -1,15 +1,16 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.JsonTestHelper;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.index.projection.ProjectionColumnScan;
 import io.sirix.index.projection.ProjectionColumnStore;
 import io.sirix.index.projection.ProjectionIndexByteScan;
 import io.sirix.index.projection.ProjectionIndexCatalog;
 import io.sirix.index.projection.ProjectionIndexRegistry;
-import io.sirix.node.NodeKind;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.node.BasicXmlDBStore;
@@ -3556,13 +3557,14 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
   @Test
   @Verifies("TXN-914")
   public void mixedArrayCoveredRowsAgreeWithDocument() throws IOException {
-    query("jn:store('json-path1','mixed.jn','[{\"age\":1}]')");
+    query("jn:store('json-path1','mixed.jn','[{\"age\":1},null,{}]')");
     query("""
           let $doc := jn:doc('json-path1','mixed.jn')
           let $stats := jn:create-projection-index($doc, '/[]', ('/[]/age'), ('long'))
           return sdb:commit($doc)
         """);
-    final String covered = "let $doc := jn:doc('json-path1','mixed.jn') " + "for $r in $doc[] return {\"a\": $r.age}";
+    final String source = "let $doc := jn:doc('json-path1','mixed.jn') ";
+    final String covered = source + "for $r in $doc[] return {\"a\": $r.age}";
     try (
         final BasicJsonDBStore store =
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
@@ -3570,76 +3572,57 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
       try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("mixed.jn")) {
-        final int plainRevision = session.getMostRecentRevisionNumber();
+        final int firstRevision = session.getMostRecentRevisionNumber();
         final String plain = evaluateQuery(chain, ctx, covered);
-        final SirixVectorizedExecutor plainExecutor = new SirixVectorizedExecutor(session, plainRevision, 2);
-        SequentialPipelineStrategy.setVectorizedExecutor(plainExecutor);
+        final SirixVectorizedExecutor firstExecutor = new SirixVectorizedExecutor(session, firstRevision, 2);
+        SequentialPipelineStrategy.setVectorizedExecutor(firstExecutor);
         try {
           final long before = SirixVectorizedExecutor.rowMaterializeServedCount();
           Assertions.assertEquals(plain, evaluateQuery(chain, ctx, covered));
           Assertions.assertEquals(before + 1, SirixVectorizedExecutor.rowMaterializeServedCount());
         } finally {
           SequentialPipelineStrategy.setVectorizedExecutor(null);
-          plainExecutor.close();
+          firstExecutor.close();
         }
         try (final var writer = session.beginNodeTrx()) {
           writer.moveToDocumentRoot();
           writer.moveToFirstChild();
           writer.insertNumberValueAsFirstChild(7);
           writer.moveToParent();
-          writer.insertArrayAsFirstChild().insertObjectAsFirstChild();
+          writer.insertStringValueAsFirstChild("text");
+          writer.moveToParent();
+          writer.insertArrayAsFirstChild()
+                .insertObjectAsFirstChild()
+                .insertObjectRecordAsFirstChild("age", new NumberValue(9));
           writer.commit();
         }
         final int mixedRevision = session.getMostRecentRevisionNumber();
-        try (final var reader = session.beginNodeReadOnlyTrx(mixedRevision)) {
-          Assertions.assertTrue(reader.moveToFirstChild());
-          Assertions.assertTrue(reader.moveToFirstChild());
-          Assertions.assertEquals(NodeKind.ARRAY, reader.getKind());
-          Assertions.assertTrue(reader.moveToRightSibling());
-          Assertions.assertEquals(7, reader.getNumberValue().intValue());
-        }
-        final String mixedQuery = covered.replace("'mixed.jn')", "'mixed.jn'," + mixedRevision + ")");
-        final String mixed = evaluateQuery(chain, ctx, mixedQuery);
-        final SirixVectorizedExecutor mixedExecutor = new SirixVectorizedExecutor(session, mixedRevision, 2);
-        SequentialPipelineStrategy.setVectorizedExecutor(mixedExecutor);
-        try {
-          final long before = SirixVectorizedExecutor.rowMaterializeServedCount();
-          Assertions.assertEquals(mixed, evaluateQuery(chain, ctx, mixedQuery));
-          Assertions.assertEquals(before, SirixVectorizedExecutor.rowMaterializeServedCount());
-        } finally {
-          SequentialPipelineStrategy.setVectorizedExecutor(null);
-          mixedExecutor.close();
-        }
-        try (final var writer = session.beginNodeTrx()) {
-          writer.moveToDocumentRoot();
-          writer.moveToFirstChild();
-          final long array = writer.getNodeKey();
-          writer.moveToFirstChild();
-          writer.remove();
-          writer.moveTo(array);
-          writer.moveToFirstChild();
-          writer.remove();
-          writer.commit();
-        }
-        evaluateQuery(chain, ctx, """
-              let $doc := jn:doc('json-path1','mixed.jn')
-              return sdb:commit(jn:drop-projection-index($doc))
-            """);
-        evaluateQuery(chain, ctx, """
-              let $doc := jn:doc('json-path1','mixed.jn')
-              let $stats := jn:create-projection-index($doc, '/[]', ('/[]/age'), ('long'))
-              return sdb:commit($doc)
-            """);
-        final int rebuiltRevision = session.getMostRecentRevisionNumber();
-        final SirixVectorizedExecutor rebuiltExecutor = new SirixVectorizedExecutor(session, rebuiltRevision, 2);
-        SequentialPipelineStrategy.setVectorizedExecutor(rebuiltExecutor);
-        try {
-          final long before = SirixVectorizedExecutor.rowMaterializeServedCount();
-          Assertions.assertEquals(plain, evaluateQuery(chain, ctx, covered));
-          Assertions.assertEquals(before + 1, SirixVectorizedExecutor.rowMaterializeServedCount());
-        } finally {
-          SequentialPipelineStrategy.setVectorizedExecutor(null);
-          rebuiltExecutor.close();
+        Assertions.assertEquals(6L, ProjectionIndexCatalog.countRowsFromDescriptors(session,
+            session.getResourceConfig().getResource().toString(), mixedRevision, new String[] {"[]"}));
+        for (final String expression : List.of(covered, source + "return sum(for $r in $doc[] return $r.age)",
+            source + "return count(for $r in $doc[] where $r.age = 1 return $r)", source + "return count($doc[])")) {
+          final String historical = expression.replace("'mixed.jn')", "'mixed.jn'," + mixedRevision + ")");
+          String expected = null;
+          QueryException failure = null;
+          try {
+            expected = evaluateQuery(chain, ctx, historical);
+          } catch (final QueryException e) {
+            failure = e;
+          }
+          final SirixVectorizedExecutor mixedExecutor = new SirixVectorizedExecutor(session, mixedRevision, 2);
+          SequentialPipelineStrategy.setVectorizedExecutor(mixedExecutor);
+          try {
+            if (failure == null) {
+              Assertions.assertEquals(expected, evaluateQuery(chain, ctx, historical), historical);
+            } else {
+              Assertions.assertEquals(failure.getCode(),
+                  Assertions.assertThrows(QueryException.class, () -> evaluateQuery(chain, ctx, historical)).getCode(),
+                  historical);
+            }
+          } finally {
+            SequentialPipelineStrategy.setVectorizedExecutor(null);
+            mixedExecutor.close();
+          }
         }
       }
     }

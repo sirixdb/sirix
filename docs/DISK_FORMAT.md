@@ -1032,10 +1032,6 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
                                          entry stays stale). The reason bits are additive: they
                                          were always zero before, so a tombstone written without
                                          them parses identically and ver stays 0.
-                                         bit4 = incomplete source coverage: the matching JSON array
-                                         contained a non-object element. Object rows are maintained,
-                                         but covering queries decline until an explicit rebuild
-                                         establishes complete coverage. This bit was previously zero.
                                          ver=0 (row-group-major slots) and ver=1 (column-major
                                          slots, see Compatibility) are the only supported
                                          versions: any other value parses to null → "no
@@ -1306,9 +1302,6 @@ Directory version 6 moves indirect separators from family `4·2^32` to `6·2^32`
 queries decline the index and maintenance fails the owning transaction with a rebuild-required
 format error. Drop and rebuild the projection index before using its sorted view with this code;
 there is no in-place conversion or dual-family reader.
-
-Readers predating the incomplete-source flag ignore bit 4 and may serve a mixed array from only
-its object rows. The unchanged metadata version does not make those readers safe for such indexes.
 
 Projection indexes built by this code cannot be opened by the previous release. It rejects metadata
 that names a value-summary capability on a dictionary string column, version-1 set-summary chunks,
