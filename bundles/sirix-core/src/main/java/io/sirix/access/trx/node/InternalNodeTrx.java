@@ -15,5 +15,12 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
 
   void runStorageMaintenance(Runnable maintenance);
 
+  /**
+   * Write changed pages out if they have reached the bound of the intent log. For one long operation
+   * without a mutation that could ask; nothing is published. Records read before may have lost their
+   * frame, except the one under the cursor.
+   */
+  void flushChangedPagesInOperationIfDue();
+
   N setBulkInsertion(boolean bulkInsertion);
 }

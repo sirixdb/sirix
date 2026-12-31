@@ -35,7 +35,7 @@ final class XmlNameIndexBuilder extends AbstractXmlNodeVisitor implements IndexB
   }
 
   @Override
-  public void finishIndexBuild() {
-    builder.finish();
+  public void finishIndexBuild(final Runnable flushIfDue) {
+    builder.finish(flushIfDue);
   }
 }

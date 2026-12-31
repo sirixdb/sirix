@@ -1385,10 +1385,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * call.
    *
    * <p>
-   * {@code spec: TXN-710}
+   * The creation of an index asks as well, before it goes on in the document and after each node of
+   * the new index that is complete.
+   * </p>
+   *
+   * <p>
+   * {@code spec: TXN-710, TXN-711}
    * </p>
    */
-  protected final void flushChangedPagesInOperationIfDue() {
+  @Override
+  public final void flushChangedPagesInOperationIfDue() {
     final boolean asyncFlush = afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
     if (asyncFlush
         ? storageEngineWriter.isAsyncFlushLogBoundaryReached()

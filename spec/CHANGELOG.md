@@ -24,6 +24,8 @@
   item in any order of evaluation, a sequence gives its items on every pass, and every array element has a path.
 - Add [CONF-116](CONF-configuration.md#conf-116--an-empty-member-name-in-a-json-path). A member with the empty name
   has a form in a JSON path, `.""` in front of another step and nothing at the end, so an index can be made for it.
+- Add [TXN-711](TXN-transactions-durability.md#txn-711--creating-an-index-needs-bounded-memory). Creating an index
+  needs a memory pool that does not grow with the document, and stores what it stored before.
 - Add [TXN-709](TXN-transactions-durability.md#txn-709--an-import-needs-bounded-memory). An import needs a memory
   pool that does not grow with the document, also while it stores counts and hashes behind the shredder.
 - Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and

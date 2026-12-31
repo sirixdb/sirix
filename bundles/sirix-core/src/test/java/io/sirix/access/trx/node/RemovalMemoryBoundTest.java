@@ -18,9 +18,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +45,9 @@ final class RemovalMemoryBoundTest {
   private static final int ONE_OPERATION = 2 * 32;
 
   private static final int RECORDS = 16_000;
+
+  /** Two runs of the same change differ by some words, as their commit times compress differently. */
+  private static final double COMMIT_TIMES = 64;
 
   @TempDir
   Path directory;
@@ -107,7 +107,7 @@ final class RemovalMemoryBoundTest {
     assertEquals(unflushed.after, large.after, "the revision of the removal");
     assertEquals(large.uncommitted, large.after, "the commit stores what the transaction read");
     if (mode == AfterCommitState.KEEP_OPEN) {
-      assertEquals(unflushed.bytes, large.bytes, "bytes in the store");
+      assertEquals(unflushed.bytes, large.bytes, COMMIT_TIMES, "bytes that the commit added");
     }
   }
 
@@ -157,6 +157,7 @@ final class RemovalMemoryBoundTest {
   private Removed removed(final Kind kind, final AfterCommitState mode, final Change change, final int records) {
     final Path path = directory.resolve("store" + stores++);
     RemovalStore.create(path, kind, records);
+    final long bytesBefore = RemovalStore.usedBytes(path);
     final int flushes;
     final int pages;
     final int leaves;
@@ -170,17 +171,8 @@ final class RemovalMemoryBoundTest {
       wtx.commit();
     }
     try (final RemovalStore store = RemovalStore.open(path, kind)) {
-      return new Removed(flushes, pages, leaves, store.content(1), uncommitted, store.content(2), bytesOf(path));
-    }
-  }
-
-  private static long bytesOf(final Path path) {
-    try (final Stream<Path> files = Files.walk(path)) {
-      return files.filter(file -> file.getFileName().toString().equals("sirix.data"))
-                  .mapToLong(file -> file.toFile().length())
-                  .sum();
-    } catch (final IOException e) {
-      throw new UncheckedIOException(e);
+      return new Removed(flushes, pages, leaves, store.content(1), uncommitted, store.content(2),
+          RemovalStore.usedBytes(path) - bytesBefore);
     }
   }
 }
