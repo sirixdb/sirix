@@ -12,6 +12,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.serialize.JsonSerializer;
+import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -25,6 +26,7 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -124,7 +126,9 @@ final class BulkLoadMemoryBoundTest {
           final JsonNodeTrx writer = trigger.begin(session, state)) {
         final int before = session.getMostRecentRevisionNumber();
         final TransactionIntentLog log = ((NodeStorageEngineWriter) writer.getStorageEngineWriter()).getLog();
-        final WatchedReader input = new WatchedReader(json, log);
+        final Path data = store.resolve("resources").resolve(RESOURCE).resolve("data");
+        final long dataBytes = bytesOf(data.resolve("sirix.data"));
+        final WatchedReader input = new WatchedReader(json, log, data);
         if (parallel) {
           ParallelBulkJsonImporter.assemble(writer, input, CHUNK_CHARS, 2);
         } else {
@@ -133,6 +137,14 @@ final class BulkLoadMemoryBoundTest {
         assertTrue(input.most <= BOUND + STEP, "live entries during the load: " + input.most);
         assertTrue(trigger == Trigger.TIME || session.getMostRecentRevisionNumber() == before,
             "a step of the load is no revision");
+        final boolean spills = state == AfterCommitState.KEEP_OPEN;
+        assertEquals(spills, input.spilledBytes > 0, "pages go to the spill file: " + input.spilledBytes);
+        if (trigger != Trigger.TIME) {
+          assertEquals(!spills, input.dataBytes > dataBytes, "pages go to the data file: " + input.dataBytes);
+        }
+        final int steps = StorageEpochTestSupport.rotatedEpochs(writer);
+        assertTrue(steps * BOUND <= RECORDS / Constants.NDP_NODE_COUNT + 2 * BOUND,
+            "a step waits until the log is full, and there were " + steps);
         writer.commit();
       }
     }
@@ -143,6 +155,12 @@ final class BulkLoadMemoryBoundTest {
       JsonSerializer.newBuilder(session, out).build().call();
       assertEquals(json, out.toString());
     }
+  }
+
+  private static long bytesOf(final Path file) throws IOException {
+    return Files.exists(file)
+        ? Files.size(file)
+        : 0L;
   }
 
   private static String json(final int records) {
@@ -162,16 +180,25 @@ final class BulkLoadMemoryBoundTest {
 
     private final TransactionIntentLog log;
 
+    private final Path data;
+
     private volatile int most;
 
-    private WatchedReader(final String json, final TransactionIntentLog log) {
+    private volatile long dataBytes;
+
+    private volatile long spilledBytes;
+
+    private WatchedReader(final String json, final TransactionIntentLog log, final Path data) {
       this.input = new StringReader(json);
       this.log = log;
+      this.data = data;
     }
 
     @Override
     public int read(final char[] buffer, final int offset, final int length) throws IOException {
       most = Math.max(most, log.liveEntryCount());
+      dataBytes = Math.max(dataBytes, bytesOf(data.resolve("sirix.data")));
+      spilledBytes = Math.max(spilledBytes, bytesOf(data.resolve("sirix.spill")));
       return input.read(buffer, offset, Math.min(length, 1_024));
     }
 
