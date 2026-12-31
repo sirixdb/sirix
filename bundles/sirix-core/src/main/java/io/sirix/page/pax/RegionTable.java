@@ -10,6 +10,8 @@ import io.sirix.page.FormatReservations;
 import io.sirix.page.PageSectionDiag;
 import io.sirix.page.SirixLZ77Codec;
 
+import org.jspecify.annotations.Nullable;
+
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
@@ -261,12 +263,11 @@ public final class RegionTable implements AutoCloseable {
 
   /**
    * The names whose members on this page are not all texts or null, as
-   * {@link ObjectKeyNameKeyRegion#namesOfOtherValues} gives them; read only behind
-   * {@link #valueKindsKnown}.
+   * {@link ObjectKeyNameKeyRegion#namesOfOtherValues} gives them, or {@code null} as long as nobody
+   * has asked: a reference fits into the padding of this object, the number itself would cost every
+   * page read eight bytes.
    */
-  private long namesOfOtherValues;
-
-  private volatile boolean valueKindsKnown;
+  private volatile long @Nullable [] namesOfOtherValues;
 
   /** Live count — number of region slots whose payload is non-empty. */
   private int liveCount;
@@ -285,14 +286,19 @@ public final class RegionTable implements AutoCloseable {
   public void noteValueKinds(final byte[] directory, final int slots) {
     final MemorySegment names = payload(KIND_OBJECT_KEY_NAMEKEY);
     if (names != null && names.byteSize() > 0) {
-      namesOfOtherValues = ObjectKeyNameKeyRegion.namesOfOtherValues(names, directory, slots);
-      valueKindsKnown = true;
+      final long others = ObjectKeyNameKeyRegion.namesOfOtherValues(names, directory, slots);
+      final long[] known = namesOfOtherValues;
+      if (known == null) {
+        namesOfOtherValues = new long[] {others};
+      } else {
+        known[0] = others;
+      }
     }
   }
 
   /** @return whether {@link #holdsOnlyTextOrNull} can answer for this page */
   public boolean knowsValueKinds() {
-    return valueKindsKnown;
+    return namesOfOtherValues != null;
   }
 
   /**
@@ -300,11 +306,12 @@ public final class RegionTable implements AutoCloseable {
    *         {@code false} also if that is not known
    */
   public boolean holdsOnlyTextOrNull(final int nameKey) {
-    if (!valueKindsKnown) {
+    final long[] others = namesOfOtherValues;
+    if (others == null) {
       return false;
     }
     final MemorySegment names = payload(KIND_OBJECT_KEY_NAMEKEY);
-    return names != null && !ObjectKeyNameKeyRegion.isNameIn(names, nameKey, namesOfOtherValues);
+    return names != null && !ObjectKeyNameKeyRegion.isNameIn(names, nameKey, others[0]);
   }
 
   private RegionTable(final boolean confinedWriterTable) {

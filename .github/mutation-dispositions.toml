@@ -4433,20 +4433,6 @@ later, and those still wait. The other thread keeps its announcement and is next
 same compare-and-set, so two threads never hold it."""
 
 [[mutant]]
-class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-method = "getSlottedValue"
-descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
-indexes = [79]
-description = "negated conditional"
-kind = "equivalent"
-checked_at = "00a5da0d21f7eeb892443c8d01594a4847381b6d"
-justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
-property sets, and all it guards is one line in the log about a record that a page does not have. The method
-returns null behind it either way."""
-
-# FMT-249: the last number of a source that ends with it.
-[[mutant]]
 class = "io.sirix.node.MemorySegmentBytesIn"
 method = "readUnsignedLong"
 descriptor = "(I)J"

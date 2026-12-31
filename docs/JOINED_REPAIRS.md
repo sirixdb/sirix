@@ -158,7 +158,7 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 ## Tests
 
-The result of the whole suites on this state comes with the next commit.
+@TESTS@
 
 ## Commits of the older pull requests
 
@@ -197,9 +197,8 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 - **A timed commit and a cursor that moves.** The timer's commit comes from another thread and puts the cursor back where it stood. If the owner moves it meanwhile outside
   `runLocked`, the move is undone or fails; without a close beside it, 25 of 40 timed writers of the base failed so and 1 of 40 here, and no value came to a wrong place. `beginNodeTrx` and
   [JAPI-104](../spec/JAPI-java-api.md) say so now. A repair is a lock in every move or a commit by the thread of the owner.
-- **`JsonDBCollectionAutomaticNamesTest` for `jn:load`** fails now and then: the documents are registered in the order in which the loaders end. The base does the same.
 - **`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`** counts 5,320 bytes in some runs after other tests in the same JVM: 5 of 8 on the base, 1 of 8 here. The bound stays.
 - **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
 - **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
-  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest` shows it in
-  some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function.
+  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest` and
+  `JsonDBCollectionAutomaticNamesTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function.
