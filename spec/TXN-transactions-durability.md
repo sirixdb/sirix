@@ -1,7 +1,7 @@
 # TXN — Transactions, durability and recovery
 
-Spec target: **1.0.0**. Chapter status: **Draft for adoption before the approximately
-9 December 2026 freeze**. Code baseline: `13f65148b117b9c8e1858a7f1510d2f65501bad9` (17 November 2026).
+Spec target: **1.0.0**. Chapter status: **Draft for adoption before the
+freeze of the 1.0 formats**. Code baseline: `13f65148b117b9c8e1858a7f1510d2f65501bad9` (17 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance.
 Existing test links are evidence inventories, not assertions that tests passed in this task.
 

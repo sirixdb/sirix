@@ -253,6 +253,8 @@ host byte order:
   `compareUnsigned`. Temporal aggregate headers, revision mappings and summary scalars, and
   change-log keys and headers also use explicit big-endian encoding.
   These are defined wire byte sequences, not host-order dependent.
+- The checksum behind the payload of a root copy (XXH3-64, eight bytes) is big-endian
+  ([FMT-107](../spec/FMT-disk-format.md#fmt-107--beacon-frame-bytes)).
 - The superblock's endianness check remains as a fail-fast guard for headers written by
   pre-pin dev builds on BE hosts (none exist in practice).
 - The legacy big-endian FILE backend is removed; `StorageType.FILE` fails fast.
@@ -1119,13 +1121,15 @@ RevisionRootPage → ProjectionIndexPage (PageKind 16) → per-definition HOT su
                redundancy. (The bytes themselves are still the self-describing PIXS payload
                below; what is absent is the PIXB marker the descriptor slot carries.)
     slotKey 2^42+chunkId: PIXB blob, payload = one fence chunk for at most 32 physical leaves.
-                  Each 144-byte entry is { i64 first; i64 last; i32 docNext; i32 docPrev;
-                  i32 ownerBase; i32 numericSkip[25]; i64 baseUpper; i32 freeNext }.
+                  Each 244-byte entry is { i64 first; i64 last; i32 docNext; i32 docPrev;
+                  i32 ownerBase; i32 numericSkip[25]; i64 baseUpper; i32 freeNext;
+                  4 bytes unused; i32 documentBackSkip[25] }.
                   Chunks are writer-side routing/document-order units and carry forward independently,
-                  so a local update rewrites only touched 4.5 KiB full chunks.
-    slotKey 2^42+2^20: PIXB blob, payload = the 32-byte PIFO order header
-                  { magic; u8 ver=0 + padding; i32 baseCount; i32 physicalCount; i32 liveCount;
-                    i32 freeHead; i32 documentHead; i32 documentTail }.
+                  so a local update rewrites only touched chunks of 7,808 bytes.
+    slotKey 2^42+2^20: PIXB blob, payload = the 132-byte PIFO order header
+                  { magic; u8 ver=1 + padding; i32 baseCount; i32 physicalCount; i32 liveCount;
+                    i32 freeHead; i32 documentHead; i32 documentTail;
+                    i32 documentSkipTails[25] }.
     slotKey 16+column: PIXB blob, payload = the 21-byte PBMF Bloom manifest
                   { u32 magic=0x464D4250; u8 ver=1; i32 liveRowGroupCount;
                     i32 physicalRowGroupCount; i32 chunkLeaves=256; i32 chunkCount }.
@@ -1318,7 +1322,8 @@ Eligibility and edit maintenance are described in
 
 ### Compatibility
 
-These persisted projection structures were added after the previous release:
+There is one format, and no store older than it. These structures of a projection are optional or have two
+forms in 1.0:
 
 - **Flag-summary chunks** (`ProjectionFlagSummaryChunks`): per-leaf liveness and BODY-flag evidence
   for projections of at most eight columns, 32 leaves per chunk at `2^45 + chunkId`, with a header
@@ -1340,20 +1345,9 @@ These persisted projection structures were added after the previous release:
   `-Dsirix.projection.columnMajorSlots=true`: descriptor and segment slots move to
   `2^41 | slotKind << 25 | rowGroupId`.
 
-The nonsorted additions retain their existing readers: version-0 metadata and set-summary chunks
-still parse; missing flag-summary and numeric-proof slots fall back to the descriptor and BODY
-paths, and a definition without `projectionSort` has no sorted view. Sorted views require the encoded chunk layout:
-older directory and bounds versions are rejected, with no migration or compatibility mode.
-Directory version 6 moves indirect separators from family `4·2^32` to `6·2^32` above the
-`2^46` base, avoiding the numeric-proof family. Directory versions 3, 4 and 5 are obsolete:
-queries decline the index and maintenance fails the owning transaction with a rebuild-required
-format error. Drop and rebuild the projection index before using its sorted view with this code;
-there is no in-place conversion or dual-family reader.
-
-Projection indexes built by this code cannot be opened by the previous release. It rejects metadata
-that names a value-summary capability on a dictionary string column, version-1 set-summary chunks,
-and version-6 sorted directory headers, as corrupt: queries decline the index and maintenance fails
-the owning transaction. It also declines PIXM version 1 as unsupported. It ignores the remaining
-slots and the `projectionSort` element, so its maintenance would leave them stale even in an index
-it does not reject. When downgrading, drop the projection index and rebuild it with the previous
-release; there is no in-place conversion.
+Both versions of the metadata and of the set-summary chunks are written and read by 1.0; missing flag-summary and numeric-proof slots fall back to the descriptor and BODY
+paths, and a definition without `projectionSort` has no sorted view. A sorted view has directory
+version 6, whose indirect separators are in family `6·2^32` above the `2^46` base, outside of the
+numeric-proof family. Every other version of the directory or of the bounds is refused: queries decline the
+index and maintenance fails the owning transaction with a format error that asks for a rebuild.
+There is no conversion and no second reader.

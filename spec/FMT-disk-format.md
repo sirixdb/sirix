@@ -1,7 +1,7 @@
 # FMT — Disk format and compatibility
 
-Spec target: **1.0.0**. Chapter status: **Draft for adoption before the approximately
-9 December 2026 freeze**. Code baseline: `13f65148b117b9c8e1858a7f1510d2f65501bad9` (17 November 2026).
+Spec target: **1.0.0**. Chapter status: **Draft for adoption before the
+freeze of the 1.0 formats**. Code baseline: `13f65148b117b9c8e1858a7f1510d2f65501bad9` (17 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance.
 Existing test links are evidence inventories, not assertions that tests passed in this task.
 
@@ -134,7 +134,7 @@ Growing-file commits MUST make page data and required file-size metadata durable
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readVersionAndFlagsAllowing`; [PagePersister.java](../bundles/sirix-core/src/main/java/io/sirix/page/PagePersister.java):`deserializePage`; [BinaryEncodingVersion.java](../bundles/sirix-core/src/main/java/io/sirix/BinaryEncodingVersion.java):`fromByte`
 - **Verified by:** [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`pageKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`nodeKindIdsArePinned`; [GoldenFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/GoldenFormatTest.java):`indexTypeIdsArePinned`; [BinaryEncodingVersionStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/BinaryEncodingVersionStrictTest.java); [StrictReferenceFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StrictReferenceFormatTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The golden byte vectors are the numeric authority; this chapter does not replace them with another handwritten enum table.
+- **Gap/note:** The golden byte vectors are the numeric authority. The table of FMT-268 lists the same numbers for a reader, and a test compares it with the code.
 
 Persisted page images MUST use the registered page-kind byte followed by binary version V0 and its flags byte, then any declared extension block and the kind-specific body. Readers MUST reject unknown page kinds, versions and unsupported flags before interpreting the body. Flag `0x40` of the page kinds that are stored as fragments (1, 12 and 21) states that the checksums of the older fragments stand between the envelope and the body (FMT-249). Node-kind, page-kind and index-type IDs MUST remain the values pinned by GoldenFormatTest; enum ordinal is not a wire ID.
 
@@ -970,7 +970,7 @@ belongs to the NAME index of some user. Dictionaries that do not hold names are 
 (FMT-274), whose sub-tries have numbers of their own.
 
 **A new structure has a place of its own.** A special structure, a dictionary or an index that a later
-release adds to the engine MUST have
+release adds to the engine MUST have numbers that the table of FMT-268 calls free:
 
 - a reference slot of its own in the revision root page. Slots 0 to 12 are assigned or retired,
   slot 13 is reserved for the erasure log (FMT-225), slot 14 is taken by the shape table of a row
@@ -3121,6 +3121,205 @@ of `h >> 11`, counted in 53 bits; 54 when `h >> 11` is 0.
 **Acceptance criteria.** Every such record of the corpus is read to its last byte. The kinds it does not have
 are read from images written by hand.
 
+### FMT-266 — Byte handlers: order, deflate and LZ4
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ByteHandlerPipeline.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/ByteHandlerPipeline.java):`serialize`, `deserialize`, `compress`; [DeflateCompressor.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/DeflateCompressor.java); [FFILz4Compressor.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/FFILz4Compressor.java):`compress`, `decompressScoped`; [JavaLz4BlockDecoder.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/JavaLz4BlockDecoder.java)
+- **Verified by:** [ByteHandlerBytesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/bytepipe/ByteHandlerBytesConformanceTest.java); [test_pipeline.py](../tools/format-reader/tests/test_pipeline.py)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-31 for finding S4 of [the last look at the format](../docs/FORMAT_LAST_LOOK.md#s4-the-byte-handlers-are-named-not-specified). It changes no byte. That a list names its streams from the outside to the inside comes from the way the streams are nested; a maintainer could turn it round before the freeze, at the price of a change in the writer and in the reader. A list that mixes LZ4 with a stream is refused only because the LZ4 handler has no stream form, and the message says that and not which list is wrong.
+
+The member `byteHandlers` of a resource (CONF-113) is a list of handlers. A writer applies the whole list to
+the image of every page, from its page kind to its last byte, and to the payload of each root copy
+(FMT-107). What comes out is the frame that the length in front of it counts (FMT-202) and that the checksum
+of a reference covers. Superblocks, revision records and the length itself are never wrapped. An empty list
+changes nothing.
+
+**Order.** The first name of the list is the *outermost* on disk. A reader undoes the handlers in the order
+of the list; a writer applies them from the last to the first. So `["encryptor", "deflate"]` is a page that
+was deflated and then encrypted, and `["deflate", "encryptor"]` a page that was encrypted and then deflated,
+which saves nothing. A list that names `lz4` MUST name nothing else, and a resource with another one MUST be
+refused before it exists.
+
+**`deflate`.** One zlib stream ([RFC 1950](https://www.rfc-editor.org/rfc/rfc1950)) with deflate data ([RFC
+1951](https://www.rfc-editor.org/rfc/rfc1951)) for each page:
+
+| Parameter | Value |
+|---|---|
+| head | CMF `78` (method 8, window 32 KiB), FLG `9c` (level 2, no preset dictionary) |
+| trailer | Adler-32 of the page, big-endian |
+| level of a 1.0 writer | 6, the default of zlib. The bytes of a stream depend on the zlib of the platform |
+| what a reader takes | any zlib stream without a preset dictionary |
+
+**`lz4`.** One frame of Sirix, not an LZ4 frame of the public frame format, for each page:
+
+| Field | Bytes | Meaning |
+|---|---|---|
+| length | i32, little-endian | above 0: the decoded length, at most 268,435,456, and a block follows. Below 0: minus the number of bytes that follow, and they are the page as it is |
+| content | | one block of the [LZ4 block format](https://github.com/lz4/lz4/blob/dev/doc/lz4_Block_format.md), without dictionary, to the end of the frame; or the page |
+
+A length of 0 does not occur. A 1.0 writer stores the page as it is below 64 bytes, when the block with its
+length does not save at least 5 %, or when it has no LZ4 library. A reader MUST refuse a block that decodes
+to another length than the one named. *LZ4 block* means the same format in FMT-252, where the lengths stand
+in the page.
+
+**Acceptance criteria.** Undo each handler with a decoder that is not the engine's: the zlib of the
+platform, and an LZ4 block decoder written from the public text. Wrap a page with both orders of `encryptor`
+and `deflate` and require the first name outermost. Require that a resource with `lz4` beside another
+handler is refused and leaves nothing behind.
+
+### FMT-267 — The encrypted stream
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [Encryptor.java](../bundles/sirix-core/src/main/java/io/sirix/io/bytepipe/Encryptor.java); [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`createAndStoreKeysetIfNeeded`
+- **Verified by:** [ByteHandlerBytesConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/bytepipe/ByteHandlerBytesConformanceTest.java); [test_pipeline.py](../tools/format-reader/tests/test_pipeline.py)
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-31 for finding S4 of [the last look at the format](../docs/FORMAT_LAST_LOOK.md#s4-the-byte-handlers-are-named-not-specified). It changes no byte. The associated data is empty, so the encryption does not bind a page to its place in the store: an intact encrypted page that is put in the place of another one decrypts. The checksum in its reference and FMT-245 find that; neither uses a key.
+
+The handler `encryptor` is the streaming AEAD *AES-CTR-HMAC* of the Tink library, whose wire format is
+[public](https://developers.google.com/tink/streaming-aead/aes_ctr_hmac_streaming), with the parameters
+named `AES256_CTR_HMAC_SHA256_4KB` there:
+
+| Parameter | Value |
+|---|---|
+| input key | 32 bytes |
+| derived AES key, derived MAC key | 32 bytes each |
+| key derivation | HKDF ([RFC 5869](https://www.rfc-editor.org/rfc/rfc5869)) with SHA-256; salt from the head, `info` empty, 64 bytes: the AES key, then the MAC key |
+| cipher | AES-256 in counter mode ([NIST SP 800-38A](https://csrc.nist.gov/pubs/sp/800/38/a/final)) |
+| tag | HMAC-SHA-256 ([RFC 2104](https://www.rfc-editor.org/rfc/rfc2104)), all 32 bytes |
+| segment on disk | 4,096 bytes; the last one is shorter or equal |
+| associated data | empty |
+
+Every page is a stream of its own, with its own salt and nonce prefix, both random:
+
+| Part | Bytes |
+|---|---|
+| length of the head | u8 = 40 |
+| salt | 32 |
+| nonce prefix | 7 |
+| segment 0 | up to 4,056 bytes: encrypted bytes, tag |
+| segments 1, 2, … | up to 4,096 bytes each: encrypted bytes, tag |
+
+So a segment holds up to 4,024 bytes of the page in the first and 4,064 in the others. An empty page has one
+segment with a tag alone. The nonce of segment `i` has 16 bytes: the prefix, `i` as u32 big-endian, `01` for
+the last segment and `00` for every other, and four bytes `00`. It is the first counter block; the next ones
+count up as a 128-bit big-endian number. The tag covers the nonce and then the encrypted bytes of the
+segment. A reader MUST check the tag of a segment before it uses the segment, and MUST refuse a stream that
+ends without a last segment.
+
+**The key.** It lies in `encryption/encryptionKey.json` of the key resource (CONF-113), as a Tink keyset in
+its JSON form and *in the clear*: whoever has the resource can read it. The file holds one key with
+`typeUrl` `type.googleapis.com/google.crypto.tink.AesCtrHmacStreamingKey`, status `ENABLED` and prefix type
+`RAW`. Its `value` is, in Base64, the protocol-buffer message
+
+| Field | Content |
+|---|---|
+| 1 | version, 0, therefore absent |
+| 2 | message: 1 = segment size 4096; 2 = size of the derived AES key 32; 3 = hash of the key derivation 3 (SHA-256); 4 = message with 1 = hash of the tag 3 (SHA-256) and 2 = its size 32 |
+| 3 | the input key, 32 bytes |
+
+Without this file no page can be read again.
+
+**Acceptance criteria.** Decrypt a stream of the engine with an implementation written from the public text,
+for a page of 0, 1, 4,024, 4,025 and 8,088 bytes, and require a refusal after a change of any byte and after
+the loss of the last segment.
+
+### FMT-268 — Assigned numbers
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java); [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java); [IndexType.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexType.java); [RevisionRootPage.java](../bundles/sirix-core/src/main/java/io/sirix/page/RevisionRootPage.java); [FormatReservations.java](../bundles/sirix-core/src/main/java/io/sirix/page/FormatReservations.java)
+- **Verified by:** [AssignedNumbersConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/AssignedNumbersConformanceTest.java) reads this table and compares it with the code
+- **Evidence class:** code+test
+- **Gap/note:** Written on 2026-12-31 for finding S6 of [the last look at the format](../docs/FORMAT_LAST_LOOK.md#s6-no-table-of-the-assigned-numbers). The values themselves are pinned by FMT-201.
+
+A number of this table MUST keep its meaning in every release. *Retired* numbers (FMT-224) and *reserved*
+ones (FMT-225) MUST NOT be given to anything else, and *taken* ones belong to work outside of 1.0. A later
+release takes a *free* number, under the rules of FMT-227 and FMT-403, and adds it here. A name in code font
+is the constant of the engine. *In memory only* means that no store holds the number, *read only* that no
+1.0 writer emits it.
+
+| Number | Page kind | Record kind | Index type | Slot of the revision root |
+|---:|---|---|---|---|
+| 0 | not assignable | not assignable | `REVISIONS`, on no page | `DOCUMENT` |
+| 1 | `KEYVALUELEAFPAGE` | `ELEMENT` | `DOCUMENT` | retired |
+| 2 | `NAMEPAGE` | `ATTRIBUTE` | retired | `RECORD_TO_REVISIONS` |
+| 3 | `UBERPAGE` | `TEXT` | `RECORD_TO_REVISIONS` | `PATH_SUMMARY` |
+| 4 | `INDIRECTPAGE` | `WHITESPACE`, in memory only | `PATH_SUMMARY` | `NAME` |
+| 5 | `REVISIONROOTPAGE` | `DELETE` | `PATH` | `CAS` |
+| 6 | `PATHSUMMARYPAGE` | `NULL`, in memory only | `CAS` | `PATH` |
+| 7 | retired | `PROCESSING_INSTRUCTION` | `NAME` | `DEWEYID` |
+| 8 | `CASPAGE` | `COMMENT` | `DEWEYID_TO_RECORDID` | `VECTOR` |
+| 9 | `OVERFLOWPAGE` | `XML_DOCUMENT` | `VECTOR` | `PROJECTION` |
+| 10 | `PATHPAGE` | free | `PROJECTION` | `VALIDTIME` |
+| 11 | `DEWEYIDPAGE` | free | `VALIDTIME` | `TEMPORAL_AGGREGATE` |
+| 12 | `HOT_LEAF_PAGE` | free | `TEMPORAL_AGGREGATE` | `CHANGE_LOG` |
+| 13 | `HOT_INDIRECT_PAGE` | `NAMESPACE` | `CHANGE_LOG` | reserved: erasure log |
+| 14 | retired | free | reserved: erasure log | taken: row form |
+| 15 | `VECTORPAGE` | `ATOMIC`, in memory only | `VALUE` | `VALUE` |
+| 16 | `PROJECTIONPAGE` | `PATH` | free | free |
+| 17 | `VALIDTIMEPAGE` | retired | free | free |
+| 18 | `TEMPORAL_AGGREGATEPAGE` | retired | free | free |
+| 19 | `CHANGE_LOGPAGE` | retired | free | free |
+| 20 | reserved: redirect page | `DUMB`, in memory only | free | free |
+| 21 | `NODE_HISTORY_PAGE` | free | free | free |
+| 22 | taken: row form | `UNKNOWN`, in memory only | free | free |
+| 23 | taken: row form | `DEWEYIDMAPPING`, in memory only | free | free |
+| 24 | `VALUE_PAGE` | `OBJECT` | free | free |
+| 25 | free | `ARRAY` | free | free |
+| 26 | free | retired | free | free |
+| 27 | free | `BOOLEAN_VALUE` | free | free |
+| 28 | free | `NUMBER_VALUE` | free | free |
+| 29 | free | `NULL_VALUE` | free | free |
+| 30 | free | `STRING_VALUE` | free | free |
+| 31 | free | `JSON_DOCUMENT` | free | free |
+| 32 | free | `HASH_ENTRY` | free | free |
+| 33 | free | `HASH_NAME_COUNT_TO_NAME_ENTRY` | free | free |
+| 34 | free | `DEWEY_ID_NODE` | free | free |
+| 35 | free | `REVISION_REFERENCES_NODE` | free | free |
+| 36 | free | `FSST_SYMBOL_TABLE` | free | free |
+| 37 | free | `VALUE_DICTIONARY_ENTRY` | free | free |
+| 38 | free | `VALUE_DICTIONARY_DIRECTORY`, read only | free | free |
+| 39 | free | `VALUE_DICTIONARY_HEADER` | free | free |
+| 40 | free | `VALUE_DICTIONARY_SEGMENT`, read only | free | free |
+| 41 | free | `VALUE_DICTIONARY_RADIX` | free | free |
+| 42 | free | `VALUE_DICTIONARY_HASH_BUCKET` | free | free |
+| 43 | free | `VALUE_DICTIONARY_VALUE_BUCKET` | free | free |
+| 44 | free | `PROJECTION_INDEX_LEAF`, read only | free | free |
+| 45 | free | `VALUE_DICTIONARY_COLLISION` | free | free |
+| 46 | free | reserved: erased record | free | free |
+| 47 | free | reserved: protected value | free | free |
+| 48 | free | `OBJECT_NAMED_BOOLEAN` | free | free |
+| 49 | free | `OBJECT_NAMED_NUMBER` | free | free |
+| 50 | free | `OBJECT_NAMED_STRING` | free | free |
+| 51 | free | `OBJECT_NAMED_NULL` | free | free |
+| 52 | free | `OBJECT_NAMED_OBJECT` | free | free |
+| 53 | free | `OBJECT_NAMED_ARRAY` | free | free |
+| 54 | free | free | free | free |
+| 55 | free | retired | free | free |
+| 56 | free | `VECTOR_NODE` | free | free |
+| 57 | free | free | free | free |
+| 58 | free | `VECTOR_INDEX_METADATA` | free | free |
+| 59 | free | `VALUE_DICTIONARY_VALUE_BLOCK` | free | free |
+| 60 | free | `VALUE_DICTIONARY_BLOCK_INDEX` | free | free |
+| 61 | free | `VALUE_DICTIONARY_RANK_TABLE` | free | free |
+| 62 | free | `SEGMENT_DICTIONARY_DIRECTORY` | free | free |
+| 63 | free | free | free | free |
+| above | free to 127 | free to 127, only for records that are stored raw (FMT-253) | free to 127 | free to 262,135 |
+
+The other registries have their numbers in one place each: page flags FMT-201, extension tags FMT-203,
+feature bits FMT-204, number tags FMT-219, codecs FMT-220, hash forms FMT-228 and FMT-249, region kinds
+FMT-257.
+
+**Acceptance criteria.** Read the table and require for every number from 0 to 63, in each of the four
+columns, that the constant is the one the code has for it, that a number without a constant is retired,
+reserved, taken or free as the code says, and that a reader refuses every number that is not a constant.
+
 ### FMT-274 — Value page
 
 - **Level:** MUST
@@ -4133,7 +4332,7 @@ These notations are used below.
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [HeapBits.java](../bundles/sirix-core/src/main/java/io/sirix/page/pax/HeapBits.java):`decodeAt`, `countThrough`, `Appender`
 - **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`treePartBytesArePinned`, `candidatePartBytesArePinned`, `aPartWithoutContentHasOnlyItsHeader`, `everyWidthReadsBackInEveryColumn`, `sumsOfEveryWidthUpTo128BitsAreExact`, `everyNumberOfATreePartReadsBackAtEveryLength`, `theBaseOfCandidateValuesReadsBackAtEveryLength`, `theCountsOfATreePartReadBackAtEveryLength`, `partsOfSixteenLanesHaveTheBytesAndAnswersOfThePlainModel`; [TemporalAggregatePartPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartPropertyTest.java):`partsHaveTheBytesAndAnswersOfThePlainModel`.
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** The three fixtures were computed by hand from this text. The plain model of the other tests ([TemporalAggregatePartImage.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartImage.java)) was written from this text and shares no code with the encoder. The frozen corpus (FMT-208) has no resource with a temporal aggregate yet.
+- **Gap/note:** The three fixtures were computed by hand from this text. The plain model of the other tests ([TemporalAggregatePartImage.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartImage.java)) was written from this text and shares no code with the encoder. The frozen corpus (FMT-208) has two resources with a temporal aggregate, `json-temporal-aggregate` and `json-sparse-aggregate`.
 
 A part MUST be the bytes `[kind:u8][height:u8][lanes:u8]`, then the *octets* of its kind, then the
 *lengths* of its *numbers*, then the numbers, then one packed region that starts at the next byte.
@@ -4532,6 +4731,9 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-263 | See [FMT-263 evidence and remaining gaps](#fmt-263--fields-of-the-records-with-a-field-table). | partial |
 | FMT-264 | See [FMT-264 evidence and remaining gaps](#fmt-264--raw-form-of-document-records). | partial |
 | FMT-265 | See [FMT-265 evidence and remaining gaps](#fmt-265--records-of-the-engines-own-structures). | partial |
+| FMT-266 | See [FMT-266 evidence and remaining gaps](#fmt-266--byte-handlers-order-deflate-and-lz4). | partial |
+| FMT-267 | See [FMT-267 evidence and remaining gaps](#fmt-267--the-encrypted-stream). | partial |
+| FMT-268 | See [FMT-268 evidence and remaining gaps](#fmt-268--assigned-numbers). | partial |
 | FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--value-page). | partial |
 | FMT-275 | See [FMT-275 evidence and remaining gaps](#fmt-275--life-of-the-value-page). | partial |
 | FMT-276 | See [FMT-276 evidence and remaining gaps](#fmt-276--recovery-export-page-tools-and-erasure-with-a-value-page). | partial |

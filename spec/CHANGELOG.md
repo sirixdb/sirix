@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-266](FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4) to FMT-268: the order of the byte
+  handlers, the parameters of deflate, LZ4 and the encrypted stream with their public specifications, and one
+  table of every assigned page kind, record kind, index type and revision-root slot. They describe the bytes a 1.0
+  writer already stores.
+- Correct the notes of FMT-201 and FMT-601, the row `hashFunction` of CONF-102 and the date in the head of the
+  chapters, which named a freeze in the past.
 - Amend [FMT-246](FMT-disk-format.md#fmt-246--a-length-is-compared-with-the-bytes-that-remain) and FMT-245. The rule that a
   length is compared with the bytes that remain holds for every length and number of entries inside a record, with the
   end of the record as the bound, and for the largest path number and the level of a path. A record page whose

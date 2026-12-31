@@ -1,7 +1,7 @@
 # CONF — Persisted configuration
 
-Spec target: **1.0.0**. Chapter status: **Draft for adoption before the approximately
-9 December 2026 freeze**. Code baseline: `13f65148b117b9c8e1858a7f1510d2f65501bad9` (17 November 2026).
+Spec target: **1.0.0**. Chapter status: **Draft for adoption before the
+freeze of the 1.0 formats**. Code baseline: `13f65148b117b9c8e1858a7f1510d2f65501bad9` (17 November 2026).
 [Conventions](CONV-conventions.md) define requirement status, evidence and conformance.
 Existing test links are evidence inventories, not assertions that tests passed in this task.
 
@@ -240,9 +240,9 @@ The names are part of the format and are matched exactly:
 | Member | Name | Meaning |
 |---|---|---|
 | `persistenter` | `default` | the record form of the FMT chapter |
-| `byteHandlers` | `deflate` | zlib stream |
-| `byteHandlers` | `lz4` | LZ4 block |
-| `byteHandlers` | `encryptor` | encrypted stream; the key lies in `encryption/encryptionKey.json` of the resource itself |
+| `byteHandlers` | `deflate` | zlib stream ([FMT-266](FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4), as for the order of the list) |
+| `byteHandlers` | `lz4` | a length and an LZ4 block (FMT-266); it stands alone |
+| `byteHandlers` | `encryptor` | encrypted stream ([FMT-267](FMT-disk-format.md#fmt-267--the-encrypted-stream)); the key lies in `encryption/encryptionKey.json` of the resource itself |
 
 A reader MUST refuse any other name, naming the member and the value, and MUST NOT load or construct
 anything because of a name in the file. A resource whose record serializer or byte handler has no name
@@ -367,7 +367,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | byteHandlers | ordered array of format names: deflate, lz4 or encryptor; an encryptor whose key lies in another resource is an object with that directory (CONF-113) |
 | storageKind | StorageType enum name |
 | hashKind | NONE or ROLLING only; every other value is refused without rewriting (CONF-111) |
-| hashFunction | writer emits XX3; reader also accepts legacy case-insensitive strings containing xx3 |
+| hashFunction | `XX3`, the only name a writer emits. The 1.0 reader also takes any text that contains `xx3` in upper or lower case. That is a tolerance of the code and no second name; no store needs it ([S5](../docs/FORMAT_LAST_LOOK.md#s5-statements-that-contradict-each-other-or-the-bytes)) |
 | compression | boolean (text compression) |
 | pathSummary | boolean |
 | resourceID | integer |

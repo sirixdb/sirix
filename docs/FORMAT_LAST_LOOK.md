@@ -157,14 +157,17 @@ store exactly the keys of the name records it points to, so they are stored twic
 
 ### S4. The byte handlers are named, not specified
 
+*Status: written, FMT-266 and FMT-267, see [S4 to S6, the text](#s4-to-s6-the-text).*
+
 A resource with `deflate`, `lz4` or `encryptor` wraps every page and also the payload of the root
 copies. No document says what they produce: the frame of the LZ4 stream, the zlib header, the segments
-of the encrypted stream and its associated data, or that the order of the list is the order of
-writing. Examples: `json-deflate`, `json-lz4`, `json-encrypted`. For encryption that is a question
+of the encrypted stream and its associated data, or what the order of the list means. Examples: `json-deflate`, `json-lz4`, `json-encrypted`. For encryption that is a question
 of getting data back at all. **Change:** one requirement with three paragraphs; my `pipeline.py` has
 the content.
 
 ### S5. Statements that contradict each other or the bytes
+
+*Status: all seven texts are corrected. The tolerance of `hashFunction` is still in the code.*
 
 | Where | Says | On disk |
 |---|---|---|
@@ -179,6 +182,8 @@ the content.
 **Change:** correct the text, and drop the tolerance of `hashFunction` (product code, so not done here).
 
 ### S6. No table of the assigned numbers
+
+*Status: written, [FMT-268](../spec/FMT-disk-format.md#fmt-268--assigned-numbers).*
 
 FMT-201 says that identifiers are fixed, and refers to the code for them. No document lists the page
 kinds, record kinds, index types or slots of the revision root with their numbers in one place, though
@@ -393,6 +398,38 @@ a small object. The number is now decoded from the page itself, as the other num
 | The two heap sizes stay in the head and are compared | write both as zero and reserve them | changes 8 bytes of each record page, and a later release could use them |
 | A record that a writer moved while a cursor still reads its old image is bounded by the page | copy the length into each cursor | 4 bytes and one store for each move, for bytes that this process wrote itself |
 | The refusal inside a record is an `IllegalStateException`, as for other damage there | an exception of its own | every caller that names the page would have to change |
+
+## S4 to S6, the text
+
+[FMT-266](../spec/FMT-disk-format.md#fmt-266--byte-handlers-order-deflate-and-lz4) says what `deflate` and `lz4` store and what the
+order of the list means, [FMT-267](../spec/FMT-disk-format.md#fmt-267--the-encrypted-stream) the encrypted stream and its key file, and
+[FMT-268](../spec/FMT-disk-format.md#fmt-268--assigned-numbers) lists every page kind, record kind, index type and slot of the
+revision root with the free numbers. No byte and no product code changed.
+
+**Report and reader were wrong about the order.** Round 1 said that the order of the list is the order of writing. The
+stores of the corpus have one handler each, so nothing could contradict it. A store written with two showed it: the first
+name is the *outermost* on disk, so `["encryptor", "deflate"]` deflates and then encrypts. The reader failed on both orders
+and now reads them; `test_pipeline.py` fails on the reader of before.
+
+**How it is checked.** `ByteHandlerBytesConformanceTest` undoes what the engine wrote with the ciphers of the
+platform alone, written from the public text; `test_pipeline.py` goes the other way. `AssignedNumbersConformanceTest`
+reads the table and compares each of its 256 cells with the code and with what a reader refuses. The public texts of LZ4
+were read for this. Those of deflate, HKDF, HMAC, AES and the stream of Tink could not be reached from the
+machine: their parameters are from the bytes and from the source of the library, and the addresses were not opened.
+
+**Two things this showed, both left as they are:**
+
+- Encryption does not bind a page to its place. The associated data is empty, so an intact encrypted page in the place of
+  another one decrypts. Only checksums without a key find it.
+- `["deflate", "encryptor"]` is accepted though it saves nothing, and a list that mixes `lz4` with a stream is
+  refused with a message that speaks of a stream interface and not of the list.
+
+| Choice taken | Other choice | Its price |
+|---|---|---|
+| The order stays as it is written today | the first name is the first one applied, as most would expect | a change of the writer and of the bytes of resources with two streams, possible only before the freeze |
+| Associated data stays empty | the resource, the file and the frame number as associated data | a page can no longer be copied to another place without its key; 0 bytes more; changes every encrypted page |
+| `hashFunction` keeps its tolerance in the code, the text calls it one | drop it from `ResourceConfiguration#deserialize` | one line of product code, which this step does not touch |
+| The heads of the chapters name no date for the freeze | a new date | only the maintainer knows it |
 
 ## Checked and found right
 

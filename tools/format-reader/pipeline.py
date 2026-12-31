@@ -1,7 +1,7 @@
 """The byte handlers of a resource, undone: deflate, LZ4 and the encrypted stream.
 
-No document says what the frame of the LZ4 handler or of the encrypted stream looks like (CONF-113 names them only).
-The stream is Tink's streaming AES-CTR-HMAC; its key set lies in the clear in ``encryption/encryptionKey.json``.
+FMT-266 to FMT-268. The stream is Tink's streaming AES-CTR-HMAC; its key set lies in the clear in
+``encryption/encryptionKey.json``.
 """
 
 from __future__ import annotations
@@ -145,9 +145,14 @@ class Decryptor:
 
 
 def pipeline(names: list, directory: str) -> list:
-    """The functions that undo the handlers, in the order in which they are applied."""
+    """The functions that undo the handlers, in the order in which they are applied (FMT-266).
+
+    The first name of a list of streams is the outermost on disk. A list of LZ4 frames is the other way round, which
+    changes nothing, because every one of them is an LZ4 frame.
+    """
+    require("lz4" not in names or set(names) == {"lz4"}, "LZ4 frames together with a stream")
     out = []
-    for name in reversed(names):
+    for name in names:
         require(name in ("deflate", "lz4", "encryptor"), f"unknown byte handler {name}")
         out.append({"deflate": deflate, "lz4": lz4}.get(name) or Decryptor(directory))
     return out

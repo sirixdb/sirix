@@ -25,7 +25,7 @@
 
 ### 1.2 Byte-level layout (chunked body, flags bit 0x01 set)
 
-Everything outside the body — disk framing, `[pageKind][binaryVersion][flags]` envelope, `varLong recordPageKey / int revision / byte indexType`, the 160 B LE header+bitmap block, RegionTable, overlong entries — is **unchanged**. All new multi-byte fields use the same big-endian `Bytes` primitives as the existing body prefix ints.
+Everything outside the body — disk framing, `[pageKind][binaryVersion][flags]` envelope, `varLong recordPageKey / int revision / byte indexType`, the 160 B LE header+bitmap block, RegionTable, overlong entries — is **unchanged**. All new multi-byte fields use the same little-endian `Bytes` primitives as the existing body prefix ints.
 
 ```
 int      populatedCount            // unchanged; cross-checked vs bitmap popcount (throws)
