@@ -82,7 +82,7 @@ tests = ["io.sirix.access.HashKindConfigurationConformanceTest", "io.sirix.acces
 # factory, including cold reopen; its name spans these entry points.
 [[association]]
 class = "io.sirix.query.SirixCompileChain"
-tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.function.ServerFileAccessTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixBlockPipelineStrategy"
@@ -443,7 +443,7 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageSelectBoundsTest", "io.sirix
 
 [[association]]
 class = "io.sirix.access.Databases"
-tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.access.ResourceReplacementTest"]
+tests = ["io.sirix.access.DirectoryEntryDurabilityTest", "io.sirix.metrics.CacheSizeMetricsIntegrationTest", "io.sirix.index.hot.cache.HOTHeapCacheBudgetTest", "io.sirix.access.LocalDatabaseInMemoryLifetimeTest", "io.sirix.access.ResourceReplacementTest", "io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
 
 [[association]]
 class = "io.sirix.io.DurableFiles"
@@ -514,7 +514,7 @@ tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.quer
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.JsonStoreHistogramInvalidationTest", "io.sirix.query.StoreHandleLifecycleTest", "io.sirix.query.ShellCommandLineTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.json.JsonCollectionResourceConfigurationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.JsonStoreHistogramInvalidationTest", "io.sirix.query.StoreHandleLifecycleTest", "io.sirix.query.ShellCommandLineTest", "io.sirix.query.function.ServerFileAccessTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlResourceOptions"
@@ -563,7 +563,7 @@ tests = ["io.sirix.rest.crud.ReadNodeKindMatrixTest", "io.sirix.rest.crud.Updati
 
 [[association]]
 class = "io.sirix.rest.crud.PermissionCheckingQuery"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QuerySerializer"
@@ -851,7 +851,7 @@ tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StoreHandleLifecycleTest", "io.sirix.query.ShellCommandLineTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StoreHandleLifecycleTest", "io.sirix.query.ShellCommandLineTest", "io.sirix.query.function.ServerFileAccessTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"
@@ -1284,7 +1284,7 @@ tests = ["io.sirix.rest.RequestFailureHandlingTest", "io.sirix.rest.crud.Conditi
 
 [[association]]
 class = "io.sirix.rest.crud.QueryWritePolicy"
-tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest"]
+tests = ["io.sirix.rest.crud.QueryPreconditionScopeTest", "io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsAllocationBudgetTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.ResourceDeletePolicy"
@@ -1398,3 +1398,23 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
 tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.rest.crud.QueryRights"
+tests = ["io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsAllocationBudgetTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.access.ResourceAccessScope"
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+
+# REST-226: the class is tested through the queries that reach it.
+[[association]]
+class = "io.sirix.query.function.xml.io.Serialize"
+tests = ["io.sirix.query.function.ServerFileAccessTest"]
