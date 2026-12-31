@@ -1634,6 +1634,12 @@ here, for the page cache of the platform is left as it is; the campaigns of Clic
   says `jn:BIJS0001`, and `getUpdateOperations` computes the diff from the two revisions, but its `value` is a string instead of a number. After a truncation the diff
   file keeps the old incarnation id, with an error in the log, and is not used any more. It was found on 31 December in the log of a history that passed,
   and left like the ones above. The repair is a reader of such numbers that does not depend on Gson, with its own write-up and test.
+- **`jn:load` that always refuses its third argument, on `main` as here:** if the class `JSONFun` of Brackit is loaded before Sirix registers its functions,
+  `jn:load('db','r','file')` ends with `err:XPTY0004 … (expected xs:boolean)` until the process ends. Brackit has a `jn:load` with three arguments too, and
+  the function that was registered first answers. A JSON text that Brackit's `JSONParser` refuses is enough, if it is parsed before the first `SirixCompileChain` is made;
+  a query cannot cause it. No data is touched. `LoadSourceAcquisitionTest` fails for this reason whenever `DiffTest` runs before it in the same process, on `main` too.
+  It was found on 31 December and left like the ones above. The repair is to replace the predefined function of the same name and number of arguments,
+  or to load `JSONFun` after `JNFun`, with its own write-up and test.
 - `RecordPagePrefetcher` can ask a transaction that its session has just closed. With assertions on, its thread ends
   with "Transaction is already closed!"; without them the page is only not fetched ahead. It is older than row pages.
 - `ShapeReader` accepts a link over 0 node keys, which FMT-261 excludes and no writer makes. The scans read such a
