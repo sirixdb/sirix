@@ -61,6 +61,16 @@ final class XmlContentToolTest {
         assertThat(text(result)).contains(refused.named()).doesNotContain("treasure");
         assertThat(Files.exists(directory.resolve(DATABASE))).isFalse();
       }
+      for (final Refused refused : XmlContent.refusedDocuments(secret.toUri().toString())) {
+        final String loadable = refused.withoutDefinitions();
+        final CallToolResult result = create(Map.of("data", refused.document(), XmlContent.OPTION, true));
+        assertThat(result.isError()).as(refused.document()).isEqualTo(loadable == null);
+        if (loadable == null) {
+          assertThat(text(result)).contains(refused.stillNamed()).doesNotContain("treasure");
+        } else {
+          assertThat(stored()).isEqualTo(XmlContent.of(loadable));
+        }
+      }
     } finally {
       Files.delete(secret);
     }
@@ -85,10 +95,14 @@ final class XmlContentToolTest {
   void theOptionIsRefusedWhereItMeansNothing() {
     for (final Map<String, Object> arguments : List.<Map<String, Object>>of(
         Map.of("format", "json", "data", "[1]", "dropWhitespaceOnlyText", true),
-        Map.of("data", "<p/>", "dropWhitespaceOnlyText", "true"))) {
+        Map.of("data", "<p/>", "dropWhitespaceOnlyText", "true"),
+        Map.of("format", "json", "data", "[1]", XmlContent.OPTION, true),
+        Map.of("data", "<p/>", XmlContent.OPTION, "true"))) {
       final CallToolResult refused = create(arguments);
       assertThat(refused.isError()).isTrue();
-      assertThat(text(refused)).contains("dropWhitespaceOnlyText");
+      assertThat(text(refused)).contains(arguments.containsKey(XmlContent.OPTION)
+          ? XmlContent.OPTION
+          : "dropWhitespaceOnlyText");
     }
     assertThat(Files.exists(directory.resolve(DATABASE))).isFalse();
   }

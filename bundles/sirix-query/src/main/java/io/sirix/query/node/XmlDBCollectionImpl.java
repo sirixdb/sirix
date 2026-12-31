@@ -298,8 +298,8 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
 
   @Override
   public void importResource(final String resourceName, final NodeSubtreeParser parser, final XmlStoreOptions options) {
-    createResource(requireNonNull(parser), resourceName, resourceOptions.with(options), options.commitMessage(),
-        options.commitTimestamp(), true).getTrx().close();
+    createResource(XmlDocumentParser.of(requireNonNull(parser), options.loadOptions()), resourceName,
+        resourceOptions.with(options), options.commitMessage(), options.commitTimestamp(), true).getTrx().close();
   }
 
   @Override
@@ -327,7 +327,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     final XmlResourceOptions created = resourceOptions.with(options);
     final int[] next = {database.listResources().size() + 1};
     for (final NodeSubtreeParser parser : parsers) {
-      writeUnderFreeName(next, parser, created, true).getTrx().close();
+      writeUnderFreeName(next, XmlDocumentParser.of(parser, options.loadOptions()), created, true).getTrx().close();
     }
   }
 

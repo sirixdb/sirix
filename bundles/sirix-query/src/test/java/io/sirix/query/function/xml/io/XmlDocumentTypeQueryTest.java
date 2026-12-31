@@ -8,6 +8,7 @@ import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.brackit.query.node.stream.ArrayStream;
 import io.sirix.access.Databases;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -19,8 +20,10 @@ import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBStore;
 import io.sirix.query.node.XmlDocumentParser;
 import io.sirix.query.node.XmlNodeFactory;
+import io.sirix.query.node.XmlStoreOptions;
 import io.sirix.service.xml.content.XmlContent;
 import io.sirix.service.xml.content.XmlContent.Refused;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -63,15 +66,20 @@ final class XmlDocumentTypeQueryTest {
 
   /** The ways a document comes in through the query module. */
   enum Way {
-    LOAD, LOAD_BESIDE, REPLACE, IMPORT_FILE, IMPORT_TEXT, BIT_LOAD, BIT_PARSE, STORE, STORE_PARSER, STORE_BYTES, STORE_FILE, ADD_PARSER
+    LOAD, LOAD_BESIDE, REPLACE, IMPORT_FILE, IMPORT_TEXT, BIT_LOAD, BIT_PARSE, STORE, STORE_PARSER, STORE_BYTES, STORE_FILE, STORE_STREAM, ADD_PARSER, ADD_ALL
   }
 
   private List<String> stored(final Way way, final String document) throws IOException {
-    return stored(way, document, "");
+    return stored(way, document, XmlLoadOptions.DEFAULT);
   }
 
-  /** @param option the options object of the call with a comma before it, for the ways that take one */
-  private List<String> stored(final Way way, final String document, final String option) throws IOException {
+  /** The options, in the call or for the store; the two functions of the query library have none. */
+  private List<String> stored(final Way way, final String document, final XmlLoadOptions options) throws IOException {
+    final String option = options.equals(XmlLoadOptions.DEFAULT)
+        ? ""
+        : ",{'dropWhitespaceOnlyText':" + options.dropWhitespaceOnlyText() + "(),'ignoreExternalDefinitions':"
+            + options.ignoreExternalDefinitions() + "()}";
+    final XmlStoreOptions chosen = XmlStoreOptions.ofLoad(options);
     final Path stores = directory.resolve("stores" + this.stores++);
     final File file = Files.writeString(directory.resolve("source.xml"), document).toFile();
     final String source = file.toURI().toString();
@@ -100,13 +108,26 @@ final class XmlDocumentTypeQueryTest {
           resource = "resource1";
         }
         case BIT_PARSE -> run(store, "xn:store('db','r',bit:parse(" + literal(document) + "))");
-        case STORE -> store.create("db", "r", new XmlDocumentParser(document, !option.isEmpty()));
-        case STORE_PARSER -> store.create("db", "r", new DocumentParser(document));
-        case STORE_BYTES -> store.create("db", "r", bytes(document));
-        case STORE_FILE -> store.create("db", "r", new DocumentParser(file));
+        case STORE -> store.create("db", "r", new XmlDocumentParser(document, options));
+        case STORE_PARSER -> store.create("db", "r", new DocumentParser(document), chosen);
+        case STORE_BYTES -> store.create("db", "r", bytes(document), chosen);
+        case STORE_FILE -> store.create("db", "r", new DocumentParser(file), chosen);
+        case STORE_STREAM -> {
+          store.create("db", new ArrayStream<>(new NodeSubtreeParser[] {new DocumentParser(document)}), chosen);
+          resource = "resource1";
+        }
         case ADD_PARSER -> {
           store.create("db", "other", new XmlDocumentParser("<o/>"));
-          store.lookup("db").add("r", new DocumentParser(document));
+          if (options.equals(XmlLoadOptions.DEFAULT)) {
+            store.lookup("db").add("r", new DocumentParser(document));
+          } else {
+            store.lookup("db").importResource("r", new DocumentParser(document), chosen);
+          }
+        }
+        case ADD_ALL -> {
+          store.create("db", "other", new XmlDocumentParser("<o/>"));
+          store.lookup("db").addAll(List.of(new DocumentParser(document)), chosen);
+          resource = "resource2";
         }
       }
     }
@@ -142,12 +163,14 @@ final class XmlDocumentTypeQueryTest {
     assertEquals(XmlContent.DECLARED_ITEMS, stored(way, XmlContent.DECLARED));
   }
 
-  /** White space between elements is content; the option leaves it out, declared or not (JAPI-318). */
+  /**
+   * White space between elements is content; the option leaves it out, declared or not (JAPI-318).
+   */
   @ParameterizedTest
-  @EnumSource(value = Way.class, names = {"LOAD", "LOAD_BESIDE", "REPLACE", "IMPORT_FILE", "IMPORT_TEXT", "STORE"})
+  @EnumSource(value = Way.class, names = {"BIT_LOAD", "BIT_PARSE"}, mode = EnumSource.Mode.EXCLUDE)
   void theOptionCoversWhiteSpaceInDeclaredElementContent(final Way way) throws IOException {
     assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE,
-        stored(way, XmlContent.DECLARED, ",{'dropWhitespaceOnlyText':true()}"));
+        stored(way, XmlContent.DECLARED, new XmlLoadOptions(true, false)));
   }
 
   /** Neither the file nor the server is asked, and the file's content is in no message. */
@@ -167,19 +190,33 @@ final class XmlDocumentTypeQueryTest {
       for (final String outside : List.of(secret.toUri().toString(),
           "http://127.0.0.1:" + server.getAddress().getPort() + "/secret")) {
         for (final Refused refused : XmlContent.refusedDocuments(outside)) {
-          final String shown = refused.document().substring(0, Math.min(200, refused.document().length()));
-          final String messages = messages(assertThrows(RuntimeException.class, () -> {
-            final String content = stored(way, refused.document()).toString();
-            throw new AssertionError(shown + " was stored: " + content.substring(0, Math.min(200, content.length())));
-          }, shown));
-          assertTrue(messages.contains(refused.named()), shown + "\n" + messages);
-          assertFalse(messages.contains("treasure"), messages);
+          refuses(way, refused.document(), refused.named(), XmlLoadOptions.DEFAULT);
+          if (way == Way.BIT_LOAD || way == Way.BIT_PARSE) {
+            continue;
+          }
+          final XmlLoadOptions chosen = new XmlLoadOptions(false, true);
+          final String loadable = refused.withoutDefinitions();
+          if (loadable == null) {
+            refuses(way, refused.document(), refused.stillNamed(), chosen);
+          } else {
+            assertEquals(XmlContent.of(loadable), stored(way, refused.document(), chosen));
+          }
         }
       }
       assertEquals(0, requests.get(), "the documents were read with connections");
     } finally {
       server.stop(0);
     }
+  }
+
+  private void refuses(final Way way, final String document, final String named, final XmlLoadOptions options) {
+    final String shown = options + " " + document.substring(0, Math.min(300, document.length()));
+    final String messages = messages(assertThrows(RuntimeException.class, () -> {
+      final String content = stored(way, document, options).toString();
+      throw new AssertionError(shown + " was stored: " + content.substring(0, Math.min(200, content.length())));
+    }, shown));
+    assertTrue(messages.contains(named), shown + "\n" + messages);
+    assertFalse(messages.contains("treasure"), messages);
   }
 
   private static String messages(final Throwable failure) {
@@ -201,9 +238,11 @@ final class XmlDocumentTypeQueryTest {
     stored(way, "<p xmlns:c='u:c' xmlns:a='u:a' xmlns:b='u:b'/>");
     final List<String> prefixes = new ArrayList<>();
     try (final var database = Databases.openXmlDatabase(directory.resolve("stores0").resolve("db"));
-        final XmlResourceSession session = database.beginResourceSession(way == Way.BIT_LOAD
-            ? "resource1"
-            : "r");
+        final XmlResourceSession session = database.beginResourceSession(switch (way) {
+          case BIT_LOAD, STORE_STREAM -> "resource1";
+          case ADD_ALL -> "resource2";
+          default -> "r";
+        });
         final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       reader.moveToFirstChild();
       for (int i = 0; i < reader.getNamespaceCount(); i++) {
@@ -271,6 +310,12 @@ final class XmlDocumentTypeQueryTest {
           withSettings().extraInterfaces(ContentOnlyStore.class).defaultAnswer(delegatesTo(store)));
       assertTrue(refusedImport(server, file.toString()).contains("inline XML content"));
       assertTrue(refusedImport(server, " <p>&unknown;</p>").contains("unknown"));
+      final String named = "<!DOCTYPE p SYSTEM 'p.dtd'><p> </p>";
+      assertTrue(refusedImport(server, named).contains(XmlContent.OPTION));
+      run(server, "xn:import('db','r'," + literal(named) + ",{'ignoreExternalDefinitions':true()})");
+      try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r")) {
+        assertEquals(XmlContent.of("<p> </p>"), XmlContent.of(session));
+      }
       run(server, "xn:import('db','r'," + literal(XmlContent.DECLARED) + ")");
       try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r")) {
         assertEquals(XmlContent.DECLARED_ITEMS, XmlContent.of(session));

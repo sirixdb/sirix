@@ -64,8 +64,8 @@ public final class XmlContent {
 
   /**
    * A document that says little itself: its declarations supply attributes, texts and an element, and
-   * change a value. They say too that the root holds elements only; its white space is content all the
-   * same.
+   * change a value. They say too that the root holds elements only; its white space is content all
+   * the same.
    */
   public static final String DECLARED = """
       <!DOCTYPE law [<!-- not content --><?not content?>
@@ -78,17 +78,41 @@ public final class XmlContent {
 
   /** The items of {@link #DECLARED}, written down without the help of a parser. */
   public static final List<String> DECLARED_ITEMS =
-      List.of("element law {} [xmlns:x=|u:x|] [date {}=|2026|, lang {}=|de|, x:kind {u:x}=|act|]",
-          "text |\\n  |", "element part {} [] [title {}=|\u00A7|]", "text |see \u00A7 5 |", "element i {} [] []", "text |old|", "end",
+      List.of("element law {} [xmlns:x=|u:x|] [date {}=|2026|, lang {}=|de|, x:kind {u:x}=|act|]", "text |\\n  |",
+          "element part {} [] [title {}=|\u00A7|]", "text |see \u00A7 5 |", "element i {} [] []", "text |old|", "end",
           "text | of|", "end", "text |\\n|", "end");
 
   /** What {@code dropWhitespaceOnlyText} leaves of them. */
   public static final List<String> DECLARED_ITEMS_WITHOUT_WHITE_SPACE =
       DECLARED_ITEMS.stream().filter(item -> !item.equals("text |\\n  |") && !item.equals("text |\\n|")).toList();
 
-  /** A document that every way in must refuse, and what the refusal must name. */
-  public record Refused(String document, String named) {
+  /**
+   * A document that every way in must refuse unless it is asked to leave the external definitions
+   * out.
+   *
+   * @param document the document
+   * @param named what the refusal must name
+   * @param withoutDefinitions the document whose content is stored with
+   *        {@code ignoreExternalDefinitions}, or null if it is refused then too
+   * @param stillNamed what the refusal with that option must name
+   */
+  public record Refused(String document, String named, @Nullable String withoutDefinitions, String stillNamed) {
+
+    private Refused(final String document, final String named) {
+      this(document, named, null, named);
+    }
+
+    private static Refused loadable(final String document, final String named, final String withoutDefinitions) {
+      return new Refused(document, named, withoutDefinitions, "");
+    }
+
+    private static Refused eitherWay(final String document, final String named, final String stillNamed) {
+      return new Refused(document, named, null, stillNamed);
+    }
   }
+
+  /** The name of the option that loads a document without its external definitions (JAPI-320). */
+  public static final String OPTION = "ignoreExternalDefinitions";
 
   /**
    * Documents that ask for something outside themselves, for an expansion without bound, or for
@@ -108,15 +132,46 @@ public final class XmlContent {
     }
     return List.of(
         // outside the document
-        new Refused("<!DOCTYPE p SYSTEM \"" + outside + "\"><p/>", outside),
-        new Refused("<!DOCTYPE p PUBLIC \"-//p\" \"" + outside + "\" [<!ENTITY e 'x'>]><p>&e;</p>", outside),
+        Refused.loadable("<!DOCTYPE p SYSTEM \"" + outside + "\"><p/>", outside, "<p/>"),
+        Refused.loadable(
+            "<!DOCTYPE p PUBLIC \"-//p\" \"" + outside + "\" [<!ENTITY e 'x'>]><p>&e;</p>", OPTION, "<p>x</p>"),
+        Refused.loadable("""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN"
+              '%s'>
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="de"><head><title>&#167; 5</title></head>
+              <body><p>a <b>b</b> c</p></body></html>""".formatted(outside), outside, """
+            <html xmlns="http://www.w3.org/1999/xhtml" xml:lang="de"><head><title>&#167; 5</title></head>
+              <body><p>a <b>b</b> c</p></body></html>"""),
+        Refused.loadable("""
+            <!DOCTYPE book PUBLIC "-//OASIS//DTD DocBook XML V4.5//EN" "%1$s" [
+              <!ENTITY %% common SYSTEM "%1$s"> %%common;
+              <!ENTITY product "SirixDB"><!ATTLIST book lang CDATA "en">
+            ]><book><title>&product;</title><para> </para></book>""".formatted(outside), outside,
+            "<book lang='en'><title>SirixDB</title><para> </para></book>"),
+        Refused.eitherWay("<!DOCTYPE p SYSTEM \"" + outside + "\"><p>a&unknown;b</p>", outside, "unknown"),
+        Refused.eitherWay("<!DOCTYPE p SYSTEM \"" + outside + "\"><p a='&unknown;'/>", outside, "unknown"),
+        Refused.eitherWay("<!DOCTYPE p SYSTEM \"" + outside + "\" [<!ATTLIST p a CDATA '&unknown;'>]><p/>", outside,
+            "unknown"),
+        Refused.eitherWay("<!DOCTYPE p SYSTEM \"" + outside + "\" [<!ENTITY e '&unknown;'>]><p>&e;</p>", outside,
+            "unknown"),
+        Refused.eitherWay("<!DOCTYPE p SYSTEM \"" + outside + "\" [%unknown;]><p/>", outside, "unknown"),
+        Refused.eitherWay(
+            "<!DOCTYPE p SYSTEM \"" + outside + "\" [<!ENTITY secret SYSTEM \"" + outside + "\">]><p>&secret;</p>",
+            OPTION, "secret"),
+        Refused.eitherWay(typed("<!ENTITY % more SYSTEM \"" + outside + "\">%more;", "<p>&unknown;</p>"), "more",
+            "unknown"),
+        Refused.eitherWay(
+            typed("<!ENTITY % more SYSTEM \"" + outside + "\">%more;%unknown;", "<p/>"), OPTION, "unknown"),
         new Refused(typed("<!ENTITY secret SYSTEM \"" + outside + "\">", "<p>&secret;</p>"), "secret"),
         new Refused(typed("<!ENTITY secret SYSTEM \"" + outside + "\"><!ENTITY e 'x&secret;'>", "<p>&e;</p>"),
             "secret"),
         new Refused(typed("<!ENTITY secret SYSTEM \"" + outside + "\">", "<p a='&secret;'/>"), "secret"),
-        new Refused(typed("<!ENTITY % secret SYSTEM \"" + outside + "\">%secret;", "<p/>"), "secret"),
-        new Refused("<?xml version='1.0' standalone='yes'?>"
-            + typed("<!ENTITY % secret SYSTEM \"" + outside + "\">%secret;", "<p/>"), "secret"),
+        Refused.loadable(typed("<!ENTITY % secret SYSTEM \"" + outside + "\">%secret;", "<p/>"), "secret", "<p/>"),
+        Refused.loadable(
+            "<?xml version='1.0' standalone='yes'?>"
+                + typed("<!ENTITY % secret SYSTEM \"" + outside + "\">%secret;<!ATTLIST p a CDATA 'd'>", "<p/>"),
+            OPTION, "<p a='d'/>"),
         // not declared
         new Refused("<!DOCTYPE p><p>a&unknown;b</p>", "unknown"),
         new Refused(typed("<!ENTITY % none ''>%none;", "<p>a&unknown;b</p>"), "unknown"),

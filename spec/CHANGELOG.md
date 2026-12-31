@@ -5,7 +5,8 @@
 - Add [JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition): one
   interpretation of a document type definition for every way in. The internal subset is applied as XML
   1.0 demands of a processor that does not validate; nothing outside the document is read; what is not
-  supported is refused by name; expansion is bounded. No stored byte changes its form.
+  supported is refused by name; expansion is bounded. The option `ignoreExternalDefinitions` loads a
+  document without the definitions it names outside itself. No stored byte changes its form.
 - Add [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision).
   The message, author and timestamp of a revision describe the commit that published it. A commit
   without a message has none, also after a revert, a truncate, an automatic commit or a failed

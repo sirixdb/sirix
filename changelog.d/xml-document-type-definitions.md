@@ -8,5 +8,8 @@ section: Fixed
   them now apply the internal subset as XML 1.0 demands (entities, attribute defaults, normalization by
   type) and bound its expansion. An external subset without `standalone="yes"`, a
   reference to an external or undeclared entity, and attributes of the types `ENTITY` and `NOTATION` are
-  refused by name. XML queries over REST and the MCP server accept documents with an internal subset. A
-  refused XML document in a REST request is answered with 400 and the reason instead of 500
+  refused by name. The option `ignoreExternalDefinitions` (`--ignore-external-definitions` on a command
+  line) loads XHTML, DocBook and XMark files without the definitions they name. XML queries over REST
+  and the MCP server accept documents with an internal subset. A refused XML document in a REST request
+  is answered with 400 and the reason instead of 500. The shell's `-f` loads an XML file again: it took
+  the path of the file for the name of the database

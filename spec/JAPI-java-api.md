@@ -759,17 +759,29 @@ A document type definition (DTD) decides part of a document's content: the text 
 
 **What is not supported is refused by name.** The load MUST fail, store nothing and name the construct in its message when the document has
 
-1. an external subset, unless the document declares `standalone="yes"`. By that declaration (2.9) no declaration outside the document changes its content, so the load ignores the subset and is still exact. A reference to an entity that only the subset could declare fails;
-2. a reference to an external parameter entity, to an external general entity, or to an entity of either kind that is not declared. A declaration nobody refers to does no harm;
+1. an external subset, unless the document declares `standalone="yes"` or the caller chose the option below. By that declaration (2.9) no declaration outside the document changes its content, so the load ignores the subset and is still exact. A reference to an entity that only the subset could declare fails;
+2. a reference to an external parameter entity, unless the caller chose the option below; a reference to an external general entity; or one to an entity of either kind that is not declared. A declaration nobody refers to does no harm;
 3. an attribute of the declared type `ENTITY`, `ENTITIES` or `NOTATION`, written or supplied. Its value is a name whose meaning, an unparsed entity or a notation, stands only in the declarations, and those are not stored;
 4. a namespace declaration that only the DTD supplies (`<!ATTLIST p xmlns CDATA #FIXED "u">`), unless the same binding is in scope at the element without it, or one whose declared type changes the name it binds to. The refusal stands in for the many wrong names that would be stored otherwise;
 5. a supplied attribute whose prefix is not bound, or that has the expanded name of another attribute of the element ([Namespaces in XML 1.0, 6.3](https://www.w3.org/TR/xml-names/#uniqAttrs)).
+
+The refusal of an external subset or of an external parameter entity MUST name the option.
+
+**The option.** Definitions that are missing change the content, and nobody would notice, so the refusal is the default. A caller who knows the document can choose to load it *without the external definitions*: `ignoreExternalDefinitions` in the library (`XmlLoadOptions`), in the options object of `xn:load`, `xn:replace-resource-from` and `xn:import`, in the options of the stores, as a query parameter over REST and in the MCP tool that creates a resource, and `--ignore-external-definitions` on the command line and in the shell. Its values are true and false, its default is false, any other value MUST be refused with the name of the option, and the choice is not stored. With it the document MUST be read as if its external subset and each external parameter entity were empty:
+
+1. nothing outside the document is read, as without the option;
+2. the internal subset is applied, the declarations behind a reference to an external parameter entity included;
+3. a reference to a general or a parameter entity that the document itself does not declare MUST make the load fail with the name of the entity, in a text, in an attribute value and in a declared default. It MUST NOT vanish, although XML 1.0 (4.1) allows that to a processor that does not validate;
+4. an external general entity is content and no definition. A reference to it stays refused;
+5. every other refusal and every bound holds as without the option, and a document that names no external definition has the same outcome with it and without it.
+
+XML 1.0 (5.1) tells a processor to stop applying declarations at the first parameter entity it does not read, because that one could have declared the same names before. The caller has said that these definitions do not matter, which is what `standalone="yes"` says for a document, so rule 2 applies them.
 
 **Expansion is bounded.** One document MUST NOT make the load do work without bound. The load MUST refuse an entity that contains a reference to itself, directly or not (4.1), and a document that needs more than 64,000 entity replacements, or more than 1,000,000 characters of replacement text in all, or as many in its references to parameter entities; an entity that holds markup and in it more than 1,000 white-space characters and 16 for each other one, because no parser counts those; a document that declares more than 1,000 attributes for one element type, or more than 200 with a default value; or whose supplied attributes count more than 1,000,000 and 500 for each element read, where an attribute counts the characters of its name and its value and 16. These numbers are the same for every way in, and JVM properties do not move them.
 
 **Not stored** are the declarations themselves: the name of the document type, its identifiers, the declared types of attributes (that an attribute is an ID, for one), notations, unparsed entities, comments and processing instructions inside the declaration. An attribute that was supplied is stored like one that was written.
 
-**Work.** The load looks at the characters before the root element once to see whether there is a declaration. A document without one MUST be read as if this requirement did not exist: no further pass, no work and no allocation for each element, attribute or text. The load keeps no more of a document than the characters before its root element, whatever kind of source gives them: memory MUST follow the number of those characters, and MUST NOT be reserved for the longest there could be. A source that a caller has read ahead from is read from where it stands.
+**Work.** The option costs a document that names no external definition nothing. The load looks at the characters before the root element once to see whether there is a declaration. A document without one MUST be read as if this requirement did not exist: no further pass, no work and no allocation for each element, attribute or text. The load keeps no more of a document than the characters before its root element, whatever kind of source gives them: memory MUST follow the number of those characters, and MUST NOT be reserved for the longest there could be. A source that a caller has read ahead from is read from where it stands.
 
 ## Replacement rationale (informative)
 

@@ -6,6 +6,7 @@ import io.sirix.access.User
 import io.sirix.access.trx.node.HashType
 import io.sirix.api.NodeCursor
 import io.sirix.service.json.shredder.JsonShredder
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import io.sirix.service.xml.shredder.XmlShredder
 
 class Update(
@@ -15,7 +16,7 @@ class Update(
     private val insertMode: String?,
     private val nodeId: Long?,
     val user: User?,
-    private val dropWhitespaceOnlyText: Boolean = false
+    private val xmlOptions: XmlLoadOptions = XmlLoadOptions.DEFAULT
 ) : CliCommand(options) {
 
     override fun execute() {
@@ -114,9 +115,7 @@ class Update(
                         "Node $nodeId is an attribute or a namespace: nothing can be inserted at it or replace it."
                     }
 
-                    val content = XmlShredder.createStringReader(updateStr)
-                    val xmlReader =
-                        if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
+                    val xmlReader = XmlShredder.createStringReader(updateStr, xmlOptions)
 
                     // Without a mode the addressed node is replaced, as in the REST update.
                     val mode = insertMode?.let { XmlInsertionMode.getInsertionModeByName(it) } ?: XmlInsertionMode.REPLACE

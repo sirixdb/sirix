@@ -5,18 +5,22 @@ import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
+import org.xml.sax.Locator;
 import org.xml.sax.SAXException;
 import org.xml.sax.SAXParseException;
 import org.xml.sax.XMLReader;
 import org.xml.sax.ext.DefaultHandler2;
+import org.xml.sax.ext.Locator2;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParserFactory;
 import javax.xml.stream.XMLStreamException;
 import java.io.IOException;
+import java.io.StringReader;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * What the internal subset of a document type definition declares about elements and their
@@ -181,18 +185,30 @@ final class DocumentTypeDeclarations {
 
   private final Map<String, String> externalEntities = new HashMap<>();
 
+  /** Whether the document names an external subset that is left aside. */
+  boolean externalSubsetIgnored;
+
+  /** The encoding of the document, if it was read from bytes and names such a subset. */
+  String encoding = "";
+
+  /** Whether the parser is behind the start of the root element, where definitions end. */
+  boolean inContent;
+
   private DocumentTypeDeclarations() {}
 
   /**
    * Reads the declarations of a document, and nothing behind them.
    *
    * @param document the document from its start
+   * @param ignoreExternalDefinitions whether an external subset and external parameter entities are
+   *        read as if they were empty; they are refused otherwise
    * @return the declarations, or {@code null} if the document has no document type declaration
    * @throws XMLStreamException if the document is not well-formed there, or has a document type
    *         definition that is refused
    */
-  static @Nullable DocumentTypeDeclarations read(final InputSource document) throws XMLStreamException {
-    final Scan scan = new Scan();
+  static @Nullable DocumentTypeDeclarations read(final InputSource document, final boolean ignoreExternalDefinitions)
+      throws XMLStreamException {
+    final Scan scan = new Scan(ignoreExternalDefinitions);
     try {
       final XMLReader parser = SAXParserFactory.newDefaultNSInstance().newSAXParser().getXMLReader();
       for (final Map.Entry<String, Object> bound : PARSER_BOUNDS.entrySet()) {
@@ -270,14 +286,32 @@ final class DocumentTypeDeclarations {
 
   private static final class Scan extends DefaultHandler2 {
 
+    /** Behind the identifier of a definition that is refused. */
+    private static final String NOT_READ = ". SirixDB reads nothing outside the document, so it cannot tell which "
+        + "attributes and entities are declared there. The option " + XmlLoadOptions.IGNORE_EXTERNAL_DEFINITIONS
+        + " (--ignore-external-definitions on a command line) loads the document without them.";
+
+    private final boolean ignoreExternalDefinitions;
+
+    private @Nullable Locator2 locator;
+
     private @Nullable DocumentTypeDeclarations declarations;
 
     private XMLReader parser;
 
-    /** The lengths of the internal parameter entities by their names. */
+    /** The lengths of the parameter entities by their names; what is not read is empty. */
     private final Object2IntOpenHashMap<String> parameterEntities = new Object2IntOpenHashMap<>();
 
     private long parameterCharacters;
+
+    private Scan(final boolean ignoreExternalDefinitions) {
+      this.ignoreExternalDefinitions = ignoreExternalDefinitions;
+    }
+
+    @Override
+    public void setDocumentLocator(final Locator documentLocator) {
+      locator = (Locator2) documentLocator;
+    }
 
     private DocumentTypeDeclarations declared() {
       if (declarations == null) {
@@ -291,13 +325,16 @@ final class DocumentTypeDeclarations {
         throws SAXException {
       declarations = new DocumentTypeDeclarations();
       if ((publicId != null || systemId != null) && !parser.getFeature("http://xml.org/sax/features/is-standalone")) {
+        if (ignoreExternalDefinitions) {
+          declarations.externalSubsetIgnored = true;
+          declarations.encoding = Objects.requireNonNullElse(Objects.requireNonNull(locator).getEncoding(), "");
+          return;
+        }
         throw new SAXException("The document type declaration of '" + name + "' has an external subset (\""
             + (systemId == null
                 ? publicId
                 : systemId)
-            + "\"). SirixDB reads nothing outside the document, so it cannot tell which attributes and entities the "
-            + "subset declares. Leave its identifier out, or declare standalone=\"yes\" if the document does not "
-            + "depend on it.");
+            + "\")" + NOT_READ + " A document that says standalone=\"yes\" is loaded without it.");
       }
     }
 
@@ -309,6 +346,9 @@ final class DocumentTypeDeclarations {
 
     @Override
     public void externalEntityDecl(final String name, final @Nullable String publicId, final String systemId) {
+      if (name.startsWith("%")) {
+        parameterEntities.putIfAbsent(name, 0);
+      }
       declared().externalEntities.putIfAbsent(systemId, name);
     }
 
@@ -356,7 +396,11 @@ final class DocumentTypeDeclarations {
     @Override
     public InputSource resolveEntity(final @Nullable String name, final @Nullable String publicId,
         final @Nullable String baseUri, final @Nullable String systemId) throws SAXException {
-      throw new SAXException(declared().refusal(systemId));
+      if (ignoreExternalDefinitions) {
+        return new InputSource(new StringReader(""));
+      }
+      throw new SAXException("The document type definition refers to the external parameter entity '"
+          + declared().externalEntities.get(systemId) + "' (\"" + systemId + "\")" + NOT_READ);
     }
 
     @Override

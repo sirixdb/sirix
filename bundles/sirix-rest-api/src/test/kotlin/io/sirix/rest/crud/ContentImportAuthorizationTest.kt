@@ -118,9 +118,21 @@ class ContentImportAuthorizationTest {
                 assertFalse(failure.contains("treasure"), failure)
                 assertEquals(1, fixture.revision())
                 assertEquals(setOf("doc"), fixture.resources())
+                if (refused.withoutDefinitions == null) {
+                    val chosen = assertStatus(400) {
+                        fixture.run(call(function, resource, refused.document.replace("&", "&amp;"))
+                            .replace(Regex("\\)$"), ",{'${XmlContent.OPTION}':true()})"))
+                    }
+                    assertTrue(chosen.contains(refused.stillNamed), refused.document.take(200) + chosen)
+                }
             }
             fixture.run(call(function, resource, XmlContent.DECLARED.replace("&", "&amp;")))
             assertEquals(XmlContent.DECLARED_ITEMS, storedXml(resource))
+            if (function != "xn:load") {
+                val named = "<!DOCTYPE p PUBLIC '-//p' '$secret' [<!ATTLIST p a CDATA 'd'>]><p> </p>"
+                fixture.run(call(function, resource, named).replace(Regex("\\)$"), ",{'${XmlContent.OPTION}':true()})"))
+                assertEquals(XmlContent.of("<p a='d'> </p>"), storedXml(resource))
+            }
         }
     }
 

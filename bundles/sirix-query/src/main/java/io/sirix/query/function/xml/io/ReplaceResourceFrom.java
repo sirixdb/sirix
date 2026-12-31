@@ -56,7 +56,8 @@ import java.io.InputStream;
         + "URI source, atomically and with a fresh history. The source is acquired before the "
         + "target is prepared, so an unavailable source changes nothing. Requires CREATE, MODIFY "
         + "and DELETE; an absent resource is refused with SIRIXDBF0007. The fourth argument is the commit "
-        + "message or an options object with the members dropWhitespaceOnlyText, commitMessage and commitTimestamp.",
+        + "message or an options object with the members dropWhitespaceOnlyText, "
+        + "ignoreExternalDefinitions, commitMessage and commitTimestamp.",
     parameters = {"$coll", "$res", "$source", "$commit-message-or-options", "$commit-timestamp"})
 public final class ReplaceResourceFrom extends AbstractFunction {
 
@@ -92,12 +93,11 @@ public final class ReplaceResourceFrom extends AbstractFunction {
           collection.getDatabase(), resourceName);
 
       if (store instanceof ContentOnlyStore) {
-        final Sequence validated = ImportInput.strings(args[2], true);
+        final Sequence validated = ImportInput.xmlStrings(args[2], options.loadOptions());
         if (!(validated instanceof Atomic document)) {
           throw new QueryException(new QNm("Exactly one document replaces a resource"));
         }
-        final NodeSubtreeParser parser =
-            new XmlDocumentParser(document.stringValue(), options.dropWhitespaceOnlyText());
+        final NodeSubtreeParser parser = new XmlDocumentParser(document.stringValue(), options.loadOptions());
         ResourceReplacements.replace(XMLFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(),
             resourceName, () -> ReplaceResource.releaseSession(collection, resourceName),
             staged -> write(collection, staged, parser, options));
@@ -107,7 +107,7 @@ public final class ReplaceResourceFrom extends AbstractFunction {
       final String source = FunUtil.getString(args, 2, "source", null, null, true);
       // Acquire the source before the target is prepared (REST-210).
       try (final InputStream input = URIHandler.getInputStream(source)) {
-        final NodeSubtreeParser parser = new XmlDocumentParser(input, options.dropWhitespaceOnlyText());
+        final NodeSubtreeParser parser = new XmlDocumentParser(input, options.loadOptions());
         ResourceReplacements.replace(XMLFun.ERR_RESOURCE_NOT_FOUND, collectionName, collection.getDatabase(),
             resourceName, () -> ReplaceResource.releaseSession(collection, resourceName),
             staged -> write(collection, staged, parser, options));

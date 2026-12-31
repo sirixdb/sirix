@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.io.CharConversionException
 import java.io.IOException
+import java.nio.charset.CharacterCodingException
 import javax.xml.stream.XMLStreamException
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -202,7 +203,10 @@ internal const val COMMIT_OUTCOME_REFUSED_MESSAGE =
  */
 private fun refusedXml(failure: Throwable?): XMLStreamException? =
     generateSequence(failure) { it.cause }.filterIsInstance<XMLStreamException>().firstOrNull()
-        ?.takeIf { it.nestedException !is IOException || it.nestedException is CharConversionException }
+        ?.takeIf {
+            val cause = it.nestedException
+            cause !is IOException || cause is CharConversionException || cause is CharacterCodingException
+        }
 
 internal fun endWithErrorResponse(
     response: HttpServerResponse,

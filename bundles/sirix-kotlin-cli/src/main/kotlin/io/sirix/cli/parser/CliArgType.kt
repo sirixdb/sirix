@@ -28,6 +28,13 @@ internal const val DROP_WHITESPACE_ONLY_TEXT_DESCRIPTION =
     "XML only: whether texts of white space only, such as indentation, are left out: true or false (default). " +
         "Every other text keeps all of its characters."
 
+/** The option of the commands that read an XML document which loads it without its external definitions (JAPI-320). */
+internal const val IGNORE_EXTERNAL_DEFINITIONS_OPTION = "ignore-external-definitions"
+
+internal const val IGNORE_EXTERNAL_DEFINITIONS_DESCRIPTION =
+    "XML only: whether a document that names definitions outside itself, such as an XHTML, DocBook or XMark file, " +
+        "is loaded without them: true or false (default: the document is refused). Nothing outside it is read."
+
 abstract class CliArgType<T : Any>(hasParameter: kotlin.Boolean) : ArgType<T>(hasParameter) {
 
     object Uuid : CliArgType<UUID>(true) {

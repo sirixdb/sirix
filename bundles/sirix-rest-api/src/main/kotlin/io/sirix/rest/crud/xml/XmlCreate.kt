@@ -23,13 +23,13 @@ import io.sirix.rest.crud.ImportedResource
 import io.sirix.rest.crud.requestedCommitTimestamp
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.service.xml.serialize.XmlSerializer
+import io.sirix.service.xml.shredder.XmlLoadOptions
 import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
-import javax.xml.stream.XMLEventReader
 
 
 class XmlCreate(
@@ -98,10 +98,10 @@ class XmlCreate(
      * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
      * upload is never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: XmlResourceSession, file: Path, dropWhitespaceOnlyText: Boolean) {
+    override fun insertUploadedResource(manager: XmlResourceSession, file: Path, xmlOptions: XmlLoadOptions) {
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
-                val eventStream = eventStream(input, dropWhitespaceOnlyText)
+                val eventStream = XmlShredder.createFileReader(input, xmlOptions)
                 try {
                     wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 } finally {
@@ -110,12 +110,6 @@ class XmlCreate(
             }
             wtx.commit()
         }
-    }
-
-    /** The events of the document in [input], without its texts of white space only if asked for (REST-226). */
-    private fun eventStream(input: FileInputStream, dropWhitespaceOnlyText: Boolean): XMLEventReader {
-        val eventStream = XmlShredder.createFileReader(input)
-        return if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(eventStream) else eventStream
     }
 
     override fun serializeResource(
@@ -145,7 +139,7 @@ class XmlCreate(
         return wtx.use {
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
-                val eventStream = eventStream(inputStream, dropsWhitespaceOnlyText(ctx))
+                val eventStream = XmlShredder.createFileReader(inputStream, xmlLoadOptions(ctx))
                 wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                 eventStream.close()
                 wtx.commit(commitMessage, commitTimestamp)

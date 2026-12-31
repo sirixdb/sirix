@@ -80,6 +80,15 @@ class XmlContentRestTest {
                 assertTrue(!answer.bodyAsString()!!.contains("treasure"), answer.bodyAsString())
                 assertTrue(!Files.exists(directory.resolve(DB).resolve(DatabaseConfiguration.DatabasePaths.DATA.file)
                     .resolve("doc$index")), refused.document.take(200))
+                val chosen = DescendantCountRestSupport.create(client, port, directory, route, true, DB, "doc$index",
+                    "${XmlContent.OPTION}=true", refused.document)
+                val loadable = refused.withoutDefinitions
+                if (loadable == null) {
+                    DescendantCountRestSupport.assertBadRequestNaming(chosen, refused.document.take(200), refused.stillNamed)
+                } else {
+                    assertTrue(chosen.statusCode() in 200..201, chosen.bodyAsString())
+                    assertEquals(XmlContent.of(loadable), stored("doc$index"))
+                }
             }
         }
     }
@@ -111,12 +120,32 @@ class XmlContentRestTest {
                     .sendBuffer(Buffer.buffer(refused.document)).coAwait()
                 DescendantCountRestSupport.assertBadRequestNaming(answer, refused.document.take(200), refused.named)
                 assertEquals(XmlContent.of("<r/>"), stored("doc"))
+                if (refused.withoutDefinitions == null) {
+                    val chosen = insert(client, port, "&${XmlContent.OPTION}=true", refused.document)
+                    assertEquals(400, chosen.first, chosen.second)
+                    assertTrue(chosen.second.contains(refused.stillNamed), chosen.second)
+                    assertEquals(XmlContent.of("<r/>"), stored("doc"))
+                }
             }
+            for (value in listOf("TRUE", "", "1")) {
+                val answer = insert(client, port, "&${XmlContent.OPTION}=$value", "<p/>")
+                assertEquals(400, answer.first, answer.second)
+                assertTrue(answer.second.contains(XmlContent.OPTION), answer.second)
+            }
+            val undecodable = client.post(port, "localhost",
+                "/$DB/doc?nodeId=1&insert=asFirstChild&${XmlContent.OPTION}=true")
+                .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                .sendBuffer(Buffer.buffer("<!DOCTYPE q SYSTEM 'q'><q>\u00e4</q>".toByteArray(Charsets.ISO_8859_1))).coAwait()
+            assertEquals(400, undecodable.statusCode(), undecodable.bodyAsString())
+            val named = "<!DOCTYPE q SYSTEM '$secret'><q> </q>"
+            assertEquals(400, insert(client, port, "&${XmlContent.OPTION}=false", named).first)
+            assertEquals(200, insert(client, port, "&${XmlContent.OPTION}=true", named).first)
+            assertEquals(XmlContent.of("<r><q> </q></r>"), stored("doc"))
             val updated = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild")
                 .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
                 .sendBuffer(Buffer.buffer(XmlContent.DECLARED)).coAwait()
             assertEquals(200, updated.statusCode(), updated.bodyAsString())
-            assertEquals(listOf("element r {} [] []") + XmlContent.DECLARED_ITEMS + "end", stored("doc"))
+            assertEquals(listOf("element r {} [] []") + XmlContent.DECLARED_ITEMS + XmlContent.of("<q> </q>") + "end", stored("doc"))
         }
     }
 
@@ -152,6 +181,9 @@ class XmlContentRestTest {
                     val refused = DescendantCountRestSupport.create(client, port, directory, route, xml, DB, "doc",
                         "dropWhitespaceOnlyText=$value", if (xml) INDENTED else "[1]")
                     DescendantCountRestSupport.assertBadRequestNaming(refused, "'$value' xml=$xml", "dropWhitespaceOnlyText")
+                    val other = DescendantCountRestSupport.create(client, port, directory, route, xml, DB, "doc",
+                        "${XmlContent.OPTION}=$value", if (xml) INDENTED else "[1]")
+                    DescendantCountRestSupport.assertBadRequestNaming(other, "'$value' xml=$xml", XmlContent.OPTION)
                 }
                 DescendantCountRestSupport.assertNothingCreated(directory, DB, uploads, "'$value' xml=$xml")
             }
@@ -289,10 +321,10 @@ class XmlContentRestTest {
         }
     }
 
-    private suspend fun insert(client: WebClient, port: Int, parameter: String): Pair<Int, String> {
+    private suspend fun insert(client: WebClient, port: Int, parameter: String, document: String = INDENTED): Pair<Int, String> {
         val inserted = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild$parameter")
             .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
-            .sendBuffer(Buffer.buffer(INDENTED)).coAwait()
+            .sendBuffer(Buffer.buffer(document)).coAwait()
         return inserted.statusCode() to (inserted.bodyAsString() ?: "")
     }
 

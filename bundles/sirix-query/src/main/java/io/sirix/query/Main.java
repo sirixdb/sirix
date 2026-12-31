@@ -35,6 +35,7 @@ import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDocumentParser;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.query.shell.ShellHighlighter;
 import io.sirix.query.shell.ShellOutput;
 import io.sirix.query.shell.ShellPalette;
@@ -105,6 +106,9 @@ public final class Main {
    * (QRY-806).
    */
   private static final Duration TASK_WAIT = Duration.ofSeconds(2);
+
+  /** The option of JAPI-320 for the document of {@code -f}. */
+  private static final String IGNORE_EXTERNAL_DEFINITIONS = "--ignore-external-definitions";
 
   private static final List<Option> options = initializeOptions();
 
@@ -180,7 +184,8 @@ public final class Main {
       if ("json".equals(fileType)) {
         initializeJsonContext(file, ctx, jsonStore);
       } else {
-        initializeXmlContext(file, ctx, nodeStore);
+        initializeXmlContext(file, ctx, nodeStore,
+            XmlLoadOptions.DEFAULT.withIgnoreExternalDefinitions(config.isSet(IGNORE_EXTERNAL_DEFINITIONS)));
       }
     }
   }
@@ -194,12 +199,13 @@ public final class Main {
     }
   }
 
-  private static void initializeXmlContext(String file, QueryContext ctx, BasicXmlDBStore nodeStore)
-      throws IOException, QueryException, URISyntaxException {
+  private static void initializeXmlContext(String file, QueryContext ctx, BasicXmlDBStore nodeStore,
+      XmlLoadOptions loadOptions) throws IOException, QueryException, URISyntaxException {
     URI uri = new URI(file);
     try (InputStream in = URIHandler.getInputStream(uri)) {
-      NodeSubtreeParser parser = new XmlDocumentParser(in, false);
-      String name = uri.toURL().getFile();
+      NodeSubtreeParser parser = new XmlDocumentParser(in, loadOptions);
+      // The last segment: a path of its own would make the database of the file it is read from.
+      String name = Path.of(uri.toURL().getPath()).getFileName().toString();
       TemporalNodeCollection<?> coll = nodeStore.create(name, parser);
       Node<?> doc = coll.getDocument();
       ctx.setContextItem(doc);
@@ -479,6 +485,8 @@ public final class Main {
     opts.add(new Option("-iq", "query strings", false));
     opts.add(new Option("-fType", "default document type", true));
     opts.add(new Option("-f", "default document", true));
+    opts.add(new Option(IGNORE_EXTERNAL_DEFINITIONS,
+        "load the default XML document without the definitions it names outside itself", false));
     opts.add(new Option("--no-color", "disable terminal colours and presentation", false));
     opts.add(new Option("-p", "pretty print", false));
     opts.add(new Option("-d", "debug", false));

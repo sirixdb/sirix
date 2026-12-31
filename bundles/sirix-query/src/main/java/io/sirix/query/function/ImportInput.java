@@ -11,9 +11,11 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.query.json.JsonDBItem;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import javax.xml.stream.XMLEventReader;
@@ -27,17 +29,23 @@ public final class ImportInput {
         "Expected inline %s content; server file paths and URLs are not accepted", format);
   }
 
+  /** The JSON texts of a call, each of them validated. */
+  public static Sequence jsonStrings(final Sequence resources) {
+    return strings(resources, ImportInput::validateJson);
+  }
+
+  /** The XML documents of a call, each of them validated as the load will read it. */
+  public static Sequence xmlStrings(final Sequence resources, final XmlLoadOptions options) {
+    return strings(resources, content -> validateXml(content, options));
+  }
+
   /** Snapshot once: a lazy sequence must not supply different content after validation. */
-  public static Sequence strings(final Sequence resources, final boolean xml) {
+  private static Sequence strings(final Sequence resources, final Consumer<String> validation) {
     final List<Str> contents = new ArrayList<>();
     try (final Iter inputs = resources.iterate()) {
       for (Item item; (item = inputs.next()) != null;) {
         final String content = ((Str) item).stringValue();
-        if (xml) {
-          validateXml(content);
-        } else {
-          validateJson(content);
-        }
+        validation.accept(content);
         contents.add(new Str(content));
       }
     }
@@ -90,11 +98,11 @@ public final class ImportInput {
         failure.getMessage());
   }
 
-  public static void validateXml(final String content) {
+  public static void validateXml(final String content, final XmlLoadOptions options) {
     // The load reads the content by the same rules: nothing the content names is opened (JAPI-320).
     final XMLEventReader reader;
     try {
-      reader = XmlShredder.createStringReader(content);
+      reader = XmlShredder.createStringReader(content, options);
     } catch (final RuntimeException failure) {
       throw invalidXml(content, failure);
     }

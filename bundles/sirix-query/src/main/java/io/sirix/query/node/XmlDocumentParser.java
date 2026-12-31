@@ -9,6 +9,7 @@ import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.sirix.service.xml.shredder.WhitespaceOnlyTextFilter;
 import io.sirix.service.xml.shredder.XmlDocumentReaders;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
 import org.jspecify.annotations.Nullable;
 import org.xml.sax.InputSource;
@@ -33,7 +34,7 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
 
   private final InputSource source;
 
-  private final boolean dropWhitespaceOnlyText;
+  private final XmlLoadOptions options;
 
   /**
    * A parser of the document {@code xml} that keeps every text.
@@ -41,32 +42,32 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
    * @param xml the document
    */
   public XmlDocumentParser(final String xml) {
-    this(xml, false);
+    this(xml, XmlLoadOptions.DEFAULT);
   }
 
   /**
    * A parser of the document {@code xml}.
    *
    * @param xml the document
-   * @param dropWhitespaceOnlyText whether texts of white space only are left out (JAPI-318)
+   * @param options what the caller chooses for the load
    */
-  public XmlDocumentParser(final String xml, final boolean dropWhitespaceOnlyText) {
-    this(new InputSource(new StringReader(requireNonNull(xml))), dropWhitespaceOnlyText);
+  public XmlDocumentParser(final String xml, final XmlLoadOptions options) {
+    this(new InputSource(new StringReader(requireNonNull(xml))), options);
   }
 
   /**
    * A parser of the document in {@code input}. The caller closes the stream.
    *
    * @param input the bytes of the document
-   * @param dropWhitespaceOnlyText whether texts of white space only are left out (JAPI-318)
+   * @param options what the caller chooses for the load
    */
-  public XmlDocumentParser(final InputStream input, final boolean dropWhitespaceOnlyText) {
-    this(new InputSource(requireNonNull(input)), dropWhitespaceOnlyText);
+  public XmlDocumentParser(final InputStream input, final XmlLoadOptions options) {
+    this(new InputSource(requireNonNull(input)), options);
   }
 
-  private XmlDocumentParser(final InputSource source, final boolean dropWhitespaceOnlyText) {
+  private XmlDocumentParser(final InputSource source, final XmlLoadOptions options) {
     this.source = source;
-    this.dropWhitespaceOnlyText = dropWhitespaceOnlyText;
+    this.options = requireNonNull(options);
   }
 
   /**
@@ -78,8 +79,16 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
    *         library
    */
   static NodeSubtreeParser of(final NodeSubtreeParser parser) {
+    return of(parser, XmlLoadOptions.DEFAULT);
+  }
+
+  /**
+   * As {@link #of(NodeSubtreeParser)}, with what the caller of a store chose. A parser that is no
+   * parser of the query library has options of its own.
+   */
+  static NodeSubtreeParser of(final NodeSubtreeParser parser, final XmlLoadOptions options) {
     return parser instanceof final DocumentParser documentParser
-        ? new XmlDocumentParser(documentParser.getSource(), false)
+        ? new XmlDocumentParser(documentParser.getSource(), options)
         : parser;
   }
 
@@ -87,15 +96,15 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
   public void parse(final NodeSubtreeHandler handler) {
     requireNonNull(handler);
     try {
-      final XMLStreamReader document = XmlDocumentReaders.open(source);
+      final XMLStreamReader document = XmlDocumentReaders.open(source, options.ignoreExternalDefinitions());
       try {
-        new Content(document, handler, dropWhitespaceOnlyText).report();
+        new Content(document, handler, options.dropWhitespaceOnlyText()).report();
       } finally {
         document.close();
       }
     } catch (final XMLStreamException failure) {
       handler.fail();
-      throw new DocumentException(failure, "Error parsing document.");
+      throw new DocumentException(failure, "Error parsing document: %s", failure.getMessage());
     }
   }
 

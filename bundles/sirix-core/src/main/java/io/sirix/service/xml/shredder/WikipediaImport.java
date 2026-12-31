@@ -206,7 +206,7 @@ public final class WikipediaImport implements Import<StartElement> {
   private static XMLEventReader createReader(final FileInputStream input) throws XMLStreamException {
     // The pages are found by their tags, so the import leaves out the indentation; it is an importer of
     // records, and no text loses a character.
-    return XmlShredder.dropWhitespaceOnlyText(XmlDocumentReaders.events(XmlDocumentReaders.open(input)));
+    return XmlShredder.dropWhitespaceOnlyText(XmlDocumentReaders.events(XmlDocumentReaders.open(input, false)));
   }
 
   /**

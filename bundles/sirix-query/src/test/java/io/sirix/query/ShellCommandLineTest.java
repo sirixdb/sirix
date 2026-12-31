@@ -2,6 +2,7 @@ package io.sirix.query;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.spec.Verifies;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -133,6 +134,34 @@ final class ShellCommandLineTest {
       assertEquals(List.of("2", "Query result", "7 7 7"), results.subList(results.size() - 3, results.size()));
     } finally {
       Databases.removeDatabase(Path.of(System.getProperty("user.home"), "sirix-data", name));
+    }
+  }
+
+  /** The document of -f names a definition outside itself; the option loads it without. */
+  @Test
+  @Verifies("JAPI-320")
+  void theDefaultDocumentCanBeLoadedWithoutItsExternalDefinitions() throws Exception {
+    final Path file = directory.resolve("default-" + UUID.randomUUID() + ".xml");
+    Files.writeString(file, "<!DOCTYPE p SYSTEM 'p.dtd'><p>a<b> </b></p>");
+    final String source = file.toUri().toString();
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString());
+    try {
+      final Printed refused = run("-f", source, "-q", "/p");
+      assertEquals(-1, refused.status());
+      assertTrue(refused.errors().contains("--ignore-external-definitions"), refused.errors());
+      final String load = "xn:load('" + file.getFileName() + "','r','" + file + "'";
+      final Printed refusedLoad = run("-q", load + ")");
+      assertEquals(-1, refusedLoad.status());
+      assertTrue(refusedLoad.errors().contains("ignoreExternalDefinitions"), refusedLoad.errors());
+      final Printed loadedByQuery = run("-q", load + ",{'ignoreExternalDefinitions':true()})");
+      assertEquals(0, loadedByQuery.status(), loadedByQuery.errors());
+      Databases.removeDatabase(database);
+      final Printed loaded = run("-f", source, "--ignore-external-definitions", "-q", "/p");
+      assertEquals(0, loaded.status(), loaded.errors());
+      assertTrue(loaded.output().contains("<p>a<b> </b></p>"), loaded.output());
+      assertEquals("<!DOCTYPE p SYSTEM 'p.dtd'><p>a<b> </b></p>", Files.readString(file));
+    } finally {
+      Databases.removeDatabase(database);
     }
   }
 

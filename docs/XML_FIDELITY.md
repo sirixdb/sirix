@@ -166,16 +166,42 @@ It is kept, and `dropWhitespaceOnlyText` leaves it out as it does all white spac
 space out, as the query loader did before it, because the XQuery data model takes it for no content. The
 price of keeping it is that of every indentation (see [The default](#the-default)).
 
+### Documents that name an external subset
+
+XHTML, DocBook and XMark files do. By default a load refuses them by name, because the attributes and
+entities the subset declares would be missing and nobody could see it. A document that says
+`standalone="yes"` is loaded, since it says that nothing is missing. For the others there is one option,
+**decided by the maintainer on 31 December 2026**: `ignoreExternalDefinitions` loads a document without
+the external definitions.
+
+```java
+XmlShredder.createFileReader(input, XmlLoadOptions.DEFAULT.withIgnoreExternalDefinitions(true));
+```
+
+| Way in | How |
+|---|---|
+| library | `XmlLoadOptions`, for `XmlShredder.create…Reader` and `FMSEImport.importNewVersion` |
+| `xn:load`, `xn:replace-resource-from`, `xn:import` | `{"ignoreExternalDefinitions": true()}` |
+| stores | `new XmlDocumentParser(document, options)`, or `XmlStoreOptions.ofLoad(options)` with any parser |
+| REST | `?ignoreExternalDefinitions=true` |
+| MCP, `sirix_create_resource` | `"ignoreExternalDefinitions": true` |
+| command line, shell with `-f` | `--ignore-external-definitions` |
+
+Nothing outside is read. The internal subset counts. A reference to an entity that the document does not
+declare is an error with its name: `&nbsp;` in an XHTML file is one, because only the subset declares it.
+The parser of the JDK would drop such a reference in silence, so it is given the text without the
+external identifier. An external general entity, `<!ENTITY chapter SYSTEM "chapter.xml">`, is content and
+stays refused.
+
 ### Choices, and the price of the other ones
 
 These choices were made with the implementation; a maintainer could decide each of them differently.
 
-- **An external subset is refused** unless the document says `standalone="yes"`. Many real documents
-  name one: XHTML, DocBook, XMark. They were loaded before, without the defaults the subset may
-  declare. The message names the way out: leave the identifier out, or declare the document
-  standalone. Ignoring the subset instead would load them unchanged, and a document whose defaults
-  stand there would lose them without a word. An option to ignore it could be added later without
-  breaking anything.
+- **After an external parameter entity that is not read, later declarations still count** with
+  `ignoreExternalDefinitions`. XML 1.0 (5.1) tells a processor to stop there, since the entity could
+  have declared the same names first. Stopping would leave declared defaults out without a word, which
+  the caller did not ask for. The price: where the unread entity did declare a name first, another value
+  is stored than a processor that reads it would report.
 - **A namespace declaration that only the definition supplies is refused.** Applying it would be
   exact for the names below it, but the reader of the JDK resolves names before the default is
   known, so the load would need a namespace resolution of its own.

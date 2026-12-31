@@ -75,7 +75,8 @@ info:
     request body. Its internal subset is applied: declared entities, attribute
     defaults and attribute types. Nothing the document names is
     ever opened. An external subset (unless the document says
-    `standalone="yes"`), a reference to an external entity and whatever else is
+    `standalone="yes"` or the request sets `ignoreExternalDefinitions`), a
+    reference to an external entity and whatever else is
     not supported or exceeds the bounds of expansion is refused with 400, and the
     message names it (JAPI-320).
 
@@ -589,6 +590,7 @@ paths:
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
       requestBody:
         required: true
         content:
@@ -869,6 +871,7 @@ paths:
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
         - $ref: '#/components/parameters/prettyPrintXml'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
@@ -1026,6 +1029,7 @@ paths:
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/ignoreExternalDefinitions'
         - $ref: '#/components/parameters/prettyPrintXml'
         - name: insert
           in: query
@@ -1648,6 +1652,20 @@ components:
         left out of the document. Every other text keeps all of its
         characters, and an element with `xml:space="preserve"` keeps its white
         space. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
+
+    ignoreExternalDefinitions:
+      name: ignoreExternalDefinitions
+      in: query
+      description: |
+        XML only: whether a document that names definitions outside itself, such
+        as an XHTML, DocBook or XMark file, is loaded without them. Nothing
+        outside the document is read, its internal subset still counts, and a
+        reference to an entity it does not declare is a 400 with the name of the
+        entity (JAPI-320). Without the parameter such a document is refused with
+        400. Any value other than `true` or `false` is a 400.
       schema:
         type: boolean
         default: false

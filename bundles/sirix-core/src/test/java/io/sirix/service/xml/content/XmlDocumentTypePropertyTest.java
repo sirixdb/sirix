@@ -6,10 +6,12 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.AfterFailureMode;
+import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.EdgeCasesMode;
 import net.jqwik.api.ForAll;
@@ -71,6 +73,45 @@ final class XmlDocumentTypePropertyTest {
       Databases.removeDatabase(path);
       Files.delete(path.getParent());
     }
+  }
+
+  /**
+   * With the option a document is read as if what it names outside itself were empty: the same
+   * document that names nothing there, read by an independent parser, has the same content.
+   */
+  @Property(tries = 1_000, edgeCases = EdgeCasesMode.NONE, afterFailure = AfterFailureMode.SAMPLE_FIRST)
+  @Verifies("JAPI-320")
+  void externalDefinitionsAreReadAsEmpty(@ForAll("documents") final String document,
+      @ForAll("identifiers") final String identifier) throws IOException {
+    final String declaration = "<!ENTITY % ex SYSTEM 'file:///no'>";
+    final String naming = document.replace("<!DOCTYPE p [", "<!DOCTYPE p " + identifier + " [")
+                                  .replace(declaration, declaration + "%ex;");
+    final List<String> expected = XmlContent.orNull(document);
+    final XmlLoadOptions options = XmlLoadOptions.DEFAULT.withIgnoreExternalDefinitions(true);
+    final Path path = Files.createTempDirectory("definitions").resolve("database");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final XmlResourceSession session = database.beginResourceSession("r");
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        assertEquals(expected, loaded(writer, () -> XmlShredder.createStringReader(naming, options)), naming);
+        for (final Charset encoding : List.of(StandardCharsets.UTF_8, StandardCharsets.UTF_16)) {
+          final byte[] bytes = naming.getBytes(encoding);
+          assertEquals(expected,
+              loaded(writer, () -> XmlShredder.createStreamReader(new ByteArrayInputStream(bytes), options)),
+              encoding + " " + naming);
+        }
+      }
+    } finally {
+      Databases.removeDatabase(path);
+      Files.delete(path.getParent());
+    }
+  }
+
+  @Provide
+  Arbitrary<String> identifiers() {
+    return Arbitraries.of("SYSTEM 'file:///no'", "SYSTEM \"it's ]>\"", "PUBLIC '-//p//EN' 'no.dtd'",
+        "PUBLIC \"-//p'//EN\"\n\t\"<!DOCTYPE p SYSTEM 'x' [\"");
   }
 
   @FunctionalInterface

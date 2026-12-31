@@ -26,6 +26,7 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.json.JsonNumber;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.api.xml.XmlNodeTrx;
 import javax.xml.stream.XMLStreamException;
@@ -382,9 +383,8 @@ public final class ToolHandlers {
       if (type == null)
         throw new IllegalArgumentException("format must be json or xml");
       final boolean overwrite = optionalBoolean(args, "overwrite", false);
-      final boolean dropWhitespaceOnlyText = optionalBoolean(args, "dropWhitespaceOnlyText", false);
-      if (dropWhitespaceOnlyText && type != DatabaseType.XML)
-        throw new IllegalArgumentException("dropWhitespaceOnlyText is an option of the format xml");
+      final XmlLoadOptions options = new XmlLoadOptions(xmlOption(args, XmlLoadOptions.DROP_WHITESPACE_ONLY_TEXT, type),
+          xmlOption(args, XmlLoadOptions.IGNORE_EXTERNAL_DEFINITIONS, type));
       final String message = optionalString(args, "message");
       final JsonNode document;
       final Number number;
@@ -399,7 +399,7 @@ public final class ToolHandlers {
         document = null;
         number = null;
         try {
-          final var reader = XmlShredder.createStringReader(data);
+          final var reader = XmlShredder.createStringReader(data, options);
           try {
             while (reader.hasNext())
               reader.nextEvent();
@@ -458,11 +458,9 @@ public final class ToolHandlers {
             writer.remove();
             writer.moveToDocumentRoot();
           }
-          final var reader = XmlShredder.createStringReader(data);
+          final var reader = XmlShredder.createStringReader(data, options);
           try {
-            writer.insertSubtreeAsFirstChild(dropWhitespaceOnlyText
-                ? XmlShredder.dropWhitespaceOnlyText(reader)
-                : reader, XmlNodeTrx.Commit.No);
+            writer.insertSubtreeAsFirstChild(reader, XmlNodeTrx.Commit.No);
           } finally {
             reader.close();
           }
@@ -867,6 +865,13 @@ public final class ToolHandlers {
     if (!(value instanceof String text))
       throw new IllegalArgumentException("Parameter '" + key + "' must be a string");
     return text;
+  }
+
+  private static boolean xmlOption(final Map<String, ?> args, final String name, final DatabaseType type) {
+    final boolean chosen = optionalBoolean(args, name, false);
+    if (chosen && type != DatabaseType.XML)
+      throw new IllegalArgumentException(name + " is an option of the format xml");
+    return chosen;
   }
 
   private static boolean optionalBoolean(final Map<String, ?> args, final String key, final boolean defaultValue) {

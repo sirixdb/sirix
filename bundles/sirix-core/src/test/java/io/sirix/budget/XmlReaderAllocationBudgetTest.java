@@ -62,7 +62,7 @@ final class XmlReaderAllocationBudgetTest {
   }
 
   private static XMLEventReader opened(final InputSource source) throws XMLStreamException {
-    return XMLInputFactory.newDefaultFactory().createXMLEventReader(XmlDocumentReaders.open(source));
+    return XMLInputFactory.newDefaultFactory().createXMLEventReader(XmlDocumentReaders.open(source, false));
   }
 
   private static void assertNoDearer(final Opener before, final Opener now) throws XMLStreamException {

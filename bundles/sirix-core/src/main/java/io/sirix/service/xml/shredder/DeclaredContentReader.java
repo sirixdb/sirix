@@ -16,8 +16,8 @@ import java.util.Objects;
 
 /**
  * Reports the content of a document as its document type definition decides it (JAPI-320): with the
- * declared attributes that a start tag does not write, and with attribute values normalized by their
- * declared type.
+ * declared attributes that a start tag does not write, and with attribute values normalized by
+ * their declared type.
  *
  * <p>
  * Only a document with a document type declaration is read through this class.
@@ -51,6 +51,7 @@ final class DeclaredContentReader extends StreamReaderDelegate {
   public int next() throws XMLStreamException {
     final int event = super.next();
     if (event == XMLStreamConstants.START_ELEMENT) {
+      declarations.inContent = true;
       startElement();
     }
     return reported(event);

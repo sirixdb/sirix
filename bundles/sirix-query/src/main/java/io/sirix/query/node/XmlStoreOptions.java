@@ -12,10 +12,15 @@ import io.sirix.access.XmlValidTimePaths;
 import io.sirix.access.trx.node.DescendantCountSupport;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.query.function.DateTimeToInstant;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import java.time.Instant;
 import java.util.List;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
+
+import static io.sirix.service.xml.shredder.XmlLoadOptions.DROP_WHITESPACE_ONLY_TEXT;
+import static io.sirix.service.xml.shredder.XmlLoadOptions.IGNORE_EXTERNAL_DEFINITIONS;
+import static java.util.Objects.requireNonNull;
 
 /**
  * What one {@code xn:store} or {@code xn:load} call chooses for the resources it creates: the
@@ -37,20 +42,21 @@ public final class XmlStoreOptions {
   private static final String VALID_TO_PATH = "validToPath";
   private static final String USE_CONVENTIONAL_VALID_TIME = "useConventionalValidTime";
 
-  private static final String DROP_WHITESPACE_ONLY_TEXT = "dropWhitespaceOnlyText";
-
   private static final List<String> CREATION_MEMBERS = List.of(HASH_TYPE, DESCENDANT_COUNTS, COMMIT_MESSAGE,
       COMMIT_TIMESTAMP, VALID_FROM_PATH, VALID_TO_PATH, USE_CONVENTIONAL_VALID_TIME);
 
-  private static final List<String> LOAD_MEMBERS =
-      Stream.concat(CREATION_MEMBERS.stream(), Stream.of(DROP_WHITESPACE_ONLY_TEXT)).toList();
+  private static final List<String> LOAD_MEMBERS = Stream
+                                                         .concat(CREATION_MEMBERS.stream(),
+                                                             Stream.of(DROP_WHITESPACE_ONLY_TEXT,
+                                                                 IGNORE_EXTERNAL_DEFINITIONS))
+                                                         .toList();
 
   private static final List<String> REPLACEMENT_MEMBERS =
-      List.of(DROP_WHITESPACE_ONLY_TEXT, COMMIT_MESSAGE, COMMIT_TIMESTAMP);
+      List.of(DROP_WHITESPACE_ONLY_TEXT, IGNORE_EXTERNAL_DEFINITIONS, COMMIT_MESSAGE, COMMIT_TIMESTAMP);
 
-  private static final List<String> IMPORT_MEMBERS = List.of(DROP_WHITESPACE_ONLY_TEXT);
+  private static final List<String> IMPORT_MEMBERS = List.of(DROP_WHITESPACE_ONLY_TEXT, IGNORE_EXTERNAL_DEFINITIONS);
 
-  private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null, null, null, false);
+  private static final XmlStoreOptions NONE = new XmlStoreOptions(null, null, null, null, null, XmlLoadOptions.DEFAULT);
 
   private static final DateTimeToInstant DATE_TIME_TO_INSTANT = new DateTimeToInstant();
 
@@ -59,17 +65,17 @@ public final class XmlStoreOptions {
   private final @Nullable String commitMessage;
   private final @Nullable Instant commitTimestamp;
   private final @Nullable ValidTimeConfig validTimeConfig;
-  private final boolean dropWhitespaceOnlyText;
+  private final XmlLoadOptions loadOptions;
 
   private XmlStoreOptions(final @Nullable HashType hashType, final @Nullable Boolean descendantCounts,
       final @Nullable ValidTimeConfig validTimeConfig, final @Nullable String commitMessage,
-      final @Nullable Instant commitTimestamp, final boolean dropWhitespaceOnlyText) {
+      final @Nullable Instant commitTimestamp, final XmlLoadOptions loadOptions) {
     this.hashType = hashType;
     this.descendantCounts = descendantCounts;
     this.validTimeConfig = validTimeConfig;
     this.commitMessage = commitMessage;
     this.commitTimestamp = commitTimestamp;
-    this.dropWhitespaceOnlyText = dropWhitespaceOnlyText;
+    this.loadOptions = loadOptions;
   }
 
   /**
@@ -92,7 +98,18 @@ public final class XmlStoreOptions {
       final @Nullable Instant commitTimestamp) {
     return commitMessage == null && commitTimestamp == null
         ? NONE
-        : new XmlStoreOptions(null, null, null, commitMessage, commitTimestamp, false);
+        : new XmlStoreOptions(null, null, null, commitMessage, commitTimestamp, XmlLoadOptions.DEFAULT);
+  }
+
+  /**
+   * The options of a call that chooses only how the documents it stores are read.
+   *
+   * @param loadOptions the choice; it holds for the document parsers of the query library, a parser
+   *        of SirixDB is given its own
+   * @return options that keep every store setting
+   */
+  public static XmlStoreOptions ofLoad(final XmlLoadOptions loadOptions) {
+    return new XmlStoreOptions(null, null, null, null, null, requireNonNull(loadOptions));
   }
 
   /**
@@ -110,21 +127,25 @@ public final class XmlStoreOptions {
 
   /**
    * As {@link #of(Object, String)}, for a function that creates resources from the text of documents:
-   * the object may also have the member {@code dropWhitespaceOnlyText} (JAPI-318).
+   * the object may also have the members {@code dropWhitespaceOnlyText} (JAPI-318) and
+   * {@code ignoreExternalDefinitions} (JAPI-320).
    */
   public static XmlStoreOptions ofLoad(final Object options, final String function) {
     return of(options, function, LOAD_MEMBERS);
   }
 
   /**
-   * As {@link #ofLoad}, for a function that replaces the content of a resource: the object may not
-   * choose how the resource is created.
+   * As {@link #ofLoad(Object, String)}, for a function that replaces the content of a resource: the
+   * object may not choose how the resource is created.
    */
   public static XmlStoreOptions ofReplacement(final Object options, final String function) {
     return of(options, function, REPLACEMENT_MEMBERS);
   }
 
-  /** As {@link #ofLoad}, for an import, which has the member {@code dropWhitespaceOnlyText} only. */
+  /**
+   * As {@link #ofLoad(Object, String)}, for an import, which has the members of
+   * {@link XmlLoadOptions} only.
+   */
   public static XmlStoreOptions ofImport(final Object options, final String function) {
     return of(options, function, IMPORT_MEMBERS);
   }
@@ -137,7 +158,7 @@ public final class XmlStoreOptions {
     String validFromPath = null;
     String validToPath = null;
     boolean conventionalValidTime = false;
-    boolean dropWhitespaceOnlyText = false;
+    XmlLoadOptions loadOptions = XmlLoadOptions.DEFAULT;
     for (int i = 0, length = options.len(); i < length; i++) {
       final String name = options.name(i).getLocalName();
       if (!members.contains(name)) {
@@ -152,7 +173,10 @@ public final class XmlStoreOptions {
         case VALID_FROM_PATH -> validFromPath = string(value, name, function);
         case VALID_TO_PATH -> validToPath = string(value, name, function);
         case USE_CONVENTIONAL_VALID_TIME -> conventionalValidTime = bool(value, name, function);
-        case DROP_WHITESPACE_ONLY_TEXT -> dropWhitespaceOnlyText = strictBoolean(value, name, function);
+        case DROP_WHITESPACE_ONLY_TEXT ->
+          loadOptions = loadOptions.withDropWhitespaceOnlyText(strictBoolean(value, name, function));
+        case IGNORE_EXTERNAL_DEFINITIONS ->
+          loadOptions = loadOptions.withIgnoreExternalDefinitions(strictBoolean(value, name, function));
         default -> throw unknownMember(name, function, members);
       }
     }
@@ -165,10 +189,10 @@ public final class XmlStoreOptions {
         ? ValidTimeConfig.withConventionalXmlPaths()
         : validTimePaths(validFromPath, validToPath, function);
     return hashType == null && descendantCounts == null && validTimeConfig == null && commitMessage == null
-        && commitTimestamp == null && !dropWhitespaceOnlyText
+        && commitTimestamp == null && loadOptions.equals(XmlLoadOptions.DEFAULT)
             ? NONE
             : new XmlStoreOptions(hashType, descendantCounts, validTimeConfig, commitMessage, commitTimestamp,
-                dropWhitespaceOnlyText);
+                loadOptions);
   }
 
   private static QueryException unknownMember(final String name, final String function, final List<String> members) {
@@ -306,12 +330,12 @@ public final class XmlStoreOptions {
   }
 
   /**
-   * Whether texts of white space only are left out of the documents the call reads.
+   * How the documents of the call are read.
    *
-   * @return {@code false} unless the call chose to leave them out
+   * @return {@link XmlLoadOptions#DEFAULT} unless the call chose otherwise
    */
-  public boolean dropWhitespaceOnlyText() {
-    return dropWhitespaceOnlyText;
+  public XmlLoadOptions loadOptions() {
+    return loadOptions;
   }
 
   /**

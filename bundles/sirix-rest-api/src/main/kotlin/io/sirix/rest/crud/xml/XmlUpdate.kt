@@ -7,7 +7,7 @@ import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
 import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.xml.XmlNodeTrx
-import io.sirix.rest.crud.AbstractCreateHandler.Companion.dropsWhitespaceOnlyText
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.xmlLoadOptions
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
@@ -85,7 +85,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
                     val commitTimestamp = getCommitTimestamp(ctx, manager.resourceConfig)
-                    val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
+                    val xmlOptions = xmlLoadOptions(ctx)
 
                     // An unknown insertion mode is refused before the writer is admitted; none at
                     // all replaces the addressed node.
@@ -105,9 +105,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         moveToTarget(wtx, nodeId)
 
                         // The document itself says how its bytes are decoded (JAPI-318).
-                        val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
-                        val xmlReader =
-                            if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
+                        val xmlReader = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes), xmlOptions)
 
                         mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
 

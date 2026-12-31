@@ -46,6 +46,7 @@ import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
+import javax.xml.stream.XMLStreamReader;
 import javax.xml.stream.events.Attribute;
 import javax.xml.stream.events.Comment;
 import javax.xml.stream.events.EntityReference;
@@ -386,6 +387,18 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   }
 
   /**
+   * Create a new {@link XMLEventReader} instance on a file.
+   *
+   * @param fis the file input stream
+   * @param options what the caller chooses for the load
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createFileReader(final FileInputStream fis, final XmlLoadOptions options) {
+    return createStreamReader(fis, options);
+  }
+
+  /**
    * Create a new {@link XMLEventReader} instance on the bytes of a document, which are decoded as the
    * document declares. A document type definition has the meaning JAPI-320 gives it.
    *
@@ -394,9 +407,22 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    * @throws SirixException if creating the xml event reader fails.
    */
   public static XMLEventReader createStreamReader(final InputStream in) {
+    return createStreamReader(in, XmlLoadOptions.DEFAULT);
+  }
+
+  /**
+   * Create a new {@link XMLEventReader} instance on the bytes of a document as
+   * {@link #createStreamReader(InputStream)} does.
+   *
+   * @param in the bytes; the caller closes them
+   * @param options what the caller chooses for the load
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createStreamReader(final InputStream in, final XmlLoadOptions options) {
     requireNonNull(in);
     try {
-      return XmlDocumentReaders.events(XmlDocumentReaders.open(in));
+      return chosen(XmlDocumentReaders.open(in, options.ignoreExternalDefinitions()), options);
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
@@ -412,12 +438,33 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
    * @throws SirixException if creating the xml event reader fails.
    */
   public static XMLEventReader createStringReader(final String xmlString) {
+    return createStringReader(xmlString, XmlLoadOptions.DEFAULT);
+  }
+
+  /**
+   * Create a new {@link XMLEventReader} instance on a string as {@link #createStringReader(String)}
+   * does.
+   *
+   * @param xmlString the XML file as a string to parse
+   * @param options what the caller chooses for the load
+   * @return an {@link XMLEventReader}
+   * @throws SirixException if creating the xml event reader fails.
+   */
+  public static XMLEventReader createStringReader(final String xmlString, final XmlLoadOptions options) {
     requireNonNull(xmlString);
     try {
-      return XmlDocumentReaders.events(XmlDocumentReaders.open(xmlString));
+      return chosen(XmlDocumentReaders.open(xmlString, options.ignoreExternalDefinitions()), options);
     } catch (XMLStreamException e) {
       throw new SirixException(e.getMessage(), e);
     }
+  }
+
+  private static XMLEventReader chosen(final XMLStreamReader document, final XmlLoadOptions options)
+      throws XMLStreamException {
+    final XMLEventReader events = XmlDocumentReaders.events(document);
+    return options.dropWhitespaceOnlyText()
+        ? dropWhitespaceOnlyText(events)
+        : events;
   }
 
   /**

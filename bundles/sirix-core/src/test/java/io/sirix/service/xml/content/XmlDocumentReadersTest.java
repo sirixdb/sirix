@@ -67,10 +67,12 @@ final class XmlDocumentReadersTest {
       final String declared = declarations + "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes
           + " n='  x   y '>&t;</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'/>\tlast word </q:p>";
       final String supplied = " q:z='zz' d=' x ' q:e='y' xml:lang='de'";
-      final String same = "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes.toString().replace("w0=' 0 '", "w0='0'")
-          + " n='x y'" + supplied + ">one<c/>two</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'"
-          + " q:z='zz' d=' x ' xml:lang='de'/>\tlast word </q:p>";
-      assertEquals(described(XmlDocumentReaders.open(same)), described(XmlDocumentReaders.open(declared)));
+      final String same =
+          "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes.toString().replace("w0=' 0 '", "w0='0'") + " n='x y'"
+              + supplied + ">one<c/>two</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'"
+              + " q:z='zz' d=' x ' xml:lang='de'/>\tlast word </q:p>";
+      assertEquals(described(XmlDocumentReaders.open(same, false)),
+          described(XmlDocumentReaders.open(declared, false)));
     }
   }
 
@@ -158,7 +160,8 @@ final class XmlDocumentReadersTest {
   @Test
   void theTypesOfAttributesAreTheDeclaredOnes() throws XMLStreamException {
     final XMLStreamReader reader = XmlDocumentReaders.open(
-        "<!DOCTYPE p [<!ATTLIST p i ID #IMPLIED k (x|y) 'x' t NMTOKENS 'a' c CDATA 'd'>]><p i='1' u='2'><u i=' 1 '/></p>");
+        "<!DOCTYPE p [<!ATTLIST p i ID #IMPLIED k (x|y) 'x' t NMTOKENS 'a' c CDATA 'd'>]><p i='1' u='2'><u i=' 1 '/></p>",
+        false);
     while (reader.next() != XMLStreamConstants.START_ELEMENT) {
     }
     final TreeSet<String> types = new TreeSet<>();
@@ -185,7 +188,8 @@ final class XmlDocumentReadersTest {
   void theNextTagIsFoundBehindWhatIsNoContent() throws XMLStreamException {
     for (final String declarations : List.of("", "<!DOCTYPE p [<!ELEMENT p (b)*>]>",
         "<!DOCTYPE p [<!ELEMENT p ANY>]>")) {
-      final XMLStreamReader reader = XmlDocumentReaders.open(declarations + "<p> <!-- --> <?a b?><b/> \n<b/>x<b/></p>");
+      final XMLStreamReader reader =
+          XmlDocumentReaders.open(declarations + "<p> <!-- --> <?a b?><b/> \n<b/>x<b/></p>", false);
       while (reader.next() != XMLStreamConstants.START_ELEMENT) {
       }
       assertEquals(XMLStreamConstants.START_ELEMENT, reader.nextTag());
@@ -201,7 +205,7 @@ final class XmlDocumentReadersTest {
   void theTextOfAnElementIsReadFromItsStartTag() throws XMLStreamException {
     for (final String declarations : List.of("", "<!DOCTYPE p [<!ELEMENT p (b)*>]>")) {
       final XMLStreamReader reader =
-          XmlDocumentReaders.open(declarations + "<p><b> a<!-- -->b<?c d?>&lt;</b><b>a<c/></b></p>");
+          XmlDocumentReaders.open(declarations + "<p><b> a<!-- -->b<?c d?>&lt;</b><b>a<c/></b></p>", false);
       while (reader.next() != XMLStreamConstants.START_ELEMENT) {
       }
       assertEquals(XMLStreamConstants.START_ELEMENT, reader.next());
@@ -294,11 +298,11 @@ final class XmlDocumentReadersTest {
 
   /** Reads a document to its end. Returns a reader at its root element. */
   private static XMLStreamReader read(final String document) throws XMLStreamException {
-    final XMLStreamReader whole = XmlDocumentReaders.open(document);
+    final XMLStreamReader whole = XmlDocumentReaders.open(document, false);
     while (whole.hasNext()) {
       whole.next();
     }
-    final XMLStreamReader reader = XmlDocumentReaders.open(document);
+    final XMLStreamReader reader = XmlDocumentReaders.open(document, false);
     while (reader.next() != XMLStreamConstants.START_ELEMENT) {
     }
     return reader;
@@ -320,11 +324,12 @@ final class XmlDocumentReadersTest {
     }
     final InputSource nothing = new InputSource("file:///no/such.xml");
     assertTrue(
-        messageOf(assertThrows(XMLStreamException.class, () -> XmlDocumentReaders.open(nothing))).contains("neither"));
+        messageOf(assertThrows(XMLStreamException.class, () -> XmlDocumentReaders.open(nothing, false))).contains(
+            "neither"));
   }
 
   private static String contentOf(final InputSource source) throws XMLStreamException {
-    final XMLStreamReader reader = XmlDocumentReaders.open(source);
+    final XMLStreamReader reader = XmlDocumentReaders.open(source, false);
     while (reader.next() != XMLStreamConstants.START_ELEMENT) {
     }
     return reader.getAttributeValue(null, "a") + reader.getElementText();
@@ -514,7 +519,7 @@ final class XmlDocumentReadersTest {
   }
 
   private static void drain(final InputSource source) throws XMLStreamException {
-    drain(XmlDocumentReaders.open(source));
+    drain(XmlDocumentReaders.open(source, false));
   }
 
   private static void drain(final XMLStreamReader reader) throws XMLStreamException {

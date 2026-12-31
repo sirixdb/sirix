@@ -8,6 +8,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.service.FMSEImport;
 import io.sirix.service.xml.content.XmlContent.Refused;
+import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.xml.stream.XMLEventReader;
@@ -28,6 +30,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.Charset;
@@ -53,6 +56,10 @@ final class XmlDocumentTypeTest {
 
   private static final String STANDALONE = "<?xml version='1.0' standalone='yes'?>";
 
+  private static final XmlLoadOptions WITHOUT_WHITE_SPACE = XmlLoadOptions.DEFAULT.withDropWhitespaceOnlyText(true);
+
+  private static final XmlLoadOptions WITHOUT_DEFINITIONS = XmlLoadOptions.DEFAULT.withIgnoreExternalDefinitions(true);
+
   @TempDir
   Path directory;
 
@@ -64,21 +71,19 @@ final class XmlDocumentTypeTest {
   }
 
   private List<String> stored(final Way way, final String document) throws IOException, XMLStreamException {
-    return stored(way, document, false);
+    return stored(way, document, XmlLoadOptions.DEFAULT);
   }
 
-  /** The program has no option; every other way can leave out the text of white space only. */
-  private List<String> stored(final Way way, final String document, final boolean dropWhitespaceOnlyText)
+  /** The program has no options. */
+  private List<String> stored(final Way way, final String document, final XmlLoadOptions options)
       throws IOException, XMLStreamException {
     final Path target = directory.resolve("database" + databases++);
     if (way == Way.PROGRAM) {
       XmlShredder.main(file(document).toString(), target.toString());
     } else if (way == Way.IMPORT) {
-      try (final FileInputStream input = new FileInputStream(file(document).toFile())) {
-        new FMSEImport().shredder(chosen(XmlShredder.createFileReader(input), dropWhitespaceOnlyText), target);
-      }
+      importInto(target, file(document), options);
     } else {
-      load(way, document, target, dropWhitespaceOnlyText);
+      load(way, document, target, options);
     }
     return stored(target);
   }
@@ -90,13 +95,21 @@ final class XmlDocumentTypeTest {
     }
   }
 
-  private static XMLEventReader chosen(final XMLEventReader reader, final boolean dropWhitespaceOnlyText) {
-    return dropWhitespaceOnlyText
-        ? XmlShredder.dropWhitespaceOnlyText(reader)
-        : reader;
+  private static void importInto(final Path target, final Path document, final XmlLoadOptions options)
+      throws IOException {
+    Databases.createXmlDatabase(new DatabaseConfiguration(target));
+    try (final var database = Databases.openXmlDatabase(target)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+      try (final XmlResourceSession session = database.beginResourceSession(RESOURCE)) {
+        try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<other/>"));
+        }
+        new FMSEImport().importNewVersion(session, document, null, options);
+      }
+    }
   }
 
-  private void load(final Way way, final String document, final Path target, final boolean dropWhitespaceOnlyText)
+  private void load(final Way way, final String document, final Path target, final XmlLoadOptions options)
       throws IOException {
     Databases.createXmlDatabase(new DatabaseConfiguration(target));
     try (final var database = Databases.openXmlDatabase(target)) {
@@ -104,12 +117,12 @@ final class XmlDocumentTypeTest {
       try (final XmlResourceSession session = database.beginResourceSession(RESOURCE);
           final XmlNodeTrx writer = session.beginNodeTrx();
           final FileInputStream input = new FileInputStream(file(document).toFile())) {
-        writer.insertSubtreeAsFirstChild(chosen(switch (way) {
-          case STRING -> XmlShredder.createStringReader(document);
-          case STREAM ->
-            XmlShredder.createStreamReader(new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)));
-          default -> XmlShredder.createFileReader(input);
-        }, dropWhitespaceOnlyText));
+        writer.insertSubtreeAsFirstChild(switch (way) {
+          case STRING -> XmlShredder.createStringReader(document, options);
+          case STREAM -> XmlShredder.createStreamReader(
+              new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)), options);
+          default -> XmlShredder.createFileReader(input, options);
+        });
       }
     }
   }
@@ -127,7 +140,7 @@ final class XmlDocumentTypeTest {
   /** Neither the file nor the server is asked, and the file's content is in no message. */
   @ParameterizedTest
   @EnumSource(Way.class)
-  void whatIsNotSupportedIsRefusedByName(final Way way) throws IOException {
+  void whatIsNotSupportedIsRefusedByName(final Way way) throws IOException, XMLStreamException {
     final Path secret = Files.writeString(directory.resolve("secret"), "<!ENTITY stolen 'treasure'>");
     final AtomicInteger requests = new AtomicInteger();
     final HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -141,20 +154,108 @@ final class XmlDocumentTypeTest {
       for (final String outside : List.of(secret.toUri().toString(),
           "http://127.0.0.1:" + server.getAddress().getPort() + "/secret")) {
         for (final Refused refused : XmlContent.refusedDocuments(outside)) {
-          final String shown = refused.document().substring(0, Math.min(200, refused.document().length()));
-          final String messages = messages(assertThrows(RuntimeException.class, () -> {
-            final List<String> content = stored(way, refused.document());
-            throw new AssertionError(
-                shown + " was stored: " + content.toString().substring(0, Math.min(200, content.toString().length())));
-          }, shown));
-          assertTrue(messages.contains(refused.named()), shown + "\n" + messages);
-          assertFalse(messages.contains("treasure"), messages);
+          refuses(way, refused.document(), refused.named(), XmlLoadOptions.DEFAULT);
+          final String loadable = refused.withoutDefinitions();
+          if (way == Way.PROGRAM) {
+            continue;
+          }
+          if (loadable == null) {
+            refuses(way, refused.document(), refused.stillNamed(), WITHOUT_DEFINITIONS);
+          } else {
+            assertEquals(XmlContent.of(loadable), stored(way, refused.document(), WITHOUT_DEFINITIONS));
+          }
         }
       }
       assertEquals(0, requests.get(), "the documents were read with connections");
     } finally {
       server.stop(0);
     }
+  }
+
+  private void refuses(final Way way, final String document, final String named, final XmlLoadOptions options) {
+    final String shown = options + " " + document.substring(0, Math.min(300, document.length()));
+    final String messages = messages(assertThrows(RuntimeException.class, () -> {
+      final String content = stored(way, document, options).toString();
+      throw new AssertionError(shown + " was stored: " + content.substring(0, Math.min(200, content.length())));
+    }, shown));
+    assertTrue(messages.contains(named), shown + "\n" + messages);
+    assertFalse(messages.contains("treasure"), messages);
+  }
+
+  /** A document that names nothing outside itself has one outcome, with the option and without it. */
+  @ParameterizedTest
+  @MethodSource("io.sirix.service.xml.content.XmlContent#documents")
+  void theOptionChangesNothingElse(final String document) throws IOException, XMLStreamException {
+    for (final Way way : List.of(Way.STRING, Way.STREAM)) {
+      assertEquals(XmlContent.of(document), stored(way, document, WITHOUT_DEFINITIONS));
+    }
+  }
+
+  @Test
+  void theOptionsGoTogether() throws IOException, XMLStreamException {
+    assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored(Way.STRING,
+        XmlContent.DECLARED.replace("<!DOCTYPE law [", "<!DOCTYPE law SYSTEM 'no' ["), new XmlLoadOptions(true, true)));
+  }
+
+  /**
+   * Whatever stands around the external identifier and in it, and however the bytes are encoded; ~ is
+   * a line end.
+   */
+  @ParameterizedTest
+  @CsvSource(delimiter = '^', ignoreLeadingAndTrailingWhitespace = false,
+      value = {"<!DOCTYPE p SYSTEM 'no'>^@", "<!DOCTYPE~~p~SYSTEM~\"no'~\"~>^@",
+          "<!-- <!DOCTYPE q SYSTEM 'q'> --><?i <!DOCTYPE q?>~<!DOCTYPE p SYSTEM \"[<!ENTITY e 'n'>]>\" >"
+              + "^<!-- <!DOCTYPE q SYSTEM 'q'> --><?i <!DOCTYPE q?>@",
+          "<!DOCTYPE SYSTEM SYSTEM 'SYSTEM'>^@", "<!DOCTYPE PUBLIC PUBLIC 'PUBLIC' \"PUBLIC\">^@",
+          "<!DOCTYPE p PUBLIC \"it's\" 'no'><!-- <!DOCTYPE q SYSTEM 'q'> -->^<!-- <!DOCTYPE q SYSTEM 'q'> -->@",
+          "<!DOCTYPE p PUBLIC '' ''[<!ENTITY f SYSTEM 'f'><!ATTLIST b a CDATA 'd'>]>^@d"})
+  void theExternalIdentifierIsLeftOutWhereItStands(final String given, final String expected)
+      throws IOException, XMLStreamException {
+    final String type = given.replace('~', '\n');
+    final String content = "<p>\u00a7 a<b> </b></p>";
+    final String same = expected.replace("@d", "<p>\u00a7 a<b a='d'> </b></p>").replace("@", content);
+    for (final String encoding : List.of("UTF-8", "UTF-16", "UTF-16LE", "ISO-8859-1", "IBM037")) {
+      final String document = "<?xml version='1.0' encoding='" + encoding + "'?>" + type + content;
+      final List<byte[]> encoded = new ArrayList<>(List.of(document.getBytes(Charset.forName(encoding))));
+      if (encoding.equals("UTF-8")) {
+        encoded.add(("\uFEFF" + document).getBytes(StandardCharsets.UTF_8));
+        assertEquals(XmlContent.of(same), stored(Way.STRING, "\uFEFF" + document, WITHOUT_DEFINITIONS));
+      }
+      for (final byte[] bytes : encoded) {
+        final Path target = directory.resolve("database" + databases++);
+        load(new ByteArrayInputStream(bytes), target);
+        assertEquals(XmlContent.of(same), stored(target), encoding);
+      }
+    }
+  }
+
+  private static void load(final InputStream document, final Path target) {
+    Databases.createXmlDatabase(new DatabaseConfiguration(target));
+    try (final var database = Databases.openXmlDatabase(target)) {
+      database.createResource(ResourceConfiguration.newBuilder(RESOURCE).build());
+      try (final XmlResourceSession session = database.beginResourceSession(RESOURCE);
+          final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStreamReader(document, WITHOUT_DEFINITIONS));
+      }
+    }
+  }
+
+  /** What is wrong behind the declaration is found, and where it is. */
+  @Test
+  void aMistakeIsFoundBehindTheExternalIdentifier() {
+    final String type = "<!DOCTYPE p PUBLIC '-//p'\n\n 'no\n' >\n";
+    for (final String wrong : List.of("<p><b></p>", "<p/><p/>", "<p>")) {
+      refuses(Way.STRING, type + wrong, "[row,col]:[5,", WITHOUT_DEFINITIONS);
+      refuses(Way.STREAM, type + wrong, "[row,col]:[5,", WITHOUT_DEFINITIONS);
+    }
+    for (final String wrong : List.of("<!DOCTYPE p SYSTEM><p/>", "<!DOCTYPE p PUBLIC 'p'><p/>",
+        "<!DOCTYPE p SYSTEM 'no", "<!DOCTYPE p PUBLIC '\u00e4' 'no'><p/>")) {
+      refuses(Way.STRING, wrong, "", WITHOUT_DEFINITIONS);
+      refuses(Way.STREAM, wrong, "", WITHOUT_DEFINITIONS);
+    }
+    final byte[] bytes = (type + "<p>\u00e4</p>").getBytes(StandardCharsets.ISO_8859_1);
+    assertThrows(RuntimeException.class,
+        () -> load(new ByteArrayInputStream(bytes), directory.resolve("database" + databases++)));
   }
 
   private static String messages(final Throwable failure) {
@@ -209,18 +310,18 @@ final class XmlDocumentTypeTest {
    * it, and only the option leaves it out (JAPI-318).
    */
   @ParameterizedTest
-  @CsvSource(delimiter = '|', ignoreLeadingAndTrailingWhitespace = false, value = {
-      "<!ELEMENT p (b?,c*)>|<p> <b> </b>\\n<!-- --> <c/>&#32;</p>|<p><b/><!-- --><c/></p>",
-      "<!ELEMENT p (b)+>|<p> <b/> x <b/> y&#32;</p>|<p><b/> x <b/> y </p>",
-      "<!ELEMENT p (b)><!ENTITY e ' '>|<p>&e;<b/> <![CDATA[ ]]> </p>|<p><b/></p>",
-      "<!ELEMENT p (b)><!ENTITY e '\\t<b> </b> '>|<p>&e;</p>|<p><b/></p>",
-      "<!ELEMENT p (b)>|<p xml:space='default'> <b/> </p>|<p xml:space='default'><b/></p>",
-      "<!ELEMENT p (b)>|<p xml:space='preserve'> <b/> </p>|<p xml:space='preserve'> <b/> </p>",
-      "<!ELEMENT p (b)><!ATTLIST p xml:space (default\\u007Cpreserve) 'preserve'>|<p>\\n<b> </b></p>"
-          + "|<p xml:space='preserve'>\\n<b> </b></p>",
-      "<!ELEMENT p ANY><!ELEMENT q (#PCDATA\\u007Cb)*><!ELEMENT r EMPTY>"
-          + "|<p> <q> <b/> </q> <r> </r> <s> </s></p>|<p><q><b/></q><r/><s/></p>",
-      "<!ELEMENT x:p (b)>|<p xmlns:x='u'> <x:p> <p> </p> </x:p> </p>|<p xmlns:x='u'><x:p><p/></x:p></p>"})
+  @CsvSource(delimiter = '|', ignoreLeadingAndTrailingWhitespace = false,
+      value = {"<!ELEMENT p (b?,c*)>|<p> <b> </b>\\n<!-- --> <c/>&#32;</p>|<p><b/><!-- --><c/></p>",
+          "<!ELEMENT p (b)+>|<p> <b/> x <b/> y&#32;</p>|<p><b/> x <b/> y </p>",
+          "<!ELEMENT p (b)><!ENTITY e ' '>|<p>&e;<b/> <![CDATA[ ]]> </p>|<p><b/></p>",
+          "<!ELEMENT p (b)><!ENTITY e '\\t<b> </b> '>|<p>&e;</p>|<p><b/></p>",
+          "<!ELEMENT p (b)>|<p xml:space='default'> <b/> </p>|<p xml:space='default'><b/></p>",
+          "<!ELEMENT p (b)>|<p xml:space='preserve'> <b/> </p>|<p xml:space='preserve'> <b/> </p>",
+          "<!ELEMENT p (b)><!ATTLIST p xml:space (default\\u007Cpreserve) 'preserve'>|<p>\\n<b> </b></p>"
+              + "|<p xml:space='preserve'>\\n<b> </b></p>",
+          "<!ELEMENT p ANY><!ELEMENT q (#PCDATA\\u007Cb)*><!ELEMENT r EMPTY>"
+              + "|<p> <q> <b/> </q> <r> </r> <s> </s></p>|<p><q><b/></q><r/><s/></p>",
+          "<!ELEMENT x:p (b)>|<p xmlns:x='u'> <x:p> <p> </p> </x:p> </p>|<p xmlns:x='u'><x:p><p/></x:p></p>"})
   void whiteSpaceInDeclaredElementContentIsContent(final String declarations, final String content,
       final String dropped) throws IOException, XMLStreamException {
     final String given = lines("<!DOCTYPE p [" + declarations + "]>" + content);
@@ -233,7 +334,7 @@ final class XmlDocumentTypeTest {
     for (final Way way : Way.values()) {
       assertEquals(XmlContent.of(same), stored(way, given), way.name());
       if (way != Way.PROGRAM) {
-        assertEquals(XmlContent.of(lines(dropped)), stored(way, given, true), way.name());
+        assertEquals(XmlContent.of(lines(dropped)), stored(way, given, WITHOUT_WHITE_SPACE), way.name());
       }
     }
     assertEquals(XmlContent.of(same), XmlContent.of(given), "the model");
@@ -246,7 +347,7 @@ final class XmlDocumentTypeTest {
   @ParameterizedTest
   @EnumSource(value = Way.class, names = "PROGRAM", mode = EnumSource.Mode.EXCLUDE)
   void theOptionCoversWhiteSpaceInDeclaredElementContent(final Way way) throws IOException, XMLStreamException {
-    assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored(way, XmlContent.DECLARED, true));
+    assertEquals(XmlContent.DECLARED_ITEMS_WITHOUT_WHITE_SPACE, stored(way, XmlContent.DECLARED, WITHOUT_WHITE_SPACE));
   }
 
   /** With {@code standalone="yes"} the document says that the subset changes nothing (2.9). */

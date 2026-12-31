@@ -569,7 +569,10 @@ three routes accept the query parameter `dropWhitespaceOnlyText`, which is JAPI-
 out texts of white space only. Its values are `true` and `false`, and the default is `false`. The
 creating routes MUST answer any other value with 400, naming the parameter, before anything is created
 or replaced, for a JSON body too; the update of an XML resource MUST answer it with 400 and change
-nothing. For a JSON body a supported value has no effect.
+nothing. For a JSON body a supported value has no effect. The same three routes accept
+`ignoreExternalDefinitions`, which is the option of
+[JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition), by the same
+rules.
 
 An XML answer (a resource, the result of a query, the echo of a creation or an update) MUST NOT add
 white space to the content of an item. `rest:sequence`, `rest:item` and the `rest:` attributes on the
