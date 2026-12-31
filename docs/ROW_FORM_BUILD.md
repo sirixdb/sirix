@@ -1466,6 +1466,8 @@ the query module and `MainTest` ran once more; nothing failed.
 | the 20 tasks of the core and the 7 of the query module with a process of their own: allocation budgets, startup options, store identity | – | – | 0 |
 
 The numbers are those of the reports and have the tests that are skipped here in them (211 in the core, 50 in the query module).
+After that run `c74a38033` took over changes of three classes of the XML import, and tests. There the row and scan classes, `io.sirix.access.trx.node`, `io.sirix.service` and
+`io.sirix.index.aggregate` ran again, with Error Prone on for the build before; nothing failed. The other packages did not run again there.
 
 **With MEM-204 and the last repairs of the storage base**, at `8a39340d4`, all classes of both modules in 96 processes of 1.8 GB and four of 5 GB, beside the mutation run: 35,959 tests passed. Every class of the two
 modules has a result, but for two whose tests are commented out (`LockManagerTest`, `EncryptionMainTest`). Seven tests failed, in four classes, and none of them for the code:
