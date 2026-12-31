@@ -1079,7 +1079,7 @@ linear in the number of elements.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
-- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java)
+- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java); [MinimumDocumentSizeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/walker/json/MinimumDocumentSizeTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and *Repeated names* below. Both could be closed by leaving more queries to the scan: the
   first for every resource without DeweyIDs, the second for every path route.
@@ -1122,6 +1122,10 @@ one. A query that needs the order in such a document asks for it.
 **Repeated names.** If an object has a name twice, the first member counts. A CAS route MUST find this and
 leave the query to the scan. PATH and NAME routes give both members: to find it they would have to walk
 the members in front of each result, which is the work of the scan. JSONiq has no such objects.
+
+**Small documents.** A path lookup, and a filter that is answered through its path, MUST be left to the scan if the
+document has fewer nodes below its document node than `org.sirix.xquery.optimize.min.node.number`. The default is 0, so that every document
+uses its indexes. An equality with a whole number over all elements of an array does not ask for this setting.
 
 **Work.** For each posting the route MUST NOT move the cursor more often than once for each step between
 the indexed node and the first position that has to be checked, plus the moves that a position or the

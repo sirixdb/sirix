@@ -15,6 +15,10 @@ public final class JsonPathStep extends AbstractJsonPathWalker {
     super(jsonDBStore);
   }
 
+  JsonPathStep(final JsonDBStore jsonDBStore, final int minimumNodes) {
+    super(jsonDBStore, minimumNodes);
+  }
+
   @Override
   protected AST visit(final AST node) {
     return node.getType() == XQ.DerefExpr || node.getType() == XQ.ArrayAccess
