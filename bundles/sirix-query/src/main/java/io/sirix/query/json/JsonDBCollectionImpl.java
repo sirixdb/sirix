@@ -21,6 +21,7 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.SirixException;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -329,7 +330,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final List<JsonReader> readers = new ArrayList<>(uris.size());
     try {
       for (final String uri : uris) {
-        readers.add(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri))));
+        readers.add(new WaitingJsonReader(new InputStreamReader(URIHandler.getInputStream(uri))));
       }
       addUnderFreeNames(readers, resourceOptions);
     } catch (final IOException e) {

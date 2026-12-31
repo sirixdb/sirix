@@ -566,11 +566,17 @@ operation. A session, a transaction or a database can be closed by another threa
 3. The close MUST NOT wait for a writer that is idle: between two changes a writer holds nothing. A close
    that waits MUST have its turn before a change that begins later. A shredder that loads a document
    record by record, and the streaming import of the REST server, MUST let a close or a timed commit that
-   waits go first between two records. After a close the load fails as clause 4 says.
+   waits go first between two records. A load of JSON that SirixDB opened from a URI, also as one subtree,
+   MUST let a close go first while it waits for the next block of that input, but no commit and no other
+   change: a stalled connection holds up no close. After a close the load fails as clause 4 says and
+   touches nothing of the writer.
 4. After the close the next change MUST throw `IllegalStateException` and MUST write nothing. The
    uncommitted work is discarded (TXN-505) and the last committed revision stays as it was.
 5. The order of the close and a change is taken once for the outermost change: once for a subtree or a
    load, not for each record of it. It allocates nothing.
+6. A thread inside a change that closes the transaction of that change, its session or its database handle
+   MUST get an `IllegalStateException`, and nothing is closed. It can close every other session and
+   database handle, also of the same resource: the input of a load may open and close its own.
 
 ### TXN-601 — Marker identity
 

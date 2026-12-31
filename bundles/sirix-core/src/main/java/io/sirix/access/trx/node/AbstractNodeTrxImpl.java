@@ -546,11 +546,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
+  public final boolean pauseChange() {
+    return lock.pause();
+  }
+
+  @Override
+  public final void resumeChange() {
+    lock.resume();
+  }
+
+  @Override
   public final void endChange() {
-    // A close that went first has ended the scope with the transaction.
-    if (!isClosed()) {
-      lock.unlock();
-    }
+    lock.unlock();
   }
 
   @Override
@@ -2005,11 +2012,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   /**
    * Waits for the change that runs, at most for the close timeout. {@code spec: TXN-506} clause 2
    *
+   * @param toClose whether a change that waits for its input may be taken over, as only a close may
    * @return {@code false} if the transaction was closed meanwhile; then the lock is not held
    */
-  private boolean lockForClose() {
+  private boolean lockWithinTimeout(final boolean toClose) {
+    final long nanos = resourceSession.getNotifications().getCloseTimeout().toNanos();
     try {
-      return switch (lock.tryLock(resourceSession.getNotifications().getCloseTimeout().toNanos())) {
+      final TransactionExecutionLock.Admission admission = toClose
+          ? lock.tryLockToClose(nanos)
+          : lock.tryLock(nanos);
+      return switch (admission) {
         case TAKEN -> true;
         case CLOSED -> false;
         case TIMED_OUT -> throw resourceSession.getNotifications().timeoutFailure();
@@ -2021,7 +2033,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   private void lockForLifecycle() {
-    if (!lockForClose()) {
+    if (!lockWithinTimeout(false)) {
       throw new IllegalStateException("Transaction is already closed.");
     }
   }
@@ -2080,7 +2092,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     assertCanClose();
     Throwable failure = null;
     try {
-      if (lockForClose()) {
+      if (lockWithinTimeout(true)) {
         try {
           closeInMemory(abort);
         } catch (final RuntimeException | Error e) {
@@ -2089,7 +2101,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           if (isClosed()) {
             lock.close();
           } else {
-            lock.unlock();
+            lock.endClose();
           }
         }
       }

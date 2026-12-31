@@ -29,11 +29,13 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixThreadedException;
+import io.sirix.exception.SirixUsageException;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JacksonJsonShredder;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -43,6 +45,7 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.xml.stream.XMLInputFactory;
 import java.io.IOException;
@@ -61,6 +64,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -115,6 +119,39 @@ public final class SessionCloseDuringLongChangeTest {
     Databases.clearGlobalCaches();
     JsonTestHelper.deleteEverything();
     XmlTestHelper.deleteEverything();
+  }
+
+  /**
+   * Clause 6: a load may read its input from another session, also of the document that it changes.
+   */
+  @ParameterizedTest
+  @CsvSource({"JSON,0", "JSON,1000000", "XML,0", "XML,1000000"})
+  void aThreadInsideAChangeClosesWhatOthersOpenedButNotItsOwnWriter(final Format format, final int maxNodes) {
+    commitBase(format);
+    try (ResourceSession<?, ?> session = open(format);
+        NodeTrx writer = maxNodes == 0
+            ? session.beginNodeTrx()
+            : session.beginNodeTrx(maxNodes)) {
+      writer.runLocked(() -> {
+        change(writer);
+        try (Database<?> other = format == Format.JSON
+            ? Databases.openJsonDatabase(PATHS.PATH1.getFile())
+            : Databases.openXmlDatabase(XmlTestHelper.PATHS.PATH2.getFile());
+            ResourceSession<?, ?> source = other.beginResourceSession(JsonTestHelper.RESOURCE);
+            NodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx()) {
+          assertEquals(1, reader.getRevisionNumber());
+        }
+        assertThrows(IllegalStateException.class, writer::close);
+        assertThrows(IllegalStateException.class, session::close);
+        assertThrows(IllegalStateException.class, format == Format.JSON
+            ? json::close
+            : xml::close);
+        assertFalse(writer.isClosed());
+        assertFalse(session.isClosed());
+      });
+      writer.commit();
+      assertEquals(2, session.getMostRecentRevisionNumber());
+    }
   }
 
   /** Clause 4: a clear exception, nothing written, the last committed revision as it was. */
@@ -261,6 +298,73 @@ public final class SessionCloseDuringLongChangeTest {
         NodeReadOnlyTrx reader = reopened.beginNodeReadOnlyTrx()) {
       assertEquals(0, reader.getRevisionNumber(), "nothing of the load was committed");
       assertEquals(0, reader.getChildCount());
+    }
+  }
+
+  /** Clause 3: a connection that stalls in the middle of a document holds up no close. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCloseDoesNotWaitForInputThatStalls(final boolean subtree) throws Exception {
+    final JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
+    closeTimeout(session, LONG);
+    final JsonNodeTrx writer = session.beginNodeTrx();
+    final CompletableFuture<Void> close = new CompletableFuture<>();
+    final AtomicBoolean closedWhileStalled = new AtomicBoolean();
+    final AtomicBoolean ownCloseRefused = new AtomicBoolean();
+    final Reader input = new PausingReader(document(Format.JSON), () -> {
+      ownCloseRefused.set(assertThrows(IllegalStateException.class, session::close) != null);
+      startClose(session, close);
+      close.orTimeout(60, TimeUnit.SECONDS).join();
+      closedWhileStalled.set(writer.isClosed());
+    }, () -> {
+    });
+    assertThrows(IllegalStateException.class, () -> loadWaiting(subtree, writer, input));
+    assertTrue(ownCloseRefused.get(), "the input cannot close the load that reads it");
+    assertTrue(closedWhileStalled.get());
+    try (JsonResourceSession reopened = json.beginResourceSession(JsonTestHelper.RESOURCE);
+        JsonNodeReadOnlyTrx reader = reopened.beginNodeReadOnlyTrx()) {
+      assertEquals(0, reader.getRevisionNumber());
+      assertEquals(0, reader.getChildCount());
+    }
+  }
+
+  /**
+   * Clause 3: a half-loaded document is not committed while its input stalls, and a refused close
+   * changes nothing.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void inputThatStallsLetsNoCommitInAndTheLoadGoesOnAfterARefusedClose(final boolean subtree) throws Exception {
+    try (JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
+        JsonNodeTrx writer = session.beginNodeTrx(1, TimeUnit.MILLISECONDS)) {
+      final AtomicInteger before = new AtomicInteger();
+      final AtomicInteger after = new AtomicInteger();
+      final AtomicReference<Throwable> refusal = new AtomicReference<>();
+      loadWaiting(subtree, writer, new PausingReader(document(Format.JSON), () -> {
+        before.set(session.getMostRecentRevisionNumber());
+        while (!writer.isClosed() && !((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock.isAwaited()) {
+          Thread.onSpinWait();
+        }
+        // A close without an abort is refused while there is uncommitted work.
+        refusal.set(CompletableFuture.supplyAsync(() -> assertThrows(SirixUsageException.class, writer::close)).join());
+        after.set(session.getMostRecentRevisionNumber());
+      }, () -> {
+      }));
+      assertNotNull(refusal.get());
+      assertEquals(before.get(), after.get(), "a timed commit has stored half a document");
+      writer.commit();
+      writer.moveToDocumentRoot();
+      toFirstChild(writer);
+      assertEquals(RECORDS, writer.getChildCount());
+    }
+  }
+
+  private static void loadWaiting(final boolean subtree, final JsonNodeTrx writer, final Reader input) {
+    final WaitingJsonReader json = new WaitingJsonReader(input);
+    if (subtree) {
+      writer.insertSubtreeAsFirstChild(json, JsonNodeTrx.Commit.NO);
+    } else {
+      new JsonShredder.Builder(writer, json, InsertPosition.AS_FIRST_CHILD).build().call();
     }
   }
 

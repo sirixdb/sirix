@@ -166,6 +166,9 @@ public final class JsonShredder implements Callable<Long> {
         ? internal
         : null;
     if (writer != null) {
+      if (reader instanceof final WaitingJsonReader waiting) {
+        waiting.loadInto(writer);
+      }
       writer.beginChange();
     }
     try {

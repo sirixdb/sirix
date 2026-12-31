@@ -35,6 +35,22 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
    */
   void letWaitingGoFirst();
 
+  /**
+   * Lets a close, and no commit or other change, go first while the change of the calling thread
+   * waits for its input. {@code spec: TXN-506} clause 3
+   *
+   * @return whether the calling thread is inside a change; then {@link #resumeChange()} has to follow
+   */
+  boolean pauseChange();
+
+  /**
+   * Goes on with the change that {@link #pauseChange()} has put on hold.
+   *
+   * @throws IllegalStateException if the transaction was closed meanwhile; the caller must then touch
+   *         nothing of it
+   */
+  void resumeChange();
+
   /** Ends the scope that {@link #beginChange()} opened, also after a close went first. */
   void endChange();
 }

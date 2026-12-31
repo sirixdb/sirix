@@ -36,6 +36,7 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.projection.ProjectionBulkLoad;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 import io.sirix.service.json.shredder.ParallelJsonShredder;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.settings.VersioningType;
@@ -937,7 +938,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
           for (final String uri : uris) {
             requireNonNull(uri);
             partitions.add(
-                new AcquiredJsonReader(new JsonReader(new InputStreamReader(URIHandler.getInputStream(uri)))));
+                new AcquiredJsonReader(new WaitingJsonReader(new InputStreamReader(URIHandler.getInputStream(uri)))));
           }
         } catch (final IOException failure) {
           throw new UncheckedIOException(failure);

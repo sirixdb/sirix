@@ -233,6 +233,47 @@ final class TransactionExecutionLockTest {
     execution.unlock();
   }
 
+  /**
+   * Clause 3: while a change waits for its input a close gets the lock at once, and nobody else does.
+   */
+  @Test
+  void onlyACloseTakesTheLockFromAChangeThatWaitsForItsInput() throws Exception {
+    final TransactionExecutionLock execution = new TransactionExecutionLock();
+    assertFalse(execution.pause(), "there is no change to put on hold");
+    execution.lock();
+    execution.lock();
+    final CompletableFuture<Admission> commit = waiting(execution);
+    awaitAwaited(execution);
+    assertTrue(execution.pause());
+    assertThrows(IllegalStateException.class, execution::assertCanClose, "its own input cannot close it");
+    assertThrows(IllegalStateException.class, execution::lock, "its own input would wait for it for ever");
+    assertThrows(IllegalStateException.class, () -> execution.tryLock(1));
+    assertEquals(Admission.TIMED_OUT, onAnotherThread(() -> execution.tryLock(TimeUnit.MILLISECONDS.toNanos(20))));
+
+    // A close that does not succeed leaves the change as it was, with its depth.
+    assertEquals(Admission.TAKEN, onAnotherThread(() -> {
+      final Admission admission = execution.tryLockToClose(TimeUnit.SECONDS.toNanos(30));
+      execution.lock();
+      execution.unlock();
+      execution.endClose();
+      return admission;
+    }));
+    execution.resume();
+    execution.unlock();
+    assertTrue(execution.isHeldByCurrentThread(), "the change was two deep");
+    assertFalse(commit.isDone());
+
+    assertTrue(execution.pause());
+    assertEquals(Admission.TAKEN, onAnotherThread(() -> {
+      final Admission admission = execution.tryLockToClose(TimeUnit.SECONDS.toNanos(30));
+      execution.close();
+      return admission;
+    }));
+    assertThrows(IllegalStateException.class, execution::resume);
+    execution.unlock();
+    assertEquals(Admission.CLOSED, commit.get(30, TimeUnit.SECONDS));
+  }
+
   private static CompletableFuture<Admission> waiting(final TransactionExecutionLock execution) {
     final CompletableFuture<Admission> result = new CompletableFuture<>();
     new Thread(() -> {

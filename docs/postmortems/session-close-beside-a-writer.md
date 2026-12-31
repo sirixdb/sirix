@@ -26,7 +26,7 @@
   has a new owner; before the fix it fails within some ten closes, fixed, 2,000 pass.
   `SessionCloseDuringLongChangeTest` checks what TXN-506 says for JSON and XML: the change after the
   close, a close that waits, times out and is repeated, an idle writer, seven ways to load a document, and
-  asynchronous commits. `TransactionExecutionLockTest` checks the lock.
+  asynchronous commits, and input that stalls. `TransactionExecutionLockTest` checks the lock.
   `SessionCloseNeighbourDatabaseTest` is the search for the damage, on demand
   (`-Dsirix.sessionClose.neighbourSeconds=500`).
 - Lesson: [Lessons](../LESSONS.md) via [the fragment](../lessons.d/session-close-beside-a-writer.md).
@@ -52,6 +52,13 @@ also beside a timed commit. A shredder that is called on its own reads between t
 or a timed commit waits, and gives the lock back only then; else an import would hold up the timed
 commits that keep its log small. The streaming import of the REST server does the same, and gives the
 lock back before it waits for the network.
+
+`jn:load` and the other functions that load JSON from a URI read the network in the middle of a load. The
+first version of this repair held the lock there too: a cancelled load with a stalled connection could not
+be closed, and the database it was creating stayed (`LoadReaderOwnershipTest` in the query module). They
+use `WaitingJsonReader` now. It puts the change on hold while it waits for the next block of input. Then a
+close can go first, but no commit, which could store half a subtree. This costs two atomic instructions
+for each block of the network input and nothing for text and files.
 
 Counted on one JVM with the compiler made repeatable (`-Xbatch -XX:-TieredCompilation`) and all pages in
 memory; "main" is `14c66cae`:
@@ -86,7 +93,14 @@ counted before a load gave way between two records; only loads run that code.
   `SirixThreadedException` and has closed nothing. It has to be called again. The alternative is to wait
   without a limit; then a shutdown would hang behind an import of an hour, and nobody would learn why.
 - A thread that closes a transaction from inside its own `runLocked` or atomic operation gets an
-  `IllegalStateException` for every writer, no longer for self-committing ones only.
+  `IllegalStateException` for every writer, no longer for self-committing ones only. Closing another
+  session or database handle there stays allowed. That check used to ask every writer of the resource, or
+  of the database, so with a lock in every writer a load could not have closed the session that its own
+  input reads from. It asks only the writers that close with the handle now. A test of the query module
+  (`AppendMutationBoundaryTest`) showed it.
+- A load whose own reader stalls holds up a close until the timeout, unless the reader is a
+  `WaitingJsonReader`. The Jackson, bulk and XML loads have no such reader yet; SirixDB itself gives them
+  no network input.
 - Code that takes the `StorageEngineWriter` out of a transaction and writes through it is not seen by the
   close, unless it does so inside `runLocked`. The Javadoc says so.
 - A commit callback that changes a writer waits while another thread is inside a change or a commit of

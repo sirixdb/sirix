@@ -34,6 +34,7 @@ import io.sirix.query.function.jn.JNFun;
 import io.sirix.query.function.FreeResourceName;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBStore;
+import io.sirix.service.json.shredder.WaitingJsonReader;
 
 import java.io.InputStreamReader;
 import java.nio.file.Path;
@@ -170,7 +171,7 @@ public final class Load extends AbstractFunction {
       }
       if (inputs instanceof Atomic input) {
         try (final JsonReader reader =
-            new JsonReader(new InputStreamReader(URIHandler.getInputStream(input.stringValue())))) {
+            new WaitingJsonReader(new InputStreamReader(URIHandler.getInputStream(input.stringValue())))) {
           final var database = collection.getDatabase();
           try (var gate = MutationGate.acquireResource(database.getDatabaseConfig().getDatabaseFile(), resourceName)) {
             FreeResourceName.require(JNFun.ERR_RESOURCE_EXISTS, collectionName, database, resourceName);
@@ -208,7 +209,7 @@ public final class Load extends AbstractFunction {
       final Sequence resources, final Object options) {
     if (resources instanceof Atomic atomic) {
       try (final JsonReader reader =
-          new JsonReader(new InputStreamReader(URIHandler.getInputStream(atomic.stringValue())))) {
+          new WaitingJsonReader(new InputStreamReader(URIHandler.getInputStream(atomic.stringValue())))) {
         return store.create(collectionName, resourceName, reader, options);
       } catch (final Exception e) {
         throw new QueryException(e, new QNm("Failed to insert subtree: " + e.getMessage()));

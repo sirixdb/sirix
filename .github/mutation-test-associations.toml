@@ -99,7 +99,7 @@ tests = ["io.sirix.query.scan.VectorizedReleaseCorrectnessTest"]
 # TXN-615 lifetime, storage ownership and backup contracts cross these entry points.
 [[association]]
 class = "io.sirix.access.DatabaseHandle"
-tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest"]
+tests = ["io.sirix.access.DatabasesInMemoryLifetimeTest", "io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
 
 [[association]]
 class = "io.sirix.access.LocalDatabase"
@@ -1369,6 +1369,14 @@ tests = ["io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
 
 [[association]]
 class = "io.sirix.service.json.shredder.JsonShredder"
+tests = ["io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
+
+[[association]]
+class = "io.sirix.service.json.shredder.WaitingJsonReader"
+tests = ["io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
+
+[[association]]
+class = "io.sirix.access.ResourceStoreImpl"
 tests = ["io.sirix.access.trx.node.SessionCloseDuringLongChangeTest"]
 
 [[association]]
