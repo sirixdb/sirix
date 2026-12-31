@@ -105,6 +105,24 @@ final class ServerFileAccessTest {
     assertEquals("1 2 3", run("bit:eval('for $i in 1 to 3 return $i')"));
   }
 
+  /**
+   * A caller that takes the changes of an evaluated query into its own list decides when they are
+   * applied.
+   */
+  @Test
+  void aCallerThatDefersTheChangesOfAnEvaluatedQueryAppliesThemItself() {
+    run("jn:store('db','r','[1,2]')");
+    try (final BasicJsonDBStore items = BasicJsonDBStore.newBuilder().location(directory.resolve("data")).build();
+        final SirixQueryContext context = SirixQueryContext.createWithJsonStore(items);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(items)) {
+      context.deferEvaluationUpdates();
+      new Query(chain, "bit:eval(\"delete json jn:doc('db','r')[0]\")").execute(context);
+      assertEquals("[1,2]", run("jn:doc('db','r')"));
+      context.applyUpdates();
+      assertEquals("[2]", run("jn:doc('db','r')"));
+    }
+  }
+
   private static boolean refused(final Throwable failure) {
     for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
       if (cause instanceof Refused) {

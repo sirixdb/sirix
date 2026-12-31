@@ -563,7 +563,7 @@ tests = ["io.sirix.rest.crud.ReadNodeKindMatrixTest", "io.sirix.rest.crud.Updati
 
 [[association]]
 class = "io.sirix.rest.crud.PermissionCheckingQuery"
-tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
+tests = ["io.sirix.rest.crud.UpdatingQueryResultWindowTest", "io.sirix.rest.crud.QueryRevisionPagingTest", "io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.rest.crud.PermissionCheckingQueryTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QuerySerializer"
@@ -1397,7 +1397,7 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
-tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
+tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.ServerFileAccessTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
@@ -1437,7 +1437,7 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
 class = "io.sirix.query.function.EvalQuery"
-tests = ["io.sirix.query.function.ServerFileAccessTest", "io.sirix.rest.crud.QueryRightsHttpTest"]
+tests = ["io.sirix.query.function.ServerFileAccessTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
