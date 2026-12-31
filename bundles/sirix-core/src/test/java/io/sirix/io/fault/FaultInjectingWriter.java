@@ -229,6 +229,11 @@ public final class FaultInjectingWriter implements Writer {
   }
 
   @Override
+  public void mirrorFrontierBeacon() {
+    delegate.mirrorFrontierBeacon();
+  }
+
+  @Override
   public void recoverTo(final int revision) {
     maybeFire(Point.BEFORE_TRUNCATE_TO);
     delegate.recoverTo(revision);

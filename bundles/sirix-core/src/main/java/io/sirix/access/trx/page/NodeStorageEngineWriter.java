@@ -7103,20 +7103,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @SuppressWarnings("java:S1181")
   private void writeTruncatedFrontier(final UberPage rolledBackUberPage) {
     final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    // spec: TXN-604 -- before the first beacon. A process that ends below leaves beacons that may be in
+    // the operating system's cache only, and the marker makes the next writer settle them before it
+    // writes where the removed revisions were.
+    session.requireCommitRecovery();
     try {
+      // The one copy that is written first must not be the only one that names the present history.
+      storagePageReaderWriter.mirrorFrontierBeacon();
       storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), new PageReference(),
           rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
     } catch (final RuntimeException | Error failure) {
       // spec: TXN-705 clause 1 -- the beacons may name either history, or the target only in the
-      // operating system's cache. The marker makes the first writer after the reopen settle which
-      // history it is; without it, that writer would overwrite pages the device's older beacon still
-      // refers to.
+      // operating system's cache. The marker stays: the first writer after the reopen settles which
+      // history it is.
       session.leaveHistoryInDoubt(failure);
-      try {
-        session.requireCommitRecovery();
-      } catch (final RuntimeException | Error markerFailure) {
-        retainFirstFailure(failure, markerFailure);
-      }
       throw failure;
     }
   }
@@ -7175,6 +7175,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         step.run();
       } catch (final RuntimeException | Error stepFailure) {
         failure = retainFirstFailure(failure, stepFailure);
+      }
+    }
+    if (failure == null) {
+      try {
+        // Nothing is left to recover: the beacons are durable and the files are cut.
+        session.endCommitRecovery();
+      } catch (final RuntimeException | Error markerFailure) {
+        failure = markerFailure;
       }
     }
     if (failure != null) {

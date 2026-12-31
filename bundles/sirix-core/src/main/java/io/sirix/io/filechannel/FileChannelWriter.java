@@ -476,6 +476,18 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
     truncateTo(revision, true);
   }
 
+  @Override
+  public void mirrorFrontierBeacon() {
+    try {
+      final int frontier = durableBeaconRevision();
+      if (frontier >= 0) {
+        alignBeaconSlots(frontier, false);
+      }
+    } catch (final IOException e) {
+      throw new SirixIOException(e);
+    }
+  }
+
   private void truncateTo(final int revision, final boolean rewriteBoth) {
     long keptDataEnd = -1L;
     try {
@@ -1683,6 +1695,9 @@ public final class FileChannelWriter extends AbstractForwardingReader implements
         if (onDiskTailLogHasAnyValidEntry()) {
           revisionsFileChannel.force(false);
         }
+        // TXN-604: this profile derives no data frontier, where the other one mirrors the beacon. The
+        // later commits of the process start from two copies that their predecessor wrote.
+        mirrorFrontierBeacon();
       }
 
       // WRITE-AHEAD BARRIER: make the just-flushed page tail (which essentially always contains

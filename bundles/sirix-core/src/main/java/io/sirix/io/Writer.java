@@ -96,6 +96,16 @@ public interface Writer extends Reader {
     throw new UnsupportedOperationException("Storage cannot recover a persistent frontier");
   }
 
+  /**
+   * Makes both beacon copies name the committed frontier, durably, before a truncation overwrites one
+   * of them. After a power failure one copy may be damaged or a revision behind; a truncation that
+   * then loses the other one would leave no beacon at all, or a frontier that is neither the old one
+   * nor the target. Writes nothing when the copies agree. {@code spec: TXN-604}
+   */
+  default void mirrorFrontierBeacon() {
+    throw new UnsupportedOperationException("Storage cannot mirror its beacon");
+  }
+
   default void requireCompatibleRevisionRoots(final int lastRevision) {
     throw new UnsupportedOperationException("Storage cannot validate revision-root format compatibility");
   }

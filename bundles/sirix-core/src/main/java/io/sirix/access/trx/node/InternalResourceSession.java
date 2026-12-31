@@ -88,6 +88,14 @@ public interface InternalResourceSession<R extends NodeReadOnlyTrx & NodeCursor,
   void requireCommitRecovery();
 
   /**
+   * Withdraws {@link #requireCommitRecovery()} after the files hold exactly one durable history.
+   *
+   * @throws io.sirix.exception.SirixIOException if the marker cannot be removed; the next writer then
+   *         recovers, which changes nothing
+   */
+  void endCommitRecovery();
+
+  /**
    * Fences this resource after a commit whose durability cannot be determined. The first call decides
    * the report; later calls return that first report. {@code spec: TXN-705}
    *

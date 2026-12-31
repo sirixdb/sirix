@@ -1231,6 +1231,17 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
+  @Override
+  public final void endCommitRecovery() {
+    final Path marker = getCommitFile();
+    try {
+      Files.deleteIfExists(marker);
+    } catch (final IOException failure) {
+      throw new SirixIOException("Cannot remove recovery marker " + marker, failure);
+    }
+    RECOVERY_REQUIRED.remove(marker, recoveryIdentity);
+  }
+
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   private UberPage truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists(final Writer writer,
