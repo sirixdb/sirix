@@ -1590,3 +1590,7 @@ tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNode
 [[association]]
 class = "io.sirix.service.xml.shredder.AbstractShredder"
 tests = ["io.sirix.service.xml.shredder.XmlImportPositionTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.AbstractIndexController"
+tests = ["io.sirix.access.trx.node.RefusedMutationTest"]
