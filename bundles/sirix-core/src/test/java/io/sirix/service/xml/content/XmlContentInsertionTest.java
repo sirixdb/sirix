@@ -4,8 +4,13 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountSubprocess;
+import io.sirix.exception.SirixIOException;
+import io.sirix.exception.SirixUsageException;
+import io.sirix.index.IndexType;
+import io.sirix.node.xml.TextNode;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
@@ -20,6 +25,7 @@ import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.XMLEvent;
 import javax.xml.stream.util.EventReaderDelegate;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
@@ -183,16 +189,7 @@ final class XmlContentInsertionTest {
       database.createResource(ResourceConfiguration.newBuilder("r").build());
       try (final var session = database.beginResourceSession("r"); final var writer = session.beginNodeTrx()) {
         writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r>right</r>"));
-        final XMLEventReader events = new EventReaderDelegate(fragment(" <new/>")) {
-          @Override
-          public XMLEvent nextEvent() throws XMLStreamException {
-            final XMLEvent next = super.nextEvent();
-            if (next.isStartElement()) {
-              throw new XMLStreamException("reader failed");
-            }
-            return next;
-          }
-        };
+        final XMLEventReader events = failingAtTheElement(" <new/>");
         assertThrows(RuntimeException.class, () -> writer.insertSubtreeAsFirstChild(events));
         assertThrows(RuntimeException.class, writer::commit);
         writer.rollback();
@@ -203,6 +200,74 @@ final class XmlContentInsertionTest {
         assertEquals(XmlContent.of("<r>xright</r>"), XmlContent.of(session));
       }
     }
+  }
+
+  /** A shredder that is called by itself is held to the same rule: half of the content is no change to keep. */
+  @Test
+  void aFailedShredderBesideATextLeavesNothingToCommit() throws Exception {
+    final Path path = directory.resolve("shredder");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final var session = database.beginResourceSession("r"); final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r>right</r>"));
+        final XmlShredder shredder =
+            new XmlShredder.Builder(writer, failingAtTheElement(" <new/>"), InsertPosition.AS_FIRST_CHILD).build();
+        assertThrows(SirixIOException.class, shredder::call);
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+        assertEquals(1, session.getMostRecentRevisionNumber());
+        assertEquals(XmlContent.of("<r>right</r>"), XmlContent.of(session));
+      }
+    }
+  }
+
+  /**
+   * The content is in place and only the join with the text behind it is refused, because that text
+   * holds a character that XML does not know. The join has taken the text away by then, so a commit
+   * would lose it.
+   */
+  @Test
+  void aRefusedJoinWithTheTextBehindTheContentLosesNoText() throws Exception {
+    final Path path = directory.resolve("join");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final var session = database.beginResourceSession("r"); final var writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r>right</r>"));
+        final long parent = writer.getNodeKey();
+        writer.moveToFirstChild();
+        final long text = writer.getNodeKey();
+        // No call stores such a text any more, so it is written as a record.
+        final StorageEngineWriter storage = writer.getStorageEngineWriter();
+        final TextNode record = storage.prepareRecordForModification(text, IndexType.DOCUMENT, -1);
+        record.setRawValue("r\u0001ght".getBytes(StandardCharsets.UTF_8));
+        storage.persistRecord(record, IndexType.DOCUMENT, -1);
+
+        assertTrue(writer.moveTo(parent));
+        final XmlShredder shredder =
+            new XmlShredder.Builder(writer, fragment("x"), InsertPosition.AS_FIRST_CHILD).build();
+        assertThrows(SirixUsageException.class, shredder::call);
+        assertThrows(SirixUsageException.class, writer::commit);
+        writer.rollback();
+        assertEquals(1, session.getMostRecentRevisionNumber());
+        assertEquals(XmlContent.of("<r>right</r>"), XmlContent.of(session));
+      }
+    }
+  }
+
+  /** The content, from a reader that fails when it comes to the first element. */
+  private static XMLEventReader failingAtTheElement(final String content) throws Exception {
+    return new EventReaderDelegate(fragment(content)) {
+      @Override
+      public XMLEvent nextEvent() throws XMLStreamException {
+        final XMLEvent next = super.nextEvent();
+        if (next.isStartElement()) {
+          throw new XMLStreamException("reader failed");
+        }
+        return next;
+      }
+    };
   }
 
   @Test
