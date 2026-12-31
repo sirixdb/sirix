@@ -430,10 +430,9 @@ load shows. A comparison at the decode is made once for as many reads as follow.
 **What failed before.** The new tests ran on the classes from before the change: 26 of the 40 fail, and in 11 of these nothing was
 thrown. A property of the largest path number fails as well, because it needs a method that did not exist.
 
-**Mutation lane** over the lines changed since the first step: 229 mutants. In the first run 46 survived, because the lane did not know the tests of the length
-check; they are associated now. The rest were missing tests and two small gaps of the check itself: a DeweyID length above 0 in a record without
-bytes, and a path of level 0, were accepted. In the last run 228 were detected and one survived, a loop over the slot bitmap that read one word too
-many; its test exists now and fails with that change made by hand. No disposition was added.
+**Mutation lane** over the lines changed since the first step: 232 mutants, all detected in the last run, no disposition added. In the first run 46
+survived, because the lane did not know the tests of the length check; they are associated now. The rest were missing tests and two small
+gaps of the check itself: a DeweyID length above 0 in a record without bytes, and a path of level 0, were accepted.
 
 **Cost.** Two stores of 4,000 records each (32,001 nodes in JSON, 28,001 in XML), each store written before the change and read
 by both versions. A point read moves to a random node and reads its value; a scan does the same in the order of the
@@ -441,20 +440,38 @@ keys; a cold pass clears every cache of the process and reads all nodes.
 
 | Bytes allocated | Before | After |
 |---|---|---|
-| JSON, point read | 205.25 | 205.17 |
-| JSON, node of a scan | 27.18 | 27.18 |
-| JSON, cold pass | 1,005,174 | 1,000,778 |
-| XML, point read | 222.86 | 222.86 |
-| XML, node of a scan | 45.82 | 45.82 |
-| XML, cold pass | 1,353,783 | 1,353,783 |
+| JSON, point read | 205.194 | 205.194 |
+| JSON, node of a scan | 27.189 | 27.189 |
+| JSON, cold pass | 1,002,290 | 1,002,291 |
+| XML, point read | 223.036 | 223.036 |
+| XML, node of a scan | 45.826 | 45.826 |
+| XML, cold pass | 1,354,467 | 1,354,467 |
 
 | Instructions (cachegrind, compiled code) | Before | After |
 |---|---|---|
-| JSON, point read | 2,146 | 2,164 |
-| JSON, node of a scan | 546.7 | 548.3 |
-| XML, point read | 1,436.2 | 1,436.4 |
-| XML, node of a scan | 638.2 | 638.3 |
+| JSON, point read | 2,145.5 | 2,145.4 |
+| JSON, node of a scan | 546.7 | 547.6 |
+| XML, point read | 1,436.2 | 1,436.3 |
+| XML, node of a scan | 638.2 | 629.4 |
 | XML, node of a cold pass | 2,439 | 2,536 |
+
+| Time in ns, median (least) | Before | After |
+|---|---|---|
+| JSON, point read | 213.1 (193.7) | 204.4 (188.0) |
+| JSON, node of a scan | 40.1 (38.6) | 40.2 (39.0) |
+| XML, point read | 216.5 (185.8) | 196.5 (187.6) |
+| XML, node of a scan | 40.1 (39.9) | 40.3 (40.2) |
+| JSON, node of a cold pass | 260.3 (255.2) | 264.2 (261.6) |
+| XML, node of a cold pass | 179.1 (178.5) | 191.1 (187.6) |
+
+The two versions ran alternately on an idle machine, each time in a new process: 16 times for the scan of JSON, 5 times for the others. The others were
+taken before the last change, which touches only big numbers. Point reads and
+scans are level. **A cold pass is not: 1.5 to 2.5 % in JSON and 5 to 7 % in XML**, 4 and 9 to 12 ns for each node, when all pages come from the page cache of
+the operating system. This is the check itself, one load and one comparison for each record that has a length. With a real disk below it, the share is smaller; that was not measured. A
+form without a branch, one inside the loop that expands the records, and one that reads the length from the stored bytes were slower.
+
+The first version also compared the length in the decoder that reads a number from memory. That cost a JSON scan 3 % of its time at 0.3 % more
+instructions, so the comparison now stands only where a number comes from a record that no page decode has checked.
 
 | Page reads (calls of `pread64`, bytes) of a whole process | Before | After |
 |---|---|---|
@@ -467,12 +484,13 @@ So a cold pass is 70 reads in JSON and 62 in XML, and a point read or a scan of 
 makes none.
 
 A first form of the change cost 48 bytes for each JSON number of an object field: a larger method no longer let the compiler remove
-a small object. The number is now decoded from the page itself, as the other number kind did.
+a small object. That form is gone with the comparison at each read.
 
 | Choice taken | Other choice | Its price |
 |---|---|---|
 | The two heap sizes stay in the head and are compared | write both as zero and reserve them | changes 8 bytes of each record page, and a later release could use them |
 | One wrong length refuses its page, or its chunk | refuse the one record at its read | 3 to 10 % of a scan |
+| The check costs a decode of a page 2 to 7 % | no check, and a sentence that a checksum is trusted | nothing at run time; a faulty writer gives wrong values without a message |
 | The refusal is a `SirixIOException` that names page, record and field, as for other damage of a page | an exception of its own | every caller that names the page would have to change |
 
 ## S4 to S6, the text
@@ -665,7 +683,7 @@ only 6 % fewer bytes in the corpus.
 - Byte mutation of projections, aggregates, change logs and vector pages. Pages the driver did not
   read count as "same" in the runs, so these say nothing about them.
 - Windows, ARM, and the platform's LZ4 and Deflate against the Java ones.
-- Time. Only S1 and S2 change product code; [their cost](#s1-and-s2-the-repair) is counted and not timed.
+- Time on a real disk, and of queries. [The cost of S1 and S2](#s1-and-s2-the-repair) is timed on this machine for reads of nodes only.
 - Mutation of the reader itself. Its test found one fault of the reader: it did not compare a revision
   root with the hash in its revision record. It does now, and all stores were read again.
 
