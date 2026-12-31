@@ -1171,7 +1171,7 @@ public final class BufferManagerImpl implements BufferManager {
 
     try {
 
-      // Clear RecordPageCache - close pages BEFORE removing from cache
+      // Clear RecordPageCache - unmap, then retire
       var recordKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageCache.asMap().entrySet()) {
         if (entry.getKey().getDatabaseId() == databaseId) {
@@ -1179,7 +1179,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : recordKeysToRemove) {
-        KeyValueLeafPage page = recordPageCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // Teardown/destructive-admin path. NEVER force-release guards this thread does not own:
           // the sweep is database-scoped while the truncation that triggers it is resource-scoped, so
@@ -1193,11 +1194,10 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageCache.remove(key);
         removedFromRecordCache++;
       }
 
-      // Clear RecordPageFragmentCache - close fragments BEFORE removing from cache
+      // Clear RecordPageFragmentCache - unmap, then retire
       var fragmentKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageFragmentCache.asMap().entrySet()) {
         if (entry.getKey().getDatabaseId() == databaseId) {
@@ -1205,7 +1205,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : fragmentKeysToRemove) {
-        KeyValueLeafPage page = recordPageFragmentCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageFragmentCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // See above: unmap, never drain a guard this thread does not own.
           if (page.getGuardCount() > 0) {
@@ -1213,7 +1214,6 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageFragmentCache.remove(key);
         removedFromFragmentCache++;
       }
 
@@ -1284,7 +1284,7 @@ public final class BufferManagerImpl implements BufferManager {
 
     try {
 
-      // Clear RecordPageCache - close pages BEFORE removing from cache
+      // Clear RecordPageCache - unmap, then retire
       var recordKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageCache.asMap().entrySet()) {
         var key = entry.getKey();
@@ -1293,7 +1293,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : recordKeysToRemove) {
-        KeyValueLeafPage page = recordPageCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // Teardown/destructive-admin path. NEVER force-release guards this thread does not own:
           // the sweep is database-scoped while the truncation that triggers it is resource-scoped, so
@@ -1307,11 +1308,10 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageCache.remove(key);
         removedFromRecordCache++;
       }
 
-      // Clear RecordPageFragmentCache - close fragments BEFORE removing from cache
+      // Clear RecordPageFragmentCache - unmap, then retire
       var fragmentKeysToRemove = new ArrayList<PageReference>();
       for (var entry : recordPageFragmentCache.asMap().entrySet()) {
         var key = entry.getKey();
@@ -1320,7 +1320,8 @@ public final class BufferManagerImpl implements BufferManager {
         }
       }
       for (var key : fragmentKeysToRemove) {
-        KeyValueLeafPage page = recordPageFragmentCache.get(key);
+        // One step, so that what is retired is what was unmapped; see clearHotPageCache.
+        KeyValueLeafPage page = recordPageFragmentCache.removeAndGet(key);
         if (page != null && !page.isClosed()) {
           // See above: unmap, never drain a guard this thread does not own.
           if (page.getGuardCount() > 0) {
@@ -1328,7 +1329,6 @@ public final class BufferManagerImpl implements BufferManager {
           }
           page.retire();
         }
-        recordPageFragmentCache.remove(key);
         removedFromFragmentCache++;
       }
 
