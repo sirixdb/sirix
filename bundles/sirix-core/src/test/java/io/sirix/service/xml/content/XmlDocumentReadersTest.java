@@ -61,15 +61,15 @@ final class XmlDocumentReadersTest {
         attributes.append(" w").append(i).append("=' ").append(i).append(" '");
       }
       final String declarations = "<!DOCTYPE q:p [<!ELEMENT q:p (b|c)*><!ELEMENT b ANY>"
-          + "<!ENTITY % late '<!ATTLIST b z CDATA \"zz\" n NMTOKENS #IMPLIED w0 NMTOKEN #IMPLIED>'>%late;"
+          + "<!ENTITY % late '<!ATTLIST b q:z CDATA \"zz\" n NMTOKENS #IMPLIED w0 NMTOKEN #IMPLIED>'>%late;"
           + "<!ATTLIST b d CDATA ' x ' q:e CDATA 'y' xml:lang CDATA 'de' xmlns:q CDATA 'u'>"
           + "<!ATTLIST q:p xmlns:q CDATA #IMPLIED><!ENTITY t 'one<c/>two'>]>";
       final String declared = declarations + "<q:p xmlns:q='u'" + attributes + ">\n <b" + attributes
-          + " n='  x   y '>&t;</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'/>\tlast words </q:p>";
-      final String supplied = " z='zz' d=' x ' q:e='y' xml:lang='de'";
+          + " n='  x   y '>&t;</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --> <b xmlns='v' q:e='own'/>\tlast word </q:p>";
+      final String supplied = " q:z='zz' d=' x ' q:e='y' xml:lang='de'";
       final String same = "<q:p xmlns:q='u'" + attributes + "><b" + attributes.toString().replace("w0=' 0 '", "w0='0'")
           + " n='x y'" + supplied + ">one<c/>two</b> z\n<c a='  1  2 '/><?i  data ?><!-- c --><b xmlns='v' q:e='own'"
-          + " z='zz' d=' x ' xml:lang='de'/>\tlast words </q:p>";
+          + " q:z='zz' d=' x ' xml:lang='de'/>\tlast word </q:p>";
       assertEquals(described(XmlDocumentReaders.open(same)), described(XmlDocumentReaders.open(declared)));
     }
   }

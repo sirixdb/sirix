@@ -2092,3 +2092,115 @@ description = "Replaced Shift Right with Shift Left"
 kind = "equivalent"
 checked_at = "3167b8ef1075f879e2982060fc6c015c91b2e0b2"
 justification = """JAPI-309: this fallback scores exactly one word over one posting range. Shifting left before narrowing makes its weight 1 instead of either 1 or 4. Every candidate score is scaled by the same positive constant; better compares normalized scores by cross multiplication and document order, so its order is unchanged. The exact similarity and threshold are recomputed from bags, independently of these proposal scores. Bags cap each node at 4096 words, preventing overflow in either form. Both forms traverse the same range and candidates, with identical work and allocation."""
+
+# JAPI-320: the readers of XML documents. Settings that repeat a lock, and two calls without effect.
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders$PrologScan"
+method = "isUndecided"
+descriptor = "(I)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [7]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the boundary is the space. The next operand asks for
+isWhitespace(character), which is true for a space, so the answer is false whether the
+comparison lets the space through or not. Every other character is on the same side of
+< and <=. No result, refusal or read differs; one comparison more is made for a space
+that callers have mostly skipped before. XmlDocumentReadersTest reads spaces before and
+inside comments and processing instructions and counts what is taken from the source."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "factory"
+descriptor = "(Lio/sirix/service/xml/shredder/DocumentTypeDeclarations;)Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the call sets
+IS_SUPPORTING_EXTERNAL_ENTITIES to true, the value that a factory of
+XMLInputFactory.newDefaultFactory() already has (read from the property on JDK 25).
+StAX leaves the default open, and without support the parser would leave a reference to
+an external entity out in silence, so the code states it. No result, refusal,
+connection or allocation differs. XmlDocumentTypeTest refuses such references by name."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "factory"
+descriptor = "(Lio/sirix/service/xml/shredder/DocumentTypeDeclarations;)Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [27]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: a second lock behind two that hold. The
+property restricts which protocols an external subset or an external parameter entity
+may use. DocumentTypeDeclarations has refused a document that refers to such an entity
+before this factory is made; the parser ignores the external subset of a standalone
+document by its own property; and the resolver of the factory refuses every external
+entity before a protocol is looked at. No document reaches the check, so no result,
+refusal, connection or cost differs. XmlDocumentTypeTest and XmlDocumentTypeQueryTest
+run all of these with a file and a server that must not be asked."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "plainFactory"
+descriptor = "()Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: only a document in which
+PrologScan found no document type declaration reaches this factory, and the scan leaves
+every byte it cannot judge to the other one (all encodings in XmlDocumentTypeTest). The
+setting decides how a declaration is treated, and there is none. Reading a document
+of 1,000 elements allocates 30,464 bytes with the setting on and off (JDK 25, without a
+top compilation tier). It stays as a second lock."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
+method = "plainFactory"
+descriptor = "()Ljavax/xml/stream/XMLInputFactory;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [18]
+description = "removed call to javax/xml/stream/XMLInputFactory::setProperty"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: an external entity exists only by a
+declaration, and only a document in which PrologScan found no document type declaration
+reaches this factory. A reference to an entity is refused as undeclared either way.
+Reading a document of 1,000 elements allocates 30,464 bytes with the setting on and off
+(JDK 25, without a top compilation tier). It stays as a second lock."""
+
+[[mutant]]
+class = "io.sirix.service.xml.shredder.DocumentTypeDeclarations$EndOfDeclarations"
+method = "fillInStackTrace"
+descriptor = "()Ljava/lang/Throwable;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [4]
+description = "replaced return value with null for io/sirix/service/xml/shredder/DocumentTypeDeclarations$EndOfDeclarations::fillInStackTrace"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the only caller of
+fillInStackTrace() is the constructor of Throwable, which ignores what it returns. The
+override exists so that no stack is walked, and the mutant does not walk one either. The
+exception is caught in DocumentTypeDeclarations.read and never handed on."""
+
+[[mutant]]
+class = "io.sirix.query.node.XmlDocumentParser"
+method = "parse"
+descriptor = "(Lio/brackit/query/node/parser/NodeSubtreeHandler;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [34, 25]
+description = "removed call to javax/xml/stream/XMLStreamReader::close"
+kind = "equivalent"
+checked_at = "319f79337c35b97438e4961b32cd6f89512bcc1a"
+justification = """JAPI-320: the reader is that of the JDK, or DeclaredContentReader,
+which hands close() to it. XMLStreamReaderImpl.close() sets one private flag that is
+read only if the reader is given a new source, which nobody can do here, and by the
+contract of StAX it does not close the source. The reader is garbage behind the call. No
+result, refusal, open file or allocation differs. The call keeps the contract of the
+interface."""
