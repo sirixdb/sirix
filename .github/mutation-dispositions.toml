@@ -4012,3 +4012,19 @@ justification = """FMT-601: beyond says by how many bytes a word of lengths woul
 becomes < 0, which differs only for beyond == 0, a word that ends with the lengths. Then fixed - 8 equals
 start, so the mutant loads the same word and shifts it by 0. The result is the same after one load
 in either form."""
+
+# The net under the writer's teardown (MEM-201), reached only without a rollback.
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "closeOrphanedPage"
+descriptor = "(Lio/sirix/page/interfaces/Page;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [16]
+description = "removed call to io/sirix/page/KeyValueLeafPage::retire"
+kind = "equivalent"
+checked_at = "947f9bb4cddf30a8d4ea943f501af000c940b8d4"
+justification = """close() closes the log first, and the log marks every record page it holds as
+orphaned and closes it. The containers of the local cache come from the log and hold the same pages. So an
+open page that arrives here is guarded by somebody else and already orphaned: retire() sets a mark that is
+set and declines to free. The last release frees the page with or without the call, which
+RecordPageGuardOwnershipTest checks. The call stays for a log whose own teardown failed before the mark."""

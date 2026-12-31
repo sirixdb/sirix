@@ -1267,10 +1267,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       final StorageEngineWriter writer) {
     final KeyValueLeafPage previousPage = currentPage;
     if (previousPage != page) {
-      final PageGuard guard = takeCurrentPageGuard();
-      if (guard != null) {
-        guard.close();
-      }
+      assert currentPageGuard == null : "a write cursor gives pages back to its writer and holds no guard";
       currentPage = page;
       writer.releasePageForRead(previousPage);
     }
@@ -1478,25 +1475,19 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   /**
-   * Release the current page guard if one is held. This allows the page to be evicted if needed.
+   * Release the current page guard if one is held. This allows the page to be evicted if needed. A
+   * session may be closed by another thread: one exchange decides which of the two threads takes the
+   * guard out of its field, and only that one gives it back (MEM-104).
    */
   protected void releaseCurrentPageGuard() {
-    final PageGuard guard = takeCurrentPageGuard();
+    final PageGuard guard = currentPageGuard == null
+        ? null
+        : (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
     if (guard != null) {
       currentPage = null;
       currentPageKey = -1;
       guard.close();
     }
-  }
-
-  /**
-   * Take the guard out of its field, for the caller to give back. A session may be closed by another
-   * thread: one exchange decides which of the two threads gives the guard back (MEM-104).
-   */
-  private @Nullable PageGuard takeCurrentPageGuard() {
-    return currentPageGuard == null
-        ? null
-        : (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
   }
 
   /**
@@ -2007,10 +1998,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (!CLOSE_INITIATED_VH.compareAndSet(this, 0, 1)) {
       return;
     }
-    VarHandle.fullFence(); // pairs with replaceCurrentPageGuard
     Throwable failure = null;
     try {
-      releaseCurrentPageGuard();
+      // Unconditional, because a plain look at the field could come before the latch is set.
+      final PageGuard guard = (PageGuard) CURRENT_PAGE_GUARD_VH.getAndSet(this, (PageGuard) null);
+      if (guard != null) {
+        guard.close();
+      }
     } catch (final RuntimeException | Error e) {
       failure = e;
     } finally {
