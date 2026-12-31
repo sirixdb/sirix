@@ -642,7 +642,7 @@ tests = ["io.sirix.diff.XmlDiffHashEquivalenceTest", "io.sirix.diff.StructuralDi
 
 [[association]]
 class = "io.sirix.diff.JsonDiffSerializer"
-tests = ["io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest", "io.sirix.diff.JsonNetOperationsTest", "io.sirix.diff.EqualNumberDiffTest", "io.sirix.diff.JsonDiffReplayPropertyTest"]
+tests = ["io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest", "io.sirix.diff.JsonNetOperationsTest", "io.sirix.diff.EqualNumberDiffTest", "io.sirix.diff.JsonDiffReplayPropertyTest", "io.sirix.damage.NamedUnreadablePageTest"]
 
 [[association]]
 class = "io.sirix.diff.JsonDiff"
@@ -1415,7 +1415,7 @@ tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSp
 # FMT-235 posting sections reach the delta reader through stored-leaf posting tests.
 [[association]]
 class = "io.sirix.index.hot.NodeReferencesSerializer"
-tests = ["io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest", "io.sirix.page.HOTLeafSectionsPropertyTest"]
+tests = ["io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest", "io.sirix.page.HOTLeafSectionsPropertyTest", "io.sirix.index.hot.ReferencedPostingTest"]
 
 # Range bounds over posting groups of several chunks and change slots.
 [[association]]
@@ -1582,3 +1582,11 @@ tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.rever
 [[association]]
 class = "io.sirix.query.function.sdb.trx.RecordStampHistory"
 tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]
+
+[[association]]
+class = "io.sirix.axis.pathsummary.LevelOrderSettingInMemoryInstancesAxis"
+tests = ["io.sirix.damage.NamedUnreadablePageTest"]
+
+[[association]]
+class = "io.sirix.index.name.NameIndexBuilder"
+tests = ["io.sirix.access.trx.node.json.ParallelBulkPrimitiveIndexEquivalenceTest"]
