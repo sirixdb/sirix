@@ -70,7 +70,7 @@ def number_text(raw: bytes) -> str:
     return out
 
 
-_JSON = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
+_JSON = {'"': '\\"', "/": "\\/", "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\b": "\\b", "\f": "\\f"}
 
 
 def json_string(s: str) -> str:

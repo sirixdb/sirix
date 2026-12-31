@@ -78,15 +78,20 @@ def record_fields(kind: int, key: int, name: str, raw: bytes):
 def key_column(raw: bytes, keys: list) -> list:
     """One node key for each record.
 
+    Form 0x02: one i64 for all of them.
     Form 0x08: a bit for "as the record before", else the step from the key before. The first follows a none, -1.
     Form 0x10: a code for each record. 0 none, 1 a fixed distance, 2 as the record before, 3 a distance of its own.
     With 0x20 the bits or codes are runs: u8 count, and u8 code and uvarint length of each.
     """
     c = Cursor(raw)
     form = c.u8()
-    require(form in (0x08, 0x10, 0x28, 0x30), f"key column form {form:#x}")
+    require(form in (0x02, 0x08, 0x10, 0x28, 0x30), f"key column form {form:#x}")
     n = c.u16be()
     require(n == len(keys), "a key column of another length")
+    if form == 0x02:
+        same = c.i64be()
+        c.finish("a key column")
+        return [None if same == -1 else same] * n
     usual, bits = (c.svarint(), 2) if form & 0x10 else (0, 1)
     if form & 0x20:
         runs = [(c.u8(), c.uvarint()) for _ in range(c.u8())]
