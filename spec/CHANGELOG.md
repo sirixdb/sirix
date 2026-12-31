@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
+  again, which took a third of the 40 minutes and more.
 - Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
   was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
   checked the place of every byte of every word.
