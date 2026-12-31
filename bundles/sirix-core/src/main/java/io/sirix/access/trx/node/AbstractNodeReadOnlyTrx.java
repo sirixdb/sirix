@@ -919,7 +919,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
         }
         return false;
       }
-      releaseCurrentPageGuard();
+      replaceCurrentPageGuard(newGuard);
       @SuppressWarnings("unchecked")
       final N node = (N) fromRecords;
       this.currentNode = node;
@@ -927,7 +927,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
       this.currentNodeKey = nodeKey;
       this.currentSingleton = null;
       this.singletonMode = false;
-      this.currentPageGuard = newGuard;
       this.currentPage = page;
       this.currentPageKey = pageKey;
       return true;
@@ -1007,7 +1006,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     // Release previous page guard ONLY NOW (after we know the new page is valid)
-    releaseCurrentPageGuard();
+    replaceCurrentPageGuard(newGuard);
 
     if (isFlyweight) {
       final FlyweightNode fn = (FlyweightNode) singleton;
@@ -1032,7 +1031,6 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
 
     // Update state - we're in singleton mode now with new page
-    this.currentPageGuard = newGuard;
     this.currentPage = page;
     this.currentPageKey = pageKey;
     this.currentSingleton = singleton;
@@ -1482,11 +1480,33 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * Release the current page guard if one is held. This allows the page to be evicted if needed.
    */
   protected void releaseCurrentPageGuard() {
-    if (currentPageGuard != null) {
-      currentPageGuard.close();
+    final PageGuard guard = currentPageGuard; // read once: a session close on another thread clears it
+    if (guard != null) {
+      guard.close();
       currentPageGuard = null;
       currentPage = null;
       currentPageKey = -1;
+    }
+  }
+
+  /**
+   * Give the guard of the page the cursor leaves back and hold the one of the page it moves to.
+   *
+   * <p>
+   * The session may be closed by another thread meanwhile. {@link #close()} sets its latch before it
+   * looks for a guard and this method stores the guard before it looks at the latch, so at least one
+   * of them gives the guard back. The fence is paid once per page, never by a move within a page.
+   * </p>
+   */
+  private void replaceCurrentPageGuard(final @Nullable PageGuard guard) {
+    releaseCurrentPageGuard();
+    if (guard != null) {
+      currentPageGuard = guard;
+      VarHandle.fullFence();
+      if (closeInitiated != 0) {
+        guard.close();
+        throw new IllegalStateException("Transaction is already closed.");
+      }
     }
   }
 
@@ -1978,6 +1998,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (!CLOSE_INITIATED_VH.compareAndSet(this, 0, 1)) {
       return;
     }
+    VarHandle.fullFence(); // pairs with replaceCurrentPageGuard
     Throwable failure = null;
     try {
       releaseCurrentPageGuard();

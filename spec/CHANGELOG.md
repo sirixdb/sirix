@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [JAPI-103](JAPI-java-api.md#japi-103--handle-ownership) and
+  [JAPI-104](JAPI-java-api.md#japi-104--transaction-threading-boundary). A read that runs while another
+  thread closes its session may succeed or fail and its answer is not to be used; the close gives back
+  all it held and changes nothing for other sessions. No stored byte changes.
+
 - Amend [MEM-104](MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety). It now says when a
   retired page may be freed: its guard count is zero after the retirement mark. No stored byte changes.
 

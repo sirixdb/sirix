@@ -504,7 +504,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return null;
     }
     if (derivedIndexReader == null || derivedIndexReader.isClosed()) {
-      derivedIndexReader = resourceSession.openDerivedIndexReader(this);
+      final StorageEngineReader opened = resourceSession.openDerivedIndexReader(this);
+      derivedIndexReader = opened;
+      if (isCloseInitiatedAfterPublication()) {
+        opened.close();
+        throw new IllegalStateException("Transaction is already closed.");
+      }
     }
     return derivedIndexReader;
   }
@@ -1108,7 +1113,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       closeCurrentPageGuard();
       // Adopts the guard taken above rather than acquiring a fresh one, so there is no instant in
       // which this page is held by nobody.
-      currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
+      holdPageGuard(PageGuard.wrapAlreadyGuarded(page));
     }
   }
 
@@ -2018,7 +2023,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       closeCurrentPageGuard();
       final boolean acquired = page.tryAcquireGuard();
       if (acquired && page.getSlottedPage() != null) {
-        currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
+        holdPageGuard(PageGuard.wrapAlreadyGuarded(page));
         return new PageReferenceToPage(pathSummaryRecordPage.pageReference, page);
       }
       if (acquired) {
@@ -2052,7 +2057,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       closeCurrentPageGuard();
       final boolean acquired = page.tryAcquireGuard();
       if (acquired && page.getSlottedPage() != null) {
-        currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
+        holdPageGuard(PageGuard.wrapAlreadyGuarded(page));
         return new PageReferenceToPage(cachedPage.pageReference, page);
       }
       if (acquired) {
@@ -2137,7 +2142,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
 
     closeCurrentPageGuard();
-    currentPageGuard = new PageGuard(loadedPage);
+    holdPageGuard(new PageGuard(loadedPage));
 
     if (indexLogKey.getIndexType() == IndexType.PATH_SUMMARY && trxIntentLog != null) {
       if (bypassLoadedPathSummaryPages == null) {
@@ -2737,7 +2742,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       if (page != null) {
         pageReferenceToRecordPage.setPage(page);
         closeCurrentPageGuard();
-        currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
+        holdPageGuard(PageGuard.wrapAlreadyGuarded(page));
       }
       return page;
     }
@@ -2756,7 +2761,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (page != null) {
       pageReferenceToRecordPage.setPage(page);
       closeCurrentPageGuard();
-      currentPageGuard = PageGuard.wrapAlreadyGuarded(page);
+      holdPageGuard(PageGuard.wrapAlreadyGuarded(page));
       return page;
     }
 
@@ -3110,7 +3115,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         closeCurrentPageGuard();
         final boolean acquired = kvLeafPage.tryAcquireGuard();
         if (acquired && kvLeafPage.getSlottedPage() != null) {
-          currentPageGuard = PageGuard.wrapAlreadyGuarded(kvLeafPage);
+          holdPageGuard(PageGuard.wrapAlreadyGuarded(kvLeafPage));
         } else {
           if (acquired) {
             // Acquired but unusable (null slottedPage) — release our own guard only. A failed
@@ -3653,22 +3658,47 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * Package-private to allow NodeStorageEngineWriter to release guards before TIL operations.
    */
   void closeCurrentPageGuard() {
-    if (currentPageGuard == null) {
+    final PageGuard guard = currentPageGuard; // read once: a session close on another thread clears it
+    if (guard == null) {
       return;
     }
-    if (!currentPageGuard.isClosed()) {
-      try {
-        currentPageGuard.close();
-      } catch (FrameReusedException e) {
-        // Page was evicted and reused - this is fine, we're done with it anyway
-        LOGGER.debug("Page frame was reused while closing guard (expected): {}", e.getMessage());
-      }
-    }
+    closePageGuard(guard);
     // Cleared unconditionally. Clearing it only in the not-yet-closed branch left an ALREADY closed
     // guard installed, and getCurrentPage() reports a guard's page without consulting its state —
     // so callers were handed a page nothing was holding, which is indistinguishable from a page
     // that is guarded right up until the sweeper frees it.
     currentPageGuard = null;
+  }
+
+  private static void closePageGuard(final PageGuard guard) {
+    try {
+      guard.close();
+    } catch (FrameReusedException e) {
+      // Page was evicted and reused - this is fine, we're done with it anyway
+      LOGGER.debug("Page frame was reused while closing guard (expected): {}", e.getMessage());
+    }
+  }
+
+  /**
+   * Hold the guard of the page that is read next. A session may call {@link #close()} on another
+   * thread; it sets its latch before it looks for a guard, and this method stores the guard before it
+   * looks at the latch. So at least one of them gives the guard back.
+   */
+  private void holdPageGuard(final PageGuard guard) {
+    currentPageGuard = guard;
+    if (isCloseInitiatedAfterPublication()) {
+      closePageGuard(guard);
+      throw new IllegalStateException("Transaction is already closed.");
+    }
+  }
+
+  /**
+   * To be asked after an owned resource was stored in a field: whether {@link #close()} may have
+   * missed it.
+   */
+  private boolean isCloseInitiatedAfterPublication() {
+    VarHandle.fullFence();
+    return closeInitiated != 0;
   }
 
   /**
@@ -3693,6 +3723,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         closeCurrentPageGuard();
       } finally {
         currentPageGuard = saved;
+        // As holdPageGuard, but nothing is read next, so nothing is refused.
+        if (saved != null && isCloseInitiatedAfterPublication()) {
+          closePageGuard(saved);
+        }
       }
     };
   }
@@ -3703,7 +3737,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return;
     }
     if (!isClosed) {
-      // Close current page guard
+      VarHandle.fullFence(); // pairs with isCloseInitiatedAfterPublication
       closeCurrentPageGuard();
 
       // Deregister from epoch tracker (allow eviction of pages from this revision)
