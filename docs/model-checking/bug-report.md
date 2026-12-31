@@ -2,7 +2,8 @@
 
 Every finding has a test that fails on the unchanged code. The tests are off in the default build
 (`@EnabledIfEnvironmentVariable`, `SIRIX_OPEN_FAULTS=true` turns them on); the [README](README.md)
-gives the command and the reason. No product code was changed: each repair below is a proposal.
+gives the command and the reason. Each repair below is the proposal made with the finding. Findings 2 and 6 and the
+known hang are repaired and their tests are on: see [Repaired](README.md#repaired).
 "On main" was checked at `266721b0` with the same test files.
 [findings.json](findings.json) is the same list for tools.
 
@@ -32,7 +33,7 @@ gives the command and the reason. No product code was changed: each repair below
   begin of a reader, not for each read. A generation number in the keys of the caches would also do, but
   touches every lookup.
 
-## 2. A second hardening takes an acknowledged revision back
+## 2. A second hardening takes an acknowledged revision back (repaired)
 
 - **Scenario.** A background commit is handed to the common pool. The pool stores the task and then fails
   to start a thread (`OutOfMemoryError`). The writer sees the error and hardens the revision itself. Other
@@ -90,7 +91,7 @@ gives the command and the reason. No product code was changed: each repair below
 - **On main.** Yes, both tests fail in the same way.
 - **Smallest repair.** As for finding 3.
 
-## 6. A lost serializer thread keeps the writer for ever
+## 6. A lost serializer thread keeps the writer for ever (repaired)
 
 - **Scenario.** A thread of the pool that serializes pages for the background flush dies before it takes its
   work. After the stall limit the insert fails, as it should. But the coordinator still waits for the serializer
@@ -114,7 +115,7 @@ gives the command and the reason. No product code was changed: each repair below
 - **On main.** Yes, the test fails in the same way.
 - **Smallest repair.** Refuse the combination before the import starts, with a message that says so.
 
-## The known hang, found again
+## The known hang, found again (repaired)
 
 `MC_live_worker_dies` finds the known fault: a pool thread dies, and the writer waits for its background
 commit without a limit. The model showed a second way into it. After one failed submission the pool still holds the task,

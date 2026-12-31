@@ -17,7 +17,6 @@ import io.sirix.io.fault.OwnJvm;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 
@@ -43,11 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The counterexamples come from {@code docs/model-checking/pipeline/Pipeline.tla} and
  * {@code docs/model-checking/flush/Flush.tla}. Each case runs in its own JVM, because the pools of
- * a JVM keep their threads. Each test states the requirement and fails on the present code; set
- * {@code SIRIX_OPEN_FAULTS=true} to run them.
+ * a JVM keep their threads.
  */
-@EnabledIfEnvironmentVariable(named = "SIRIX_OPEN_FAULTS", matches = "true",
-    disabledReason = "open faults, see docs/model-checking/README.md")
 final class CommitThreadLossTest {
 
   private static final String RESOURCE = "resource";
@@ -62,6 +58,7 @@ final class CommitThreadLossTest {
    */
   @Test
   @Verifies("TXN-703")
+  @Verifies("TXN-707")
   void aLateHardeningDoesNotTakeAnAcknowledgedRevisionBack(@TempDir final Path root) throws Exception {
     runWithFailedThreadStart(root, "overlapping-hardening");
   }
@@ -73,6 +70,7 @@ final class CommitThreadLossTest {
    */
   @Test
   @Verifies("TXN-703")
+  @Verifies("TXN-707")
   void aCommitAfterAFailedSubmissionEnds(@TempDir final Path root) throws Exception {
     runWithFailedThreadStart(root, "next-hardening");
   }
@@ -90,6 +88,7 @@ final class CommitThreadLossTest {
    */
   @Test
   @Verifies("TXN-504")
+  @Verifies("TXN-708")
   void aDeadSerializerDoesNotKeepTheWriter(@TempDir final Path root) throws Exception {
     runInOwnJvm(root, "serializer",
         List.of("-Dsirix.asyncFlush.stallTimeoutMillis=2000", "-Dsirix.asyncFlush.parallelism=2"));
@@ -193,9 +192,10 @@ final class CommitThreadLossTest {
         if (stage.equals("before-submission") && !failed) {
           assertTrue(ForkJoinPool.commonPool().awaitQuiescence(10, TimeUnit.SECONDS));
         } else if (stage.equals("before-harden") && failed && hardened.getCount() > 0) {
-          Thread.ofPlatform().start(() -> ForkJoinPool.commonPool().execute(() -> {
-          }));
-          await(hardened);
+          final CountDownLatch used = new CountDownLatch(1);
+          Thread.ofPlatform().start(() -> ForkJoinPool.commonPool().execute(used::countDown));
+          await(used);
+          awaitTheQueuedTask(hardened);
         }
       };
       try (final var database = Databases.openJsonDatabase(store);
@@ -219,6 +219,14 @@ final class CommitThreadLossTest {
           last.commit();
         }
         assertEquals(children + 2, children(session), "both acknowledged commits are there");
+      }
+    }
+
+    /** Until a pool thread stands behind its hardening or the pool has nothing left to run. */
+    private static void awaitTheQueuedTask(final CountDownLatch hardened) {
+      final ForkJoinPool pool = ForkJoinPool.commonPool();
+      while (hardened.getCount() > 0 && (pool.hasQueuedSubmissions() || !pool.isQuiescent())) {
+        Thread.onSpinWait();
       }
     }
 

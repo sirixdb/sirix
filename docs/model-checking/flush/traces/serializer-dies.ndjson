@@ -1,5 +1,11 @@
 {"tag":"trace","ts":1,"event":{"name":"AcquireStart","state":{"permit":0,"running":false,"task":"idle"}}}
 {"tag":"trace","ts":2,"event":{"name":"Claim","state":{"permit":0,"running":true,"task":"running"}}}
 {"tag":"trace","ts":3,"event":{"name":"SerializerDies","state":{"permit":0,"running":true,"task":"running"}}}
-{"tag":"trace","ts":4,"event":{"name":"Reported","state":{"permit":0,"running":true,"task":"running"}}}
-{"tag":"trace","ts":5,"event":{"name":"EndRefused","state":{"permit":0,"running":true,"task":"running"}}}
+{"tag":"trace","ts":4,"event":{"name":"Join","state":{"permit":0,"running":true,"task":"running"}}}
+{"tag":"trace","ts":5,"event":{"name":"AcquireStart","state":{"permit":0,"running":false,"task":"idle"}}}
+{"tag":"trace","ts":6,"event":{"name":"Claim","state":{"permit":0,"running":true,"task":"running"}}}
+{"tag":"trace","ts":7,"event":{"name":"Join","state":{"permit":0,"running":true,"task":"running"}}}
+{"tag":"trace","ts":8,"event":{"name":"AcquireStart","state":{"permit":0,"running":false,"task":"idle"}}}
+{"tag":"trace","ts":9,"event":{"name":"Claim","state":{"permit":0,"running":true,"task":"running"}}}
+{"tag":"trace","ts":10,"event":{"name":"Join","state":{"permit":0,"running":true,"task":"running"}}}
+{"tag":"trace","ts":11,"event":{"name":"Ended","state":{"permit":1,"running":false,"task":"idle"}}}

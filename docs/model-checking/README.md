@@ -14,29 +14,30 @@ counts only when a test of the product fails.
 
 ## Result
 
-Seven faults and the one that was known. None is repaired here; all are on `main` (`266721b0`) too.
+Seven faults and the one that was known; all are on `main` (`266721b0`) too. Findings 2 and 6 and the known hang are
+repaired on this branch and their tests run by default ([below](#repaired)). The others are open.
 
 | | Finding | Harm | Requirement |
 |---|---|---|---|
 | 1 | A reader that is late for a truncation makes the next commit store removed records | acknowledged data lost, wrong answers, both silent | TXN-404, 302 |
-| 2 | A second hardening takes an acknowledged revision back | acknowledged data lost, silent | TXN-703, 204 |
+| 2, repaired | A second hardening takes an acknowledged revision back | acknowledged data lost, silent | TXN-703, 204 |
 | 3 | Process stop in a truncation, a commit, a power failure | resource cannot be opened | TXN-604 |
 | 4 | A failed force of the revisions file loses records | resource cannot be opened | TXN-705 |
 | 5 | A truncation with one whole beacon | resource cannot be opened, or a third history | TXN-604, 404 |
-| 6 | A lost serializer thread keeps the writer for ever | no writer until the process ends | TXN-504 |
+| 6, repaired | A lost serializer thread keeps the writer for ever | no writer until the process ends | TXN-504 |
 | 7 | A parallel bulk import with automatic commits | always fails with an internal error | TXN-302 |
-| known | A background commit waits for ever for a lost thread | hang; the model finds it, and a second trigger | TXN-703 |
+| known, repaired | A background commit waits for ever for a lost thread | hang; the model finds it, and a second trigger | TXN-703 |
 
 ## Scenarios and states
 
 - `commit`: Explicit commit, crash at every write and force, a second crash in recovery, failed force, truncation.
-- `flush`: Background flush of one writer, lost threads, rollback and close.
-- `pipeline`: Background commit, failed or lost pool thread, the next writer.
+- `flush`: Background flush of one writer, threads that are lost or stand still, rollback and close.
+- `pipeline`: Background commit, a pool thread that fails to start, is lost or stands still, the next writer.
 - `publication`: Readers at every step of a commit, closing session, second process.
 - `truncate`: Truncation and revert against readers and caches.
 
-`MC` is the present code without the faults that break it, `MC_hunt_*` and `MC_live_*` look for one violation, and
-`MC_repaired*` hold the proposed repairs.
+`MC` is the code without the faults that break it, `MC_hunt_*` and `MC_live_*` look for one violation in the code before
+its repair, and `MC_repaired*` hold the repairs. For `pipeline` and `flush` those are the present code.
 
 | Configuration | Verdict | States generated | Distinct | Depth |
 |---|---|---|---|---|
@@ -48,21 +49,25 @@ Seven faults and the one that was known. None is repaired here; all are on `main
 | `commit/MC_repaired` | no violation | 6,015,934 | 1,376,343 | 75 |
 | `commit/MC_wide` | no violation | 1,573,992 | 342,169 | 73 |
 | `commit/MC` | no violation | 173,793 | 64,285 | 68 |
-| `flush/MC_live_serializer_dies` | Ends violated | 33 | 33 | 27 |
-| `flush/MC_repaired` | no violation | 435 | 318 | 23 |
-| `flush/MC_serializer_dies_safety` | no violation | 485 | 381 | 31 |
 | `flush/MC` | no violation | 148 | 113 | 27 |
-| `pipeline/MC_hunt_kept_handle` | RowsKept violated | 76 | 52 | 23 |
-| `pipeline/MC_hunt_start_fails_harm` | KnownStaysKnown violated | 95 | 64 | 16 |
-| `pipeline/MC_hunt_start_fails_head` | HeadMonotonic violated | 254 | 153 | 35 |
-| `pipeline/MC_hunt_start_fails` | HardenedOnce violated | 54 | 38 | 12 |
-| `pipeline/MC_live_start_fails` | Ends violated | 107 | 76 | 37 |
-| `pipeline/MC_live_worker_dies_other_work` | no violation | 219 | 139 | 37 |
-| `pipeline/MC_live_worker_dies` | Ends violated | 111 | 74 | 35 |
-| `pipeline/MC_repaired_waits_other_work` | no violation | 2,360 | 1,170 | 41 |
-| `pipeline/MC_repaired_waits` | no violation | 1,005 | 537 | 39 |
-| `pipeline/MC_repaired` | no violation | 390 | 246 | 37 |
-| `pipeline/MC` | no violation | 160 | 104 | 35 |
+| `flush/MC_live_serializer_dies` | Ends violated | 33 | 33 | 8 |
+| `flush/MC_repaired` | no violation | 435 | 318 | 23 |
+| `flush/MC_repaired_stands` | no violation | 2,003 | 1,227 | 27 |
+| `flush/MC_repaired_stands_goes_on` | no violation | 2,003 | 1,227 | 27 |
+| `flush/MC_serializer_dies_safety` | no violation | 485 | 381 | 31 |
+| `pipeline/MC` | no violation | 175 | 113 | 38 |
+| `pipeline/MC_hunt_kept_handle` | RowsKept violated | 86 | 58 | 25 |
+| `pipeline/MC_hunt_start_fails` | HardenedOnce violated | 46 | 33 | 9 |
+| `pipeline/MC_hunt_start_fails_harm` | KnownStaysKnown violated | 131 | 83 | 14 |
+| `pipeline/MC_hunt_start_fails_head` | HeadMonotonic violated | 302 | 179 | 38 |
+| `pipeline/MC_live_start_fails` | Ends violated | 123 | 86 | 15 |
+| `pipeline/MC_live_worker_dies` | Ends violated | 126 | 83 | 9 |
+| `pipeline/MC_live_worker_dies_other_work` | no violation | 249 | 157 | 40 |
+| `pipeline/MC_repaired` | no violation | 427 | 268 | 40 |
+| `pipeline/MC_repaired_lost_inside` | no violation | 6,397 | 3,412 | 47 |
+| `pipeline/MC_repaired_lost_inside_goes_on` | no violation | 6,397 | 3,412 | 47 |
+| `pipeline/MC_repaired_waits` | no violation | 1,077 | 578 | 42 |
+| `pipeline/MC_repaired_waits_other_work` | no violation | 2,535 | 1,263 | 44 |
 | `publication/MC_live` | no violation | 24,855 | 10,806 | 28 |
 | `publication/MC` | no violation | 5,139,477 | 1,543,560 | 36 |
 | `truncate/MC_hunt_caches` | CachesAreCurrent violated | 17,394 | 7,023 | 10 |
@@ -82,6 +87,42 @@ failed operation, two truncations, two readers and two processes.
 The properties and their requirements are named in the last section of each model. Progress ("nothing waits
 for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
 
+## Repaired
+
+| | What the code does now | Tests | In the model |
+|---|---|---|---|
+| 2 | whoever hardens claims the background part first with a compare-and-set, once (`BackgroundCommit.claim`, [TXN-707](../../spec/TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time) clause 1) | `CommitThreadLossTest.aLateHardeningDoesNotTakeAnAcknowledgedRevisionBack` | `Claimed` |
+| known, both triggers | a call that waits claims a part that no thread has taken and runs it; it gives up on a thread that has ended or stands still (clauses 2 and 3) | `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`, `BackgroundCommitTest`, `BackgroundCommitFailureConformanceTest` | `Helped`, `CanStand`, `CanDieInside` |
+| 6 | the thread that writes the flush encodes every page that no serializer has taken, and gives up on one that stands still ([TXN-708](../../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)) | `CommitThreadLossTest.aDeadSerializerDoesNotKeepTheWriter`, `FlushSerializerLossTest` | `BoundedJoin`, `CanStand` |
+
+The two models did not have a thread that is lost inside its work. That case was added, since the repairs give up
+on such a thread: `MC_repaired_lost_inside*` and `MC_repaired_stands*` have no violation. Taking out the fence of a
+given-up hardening violates `GivenUpStaysAway`, and letting the close free the pages while a serializer is inside violates
+`FreedAfterWorkers`. The executions of the two models were recorded again on the repaired code, three of a thread that stands still among
+them; all 13 are explained.
+
+## What `truncateTo` does now
+
+For the repairs of findings 1, 3, 4 and 5. `NodeStorageEngineWriter.truncateTo(revision)`, with the commit lock held,
+after the pending flush has ended and the history was retired:
+
+1. It refuses an unsupported backend and a target it cannot read. Nothing has changed.
+2. It publishes a fresh incarnation id, durably. The history is still the old one.
+3. It writes both beacons for the target with the ordinary protocol (`writeTruncatedFrontier`). If any part of that fails, the
+   history is in doubt: the resource is fenced until it is reopened, and the recovery marker is left. No marker exists
+   *before* the first beacon write, so a process that dies there leaves none (finding 3), and the two
+   beacon writes and what lies between them are unchanged (finding 5).
+4. When that write has returned, the truncation has happened. `endRemovedRevisions` then runs each of its steps whatever
+   became of the others: publish the head, forget the revision roots and index catalogues after the target, shorten the
+   files, clear the page caches of the resource, the record snapshot, spilled writes, durable read pages, path-class
+   records, decoded projections and page-skip marks, remove diff files, truncate the derived indexes.
+   `FileChannelWriter.truncateTo` forgets what it knows of removed revision records even if a file operation fails.
+5. A step that fails is logged and leaves the marker, so that the next admitted writer removes what is left; the call returns.
+   An `Error` still propagates, after all steps have run.
+
+Not changed: a reader that is open or being opened at a removed revision is neither refused nor waited for, so it can
+still fill the caches after step 4 (finding 1). The records of the revisions file are written as before (finding 4).
+
 ## Not covered
 
 - Two beacons torn by the same power failure, damaged bytes under an intact checksum, a device that ignores a force.
@@ -92,7 +133,8 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
   half way (H7).
 - The index catalogue, difference files, post-commit hooks and the derived indexes; removal, rename and
   replacement of a resource; history pruning.
-- A thread that dies in the middle of a hardening or of a serialization. The models lose a thread before it takes its task.
+- Traces of a thread that dies inside its work. The models have the case; on the code side it is tested by
+  `BackgroundCommitTest`, `BackgroundCommitFailureConformanceTest` and `FlushSerializerLossTest`.
 
 ## Decisions
 
@@ -105,9 +147,9 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
   is not covered by any result here.
 - **Finding 1 is reported although TXN-404 names the missing fence of readers.** The gap says that readers are
   not refused; it does not say that the store then keeps wrong content. The other way would be a line in the gap.
-- **No lesson, postmortem or changelog entry.** They belong to each repair, which knows the cause it removed.
-
-No product code changed, so no allocation, work or format budget is affected.
+- **No lesson, postmortem or changelog entry for an open finding.** They belong to each repair, which knows the cause it removed.
+- **The faulty configurations stay** (`MC_hunt_start_fails*`, `MC_live_*`). They show that the models still find the
+  repaired faults. The price: they describe code that no longer exists.
 
 ## Run it again
 
@@ -120,6 +162,6 @@ docs/model-checking/harness/check-traces.sh           # the recorded executions
 
 SIRIX_MODEL_TRACES="$(mktemp -d)" ./gradlew :sirix-core:test --tests '*ModelTraceTest'
 SIRIX_OPEN_FAULTS=true ./gradlew :sirix-core:test --tests '*TruncationAgainstOpeningReaderTest' \
-  --tests '*CommitThreadLossTest' --tests '*InterruptedTruncationFrontierTest' \
+  --tests '*InterruptedTruncationFrontierTest' \
   --tests '*RevisionRecordsAfterFailedForceTest' --tests '*ParallelBulkImportAutoCommitTest'
 ```

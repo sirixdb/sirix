@@ -10,17 +10,18 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 | Model | Written by | Traces | Actions taken | Read from the code after each event |
 |---|---|---|---|---|
 | `commit` | `CommitModelTraceTest` | 28 | 42 of 42 | both beacons, the ring in both slots, every record and every root page, once as a process sees the files and once as the device holds them; the marker; the head |
-| `pipeline` | `PipelineModelTraceTest` | 5 | 16 of 18 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
+| `pipeline` | `PipelineModelTraceTest` | 7 | 22 of 24 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
 | `truncate` | `TruncateModelTraceTest` | 5 | 13 of 13 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
 | `publication` | `PublicationModelTraceTest` | 3 | 17 of 17 | the newest beacon, the head, the revision a reader got; a second real process |
-| `flush` | `FlushModelTraceTest` | 5 | 15 of 15 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
+| `flush` | `FlushModelTraceTest` | 6 | 17 of 18 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
 
 Not taken: `SecondSubmit` and `SecondWait` of the pipeline, a second writer that commits in the
 background over a pool with a lost thread. `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`
-reproduces that case on the real code, but it hangs and so writes no trace.
+runs that case on the real code. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
+one of three places, and the recorded executions took the other two.
 
 Left out of the count: the steps of proposed repairs (`RecoverRecords`, `TruncAlign`,
-`TruncAlignForce`, `Help`), which have no code, and `Finished`.
+`TruncAlignForce`), which have no code, and `Finished`.
 
 ## What the injected faults are
 
@@ -30,6 +31,8 @@ Left out of the count: the steps of proposed repairs (`RecoverRecords`, `TruncAl
 - **Failed force or write:** the channel of the writer throws in place of the call.
 - **Lost thread:** the thread factory of the pool throws `OutOfMemoryError`, or returns a thread that ends
   at once. These cases run in their own JVM.
+- **Thread that stands still:** a hook of the commit, or the byte handler of the resource, waits until the
+  waiting call has given the thread up and a close was refused.
 
 ## What the traces corrected
 

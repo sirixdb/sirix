@@ -125,6 +125,10 @@ like every helper and waits only for helpers that are inside the pass. A paralle
 thread that runs out of memory while it records its task's failure leaves the task unfinished, and the terminal
 operation waits for it forever.
 
+The flush of `KEEP_OPEN_ASYNC_FLUSH` uses the same pass for each window of pages that its serializers encode in advance
+([TXN-708](../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)): the thread that
+writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken.
+
 Choices that could be made differently:
 
 | Choice | Price of the other one |
@@ -132,6 +136,7 @@ Choices that could be made differently:
 | The caller runs a task that no thread has started, and the commit succeeds. | Reporting an error instead would end a healthy writer and lose the revision because a pool was busy. |
 | The stall time is 120 s, for each step (`sirix.commit.stallTimeoutMillis`). | A shorter one takes a slow disk for a dead one and forces a reopen; none is the wait without end. |
 | A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
+| The thread that writes a flush encodes pages as well, whenever it would wait. | Encoding only when no serializer has begun keeps the number of encoding threads at the size of the pool, but leaves the pages of a serializer that is slow to start to nobody. |
 | A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
 
 ### What an ordinary operation costs

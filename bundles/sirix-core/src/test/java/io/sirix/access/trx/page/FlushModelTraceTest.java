@@ -1,12 +1,14 @@
 package io.sirix.access.trx.page;
 
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
 import io.sirix.io.fault.ModelTrace;
+import io.sirix.io.fault.ObservedHandler;
 import io.sirix.io.fault.OwnJvm;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -25,6 +27,7 @@ import java.util.concurrent.ForkJoinPool.ForkJoinWorkerThreadFactory;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Writes the traces against which {@code docs/model-checking/flush/Flush.tla} is checked: the
@@ -38,10 +41,11 @@ final class FlushModelTraceTest {
   private static final int EPOCHS = 3;
 
   @ParameterizedTest
-  @ValueSource(strings = {"ordinary", "coordinator-fails", "write-fails", "serializer-dies", "serializer-dies-helped"})
+  @ValueSource(strings = {"ordinary", "coordinator-fails", "write-fails", "serializer-dies", "serializer-dies-helped",
+      "serializer-stands"})
   void trace(final String name, @TempDir final Path root) throws Exception {
     OwnJvm.run(root, 60,
-        OwnJvm.command(Child.class, List.of("-Dsirix.asyncFlush.stallTimeoutMillis=" + (name.equals("serializer-dies")
+        OwnJvm.command(Child.class, List.of("-Dsirix.asyncFlush.stallTimeoutMillis=" + (name.equals("serializer-stands")
             ? 1_500
             : 20_000), "-Dsirix.asyncFlush.parallelism=2"), name, root.toRealPath().resolve("db").toString()));
   }
@@ -54,6 +58,10 @@ final class FlushModelTraceTest {
     private static volatile NodeStorageEngineWriter writer;
 
     private static final CountDownLatch DEAD = new CountDownLatch(1);
+
+    private static final AtomicBoolean STANDS = new AtomicBoolean();
+
+    private static final CountDownLatch RELEASE = new CountDownLatch(1);
 
     private Child() {}
 
@@ -79,8 +87,11 @@ final class FlushModelTraceTest {
     public static void main(final String[] arguments) throws Exception {
       final String name = arguments[0];
       final Path store = Path.of(arguments[1]);
-      FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
-      if (name.startsWith("serializer")) {
+      FaultedStore.create(store, Flavor.JSON,
+          ResourceConfiguration.newBuilder(FaultedStore.RESOURCE)
+                               .storageType(StorageType.FILE_CHANNEL)
+                               .byteHandlerPipeline(ObservedHandler.pipeline()));
+      if (name.startsWith("serializer-dies")) {
         firstSerializerDies();
       } else if (name.equals("coordinator-fails")) {
         firstCoordinatorFails();
@@ -110,6 +121,9 @@ final class FlushModelTraceTest {
       }
       try (final var database = Databases.openJsonDatabase(store);
           final var session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+        if (name.equals("serializer-stands")) {
+          ObservedHandler.observe(session, Child::firstSerializerStands);
+        }
         final JsonNodeTrx transaction = session.beginNodeTrx(2_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
         try {
           transaction.moveToDocumentRoot();
@@ -124,25 +138,46 @@ final class FlushModelTraceTest {
           emit("Reported");
         }
         end(transaction);
+        if (!transaction.isClosed()) {
+          emit("GoesOn");
+          RELEASE.countDown();
+          while (!transaction.isClosed()) {
+            TimeUnit.MILLISECONDS.sleep(20);
+            quietly(transaction::rollback);
+            quietly(transaction::close);
+          }
+          emit("Ended");
+        }
         ModelTrace.write("flush", name, EVENTS);
         Runtime.getRuntime().halt(0);
       }
     }
 
     private static void end(final JsonNodeTrx transaction) {
-      try {
-        transaction.rollback();
-      } catch (final RuntimeException | Error refused) {
-        System.out.println("rollback: " + refused);
-      }
-      try {
-        transaction.close();
-      } catch (final RuntimeException | Error refused) {
-        System.out.println("close: " + refused);
-      }
+      quietly(transaction::rollback);
+      quietly(transaction::close);
       emit(transaction.isClosed()
           ? "Ended"
           : "EndRefused");
+    }
+
+    private static void quietly(final Runnable call) {
+      try {
+        call.run();
+      } catch (final RuntimeException | Error refused) {
+        System.out.println("refused: " + refused);
+      }
+    }
+
+    private static void firstSerializerStands() {
+      if (Thread.currentThread() instanceof ForkJoinWorkerThread && STANDS.compareAndSet(false, true)) {
+        emit("Stands");
+        try {
+          RELEASE.await();
+        } catch (final InterruptedException interrupted) {
+          throw new IllegalStateException(interrupted);
+        }
+      }
     }
 
     private static Object pool(final String field) throws ReflectiveOperationException {

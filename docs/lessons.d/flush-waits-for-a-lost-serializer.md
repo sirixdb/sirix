@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| A limit on one wait hid the wait behind it. The writer gave up on the thread that writes its flush after a time, but that thread waited without a limit for a pool that had lost its thread, so the writer could never free its pages and close ([write-up](postmortems/flush-waits-for-a-lost-serializer.md)). | Follow a wait to the end of its chain: for each thread that is waited for, name what it waits for itself. Work given to a pool is taken back by the thread that needs it; only a thread that is already inside is waited for. A repair of one such wait looks for the others of the same kind before it is finished. | Lose the thread at each link (not started, dead before its work, standing still inside) and require that the close succeeds and the next writer is admitted, not only that the call returns. |
