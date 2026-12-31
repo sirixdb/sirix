@@ -172,7 +172,9 @@ class KotlinJsonStreamingShredder(
                 try { internalTrx.setBulkInsertion(false) } catch (_: Exception) {}
                 // Nobody receives any more. The parser pauses the request at a full channel, and a client that
                 // sends its whole body before it reads would never see the answer; a closed one takes the rest.
+                // A parser that is paused already would stop the request again at the next buffer.
                 channel.close(e)
+                resumeProducer()
                 throw e
             }
         }.onSuccess {
