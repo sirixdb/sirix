@@ -1,6 +1,7 @@
 package io.sirix.service.xml.shredder;
 
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
 import org.xml.sax.Attributes;
 import org.xml.sax.InputSource;
@@ -14,7 +15,6 @@ import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.parsers.SAXParserFactory;
 import javax.xml.stream.XMLStreamException;
 import java.io.IOException;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -137,12 +137,14 @@ final class DocumentTypeDeclarations {
 
     private boolean modelDeclared;
 
-    DeclaredAttribute[] attributes = NO_ATTRIBUTES;
+    private DeclaredAttribute[] attributes = NO_ATTRIBUTES;
 
-    int attributeCount;
+    private int attributeCount;
 
-    /** The number of attributes with a default value. */
-    int defaults;
+    /** The attributes with a default value, in the order of their declarations. */
+    DeclaredAttribute[] defaults = NO_ATTRIBUTES;
+
+    int defaultCount;
 
     private DeclaredElement(final String prefix, final @Nullable DeclaredElement next) {
       this.prefix = prefix;
@@ -168,14 +170,14 @@ final class DocumentTypeDeclarations {
             + " attributes for the element '" + element + "'.");
       }
       if (attribute.defaultValue != null) {
-        if (++defaults > MAXIMUM_DEFAULTS) {
+        if (defaultCount == MAXIMUM_DEFAULTS) {
           throw new SAXException("The document type definition declares more than " + MAXIMUM_DEFAULTS
               + " attributes with a default value for the element '" + element + "'.");
         }
+        defaults = ObjectArrays.grow(defaults, defaultCount + 1);
+        defaults[defaultCount++] = attribute;
       }
-      if (attributeCount == attributes.length) {
-        attributes = Arrays.copyOf(attributes, Math.max(4, 2 * attributeCount));
-      }
+      attributes = ObjectArrays.grow(attributes, attributeCount + 1);
       attributes[attributeCount++] = attribute;
     }
   }
@@ -212,7 +214,7 @@ final class DocumentTypeDeclarations {
       scan.parser = parser;
       parser.parse(document);
     } catch (final EndOfDeclarations _) {
-      return scan.declarations;
+      // Everything that decides the content has been read.
     } catch (final SAXException | IOException | ParserConfigurationException failure) {
       throw new XMLStreamException(failure.getMessage(), failure);
     }

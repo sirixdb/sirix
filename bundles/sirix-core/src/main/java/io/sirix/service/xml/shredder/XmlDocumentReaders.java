@@ -10,7 +10,7 @@ import javax.xml.stream.XMLResolver;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 import java.io.BufferedInputStream;
-import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.FilterReader;
 import java.io.IOException;
@@ -83,9 +83,10 @@ public final class XmlDocumentReaders {
   }
 
   private static XMLStreamReader open(final Reader document) throws XMLStreamException {
-    final Reader characters = document.markSupported()
+    // The mark of another reader may allocate its whole limit at once.
+    final Reader characters = document instanceof StringReader
         ? document
-        : new BufferedReader(document, BUFFER_SIZE);
+        : new PrologReader(document);
     try {
       characters.mark(WHOLE_PROLOG);
       final boolean marked = characters.read() == BYTE_ORDER_MARK;
@@ -113,7 +114,7 @@ public final class XmlDocumentReaders {
 
   private static XMLStreamReader open(final InputStream document, final @Nullable String encoding)
       throws XMLStreamException {
-    final InputStream bytes = document.markSupported()
+    final InputStream bytes = document instanceof ByteArrayInputStream
         ? document
         : new BufferedInputStream(document, BUFFER_SIZE);
     try {

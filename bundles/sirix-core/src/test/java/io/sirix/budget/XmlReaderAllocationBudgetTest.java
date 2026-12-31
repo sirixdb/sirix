@@ -1,15 +1,19 @@
 package io.sirix.budget;
 
 import com.sun.management.ThreadMXBean;
+import io.sirix.service.xml.shredder.XmlDocumentReaders;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.xml.sax.InputSource;
 
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.StringReader;
@@ -50,6 +54,15 @@ final class XmlReaderAllocationBudgetTest {
         XmlShredder::createStringReader);
     assertNoDearer(document -> plain().createXMLEventReader(bytes(document)),
         document -> XmlShredder.createStreamReader(bytes(document)));
+    // Sources of a program: until 2026-12-31 a mark on such a reader allocated 4 GiB for a document.
+    assertNoDearer(document -> plain().createXMLEventReader(new BufferedReader(new StringReader(document))),
+        document -> opened(new InputSource(new BufferedReader(new StringReader(document)))));
+    assertNoDearer(document -> plain().createXMLEventReader(new BufferedInputStream(bytes(document))),
+        document -> opened(new InputSource(new BufferedInputStream(bytes(document)))));
+  }
+
+  private static XMLEventReader opened(final InputSource source) throws XMLStreamException {
+    return XMLInputFactory.newDefaultFactory().createXMLEventReader(XmlDocumentReaders.open(source));
   }
 
   private static void assertNoDearer(final Opener before, final Opener now) throws XMLStreamException {

@@ -3,6 +3,7 @@ package io.sirix.service.xml.shredder;
 import io.sirix.service.xml.shredder.DocumentTypeDeclarations.DeclaredAttribute;
 import io.sirix.service.xml.shredder.DocumentTypeDeclarations.DeclaredElement;
 import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import org.jspecify.annotations.Nullable;
 
 import javax.xml.XMLConstants;
@@ -114,9 +115,7 @@ final class DeclaredContentReader extends StreamReaderDelegate {
     while (written > 0 && !super.isAttributeSpecified(written - 1)) {
       written--;
     }
-    if (written > declaredTypes.length) {
-      declaredTypes = new DeclaredAttribute[Math.max(written, 2 * declaredTypes.length)];
-    }
+    declaredTypes = ObjectArrays.grow(declaredTypes, written, 0);
     if (element == null) {
       Arrays.fill(declaredTypes, 0, written, null);
       return;
@@ -130,9 +129,7 @@ final class DeclaredContentReader extends StreamReaderDelegate {
       }
     }
     refuseChangedBindings(element);
-    if (element.defaults > 0) {
-      supplyAttributes(element);
-    }
+    supplyAttributes(element);
   }
 
   /** The parser binds a prefix to the characters that are written, whatever their declared type. */
@@ -163,11 +160,8 @@ final class DeclaredContentReader extends StreamReaderDelegate {
   }
 
   private void supplyAttributes(final DeclaredElement element) throws XMLStreamException {
-    for (int i = 0; i < element.attributeCount; i++) {
-      final DeclaredAttribute attribute = element.attributes[i];
-      if (attribute.defaultValue == null) {
-        continue;
-      }
+    for (int i = 0; i < element.defaultCount; i++) {
+      final DeclaredAttribute attribute = element.defaults[i];
       if (attribute.isNamespaceDeclaration()) {
         refuseUnlessBound(attribute);
       } else if (!isWritten(attribute)) {

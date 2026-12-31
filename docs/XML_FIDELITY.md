@@ -145,7 +145,18 @@ text allocates 1,760 bytes for its events before and after, to the byte; through
 document allocates 23 KB instead of 29 KB, through the store functions 19 KB instead of 31 KB.
 `XmlReaderAllocationBudgetTest` and `XmlDocumentParserAllocationBudgetTest` hold these figures. A
 document with a definition is read twice as far as the definition goes: a second parser of the JDK
-reports the declarations, because the first one supplies defaults unreliably.
+reports the declarations, because the first one supplies defaults unreliably. The characters before the
+root element are kept for that, and nothing else of a document.
+
+Bytes allocated for the events of a document without a definition, by the kind of its source, against
+the parser of the JDK that ignores definitions, as `XmlShredder` configured it before:
+
+| Source | empty document, before | now | one more element, before | now |
+|---|---|---|---|---|
+| string | 25,232 | 23,048 | 1,760 | 1,760 |
+| bytes | 25,480 | 23,296 | 1,785 | 1,785 |
+| `BufferedReader` of a program | 41,680 | 40,616 | 1,760 | 1,760 |
+| `BufferedInputStream` of a program | 33,728 | 32,144 | 1,785 | 1,785 |
 
 ### Choices, and the price of the other ones
 

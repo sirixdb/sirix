@@ -1431,15 +1431,19 @@ tests = ["io.sirix.cli.commands.XmlContentCommandTest"]
 # JAPI-320: the readers of XML documents are tested through the ways that use them.
 [[association]]
 class = "io.sirix.service.xml.shredder.XmlDocumentReaders"
-tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+tests = ["io.sirix.service.xml.content.XmlDocumentReadersTest", "io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+
+[[association]]
+class = "io.sirix.service.xml.shredder.PrologReader"
+tests = ["io.sirix.service.xml.shredder.PrologReaderTest", "io.sirix.service.xml.content.XmlDocumentReadersTest"]
 
 [[association]]
 class = "io.sirix.service.xml.shredder.DeclaredContentReader"
-tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+tests = ["io.sirix.service.xml.content.XmlDocumentReadersTest", "io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
 
 [[association]]
 class = "io.sirix.service.xml.shredder.DocumentTypeDeclarations"
-tests = ["io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
+tests = ["io.sirix.service.xml.content.XmlDocumentReadersTest", "io.sirix.service.xml.content.XmlDocumentTypeTest", "io.sirix.service.xml.content.XmlLoadContentTest"]
 
 [[association]]
 class = "io.sirix.service.xml.shredder.XmlShredder"
