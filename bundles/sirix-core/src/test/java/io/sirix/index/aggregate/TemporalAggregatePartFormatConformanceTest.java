@@ -618,7 +618,8 @@ final class TemporalAggregatePartFormatConformanceTest {
     final byte[] head = hex(HexFormat.of()
                                      .formatHex(TemporalAggregatePartImage.header(1, 8, 1,
                                          List.of(0, 0, 0, 0, 0, 31, 1, 0), numbers(1, 1, 1L << 33, 0, 2, 0, 1, 0, 0)))
-        // Links in bits 0 and 1, the start 0 in bits 2 to 35, the size in bits 36 to 66, the table from bit 67.
+        // Links in bits 0 and 1, the start 0 in bits 2 to 35, the size in bits 36 to 66, the table from bit
+        // 67.
         + "00000000" + "10000000" + "04");
     final long table = (head.length - 9) * 8L + 67;
     final long last = table + (1L << 30);

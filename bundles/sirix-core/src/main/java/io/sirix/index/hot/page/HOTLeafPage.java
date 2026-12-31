@@ -5172,8 +5172,8 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
 
   /**
    * Last reference this page was cached under, {@code null} after its mapping was removed, and
-   * {@link #NEVER_CACHED} before the first admission. Volatile: written by the caching thread, read by
-   * the transaction tearing down its page containers, with no lock between them.
+   * {@link #NEVER_CACHED} before the first admission. Volatile: written by the caching thread, read
+   * by the transaction tearing down its page containers, with no lock between them.
    */
   private volatile PageReference lastCacheKey = NEVER_CACHED;
 

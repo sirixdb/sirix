@@ -409,8 +409,8 @@ final class TemporalAggregateCatchUpWorkBudgetTest {
         writer.setNumberValue(2);
         writer.commit();
       }
-      assertEquals(1, Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource())
-                             .maintainedRevision());
+      assertEquals(1,
+          Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource()).maintainedRevision());
       Databases.clearGlobalCaches();
       ProjectionIndexCatalog.clearCache();
       ProjectionIndexRegistry.clear();
