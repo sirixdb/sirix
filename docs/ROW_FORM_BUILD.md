@@ -1720,30 +1720,35 @@ mutant after the other, on compiled classes. Lines beside the open ones are coun
 | `AbstractNodeReadOnlyTrx`, `AbstractResourceSession` | 41 | 31 | 10 | | |
 | `NodeStorageEngineReader` and its forwarding classes | 50 | 44 | 5 | 1 | |
 | `JsonNodeReadOnlyTrxImpl` | 35 | 33 | 1 | 1 | |
-| `KeyValueLeafPage` | 47 | 26 | 16 | 5 | |
-| `PageKind` | 35 | 17 | 14 | | 4 |
-| node views, `VersioningType`, the classes of `page.row` | 73 | 57 | 16 | | |
+| `KeyValueLeafPage` | 38 | 17 | 16 | 5 | |
+| `PageKind` | 44 | 26 | 14 | | 4 |
+| node views, `VersioningType`, the classes of `page.row` | 57 | 46 | 11 | | |
 | `FileChannelWriter` | 8 | 6 | | | 2 |
-| `NodeStorageEngineWriter` | WRITERROW |
+| `NodeStorageEngineWriter` | 29 | | 27 | 1 | 1 |
+| **all** | **302** | **203** | **84** | **8** | **7** |
 
-"Found by hand" means that a test failed with the mutant in place, and passes without it. Of those tests about half were there and only not named to the run; the others are new. Five of the six
-new entries' mutants return the constant that the method returns anyway.
+"Found by hand" means that a test failed with the mutant in place, and passes without it. Of those tests about half were there and only not named to the run; the others are new. Five of the seven
+new entries are for mutants that return the constant which the method returns anyway; one is for a boundary that a single number reaches, and one for a check of the data file that another one precedes.
+Nothing is open.
 
 What the work showed about the code:
 
 - **One defect.** A new cursor did not take over the page of rows it stands on, and its first move looked the page up once more
   ([write-up](postmortems/new-cursor-beside-its-row.md)). Two conditions that nothing decided led to it: the branch was dead.
 - Needless code, now gone: a page of rows had a way of its own to count and to list its slots, which gave what the way of every page gives; a record beside the heap was asked for in the heap too;
-  the reader asked a page twice whether it still has its records; the page that a chain of fragments begins with was compared inside the loop, behind a condition; and the read of several pages opened
-  rows at two places.
+  the reader asked a page twice whether it still has its records; the page that a chain of fragments begins with was compared inside the loop, behind a condition; the read of several pages opened
+  rows at two places; and the commit cleared the page of the reference of a spilled page, which never has one, for a writer reads such a page beside its reference.
+- A buffer of a cursor for texts grew by a rule with two sides, of which one never counted. It grows to the next power of two now.
 - Everything else was right, but no test held it: that the regions of a slotted page stay with it, that the numbers of a path are a column for each type in the bound, that an entry of a history leaves no
-  overflow page behind, that columns of another page are refused, that a process forgets the shapes of what it cuts off.
+  overflow page behind, that columns of another page are refused, that a process forgets the shapes of what it cuts off, that a commit copies the image of a spilled page whose shapes the
+  table has.
 
 What it showed about the tools:
 
 - Shrinking of jqwik is off in a run of PIT. A property that fails under a mutant shrank for minutes, and the mutant counted as found by the time limit.
 - PIT ends a process whose heap is nearly full and counts the mutant as found. `SpilledRowPagesConformanceTest` fills the table of shapes, so nothing that it says there is taken: the writer's
   mutants were tried by hand.
+- Some tests ask for a property that the build sets (`-Dsirix.codecBakeoff.probeInterval=1` for the identity of stores that were spilled). They are not in a run of PIT, and were run by hand.
 - A name of a class that does not exist is no fault for PIT. `KeyValueLeafTest.java` holds `KeyValueLeafPageTest`, and a list with the name of the file left the whole class without a test.
 
 ## Timing it

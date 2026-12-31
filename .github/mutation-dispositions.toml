@@ -5082,3 +5082,14 @@ description = "replaced boolean return with true for io/sirix/io/filechannel/Fil
 kind = "equivalent"
 checked_at = "6ed85aa38e7b8528ca5e030767ff1450a277dbe0"
 justification = """The mutant returns true where the method returns the constant true: the same program."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineWriter"
+method = "encodeSpilledPage"
+descriptor = "(Lio/sirix/access/ResourceConfiguration;Lio/sirix/page/PageReference;Lio/sirix/page/KeyValueLeafPage;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [22]
+description = "removed call to io/sirix/access/trx/page/NodeStorageEngineWriter::requireNoSpillKeys"
+kind = "equivalent"
+checked_at = "74eef772e2fbfadbee32f24c0dc248fe10fb526f"
+justification = """The only caller, materializeSpilledPage, looks at the same fragment keys of the same reference first and throws for a spill key. Between the two checks nobody changes this list: only combining for a modification does, and the page is read back for a rewrite. So the second check never throws. It stays as a guard of the data file."""
