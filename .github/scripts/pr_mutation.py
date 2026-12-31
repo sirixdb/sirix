@@ -135,7 +135,28 @@ SUMMARY_MUTANT_LIMIT = 100
 PART_LINES = 400
 # Modules whose mutants cost more: every test of the REST module sends HTTP requests.
 MODULE_PART_LINES = {'sirix-rest-api': 200}
-PART_LIMIT = 64
+# Sources whose mutants cost more than their module's: nearly every test covers them, or their
+# mutants loop until the time of a test runs out. One of their lines counts as this many lines
+# when the parts are sized, so their parts hold fewer lines.
+SOURCE_LINE_WEIGHT = {'sirix-core': {
+    'src/main/java/io/sirix/index/changelog/ChangeLogStorage.java': 2,
+    'src/main/java/io/sirix/index/hot/AbstractHOTIndexReader.java': 2,
+    'src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java': 2,
+    'src/main/java/io/sirix/index/hot/page/HOTLeafBody.java': 8,
+    'src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java': 2,
+    'src/main/java/io/sirix/index/hot/page/HOTLeafPage.java': 2,
+    'src/main/java/io/sirix/io/SegmentXxh3.java': 2,
+    'src/main/java/io/sirix/io/TextFileChecksum.java': 2,
+    'src/main/java/io/sirix/page/KeyValueLeafPage.java': 8,
+    'src/main/java/io/sirix/page/NodeHistoryEncoder.java': 2,
+    'src/main/java/io/sirix/page/NodeHistoryJoiner.java': 8,
+    'src/main/java/io/sirix/page/NodeHistoryLanes.java': 8,
+    'src/main/java/io/sirix/page/OverflowReferences.java': 8,
+    'src/main/java/io/sirix/page/PageFragmentKeyImpl.java': 8,
+    'src/main/java/io/sirix/page/PageKind.java': 8,
+    'src/main/java/io/sirix/page/ReferenceBlock.java': 2,
+}}
+PART_LIMIT = 128
 PART_FILE = 'part.json'
 # The mutation jobs, by artifact name, and the modules each analyses (CONV-204).
 LANES = {'pr-mutation': {'skip': ('sirix-rest-api',)},
@@ -1663,8 +1684,9 @@ def format_summary(results, dispositions=None, associations=None, partition=None
                       'other mutation job; the pull request needs both verdicts (CONV-204).', ''])
     if division is not None:
         lines.extend([f"The analysis was divided into {division['parts']} parts of at most "
-                      f"{division['lines']} changed lines (CONV-207); a module can appear once per "
-                      f"part, and this verdict covers all of them.", ''])
+                      f"{division['lines']} changed lines (CONV-207), a line of a source with "
+                      f"costly mutants counted as several; a module can appear once per part, and "
+                      f"this verdict covers all of them.", ''])
     lines.extend(format_dispositions(dispositions, associations))
     lines.extend(format_comment_only(comment_only or {}))
     lines.extend(format_not_built(not_built))
@@ -2255,13 +2277,42 @@ def run(root, output, seconds, blocking, only=(), skip=()):
     return int(blocking and not clean)
 
 
-def divide(selected, changed, size=None, limit=PART_LIMIT):
+def line_weight(module, source):
+    """How many lines one changed line of a source counts as when the parts are sized (CONV-207)."""
+    return SOURCE_LINE_WEIGHT.get(module, {}).get(source, 1)
+
+
+def slices(numbers, weights, size):
+    """Contiguous ranges of `numbers` whose weights are balanced, each of about `size` at most.
+
+    The ranges differ by less than the heaviest line. Contiguous, balanced ranges keep classes
+    together instead of instrumenting nearly the entire change for each round-robin share.
+    """
+    total = sum(weights)
+    count = min(len(numbers), -(-total // size))
+    width, extra = divmod(total, count)
+    ranges, start, reached = [], 0, 0
+    for part in range(1, count + 1):
+        target = part * width + min(part, extra)
+        reached += weights[start]
+        end = start + 1
+        # A range ends where its share is reached, and leaves a line for each range behind it.
+        while end < len(numbers) - (count - part) and reached < target:
+            reached += weights[end]
+            end += 1
+        ranges.append(numbers[start:end])
+        start = end
+    return ranges
+
+
+def divide(selected, changed, size=None, limit=PART_LIMIT, weight=line_weight):
     """The parts of one mutation job: [{module: {source: lines}}] and the lines a part may hold.
 
     CONV-207: a module above `size` lines is dealt out over parts of its own, smaller modules are
-    packed whole, and `size` grows only as far as `limit` parts require. A pure function of the
-    selection, because every job of the lane computes it for itself; so is the default of `size`,
-    the smallest number of lines any selected module allows.
+    packed whole, and `size` grows only as far as `limit` parts require. A line of a source that
+    `weight` names counts as several. A pure function of the selection, because every job of the
+    lane computes it for itself; so is the default of `size`, the smallest number of lines any
+    selected module allows.
     """
     if size is None:
         size = min((MODULE_PART_LINES.get(module, PART_LINES) for module in selected),
@@ -2270,23 +2321,20 @@ def divide(selected, changed, size=None, limit=PART_LIMIT):
         raise ValueError('A part needs at least one line, and a job at least one part')
     lines = {module: [(source, number) for source in sorted(selected[module])
                       for number in sorted(changed[module][source])] for module in sorted(selected)}
-    size = max(size, -(-sum(map(len, lines.values())) // limit))
+    weights = {module: [weight(module, source) for source, _ in numbers]
+               for module, numbers in lines.items()}
+    if any(type(value) is not int or value < 1 for values in weights.values() for value in values):
+        raise ValueError('A line counts as a whole number of lines, one at least')
+    totals = {module: sum(values) for module, values in weights.items()}
+    size = max(size, -(-sum(totals.values()) // limit))
     while True:
         divided, packed = [], []
         for module, numbers in lines.items():
-            if len(numbers) > size:
-                count = -(-len(numbers) // size)
-                # Contiguous, balanced ranges keep classes together instead of instrumenting
-                # nearly the entire change for each round-robin share.
-                width, extra = divmod(len(numbers), count)
-                start = 0
-                for part in range(count):
-                    end = start + width + (part < extra)
-                    divided.append({module: numbers[start:end]})
-                    start = end
+            if totals[module] > size:
+                divided.extend({module: part} for part in slices(numbers, weights[module], size))
                 continue
             for part in packed:
-                if sum(map(len, part.values())) + len(numbers) <= size:
+                if sum(totals[other] for other in part) + totals[module] <= size:
                     part[module] = numbers
                     break
             else:

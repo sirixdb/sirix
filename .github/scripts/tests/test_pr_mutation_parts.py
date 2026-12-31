@@ -38,6 +38,10 @@ def flat(part):
             for source, lines in sources.items() for line in lines]
 
 
+def EIGHT_FOR_A(module, source):
+    return 8 if source == 'A' else 1
+
+
 # @Verifies("CONV-207")
 class DivisionTest(unittest.TestCase):
     """The requirement's rules 1 to 3 on the changes that decide them."""
@@ -80,11 +84,69 @@ class DivisionTest(unittest.TestCase):
         self.assertEqual((len(parts), size), (43, 400))
         self.assertTrue(all(len(flat(part)) <= 400 for part in parts))
 
-    def test_the_sixty_fourth_part_is_the_last_and_the_parts_grow_instead(self):
-        self.assertEqual([len(self.divide({CORE: {'A': count}})[0]) for count in (25600, 25601)],
-                         [64, 64])
-        parts, size = self.divide({CORE: {'A': 30001}})
-        self.assertEqual((len(parts), size), (64, 469))
+    def test_the_128th_part_is_the_last_and_the_parts_grow_instead(self):
+        self.assertEqual([len(self.divide({CORE: {'A': count}})[0]) for count in (51200, 51201)],
+                         [128, 128])
+        parts, size = self.divide({CORE: {'A': 60001}})
+        self.assertEqual((len(parts), size), (128, 469))
+
+    def test_a_line_of_a_costly_source_counts_as_several(self):
+        parts, size = mutation.divide(*selection({CORE: {'A': 100, 'B': 400}}), weight=EIGHT_FOR_A)
+        self.assertEqual(([len(flat(part)) for part in parts], size), ([50, 50, 400], 400))
+
+    def test_a_range_ends_inside_a_source_where_its_share_is_reached(self):
+        parts, _ = mutation.divide(*selection({CORE: {'A': 3, 'B': 500}}), weight=EIGHT_FOR_A)
+        self.assertEqual([{source: len(lines) for source, lines in part[CORE].items()}
+                          for part in parts], [{'A': 3, 'B': 238}, {'B': 262}])
+
+    def test_few_costly_lines_are_divided_like_many_usual_ones(self):
+        self.assertEqual(len(self.divide({CORE: {'A': 51}})[0]), 1)
+        parts, _ = mutation.divide(*selection({CORE: {'A': 51}}), weight=EIGHT_FOR_A)
+        self.assertEqual([len(flat(part)) for part in parts], [26, 25])
+
+    def test_small_modules_are_packed_by_what_their_lines_count_as(self):
+        sizes = {CORE: {'A': 30}, QUERY: {'B': 200}}
+        self.assertEqual(len(self.divide(sizes)[0]), 1)
+        parts, _ = mutation.divide(*selection(sizes), weight=EIGHT_FOR_A)
+        self.assertEqual([sorted(part) for part in parts], [[CORE], [QUERY]])
+
+    def test_no_part_is_empty_however_much_a_line_counts_as(self):
+        parts, _ = mutation.divide(*selection({CORE: {'A': 2}}), weight=lambda module, source: 1000)
+        self.assertEqual([len(flat(part)) for part in parts], [1, 1])
+        parts, _ = mutation.divide(*selection({CORE: {'A': 1, 'B': 1, 'C': 1}}), size=4,
+                                   weight=lambda module, source: 9 if source == 'A' else 1)
+        self.assertEqual([sorted(part[CORE]) for part in parts], [['A'], ['B'], ['C']])
+        # The lines that count for most come last: each range before them still leaves them a range.
+        parts, _ = mutation.divide(*selection({CORE: {'A': 2, 'B': 2}}), size=5,
+                                   weight=lambda module, source: 9 if source == 'B' else 1)
+        self.assertEqual([flat(part) for part in parts],
+                         [[(CORE, 'A', 1)], [(CORE, 'A', 2)], [(CORE, 'B', 1)], [(CORE, 'B', 2)]])
+
+    def test_the_ceiling_raises_the_size_by_what_the_lines_count_as(self):
+        parts, size = mutation.divide(*selection({CORE: {'A': 2}}), size=1, limit=2,
+                                      weight=lambda module, source: 9)
+        self.assertEqual(([len(flat(part)) for part in parts], size), ([1, 1], 9))
+
+    def test_the_costly_sources_of_the_core_get_parts_of_fifty_lines(self):
+        body = 'src/main/java/io/sirix/index/hot/page/HOTLeafBody.java'
+        parts, size = self.divide({CORE: {body: 1114}})
+        self.assertEqual((len(parts), size, max(len(flat(part)) for part in parts)), (23, 400, 49))
+        self.assertEqual(mutation.line_weight(CORE, body), 8)
+        self.assertEqual(mutation.line_weight(QUERY, body), 1)
+        self.assertEqual(mutation.line_weight(CORE, OTHER), 1)
+
+    def test_every_source_that_counts_as_several_lines_is_a_source_of_its_module(self):
+        root = Path(__file__).resolve().parents[3]
+        for module, sources in mutation.SOURCE_LINE_WEIGHT.items():
+            for source, weight in sources.items():
+                with self.subTest(source=source):
+                    self.assertTrue((root / 'bundles' / mutation.DIRECTORIES[module] / source).is_file())
+                    self.assertGreater(weight, 1)
+
+    def test_a_line_counts_as_a_whole_number_of_lines(self):
+        for weight in (0, -1, 1.5, True):
+            with self.subTest(weight=weight), self.assertRaises(ValueError):
+                mutation.divide(*selection({CORE: {'A': 1}}), weight=lambda module, source: weight)
 
     def test_each_part_names_only_its_sources_and_assigns_zero_line_sources_once(self):
         parts, _ = mutation.divide(*selection({CORE: {'A': 1, 'B': 2, 'C': 0}}), size=1)
@@ -129,6 +191,36 @@ class DivisionPropertyTest(unittest.TestCase):
             with patch.object(mutation, 'PART_LIMIT', limit):
                 self.assertGreater(len(mutation.divide(selected, changed, used - 1, 10 ** 9)[0]),
                                    limit)
+
+    @given(SIZES, st.dictionaries(st.sampled_from('ABCDE'), st.integers(1, 9)), st.integers(1, 50),
+           st.integers(1, 8))
+    def test_weighted_parts_are_a_partition_and_no_part_is_far_above_its_size(self, sizes, costs,
+                                                                               size, limit):
+        selected, changed = selection(sizes)
+
+        def weight(module, source):
+            return costs.get(source, 1)
+        parts, used = mutation.divide(selected, changed, size, limit, weight)
+        lines = [line for part in parts for line in flat(part)]
+        self.assertEqual(sorted(lines), sorted(flat(changed)))
+        self.assertEqual(len(lines), len(set(lines)))
+        self.assertLessEqual(len(parts), limit)
+        self.assertGreaterEqual(used, size)
+        self.assertEqual({module for part in parts for module in part}, set(selected))
+        heaviest = max(costs.values(), default=1)
+        for part in parts:
+            counted = sum(weight(module, source) for module, source, _ in flat(part))
+            # A range may pass its share by less than its last line, or be one line alone.
+            self.assertTrue(counted < used + heaviest or len(flat(part)) == 1, (counted, used))
+        for module, sources in changed.items():
+            total = sum(weight(module, source) * len(lines) for source, lines in sources.items())
+            shares = [part[module] for part in parts if module in part]
+            count = sum(map(len, sources.values()))
+            self.assertEqual(len(shares), max(1, min(count, math.ceil(total / used))))
+            self.assertTrue(all(any(share.values()) for share in shares) or count == 0)
+        # None of these sources is in the table: without a weight the division is the plain one.
+        self.assertEqual(mutation.divide(selected, changed, size, limit),
+                         mutation.divide(selected, changed, size, limit, lambda module, source: 1))
 
     @given(SIZES, st.randoms(use_true_random=False))
     def test_the_division_depends_on_the_selection_alone(self, sizes, random):
