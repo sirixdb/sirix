@@ -1474,6 +1474,19 @@ revision was equal to the model in both. The inputs were repaired, and the two r
 At `3b71c9272` seven of these processes ran once more with a limit of 12,000 bytes for the large values that stay in memory (MEM-204), so that they leave it all the time: 594 tests, none failed.
 Large values were given up 780,535 times and read again, and at the end no byte was charged that no page held.
 
+**With the final storage base**, on the code of `3e9c632fb`, with new seeds from 910001 on. No product code has changed since.
+
+| Histories | Processes | Tests | Failed |
+|---|---:|---:|---:|
+| `WholeFormatHistoryDifferentialTest`: every index kind, four versioning types | 10 | 160 | 0 |
+| `StoredHistoryDifferentialTest`, `StoredValueHistoryDifferentialTest`, `StoredXmlHistoryTest`, one of the processes with 300 records and 15 steps | 5 | 280 | 0 |
+| `StoredHistoryPowerLossTest`, three power losses for each history | 2 | 128 | 0 |
+| `RowScanValuesConformanceTest` with 12 histories: scans against the model | 1 | 4 | 0 |
+| `ModelHistoryConformanceTest`: each form of a page, 1 to 8 revisions to restore, power loss at every write | 12 | 2,316 | 0 |
+| The simulations of a crash that run only with `-Dsirix.crash.run=true`: `CrashRecoveryInjectionTest`, `PowerLossSimulationTest`, `FlushPowerLossSimulationTest`, `DescendantCountRecoveryConformanceTest`, `DerivedIndexCrashRecoveryTest` | 5 | 40 | 0 |
+
+Two tests of `DescendantCountRecoveryConformanceTest` were skipped: they wait for a step of the counts (TXN-906) that is planned and not built, on `main` too.
+
 ### Forms that a test chooses
 
 The histories run with the writer's own choice, and with the slotted form, the row form or a random one of both forced
@@ -1742,6 +1755,9 @@ mutant after the other, on compiled classes. Lines beside the open ones are coun
 "Found by hand" means that a test failed with the mutant in place, and passes without it. Of those tests about half were there and only not named to the run; the others are new. Five of the seven
 new entries are for mutants that return the constant which the method returns anyway; one is for a boundary that a single number reaches, and one for a check of the data file that another one precedes.
 Nothing is open.
+
+The merge of the final storage base changed how a row page writes and reads its references of overflow pages. Its new lines in `RowPageImage`, `OverflowReferences` and `RowFormChoice` have 66 mutants
+of their own: 64 were found by PIT and two in `RowPageImage.readKey` by hand, with the tests of refusals and of fused overflow pages. None is open.
 
 What the work showed about the code:
 
