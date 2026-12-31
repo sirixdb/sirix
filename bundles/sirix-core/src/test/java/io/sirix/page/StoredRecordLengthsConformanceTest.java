@@ -198,7 +198,9 @@ final class StoredRecordLengthsConformanceTest {
         page.set(ValueLayout.JAVA_LONG_UNALIGNED, offset, damaged);
       }
       // The bitmap of the slots that a version keeps from its predecessor names no records either.
-      PageLayout.markSlotPreserved(page, 0);
+      for (int slot = 8; slot < 64; slot++) {
+        PageLayout.markSlotPreserved(page, slot);
+      }
       assertDoesNotThrow(() -> StoredRecordLengths.requireInPage(page, PAGE_KEY));
     }
   }

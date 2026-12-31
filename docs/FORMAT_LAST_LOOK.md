@@ -3,7 +3,8 @@
 Base: `0e82d80411`, 31 December 2026. The question: what in the 1.0 bytes would have to stay for years
 although it is wrong, unnamed or closed to growth. The means: a reader written in Python from the
 specification, [`tools/format-reader/`](../tools/format-reader/README.md), and stores written by the
-engine. No product code was changed.
+engine. The first round changed no product code. The second repaired S1 and S2 in the engine, wrote the
+missing text and proposes a form for S3.
 
 **Answer.** The bytes themselves hold: every revision of every store read back equal, every byte of
 every file has a meaning, and I found no case where the engine gives a wrong answer from undamaged
@@ -22,6 +23,7 @@ written down nowhere but in the Java code.
 - [The text alone](#the-text-alone)
 - [The questions, structure by structure](#the-questions-structure-by-structure)
 - [Limits a user can reach](#limits-a-user-can-reach)
+- [Large files and large values](#large-files-and-large-values)
 - [S1 and S2, the repair](#s1-and-s2-the-repair)
 - [S4 to S6, the text](#s4-to-s6-the-text)
 - [S3, the proposal](#s3-the-proposal)
@@ -352,15 +354,62 @@ is what the engine did when I wrote such a value and put every checksum right.
 |---|---|---|---|
 | Revisions | 2^31 - 2 | FMT-247 | 520 |
 | Nodes | i64 keys; the trees have six levels of 1,024 at most | no | 2.1 million |
-| Length of a value | i32, and it is one page frame, so just below 2 GiB; less by what the engine can hold in one array | no | 64 MiB string |
+| Length of a value | i32, and it is one page frame, so just below 2 GiB; less by what the engine can hold in one array | no | string of 700 MiB |
 | Length of a name | i32 | no | 1,000,000 characters |
 | Distinct names and paths | i32 | no | 70,000 names |
-| Size of the data file | offsets are frames of 8 bytes in varints; no limit in the bytes | no | 75 MB |
+| Size of the data file | offsets are frames of 8 bytes in varints; no limit in the bytes | no | 38.7 GB, frame numbers above 32 bits |
 | Older fragments of a page | 255, whatever restore window is set | VER chapter | 320 commits with a window of 400, all four types equal |
 | Depth of a document | none in the bytes; the JSON parser refuses more than 255 | no | 100 |
 
 **Change:** one table in the FMT chapter. A user meets the length of a value first, and should read it
 there and not in an exception.
+
+## Large files and large values
+
+*Round 2. The driver and the stores are not in the repository; the reader is, and maps the data file since.*
+
+**A file beyond 32 bits.** One store, written by the engine: 3,000 small objects, one string that every revision replaces by 60 MiB of
+random text, and small changes of the objects before, between and at the end. An offset passes 32 bits at 4 GiB, a frame number
+(offset / 8, what the pages hold) only at 32 GiB. The file has 38,701,851,784 bytes and 624 revisions; 555 revision
+roots lie above 4 GiB, and 75 have a frame number above 32 bits.
+
+| Revision | What it reads | Reader against engine |
+|---|---|---|
+| 1 | 15 pages, all below 4 GiB | equal |
+| 71, the first behind 4 GiB | 16 pages, 4 above 4 GiB, 12 below | equal |
+| 619 to 624 | 16 to 30 pages, 5 to 23 with a frame number above 32 bits, the others below 4 GiB | equal, all six |
+| 617, a 60 MiB value above 32 GiB | 17 pages, 6 above 32 bits | read, both checksums right; the engine's text was not recorded |
+
+So one document takes pages from both ends of the file, and varints and hashes hold there. The engine read the same revisions
+in a new process.
+
+The disk allows 30 GB, so the space of old values in the middle was given back with `fallocate --punch-hole`. The offsets are real and
+were written by the engine; the revisions in the hole cannot be read any more, and the reader refuses them ("says 0 bytes").
+
+The disk was once full by accident, at revision 486: the commit ended in an `IOException`. The reader read revision 485 as the last one,
+and the engine opened the store there, went on, and wrote the remaining 139 revisions.
+
+**Values above 64 MiB.** One string in an array, one revision for each size:
+
+| Size | Text | Page frame, bytes | Engine | Reader, by SHA-256 |
+|---|---|---|---|---|
+| 65 MiB | random; repeating | 68,157,458 | equal | equal |
+| 128 MiB | random | 134,217,747 | equal | equal |
+| 200 MiB | random | 209,715,219 | equal | equal |
+| 255 MiB | random; repeating | 267,386,899 | equal | equal |
+| 256 MiB | random; repeating | 268,435,475 | equal | equal |
+| 257 MiB | repeating | 269,484,051 | equal | equal |
+| 260 MiB | random | 272,629,779 | equal | equal |
+| 300 MiB | repeating | 314,572,819 | equal | equal |
+| 700 MiB | random | 734,003,219 | equal | equal |
+
+All of them are stored without compression, also text that repeats every 16 bytes: a page as large as these is written as it is.
+So the limit of 268,435,456 bytes for a decoded block is never met by a value, and values above it can be read.
+
+The format does not end here, the memory does. 700 MiB took a heap of 10 GiB and 6 GiB for the engine's own allocator, on a machine of
+16 GB; with 3 GiB the allocator refused it by name. Larger values were not tried. With 5 GiB of heap, the revision with a value of 256 MiB or more was sometimes stored and the change list
+that is written after it was not: the engine logs *"is durably committed, but post-commit cleanup failed"* with an `OutOfMemoryError`, and
+`commit` returns. The revision is complete and right. That is not a matter of the format and nothing was changed.
 
 ## S1 and S2, the repair
 
@@ -380,6 +429,11 @@ load shows. A comparison at the decode is made once for as many reads as follow.
 
 **What failed before.** The new tests ran on the classes from before the change: 26 of the 40 fail, and in 11 of these nothing was
 thrown. A property of the largest path number fails as well, because it needs a method that did not exist.
+
+**Mutation lane** over the lines changed since the first step: 229 mutants. In the first run 46 survived, because the lane did not know the tests of the length
+check; they are associated now. The rest were missing tests and two small gaps of the check itself: a DeweyID length above 0 in a record without
+bytes, and a path of level 0, were accepted. In the last run 228 were detected and one survived, a loop over the slot bitmap that read one word too
+many; its test exists now and fails with that change made by hand. No disposition was added.
 
 **Cost.** Two stores of 4,000 records each (32,001 nodes in JSON, 28,001 in XML), each store written before the change and read
 by both versions. A point read moves to a random node and reads its value; a scan does the same in the order of the
@@ -605,7 +659,7 @@ only 6 % fewer bytes in the corpus.
 
 - The row form, beyond that slot 14 and page kind 22 are free for it in the base.
 - That a 1.0 *writer* refuses what a 1.1 wrote.
-- Values between 64 MiB and 2 GiB, more than 2.1 million nodes, files above 4 GB.
+- Values between 700 MiB and 2 GiB, more than 2.1 million nodes.
 - `operations-sha256` (G11); the hashes of nodes, which my reader reads and does not compute.
 - Power loss. The kills were of a process, so the system still wrote what it had.
 - Byte mutation of projections, aggregates, change logs and vector pages. Pages the driver did not
@@ -623,3 +677,8 @@ only 6 % fewer bytes in the corpus.
 | Two small members were added | lengthen existing members | changes the files of members others may have compared |
 | The test of the reader runs in the Python job of the CI, outside its coverage | leave it to be run by hand | it would stop working unnoticed |
 | K1 stays | refuse unknown region kinds | a later release would need a feature bit for each new column, though the old reader answers right without it |
+| Two members for the key columns of XML | only the name of an open gap | six forms that no XML store of the corpus showed |
+| The reader maps the data file | read it whole | a file has to fit in memory |
+| A path of level 0 is refused, and a DeweyID length in a record without bytes | accept both, as before | a wrong byte that no one names |
+
+The choices of S1 and S2 stand [there](#s1-and-s2-the-repair), those of S3 [in the proposal](#s3-the-proposal).
