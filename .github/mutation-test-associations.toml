@@ -305,7 +305,7 @@ tests = ["io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranc
 
 [[association]]
 class = "io.sirix.index.hot.HOTIncrementalInsert"
-tests = ["io.sirix.index.hot.HOTDescentAnalysisTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest"]
+tests = ["io.sirix.index.hot.HOTDescentAnalysisTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.index.hot.HOTLeafLimitSizeTest"]
 
 [[association]]
 class = "io.sirix.index.hot.NameKeySerializer"
