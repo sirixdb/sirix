@@ -1325,7 +1325,7 @@ tests = ["io.sirix.page.pax.HeapBitsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.TemporalAggregateRoute"
-tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest"]
+tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest", "io.sirix.query.TemporalAggregateSingleFunctionTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
@@ -1586,3 +1586,7 @@ tests = ["io.sirix.revert.HistoryCopyLastRevertConformanceTest", "io.sirix.rever
 [[association]]
 class = "io.sirix.query.function.sdb.trx.RecordStampHistory"
 tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.query.function.sdb.trx.ItemHistoryAcrossRevertsPropertyTest"]
+
+[[association]]
+class = "io.sirix.query.node.XmlDBNode"
+tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNodeReplacementCopyTest"]
