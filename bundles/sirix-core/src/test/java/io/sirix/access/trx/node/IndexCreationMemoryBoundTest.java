@@ -4,25 +4,31 @@
 package io.sirix.access.trx.node;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import io.brackit.query.jdm.Type;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.RemovalStore.Change;
 import io.sirix.access.trx.node.RemovalStore.Content;
 import io.sirix.access.trx.node.RemovalStore.Kind;
+import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
+import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.access.trx.page.StorageEpochTestSupport;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.SearchMode;
 import io.sirix.index.hot.BulkSpliceTestBridge;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.path.JsonPathText;
+import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
@@ -36,6 +42,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -65,6 +73,9 @@ final class IndexCreationMemoryBoundTest {
   private static final int OPEN_NODES = 2 * 32;
 
   private static final int RECORDS = 16_000;
+
+  /** Records of a bulk load, whose index has short texts and therefore fewer leaves. */
+  private static final int LOADED = 4 * RECORDS;
 
   private static final List<IndexType> ALL = List.of(IndexType.CAS, IndexType.PATH, IndexType.NAME);
 
@@ -189,6 +200,74 @@ final class IndexCreationMemoryBoundTest {
     assertTrue(flushed.leaves <= 2 * BOUND, "leaves in memory: " + flushed.leaves);
     if (mode != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
       assertEquals(unflushed.bytes, flushed.bytes, COMMIT_TIMES, "bytes that the commit added");
+    }
+  }
+
+  /**
+   * TXN-309: the memory of a load does not grow with its size in any mode, its indexes included. The
+   * parallel loader builds them when it has read its last record.
+   */
+  @ParameterizedTest
+  @EnumSource(names = {"KEEP_OPEN", "KEEP_OPEN_ASYNC_FLUSH", "KEEP_OPEN_ASYNC_COMMIT"})
+  @Verifies("TXN-309")
+  @DisplayName("the indexes of a bulk load stay within the bound in every mode")
+  void theIndexesOfABulkLoadHoldABoundedNumberOfLeaves(final AfterCommitState mode) throws IOException {
+    StorageEpochTestSupport.setPlainTransactionBound(NEVER);
+    final int unflushed = leavesOfALoad(AfterCommitState.KEEP_OPEN);
+    StorageEpochTestSupport.setPlainTransactionBound(BOUND);
+    final int flushed = leavesOfALoad(mode);
+
+    assertTrue(unflushed > BOUND + OPEN_NODES, "the indexes have many more leaves: " + unflushed);
+    assertTrue(flushed <= BOUND + OPEN_NODES, "leaves in memory: " + flushed);
+  }
+
+  /** Loads records with a text and a number of their own, and counts what a cold read finds. */
+  private int leavesOfALoad(final AfterCommitState mode) throws IOException {
+    final Path path = directory.resolve("store" + stores++);
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final StringBuilder json = new StringBuilder("[");
+    for (int record = 0; record < LOADED; record++) {
+      json.append(record == 0
+          ? ""
+          : ",").append("{\"text\":\"text-").append(record * 7919L % LOADED).append("\"}");
+    }
+    final IndexDef cas = IndexDefs.createCASIdxDef(false, Type.STR, Set.of(JsonPathText.parse("/[]/text")), 0,
+        IndexDef.DbType.JSON);
+    final int leaves;
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final var session = database.beginResourceSession("r"); final var wtx = session.beginNodeTrx(mode)) {
+        session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(Set.of(cas), wtx);
+        ParallelBulkJsonImporter.assemble(wtx, new StringReader(json.append(']').toString()), 1 << 16, 2);
+        leaves = StorageEpochTestSupport.indexLeavesInMemory(wtx);
+        wtx.commit();
+        // The transaction goes on: a change after the load is in the index too.
+        wtx.moveToDocumentRoot();
+        wtx.moveToFirstChild();
+        wtx.insertObjectAsFirstChild();
+        wtx.insertObjectRecordAsFirstChild("text", new StringValue("text-of-its-own"));
+        wtx.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final var database = Databases.openJsonDatabase(path);
+        final var session = database.beginResourceSession("r")) {
+      assertEquals(LOADED, textsInTheIndex(session, 1, cas), "every record of the load");
+      assertEquals(LOADED + 1, textsInTheIndex(session, 2, cas), "and the one behind it");
+    }
+    return leaves;
+  }
+
+  private static long textsInTheIndex(final JsonResourceSession session, final int revision, final IndexDef cas) {
+    try (final var rtx = session.beginNodeReadOnlyTrx(revision)) {
+      final var controller = session.getRtxIndexController(revision);
+      final var hits = controller.openCASIndex(rtx.getStorageEngineReader(), cas,
+          controller.createCASFilter(Set.of("/[]/text"), null, SearchMode.EQUAL, new JsonPCRCollector(rtx)));
+      long texts = 0;
+      while (hits.hasNext()) {
+        texts += hits.next().getNodeKeys().getLongCardinality();
+      }
+      return texts;
     }
   }
 

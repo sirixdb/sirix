@@ -56,9 +56,10 @@ its repair, and `MC_repaired*` are the present code, with every repair.
 | `commit/MC_wide` | no violation | 1,573,992 | 342,169 | 73 |
 | `flush/MC` | no violation | 154 | 116 | 27 |
 | `flush/MC_live_serializer_dies` | Ends violated | 33 | 33 | 27 |
-| `flush/MC_repaired` | no violation | 457 | 329 | 23 |
-| `flush/MC_repaired_stands` | no violation | 2,141 | 1,282 | 27 |
-| `flush/MC_repaired_stands_goes_on` | no violation | 2,141 | 1,282 | 27 |
+| `flush/MC_live_writer_dies` | Ends violated | 33 | 30 | - |
+| `flush/MC_repaired` | no violation | 1,222 | 781 | 25 |
+| `flush/MC_repaired_stands` | no violation | 5,792 | 3,094 | 29 |
+| `flush/MC_repaired_stands_goes_on` | no violation | 5,792 | 3,094 | 29 |
 | `flush/MC_serializer_dies_safety` | no violation | 503 | 390 | 31 |
 | `pipeline/MC` | no violation | 175 | 113 | 38 |
 | `pipeline/MC_hunt_early_pages` | NoPageOver violated | 43 | 34 | 8 |
@@ -108,6 +109,7 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
 | 4 | a recovery writes every record that a tail log names again and forces them, before a beacon and before the resource accepts a commit (`rewriteUnprovenRecords`) | `RevisionRecordsAfterFailedForceTest`, `FailedRecoveryConformanceTest` | `commit/MC_hunt_failed_force` |
 | known, both triggers | a call that waits claims a part that no thread has taken and runs it; it gives up on a thread that has ended or stands still (clauses 2 and 3) | `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`, `BackgroundCommitTest`, `BackgroundCommitFailureConformanceTest` | `pipeline/MC_live_*` |
 | 6 | the thread that writes the flush encodes every page that no serializer has taken, and gives up on one that stands still ([TXN-708](../../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)) | `CommitThreadLossTest.aDeadSerializerDoesNotKeepTheWriter`, `FlushSerializerLossTest` | `flush/MC_live_serializer_dies` |
+| the thread that writes a flush is lost before it starts | the call that waits for the flush writes it (TXN-708 clause 4) | `FlushWriterThreadLossTest` | `flush/MC_live_writer_dies` |
 | 7 | a bulk load holds the automatic commit back until its last record (`JsonNodeTrxImpl.runBulkLoad`, TXN-309) | `ParallelBulkImportAutoCommitTest` | `pipeline/MC_hunt_kept_handle` |
 | 8 | an early page stays in memory while the predecessor is hardened (`isPredecessorHardening`, asked once per revision) | `SuccessorOfHardeningCommitTest` | `pipeline/MC_hunt_early_pages` |
 | 9 | a `revertTo` that fails leaves a writer that can only be rolled back | `FailedRevertConformanceTest` | not modelled |
@@ -163,7 +165,8 @@ given-up hardening violates `GivenUpStaysAway`, and letting the close free the p
 - **An early page waits in memory while the predecessor is hardened** (finding 8). The price is that memory, for as long as
   the sync runs. The other way, to wait for the sync, would make the writer stand still.
 - **A bulk load does not commit in between** (finding 7), also with `KEEP_OPEN_ASYNC_COMMIT`. The price: a load is one revision, and
-  its uncommitted pages stay until the end. The other way is to refuse the combination.
+  a crash loses it whole. Its pages go to the disk on the way, in storage epochs. The other way, durable parts, would publish
+  documents whose open containers have no links to their children.
 - **A failed bulk load or `revertTo` leaves a writer that can only be rolled back.** The other way, to undo the half step in
   memory, needs a copy of the state before every such call.
 - **Recovery forces the records once more** (finding 4), only if the frontier is unsettled. The other way is to

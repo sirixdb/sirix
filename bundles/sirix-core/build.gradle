@@ -374,6 +374,7 @@ def durabilityTest = tasks.register('durabilityTest', Test) {
     filter {
         includeTestsMatching 'io.sirix.crash.PowerLossSimulationTest'
         includeTestsMatching 'io.sirix.crash.CrashRecoveryInjectionTest'
+        includeTestsMatching 'io.sirix.crash.BulkLoadCrashTest'
         includeTestsMatching 'io.sirix.index.aggregate.DerivedIndexCrashRecoveryTest'
     }
 }
@@ -440,6 +441,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.budget.CommitTimestampProbeAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.GuardedChannelAllocationBudgetTest'
         includeTestsMatching 'io.sirix.access.trx.page.BoundedParallelPassAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.index.hot.BoundedParallelSortAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.OwnHashAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.TextEncodingAllocationBudgetTest'
         includeTestsMatching 'io.sirix.budget.RuntimeRequirementsAllocationBudgetTest'
@@ -870,6 +872,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/budget/CommitTimestampProbeAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/GuardedChannelAllocationBudgetTest*.class'
     exclude 'io/sirix/access/trx/page/BoundedParallelPassAllocationBudgetTest*.class'
+    exclude 'io/sirix/index/hot/BoundedParallelSortAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/OwnHashAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/TextEncodingAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/RuntimeRequirementsAllocationBudgetTest*.class'

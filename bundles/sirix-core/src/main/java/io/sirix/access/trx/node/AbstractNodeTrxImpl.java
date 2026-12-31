@@ -400,7 +400,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    * accepted: on the FILE_CHANNEL and MEMORY_MAPPED backends. Its page bound is the writer's
    * {@code isStorageEpochLogBoundaryReached()}, sized from the off-heap budget rather than the small
    * import bound of the async-flush mode. {@link AfterCommitState#KEEP_OPEN_ASYNC_COMMIT} owns its
-   * own pipelined revision epochs and keeps them.
+   * own pipelined revision epochs and keeps them, except where nothing may be published:
+   * {@link #isLoadStepDue()}.
    * </p>
    */
   static boolean supportsStorageEpochRotation(final AfterCommitState afterCommitState, final StorageType storageType) {
@@ -1668,11 +1669,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    *
    * <p>
    * The creation of an index asks as well, before it goes on in the document and after each node of
-   * the new index that is complete.
+   * the new index that is complete, also where a bulk load builds it.
    * </p>
    *
    * <p>
-   * {@code spec: TXN-710, TXN-711}
+   * {@code spec: TXN-309, TXN-710, TXN-711}
    * </p>
    */
   @Override
@@ -1680,7 +1681,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     final boolean asyncFlush = afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
     if (asyncFlush
         ? storageEngineWriter.isAsyncFlushLogBoundaryReached()
-        : isStorageEpochDue()) {
+        : isStorageEpochDue() || isLoadStepDue()) {
       flushIntermediateAsyncEpoch(asyncFlush);
     }
   }
@@ -1808,7 +1809,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // which grows whether or not the caller asked for count-based auto-commit.
       return modificationCount >= autoCommitNodeCountThreshold || storageEngineWriter.isAsyncFlushLogBoundaryReached();
     }
-    return isCountBasedCommitDue() || isStorageEpochDue();
+    return isCountBasedCommitDue() || isStorageEpochDue() || isLoadStepDue();
   }
 
   /** A count-based auto-commit publishes a revision, so it never splits a publication scope. */
@@ -1822,6 +1823,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private boolean isStorageEpochDue() {
     return storageEpochRotationSupported && storageEngineWriter.isStorageEpochLogBoundaryReached();
+  }
+
+  /**
+   * The pipelined mode bounds its log by revisions, and a publication scope, a bulk load for one,
+   * allows none. In a scope it therefore writes its pages as the async-flush mode does. No commit is
+   * in the pipeline then: {@link #beginAtomicOperation()} waited for it. {@code spec: TXN-309}
+   */
+  private boolean isLoadStepDue() {
+    return publicationScopeDepth != 0 && afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_COMMIT
+        && storageEngineWriter.isStorageEpochLogBoundaryReached();
   }
 
   /** Dispatch the rotation {@link #shouldRotateIntermediateEpoch()} found due. */
@@ -1856,11 +1867,14 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         ? System.nanoTime()
         : 0L;
     try {
+      // A plain transaction spills; the other two modes write into the data file.
+      final boolean spills =
+          storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH;
       // An import collects its count deltas in one bracket. Store what this epoch collected while its
       // records are still in the intent log: left to the end of the import, the collected deltas grow
       // with the import and every container is read back from storage to store its count (TXN-907).
       applyCollectedCounts();
-      if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
+      if (!spills) {
         // The async-flush import mode streams its index maintenance per epoch (a projection bulk load
         // drains the records it has closed so far; incremental maintenance publishes its dirty set)
         // so that neither the dirty bookkeeping nor the bulk-load row builder grows with the load.
@@ -1872,7 +1886,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         // onto the applying thread and rewrite the open projection units once per epoch.
         indexController.notifyBeforeStorageEpoch();
       }
-      if (afterCommitState == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
+      if (!spills) {
         storageEngineWriter.asyncFlush();
       } else {
         storageEngineWriter.asyncFlushStorageEpoch();

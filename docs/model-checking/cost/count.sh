@@ -4,7 +4,8 @@
 #   CP=<test runtime class path of sirix-core> docs/model-checking/cost/count.sh <base revision>
 #
 # The working tree has to be compiled (./gradlew :sirix-core:compileTestJava). The files of the base that
-# differ are compiled into a temporary directory that goes before the class path. About a minute.
+# differ are compiled into a temporary directory that goes before the class path. A few minutes.
+# SCOPE=all also counts the libraries, streams and fork/join tasks, which a comparison needs when code moves between them.
 set -eu
 cd "$(dirname "$0")/../../.."
 base=${1:?base revision}; work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -14,11 +15,11 @@ git diff --name-only --diff-filter=MD "$base" -- $main | xargs git archive "$bas
 modules=(--add-modules jdk.incubator.vector)
 find "$work/src" -name '*.java' -print0 | xargs -0 javac -nowarn -proc:none "${modules[@]}" -cp "$CP" -d "$work/base" 2>/dev/null
 javac -nowarn "${modules[@]}" -cp "$CP" -d "$work/tool" docs/model-checking/cost/*.java
-echo 'Premain-Class: cost.Counter' > "$work/manifest"
-jar cfm "$work/counter.jar" "$work/manifest" -C "$work/tool" .
+printf 'Premain-Class: cost.Counter\nCan-Retransform-Classes: true\nBoot-Class-Path: counter.jar\n' > "$work/manifest"
+jar cfm "$work/counter.jar" "$work/manifest" -C "$work/tool" cost/Counter.class -C "$work/tool" "cost/Counter\$1.class"
 run() {
-  java -Xmx2g -Xss8m "${modules[@]}" --enable-native-access=ALL-UNNAMED -javaagent:"$work/counter.jar" \
-    -cp "$1$CP:$work/counter.jar" cost.Operations "$work/$2" > "$work/$2.tsv" 2> "$work/$2.err" \
+  java -Xmx2g -Xss8m "${modules[@]}" --enable-native-access=ALL-UNNAMED -javaagent:"$work/counter.jar=${SCOPE:-product}" \
+    -cp "$1$CP:$work/tool" cost.Operations "$work/$2" > "$work/$2.tsv" 2> "$work/$2.err" \
     || { tail -5 "$work/$2.err"; return 1; }
   grep '^not counted' "$work/$2.err" || true
 }

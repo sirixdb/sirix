@@ -32,7 +32,7 @@ import static java.util.Objects.requireNonNull;
  * The thread that makes the pass either calls {@link #run()} or, to do something else while the
  * helpers begin, {@link #start} and then {@link #finish} or {@link #abandon}.
  */
-final class BoundedParallelPass implements Runnable {
+public final class BoundedParallelPass implements Runnable {
 
   /** Set in {@link #helpers} once no further helper may enter. */
   private static final int CLOSED = Integer.MIN_VALUE;
@@ -55,7 +55,7 @@ final class BoundedParallelPass implements Runnable {
    * @param size the number of elements
    * @param action called once for each number from 0 to below {@code size}, by any of the threads
    */
-  BoundedParallelPass(final int size, final IntConsumer action) {
+  public BoundedParallelPass(final int size, final IntConsumer action) {
     if (size < 0) {
       throw new IllegalArgumentException("size must not be negative: " + size);
     }
@@ -70,7 +70,7 @@ final class BoundedParallelPass implements Runnable {
    * @param maxHelpers how many threads of the pool may take part
    * @throws SirixIOException as {@link #finish}, after the stall time of a commit
    */
-  void run(final Executor pool, final int maxHelpers) {
+  public void run(final Executor pool, final int maxHelpers) {
     start(pool, Math.min(maxHelpers, size - 1));
     finish(CommitStallTime.nanos());
   }

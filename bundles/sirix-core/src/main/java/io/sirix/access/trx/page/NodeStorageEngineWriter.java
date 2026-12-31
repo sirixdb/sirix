@@ -999,6 +999,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   /** Poll interval only while a foreground thread is already applying epoch backpressure. */
   private static final long ASYNC_FLUSH_PROGRESS_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(250L);
 
+  /** How long a waiting writer leaves a flush to a thread that has yet to take it. */
+  private static final long ASYNC_FLUSH_START_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
+
   /**
    * Test-only fault injection for asynchronous flush and its rollback teardown, {@code null} in
    * production. Invoked with the name of the site it guards, so a test can raise the I/O, allocator,
@@ -2685,12 +2688,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
       }
 
-      armAsyncSnapshotWriteTask();
       asyncSnapshotIncludesLog = includeTransactionLog;
       asyncSnapshotWriteComplete = false;
       asyncFlushInFlight = true;
       asyncFlushWorkerRunning = true;
       markAsyncFlushProgress();
+      // Last: a thread that comes late with the task of an earlier flush may claim this one from here on.
+      armAsyncSnapshotWriteTask();
 
       // Background thread: append the frozen immutable pages, plus KVL pages for a combined epoch.
       // CRITICAL: If submission throws (RejectedExecutionException), the snapshot state is
@@ -3109,7 +3113,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   /**
    * Interrupt-deferred, progress-aware acquire of the flush permit. A large but healthy epoch can run
    * longer than the stall window as long as its coordinator advances; a lost/dead worker cannot turn
-   * the next epoch, rollback, and close into three repeated multi-minute parks.
+   * the next epoch, rollback, and close into three repeated multi-minute parks. A flush that no
+   * thread has started is written here. {@code spec: TXN-708} clause 4
    *
    * @param rotationAcquire {@code true} while starting the next epoch (ingestion backpressure),
    *        {@code false} while explicitly draining an in-flight worker
@@ -3120,13 +3125,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         ? System.nanoTime()
         : 0L;
     boolean interrupted = false;
+    long lookNanos = ASYNC_FLUSH_START_NANOS;
     try {
       for (;;) {
         try {
-          if (flushPermit.tryAcquire(ASYNC_FLUSH_PROGRESS_POLL_NANOS, TimeUnit.NANOSECONDS)) {
+          if (flushPermit.tryAcquire(lookNanos, TimeUnit.NANOSECONDS)) {
             recordSuccessfulFlushPermitAcquire(waitStart, rotationAcquire);
             return true;
           }
+          writeUnstartedSnapshot();
+          lookNanos = ASYNC_FLUSH_PROGRESS_POLL_NANOS;
         } catch (final InterruptedException e) {
           interrupted = true;
         }
@@ -3156,6 +3164,16 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         Thread.currentThread().interrupt();
       }
     }
+  }
+
+  /**
+   * Writes the pending flush on the thread of the writer if no other thread has started it: its
+   * thread may have died with it. The claim decides who writes. Claimed either way, the flush needs
+   * no place in the queue any more.
+   */
+  private void writeUnstartedSnapshot() {
+    runAsyncSnapshotWriteTask();
+    SNAPSHOT_APPEND_EXECUTOR.remove(asyncSnapshotWriteTask);
   }
 
   /** Record every successful foreground permit acquisition exactly once. */
@@ -3337,6 +3355,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
+  /** Writes the pending flush unless another thread has claimed it. */
   private void runAsyncSnapshotWriteTask() {
     if (ASYNC_SNAPSHOT_WRITE_TASK_STATE.compareAndSet(this, ASYNC_TASK_ENQUEUED, ASYNC_TASK_RUNNING)) {
       try {

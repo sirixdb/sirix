@@ -4,7 +4,8 @@
 of `io.sirix` execute: every bytecode, volatile access, atomic call, monitor and allocation in every thread, the calls into
 the file channels and the bytes they wrote ([Counter.java](Counter.java), [Operations.java](Operations.java)). It measures no time. The store
 holds an array of 4,000 objects with two members each, `SLIDING_SNAPSHOT`, a path summary and the default hashes. Each number is the smallest of several runs after a
-warm-up; `before → after` where they differ.
+warm-up; `before → after` where they differ. `SCOPE=all` also counts the libraries and the parallel parts of the JDK.
+A "page read" is a call that reads one page or a batch of pages from the storage.
 
 Before is `80103e384`, the code before the repairs of findings 1, 3, 4, 5, 7, 8 and 9. After is this branch.
 
@@ -53,10 +54,101 @@ writer and of the derived maintenance. Each number is the smallest of five runs.
 | MEMORY_MAPPED commit of 200 records | 12,245,584 → 12,245,695 | 41,966 → 41,998 | 12,159 → 12,160 | 1,268,184 → 1,273,936 | equal |
 
 - The first three columns count the code of `io.sirix` only. `BoundedParallelPass` replaces a parallel stream of the JDK, whose bytecodes and atomic calls the
-  base spends uncounted. That is the difference of about 90 bytecodes, 30 atomic calls and one allocation in a commit, so these columns do not compare the two fairly.
+  base spends uncounted. That is the difference of about 90 bytecodes, 30 atomic calls and one allocation in a commit, so these columns do not compare the two fairly. The next table does.
 - The allocated bytes include the JDK. They depend on how many leaves the calling thread takes itself: for 200 records they range
   from 1,268,184 to 1,287,768 in five runs of the base and from 1,273,936 to 1,287,520 in five runs of the branch.
 - No time was measured.
+
+## Commits of 1, 200 and 20,000 records, and the derived maintenance
+
+Before is the storage base `0e82d8041`, after is this branch, both with `SCOPE=all`: the counts include the libraries and the
+streams, fork/join tasks and futures of the JDK, so that a pass that moved from a parallel stream into `BoundedParallelPass` is
+counted on both sides. The derived part has 4,000 records, a projection over four paths and a valid-time aggregate with three measures.
+Each number is the smallest of the runs after a warm-up, all threads together, except the bytes allocated by the calling thread.
+
+| operation | bytecodes | change | atomic calls | allocations | bytes allocated by the thread | page reads | channel reads | bytes written |
+|---|---|---|---|---|---|---|---|---|
+| FILE_CHANNEL commit of 1 record | 6,742,490 → 6,734,247 | −0.12 % | 4,498 → 4,536 | 1,210 → 1,200 | 387,920 → 387,064 | 11 | 38 | 21,968 |
+| FILE_CHANNEL commit of 200 records | 12,814,722 → 12,820,590 | +0.05 % | 42,825 → 42,885 | 12,796 → 12,787 | 1,291,304 → 1,291,136 | 11 | 38 | 22,128 |
+| FILE_CHANNEL commit of 20,000 records | 810,613,813 → 810,769,838 | +0.02 % | 4,188,425 → 4,188,462 | 1,257,111 → 1,257,089 | 97,122,208 → 97,122,728 | 31 | 63 | 40,528 |
+| MEMORY_MAPPED commit of 1 record | 6,708,989 → 6,708,182 | −0.01 % | 4,183 → 4,251 | 1,194 → 1,184 | 383,696 → 383,392 | 11 | 18 | 18,896 |
+| MEMORY_MAPPED commit of 200 records | 12,593,364 → 12,585,378 | −0.06 % | 42,490 → 42,520 | 12,781 → 12,770 | 1,280,856 → 1,280,080 | 11 | 18 | 19,056 |
+| MEMORY_MAPPED commit of 20,000 records | 810,582,730 → 810,727,590 | +0.02 % | 4,187,601 → 4,187,647 | 1,257,061 → 1,257,040 | 97,750,432 → 97,749,472 | 31 | 22 | 37,456 |
+
+| operation | bytecodes | change | atomic calls | allocations | bytes allocated by the thread | page reads | channel reads | bytes written |
+|---|---|---|---|---|---|---|---|---|
+| FILE_CHANNEL commit of 200 changes, maintainer paused | 21,090,943 → 21,055,397 | −0.17 % | 27,394 → 27,196 | 10,264 → 10,186 | 1,272,544 → 1,285,768 | 22 → 21 | 69 → 70 | 44,794 |
+| FILE_CHANNEL maintenance of that commit | 2,275,083 → 2,268,424 | −0.29 % | 10,296 → 10,398 | 6,309 → 6,284 | 554,976 → 556,296 | 30 → 31 | 81 → 83 | 24,614 |
+| FILE_CHANNEL commit of 200 changes and its maintenance | 24,644,947 → 24,578,410 | −0.27 % | 40,329 → 40,261 | 17,339 → 17,224 | 1,247,600 → 1,253,360 | 57 | 160 | 72,704 |
+| FILE_CHANNEL read through the aggregate | 213,209 → 213,097 | −0.05 % | 1,776 → 1,774 | 708 → 706 | 92,208 → 92,632 | 5 | 5 | 0 |
+| FILE_CHANNEL read through the aggregate, cold caches | 413,078 → 404,603 | −2.05 % | 3,928 → 3,907 | 1,193 → 1,190 | 132,488 → 132,880 | 20 | 36 | 0 |
+| MEMORY_MAPPED commit of 200 changes, maintainer paused | 21,080,733 → 21,041,238 | −0.19 % | 27,208 → 27,088 | 10,265 → 10,168 | 1,161,672 → 1,196,600 | 22 → 21 | 52 → 58 | 41,722 |
+| MEMORY_MAPPED maintenance of that commit | 2,265,755 → 2,273,287 | +0.33 % | 10,157 → 10,295 | 6,260 → 6,280 | 528,656 → 531,840 | 30 → 31 | 76 | 24,614 |
+| MEMORY_MAPPED commit of 200 changes and its maintenance | 24,614,917 → 24,578,536 | −0.15 % | 40,002 → 39,945 | 17,320 → 17,202 | 1,242,544 → 1,242,328 | 60 → 59 | 140 → 138 | 69,184 → 69,632 |
+| MEMORY_MAPPED read through the aggregate | 211,851 → 211,739 | −0.05 % | 1,738 → 1,736 | 705 → 703 | 81,208 → 81,712 | 5 | 3 | 0 |
+| MEMORY_MAPPED read through the aggregate, cold caches | 396,327 → 394,657 | −0.42 % | 3,852 → 3,827 | 1,188 → 1,185 | 119,608 → 122,032 | 22 | 30 | 0 |
+
+- No operation executes 1 % more bytecodes. The largest increase is 0.33 %, in the maintenance on `MEMORY_MAPPED`, which moves by as much between two
+  runs of one side: 2,265,755 and 2,287,623 for the base.
+- The atomic calls of a commit of 1 record differ by 68 on `MEMORY_MAPPED`, 1.6 %. Two counts of the base alone gave 4,183 and 4,248: the number
+  depends on how many pool threads arrive in time to take a leaf.
+- The maintenance makes 100 to 160 atomic calls more (1.0 to 1.6 %), the commit before it 120 to 230 fewer; commit and maintenance together
+  make fewer.
+- The bytes of a cold read through the aggregate on `MEMORY_MAPPED` differ by 2 % here, and by −1.6 % in the first count.
+- **Page reads of the maintenance, 30 → 31.** With the base, the notification after a commit opened a reader, also when nobody but the
+  maintainer listened. That reader loaded the revision root before the maintainer asked for it. Now the maintainer is only woken and loads the page
+  itself. The commit reads one page less, the maintenance one more.
+- **`MEMORY_MAPPED` commit with the maintainer paused, channel reads 52 → 58, bytes of the calling thread +3.0 %.** Two pages that the reader of the
+  notification loaded through the map while the commit ended are now loaded by the writer, through its channel, when it
+  returns to its position. The counter sees one such read as two calls and a read through the map as none. The commit
+  reads no page more (22 → 21). With the maintainer running the calls and bytes do not grow.
+- A reader opened with cold caches on `MEMORY_MAPPED` differs by 0.1 %; in the first count of the same code it was 5,094,012 → 5,093,364.
+- No time was measured.
+
+## The sort of an index that a commit builds in bulk
+
+Before is `IntArrays.parallelQuickSort`, after is `BoundedParallelSort`, both on the common pool with four processors. The comparisons are the
+mean of twenty random orders (three for 8,000,000), the bytes the smallest of sixty sorts (nine), all threads together.
+
+| entries | comparisons | change | bytes allocated |
+|---|---|---|---|
+| 8,000 | 121,544 | 0 | 0 |
+| 12,288 | 195,319 | 0 | 120 → 0 |
+| 20,000 | 332,967 → 332,489 | −0.14 % | 224 → 200 |
+| 60,000 | 1,103,929 → 1,100,004 | −0.36 % | 968 → 704 |
+| 200,000 | 4,065,664 → 4,056,096 | −0.24 % | 2,752 → 976 |
+| 1,000,000 | 22,739,555 → 22,848,767 | +0.48 % | 15,288 → 976 |
+| 8,000,000 | 209,854,409 → 209,296,759 | −0.27 % | 122,904 → 976 |
+
+`BoundedParallelSortTest` holds the comparisons to those of one quicksort plus 1 %, for random, ascending, descending and three other orders.
+Up to 12,288 entries one thread sorts alone, where the base forks from 8,192 on.
+
+## A bulk load larger than the heap
+
+A JSON array of 13,604,349 records (6,000 MiB) is loaded and committed: 5,704,646,656 bytes in the data file. The heap is 512 MiB, the frame budget of the
+allocator 1 GiB. Before is the storage base `0e82d8041`. "Heap" is the largest use after a collection. No run used direct buffers; the pages are in
+the frames.
+
+| loader, storage | state, automatic commit | heap MiB | frames MiB | resident MiB | bytes written |
+|---|---|---|---|---|---|
+| parallel, FILE_CHANNEL | `KEEP_OPEN`, none | 60 → 61 | 836 → 834 | 1,102 → 1,126 | 16,979,771,390 → 16,979,771,313 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN`, 5 s | 60 → 61 | 836 → 834 | 1,125 → 1,159 | 16,979,862,482 → 16,979,781,403 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN`, 500,000 nodes | fails → 62 | 836 | 1,150 | 16,979,771,390 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN_ASYNC_FLUSH`, 500,000 nodes | 45 → 47 | 73 → 69 | 452 → 423 | 11,403,251,343 → 11,403,250,968 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN_ASYNC_COMMIT`, none | out of frames → 55 | 835 | 1,078 | 11,402,151,043 |
+| parallel, FILE_CHANNEL | `KEEP_OPEN_ASYNC_COMMIT`, 500,000 nodes | fails → 55 | 835 | 1,089 | 11,402,151,042 |
+| sequential, FILE_CHANNEL | `KEEP_OPEN`, none | 58 → 60 | 772 → 771 | 1,179 → 1,233 | 17,095,649,148 |
+| sequential, FILE_CHANNEL | `KEEP_OPEN`, 5 s | not run → 61 | 772 | 1,209 | 17,095,658,695 |
+| sequential, FILE_CHANNEL | `KEEP_OPEN_ASYNC_COMMIT`, 500,000 nodes | fails → 53 | 772 | 1,145 | 11,402,151,511 |
+| parallel, MEMORY_MAPPED | `KEEP_OPEN`, none | 60 → 61 | 836 | 1,107 → 1,119 | 11,275,068,182 |
+
+- "Fails" is the first automatic commit of the base: a `NullPointerException` after 36 MiB (sequential) or 76 MiB (parallel) of
+  input, which leaves a revision with an empty document. With the timer, the automatic commit of the base fails with an
+  `IndexOutOfBoundsException` and the load goes on.
+- For `KEEP_OPEN_ASYNC_COMMIT` at 300 MiB, where the base still completes, the bytes written are 579,677,141 → 579,748,740
+  (+0.012 %): the base held every page until the end, and now a page that a later part of the load changes is written twice.
+- Wherever both sides complete, their data files have the same size.
+- Each row is one run.
 
 A truncation and a recovery do cost more: a truncation sets a marker and, if the two beacons differ, writes and forces one of
 them; a recovery with an unsettled frontier writes at most 16 records and forces them once.

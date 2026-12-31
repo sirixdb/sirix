@@ -2100,7 +2100,7 @@ epochs. Storage epochs release flushed record pages without publishing a revisio
 | Sync auto-commit (`maxNodeCount`/timer, `KEEP_OPEN`) | yes | yes | full commit protocol, transaction stays open |
 | [Plain-transaction storage epoch](#storage-only-epochs-in-plain-transactions) | **no** | **no** | spills record pages while deferring incremental projection maintenance |
 | Async pre-flush (`KEEP_OPEN_ASYNC_FLUSH`) | **no** | **no** | shadow-writes leaf pages ahead of the next real commit |
-| Async durable commit (`KEEP_OPEN_ASYNC_COMMIT`) | yes | yes | page writes on the writer thread, durability barriers in the background (`docs/ASYNC_COMMIT_DESIGN.md`) |
+| Async durable commit (`KEEP_OPEN_ASYNC_COMMIT`) | yes | yes | page writes on the writer thread, durability barriers in the background (`docs/ASYNC_COMMIT_DESIGN.md`); inside a mutation that must not be split, such as a bulk load, it pre-flushes instead |
 
 **The async pre-flush is a durability optimization, not a transactional
 event.** When triggered, the TIL takes an O(1) snapshot (an array swap that
