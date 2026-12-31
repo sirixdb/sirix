@@ -117,6 +117,27 @@ final class XmlLoadContentTest {
     assertStored(document, target, "shredded");
   }
 
+  /**
+   * The parser of the JDK keeps white space outside the root element to itself; another may report
+   * it.
+   */
+  @Test
+  void whiteSpaceOutsideTheRootElementIsNotStored() throws IOException, XMLStreamException {
+    final XMLEventFactory events = XMLEventFactory.newInstance();
+    final List<XMLEvent> document =
+        List.of(events.createStartDocument(), events.createIgnorableSpace("\n"), events.createCharacters(" "),
+            events.createComment("a"), events.createCharacters("\n\t"), events.createStartElement("", "", "p"),
+            events.createCharacters(" "), events.createEndElement("", "", "p"), events.createCharacters("\r\n"),
+            events.createProcessingInstruction("b", "c"), events.createCharacters("\n"), events.createEndDocument());
+    final XMLEventReader reader = XmlShredder.createQueueReader(new ArrayDeque<>(document));
+    withResource(session -> {
+      try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(reader);
+      }
+      assertEquals(XmlContent.of("<!--a--><p> </p><?b c?>"), XmlContent.of(session));
+    });
+  }
+
   /** A string is decoded already, so what its declaration says about bytes has no meaning. */
   @ParameterizedTest
   @ValueSource(strings = {"<?xml version='1.0' encoding='ISO-8859-1'?>", "<?xml version='1.0' encoding='UTF-16'?>",

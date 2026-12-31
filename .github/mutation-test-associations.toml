@@ -1374,3 +1374,7 @@ tests = ["io.sirix.cli.commands.XmlContentCommandTest"]
 [[association]]
 class = "io.sirix.cli.parser.UpdateSubCommand"
 tests = ["io.sirix.cli.commands.XmlContentCommandTest"]
+
+[[association]]
+class = "io.sirix.query.SirixStringSerializer"
+tests = ["io.sirix.query.ColumnarRecordSerializationTest", "io.sirix.query.budget.ColumnarSerializationWorkBudgetTest"]

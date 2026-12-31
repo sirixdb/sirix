@@ -7,7 +7,6 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Kind;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DefaultHandler;
-import io.sirix.access.trx.node.xml.ForwardingXmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.node.NodeKind;
 import io.sirix.query.node.XmlDBNode;
@@ -77,12 +76,9 @@ final class XmlNodePrinter {
     return mixed.elements;
   }
 
-  /** Walks a stored tree with the moves of the cursor, which cost no allocation per node. */
+  /** Walks a stored tree with the moves of the cursor, which cost less than a second parse. */
   private static BitSet mixedElements(final XmlDBNode node) {
-    // The reader of a query looks up the reader of the thread on each call; one look-up is enough.
-    final XmlNodeReadOnlyTrx cursor = node.getRtx() instanceof final ForwardingXmlNodeReadOnlyTrx shared
-        ? shared.nodeReadOnlyTrxDelegate()
-        : node.getRtx();
+    final XmlNodeReadOnlyTrx cursor = node.getRtx();
     final BitSet mixed = new BitSet();
     // The numbers of the elements around the current node, the innermost one on top.
     final IntArrayList open = new IntArrayList();

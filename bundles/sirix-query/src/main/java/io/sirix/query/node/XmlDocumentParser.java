@@ -153,6 +153,7 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
 
     @Override
     public void startPrefixMapping(final String prefix, final String uri) {
+      endRun();
       handler.startMapping(prefix, uri);
     }
 
@@ -224,10 +225,6 @@ public final class XmlDocumentParser implements NodeSubtreeParser {
 
     @Override
     public void skippedEntity(final String name) throws SAXException {
-      if (name.startsWith("%") || "[dtd]".equals(name)) {
-        // Declarations, not text.
-        return;
-      }
       throw new SAXException(
           "The parser did not replace the reference to the entity '" + name + "', so its text cannot be stored.");
     }

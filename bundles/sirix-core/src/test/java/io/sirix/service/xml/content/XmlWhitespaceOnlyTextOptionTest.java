@@ -16,8 +16,10 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.xml.stream.XMLEventFactory;
 import javax.xml.stream.XMLEventReader;
+import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.events.XMLEvent;
+import javax.xml.stream.util.EventReaderDelegate;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -25,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Queue;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -80,6 +83,7 @@ final class XmlWhitespaceOnlyTextOptionTest {
   void theReaderKeepsTheContractOfItsInterface() throws XMLStreamException {
     final XMLEventReader reader = XmlShredder.dropWhitespaceOnlyText(
         XmlShredder.createStringReader("<p> <b> <c>x<![CDATA[ y ]]></c> </b> t<d/> </p>"));
+    assertEquals(false, reader.getProperty(XMLInputFactory.SUPPORT_DTD), "a property of the parser");
     assertTrue(reader.nextEvent().isStartDocument());
     assertTrue(reader.nextTag().isStartElement());
     assertEquals("b", reader.nextTag().asStartElement().getName().getLocalPart());
@@ -118,6 +122,21 @@ final class XmlWhitespaceOnlyTextOptionTest {
     assertThrows(NoSuchElementException.class, reader::next);
     assertThrows(SirixIOException.class,
         () -> load(XmlShredder.dropWhitespaceOnlyText(XmlShredder.createStringReader("<p> <b></p>"))));
+  }
+
+  /** The caller has no other reader to close, so closing this one closes the one behind it. */
+  @Test
+  void closingTheReaderClosesItsSource() throws XMLStreamException {
+    final AtomicInteger closed = new AtomicInteger();
+    final XMLEventReader source = new EventReaderDelegate(XmlShredder.createStringReader("<p/>")) {
+      @Override
+      public void close() throws XMLStreamException {
+        closed.incrementAndGet();
+        super.close();
+      }
+    };
+    XmlShredder.dropWhitespaceOnlyText(source).close();
+    assertEquals(1, closed.get());
   }
 
   @Test

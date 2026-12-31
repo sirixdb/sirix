@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -280,12 +281,13 @@ final class XmlSubtreeCopyTest {
    * is written.
    */
   @ParameterizedTest
-  @EnumSource(value = Position.class, names = "FIRST_CHILD", mode = EnumSource.Mode.EXCLUDE)
-  void aWholeDocumentIsNotCopiedBesideTheRootElement(final Position position) {
+  @CsvSource({"LEFT_SIBLING,<!--a--><r/><!--b-->", "RIGHT_SIBLING,<!--a--><r/><!--b-->", "LEFT_SIBLING,<!--a--><r/>",
+      "RIGHT_SIBLING,<!--a--><r/>"})
+  void aWholeDocumentIsNotCopiedBesideTheRootElement(final Position position, final String copied) {
     try (final XmlResourceSession source = database.beginResourceSession(SOURCE);
         final XmlResourceSession other = database.beginResourceSession(OTHER)) {
       try (final XmlNodeTrx writer = source.beginNodeTrx()) {
-        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<!--a--><r/><!--b-->"));
+        writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(copied));
       }
       try (final XmlNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
           final XmlNodeTrx writer = other.beginNodeTrx()) {
@@ -298,6 +300,32 @@ final class XmlSubtreeCopyTest {
         reader.moveToFirstChild();
         position.copy(writer, reader);
         assertEquals("a", writer.getValue(), "the comment alone may stand beside the root");
+        writer.rollback();
+      }
+    }
+  }
+
+  /** A document without a root element holds nothing that is refused there. */
+  @ParameterizedTest
+  @CsvSource({"LEFT_SIBLING,a|b|root", "RIGHT_SIBLING,root|a|b"})
+  void aDocumentOfCommentsIsCopiedBesideTheRootElement(final Position position, final String expected) {
+    try (final XmlResourceSession source = database.beginResourceSession(SOURCE);
+        final XmlResourceSession other = database.beginResourceSession(OTHER)) {
+      try (final XmlNodeTrx writer = source.beginNodeTrx()) {
+        writer.insertCommentAsFirstChild("a").insertCommentAsRightSibling("b").commit();
+      }
+      try (final XmlNodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx();
+          final XmlNodeTrx writer = other.beginNodeTrx()) {
+        writer.insertElementAsFirstChild(new QNm("root"));
+        position.copy(writer, reader);
+        writer.moveToDocumentRoot();
+        final List<String> children = new ArrayList<>();
+        for (boolean found = writer.moveToFirstChild(); found; found = writer.moveToRightSibling()) {
+          children.add(writer.isElement()
+              ? writer.getName().getLocalName()
+              : writer.getValue());
+        }
+        assertEquals(expected, String.join("|", children));
         writer.rollback();
       }
     }

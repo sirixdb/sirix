@@ -1,5 +1,13 @@
 package io.sirix.query.function.xml.io;
 
+import io.brackit.query.atomic.QNm;
+import io.brackit.query.jdm.DocumentException;
+import io.brackit.query.node.parser.NodeSubtreeHandler;
+import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.sirix.query.node.XmlDBCollection;
+import io.sirix.query.node.XmlDBNode;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.jdm.Sequence;
@@ -21,6 +29,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.PrintWriter;
@@ -34,6 +43,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -119,6 +129,151 @@ final class XmlQueryContentTest {
     final String source = source("<p> a <!--c--></p><!--");
     final QueryException refused = assertThrows(QueryException.class, () -> run("xn:load('db','r','" + source + "')"));
     assertTrue(String.valueOf(refused.getMessage()).contains("Error parsing document"), refused.getMessage());
+  }
+
+  /**
+   * A parser that does not know a declaration may leave the reference out; the text would be lost.
+   */
+  @Test
+  @Verifies("JAPI-313")
+  void aReferenceTheParserLeavesOutIsRefused() throws IOException {
+    run(OTHER);
+    final Path declarations = Files.writeString(directory.resolve("p.dtd"), "<!ELEMENT p ANY><!ENTITY e 'x'>");
+    final String type = "<!DOCTYPE p SYSTEM '" + declarations.toUri() + "'>";
+    run("xn:load('db','r','" + source(type + "<p>a&e;b</p>") + "')");
+    assertEquals(XmlContent.of("<p>axb</p>"), stored("db", "r"));
+    final String source = source(type + "<p>a&unknown;b</p>");
+    final QueryException refused =
+        assertThrows(QueryException.class, () -> run("xn:load('db','lost','" + source + "')"));
+    assertTrue(causes(refused).contains("unknown"), causes(refused));
+  }
+
+  /** The exception is the report; the parser prints nothing of its own (JAPI-116). */
+  @Test
+  void aRefusedDocumentPrintsNothing() {
+    final PrintStream console = System.err;
+    final ByteArrayOutputStream printed = new ByteArrayOutputStream();
+    System.setErr(new PrintStream(printed, true, StandardCharsets.UTF_8));
+    try {
+      final XmlDocumentParser parser = new XmlDocumentParser("<p></q>");
+      final List<String> events = new ArrayList<>();
+      assertThrows(DocumentException.class, () -> parser.parse(recorder(events)));
+      assertEquals("fail", events.getLast(), "the consumer learns of it too");
+    } finally {
+      System.setErr(console);
+    }
+    assertEquals("", printed.toString(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * The calls a consumer gets: what is opened is closed, and all of it in the order of the document.
+   */
+  @Test
+  void theEventsAreWellNestedAndInDocumentOrder() {
+    final List<String> events = new ArrayList<>();
+    new XmlDocumentParser(
+        "<!--b--><p:a xmlns:p='u' b='c' p:d='e'>s <b xmlns='v'> t </b>&amp;<!-- x --><c/></p:a><?i d?>").parse(
+            recorder(events));
+    assertEquals(
+        List.of("begin", "beginFragment", "startDocument", "comment[b]", "startMapping[p, u]", "startElement[p:a]",
+            "attribute[b, c]", "attribute[p:d, e]", "text[s ]", "startMapping[, v]", "startElement[b]", "text[ t ]",
+            "endElement[b]", "endMapping[]", "text[&]", "comment[ x ]", "startElement[c]", "endElement[c]",
+            "endElement[p:a]", "endMapping[p]", "processingInstruction[i, d]", "endDocument", "endFragment", "end"),
+        events);
+  }
+
+  private static NodeSubtreeHandler recorder(final List<String> events) {
+    return (NodeSubtreeHandler) Proxy.newProxyInstance(XmlQueryContentTest.class.getClassLoader(),
+        new Class<?>[] {NodeSubtreeHandler.class}, (_, event, arguments) -> {
+          events.add(event.getName() + (arguments == null
+              ? ""
+              : List.of(arguments)));
+          return null;
+        });
+  }
+
+  private static String causes(final Throwable failure) {
+    final StringBuilder messages = new StringBuilder();
+    for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+      messages.append(cause.getMessage()).append('\n');
+    }
+    return messages.toString();
+  }
+
+  /** The caller gets the first item that was put in, of whatever kind it is. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', ignoreLeadingAndTrailingWhitespace = false,
+      value = {"<!--c--><b/>|c", "<b>x</b><!--c-->|x", "<?c d?><b/>|d", " t <b/>| t "})
+  void insertedItemsAreReportedByTheFirstOne(final String items, final String value) {
+    try (final BasicXmlDBStore store = store()) {
+      store.create("db", "r", new XmlDocumentParser("<r><a/><z/></r>"));
+      final XmlDBNode root = root(store);
+      assertEquals(value, root.getFirstChild().insertAfter(content(items)).getValue().stringValue());
+      commit(root);
+    }
+    assertEquals(XmlContent.of("<r><a/>" + items + "<z/></r>"), stored("db", "r"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"<!--c-->", "<b>x</b>", "<?c d?>", " t "})
+  @Verifies("JAPI-313")
+  void aNodeIsReplacedByAnyOtherKind(final String item) {
+    try (final BasicXmlDBStore store = store()) {
+      store.create("db", "r", new XmlDocumentParser("<r><a/><z/></r>"));
+      final XmlDBNode root = root(store);
+      root.getFirstChild().replaceWith(content(item));
+      commit(root);
+    }
+    assertEquals(XmlContent.of("<r>" + item + "<z/></r>"), stored("db", "r"));
+  }
+
+  private static XmlDBNode root(final BasicXmlDBStore store) {
+    return store.lookup("db").getDocument().getFirstChild();
+  }
+
+  private static void commit(final XmlDBNode changed) {
+    changed.getTrx().getResourceSession().getNodeTrx().orElseThrow().commit();
+  }
+
+  /** What stands in an element, without the element. */
+  private static NodeSubtreeParser content(final String items) {
+    return handler -> new XmlDocumentParser("<content>" + items + "</content>").parse(
+        (NodeSubtreeHandler) Proxy.newProxyInstance(XmlQueryContentTest.class.getClassLoader(),
+            new Class<?>[] {NodeSubtreeHandler.class},
+            (_, event,
+                arguments) -> event.getName().endsWith("Element")
+                    && "content".equals(((QNm) arguments[0]).getLocalName())
+                        ? null
+                        : event.invoke(handler, arguments)));
+  }
+
+  /** What cannot be cleaned up is told beside the reason of the failure and not in its place. */
+  @Test
+  void aFailedLoadReportsItsOwnReason() {
+    run(OTHER);
+    try (final BasicXmlDBStore store = store()) {
+      final XmlDBCollection collection = store.lookup("db");
+      final IllegalStateException reason = new IllegalStateException("the reason");
+      final IllegalStateException refused =
+          assertThrows(IllegalStateException.class, () -> collection.add("r", (final NodeSubtreeHandler handler) -> {
+            handler.begin();
+            handler.startElement(new QNm("a"));
+            throw reason;
+          }));
+      assertSame(reason, refused);
+      assertEquals(0, refused.getSuppressed().length);
+      collection.add("again", new XmlDocumentParser("<a/>"));
+
+      final IllegalStateException second = new IllegalStateException("the second reason");
+      assertSame(second,
+          assertThrows(IllegalStateException.class, () -> collection.add("s", (final NodeSubtreeHandler handler) -> {
+            handler.begin();
+            handler.startElement(new QNm("a"));
+            collection.close();
+            throw second;
+          })));
+      assertEquals(1, second.getSuppressed().length, "the writer was closed already");
+    }
   }
 
   @ParameterizedTest
@@ -213,6 +368,18 @@ final class XmlQueryContentTest {
     }
   }
 
+  /** The refusal of a member says which ones there are. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "xn:import('db','other','$',{'x':1})|Unknown option x of xn:import: the only option is dropWhitespaceOnlyText",
+      "xn:replace-resource-from('db','other','$',{'x':1})"
+          + "|Unknown option x of xn:replace-resource-from: the options are dropWhitespaceOnlyText, commitMessage and commitTimestamp"})
+  void theRefusalOfAMemberNamesThePossibleOnes(final String query, final String message) {
+    run(OTHER);
+    final QueryException refused = assertThrows(QueryException.class, () -> run(query));
+    assertTrue(causes(refused).contains(message), causes(refused));
+  }
+
   /** The commit members of the options object stand for the two arguments. */
   @Test
   void aReplacementTakesItsCommitMetadataFromTheOptions() throws IOException {
@@ -249,6 +416,19 @@ final class XmlQueryContentTest {
   @Verifies("JAPI-314")
   void prettyPrintingAddsNothingToASentence(final String document, final String expected) throws IOException {
     run("xn:load('db','r','" + source(document) + "')");
+    assertEquals(expected.replace("\\n", "\n"), result("xn:doc('db','r')", true));
+  }
+
+  /** A node a query builds is written by the same rule as a stored one. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', ignoreLeadingAndTrailingWhitespace = false,
+      value = {"<p>see <b>x</b> of</p>|<p>see <b>x</b> of</p>\\n",
+          "<p><q/><q>a<b><c/></b></q><q><b/></q><q>d<b/></q></p>"
+              + "|<p>\\n  <q/>\\n  <q>a<b><c/></b></q>\\n  <q>\\n    <b/>\\n  </q>\\n  <q>d<b/></q>\\n</p>\\n"})
+  @Verifies("JAPI-314")
+  void aBuiltNodeIsPrettyPrintedLikeAStoredOne(final String node, final String expected) throws IOException {
+    run("xn:load('db','r','" + source(node) + "')");
+    assertEquals(expected.replace("\\n", "\n"), result(node, true));
     assertEquals(expected.replace("\\n", "\n"), result("xn:doc('db','r')", true));
   }
 
@@ -297,7 +477,9 @@ final class XmlQueryContentTest {
         final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store)) {
       final Sequence result = new Query(chain, query).evaluate(context);
       final StringWriter text = new StringWriter();
-      final SirixStringSerializer serializer = new SirixStringSerializer(new PrintWriter(text));
+      // What the serializer does not flush would stay in the buffer.
+      final SirixStringSerializer serializer =
+          new SirixStringSerializer(new PrintWriter(new BufferedWriter(text, 1 << 20)));
       serializer.setFormat(pretty);
       serializer.serialize(result);
       return text.toString();

@@ -398,8 +398,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       try {
         // A transaction with changes refuses to close, and that refusal would hide the failure.
         wtx.rollback();
-        wtx.close();
-        closeResourceSession(resource);
+        closeResourceSession(resource); // closes the writer too
       } catch (final RuntimeException cleanupFailure) {
         e.addSuppressed(cleanupFailure);
       }

@@ -23,6 +23,7 @@ internal class XmlContentCommandTest {
     companion object {
         private const val OPTION = "--drop-whitespace-only-text"
         private const val RESOURCE = "res"
+        private const val USER_ID = "7f0c4c57-2f4d-4b1c-9d3a-3f6d2a1b5c6e"
         private const val INDENTED = "<!-- a -->\n<p>\n  <b> x </b>\n</p>\n<?c d?>"
         private const val WITHOUT_INDENTATION = "<!-- a --><p><b> x </b></p><?c d?>"
 
@@ -74,6 +75,23 @@ internal class XmlContentCommandTest {
         }
         assertTrue(refused.message!!.contains("drop-whitespace-only-text"), refused.message)
         assertFalse(Files.exists(database))
+    }
+
+    /** The user of an update is told by the command and stands in the history. */
+    @Test
+    fun anUpdateIsCommittedByItsUser() {
+        val database = directory.resolve("db")
+        parseArgs(arrayOf("-l", database.toString(), "create", "xml", "-r", RESOURCE, "-d", "<p/>"))!!.execute()
+        val update = parseArgs(arrayOf("-l", database.toString(), "update", "<q> </q>", "-r", RESOURCE, "-im",
+            "as-first-child", "-nid", element(database).toString(), "-un", "editor", "-uid", USER_ID)) as Update
+        update.execute()
+        val author = Databases.openXmlDatabase(database).use { opened ->
+            opened.beginResourceSession(RESOURCE).use { session -> session.history.first().user }
+        }
+        assertEquals("editor", author.name)
+        assertEquals(USER_ID, author.id.toString())
+        assertEquals(author, update.user)
+        assertEquals(XmlContent.of("<p><q> </q></p>"), stored(database))
     }
 
     private fun stored(location: Path): List<String> = Databases.openXmlDatabase(location).use { database ->
