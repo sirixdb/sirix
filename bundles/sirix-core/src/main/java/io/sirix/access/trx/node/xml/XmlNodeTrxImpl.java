@@ -1166,10 +1166,6 @@ final class XmlNodeTrxImpl extends
       case AS_LEFT_SIBLING -> moveToLeftSibling();
       default -> false;
     };
-    // A text at the start of the content joins a text that was there: the rest stands behind it.
-    if (found && !leftwards && getKind() == NodeKind.TEXT && getNodeKey() <= frontier) {
-      found = moveToRightSibling();
-    }
     long parentKey = Fixed.NULL_NODE_KEY.getStandardProperty();
     long counted = 0;
     while (found && getNodeKey() > frontier) {
