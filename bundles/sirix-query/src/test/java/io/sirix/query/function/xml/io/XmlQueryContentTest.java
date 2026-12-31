@@ -1,5 +1,6 @@
 package io.sirix.query.function.xml.io;
 
+import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.node.parser.NodeSubtreeHandler;
@@ -23,6 +24,7 @@ import io.sirix.query.XmlDBSerializer;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDocumentParser;
 import io.sirix.service.xml.content.XmlContent;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +32,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
@@ -37,17 +40,25 @@ import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.ByteArrayOutputStream;
 import java.io.StringWriter;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import javax.xml.stream.XMLEventReader;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.util.EventReaderDelegate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 /** JAPI-313 and JAPI-314 for the functions, the store and the output of the query module. */
 final class XmlQueryContentTest {
@@ -370,6 +381,30 @@ final class XmlQueryContentTest {
     }
   }
 
+  /** An import closes every parser it opens for its document, with the option as without. */
+  @ParameterizedTest
+  @ValueSource(strings = {"", ",{'dropWhitespaceOnlyText':true()}"})
+  void anImportClosesTheParsersItOpens(final String option) {
+    run(OTHER);
+    final AtomicInteger opened = new AtomicInteger();
+    final AtomicInteger closed = new AtomicInteger();
+    try (final MockedStatic<XmlShredder> shredder = mockStatic(XmlShredder.class, CALLS_REAL_METHODS)) {
+      shredder.when(() -> XmlShredder.createStringReader(anyString())).thenAnswer(call -> {
+        opened.incrementAndGet();
+        return new EventReaderDelegate((XMLEventReader) call.callRealMethod()) {
+          @Override
+          public void close() throws XMLStreamException {
+            closed.incrementAndGet();
+            super.close();
+          }
+        };
+      });
+      run("xn:import('db','other','<o> <b/></o>'" + option + ")");
+    }
+    assertTrue(opened.get() > 0);
+    assertEquals(opened.get(), closed.get());
+  }
+
   /** The refusal of a member says which ones there are. */
   @ParameterizedTest
   @CsvSource(delimiter = '|', value = {
@@ -438,7 +473,8 @@ final class XmlQueryContentTest {
   @ParameterizedTest
   @CsvSource(delimiter = '|',
       value = {"1, 2, <a><!-- b --></a>, 3, <c/>, <d/>, 'e'|1 2<a><!-- b --></a>3<c/><d/>e",
-          "<a/>, 'b', {'c':1}, <d/>|<a/>b {\"c\":1}<d/>", "()|''", "1|1",
+          "<a/>, 'b', {'c':1}, <d/>|<a/>b {\"c\":1}<d/>",
+          "{'n':1}, {'v':[1]}, <a/>, {'n':2}|{\"n\":1} {\"v\":[1]}<a/>{\"n\":2}", "()|''", "1|1",
           "<a b='&lt;&quot;'>&amp;</a>|<a b=\"&lt;&quot;\">&amp;</a>"})
   @Verifies("JAPI-314")
   void aSequenceOfNodesAndValuesIsWrittenInItsOrder(final String items, final String expected) {
@@ -464,6 +500,33 @@ final class XmlQueryContentTest {
     }
     assertEquals(expected.toString(), text.toString());
     assertEquals(pretty, text.toString().contains("\n"));
+  }
+
+  /** A record alone is handed to the output in one piece, as a sequence of them is. */
+  @Test
+  void oneRecordIsWrittenInOnePiece() {
+    final Sequence records = new ColumnarRecordSequence(new QNm[] {new QNm("a"), new QNm("b"), new QNm("c")},
+        new ColumnarRecordSequence.Column[] {ColumnarRecordSequence.longs(new long[] {1}, new boolean[] {true}),
+            ColumnarRecordSequence.longs(new long[] {2}, new boolean[] {true}),
+            ColumnarRecordSequence.longs(new long[] {3}, new boolean[] {true})},
+        new int[] {0});
+    final List<String> pieces = new ArrayList<>();
+    final Writer output = new Writer() {
+      @Override
+      public void write(final char[] characters, final int offset, final int length) {
+        pieces.add(new String(characters, offset, length));
+      }
+
+      @Override
+      public void flush() {}
+
+      @Override
+      public void close() {}
+    };
+    try (final SirixStringSerializer serializer = new SirixStringSerializer(new PrintWriter(output))) {
+      serializer.serialize(records.get(new Int32(1)));
+    }
+    assertEquals(List.of("{\"a\":1,\"b\":2,\"c\":3}"), pieces);
   }
 
   @Test
