@@ -1,7 +1,8 @@
 # Model checking: readers against the removal of pages from memory
 
-Seven small TLA+ models of the page caches, guards and frames, checked with TLC, compared with traces of
-the real classes. Three faults were found and reproduced by tests on the unchanged code.
+Eleven small TLA+ models of the page caches, guards, frames and closes, checked with TLC, compared with
+traces of the real classes. Five faults were found and reproduced by tests on the unchanged code. Three
+are repaired; two are open, and their tests fail in this branch.
 
 - [bug-report.md](bug-report.md), [findings.json](findings.json): the findings, in the order of their harm
 - [modeling-brief.md](modeling-brief.md): scenarios, properties and the requirements they state
@@ -15,25 +16,46 @@ the real classes. Three faults were found and reproduced by tests on the unchang
 |---|---|---|---|
 | Guards of a record page | `MC_guards_record` | 18,171,403 | no error |
 | | `MC_guards_record_live` | 35,083 | progress holds |
-| Guards of a HOT leaf | `MC_hunt_guards_hot_evict` | 1,137 until the error | **violated: F3** |
-| | `MC_hunt_guards_hot_retire` | 1,137 until the error | **violated: F3** |
-| | `MC_guards_hot_repaired` | 15,674,559 | no error with the proposed repair |
-| | `MC_guards_hot_repaired_live` | 31,837 | progress holds with the repair |
+| Guards of a HOT leaf | `MC_hunt_guards_hot_evict` | 1,137 until the error | **violated: F3**, the code before the repair |
+| | `MC_hunt_guards_hot_retire` | 1,137 until the error | **violated: F3**, the code before the repair |
+| | `MC_guards_hot_repaired` | 15,674,559 | no error, the code now |
+| | `MC_guards_hot_repaired_live` | 31,837 | progress holds |
 | Read without a guard | `MC_stamp` | 514,425 | no error |
 | Frame slots, two classes | `MC_slots` | 2,181,051 | no error |
 | Frame slots and shutdown | `MC_slots_shutdown` | 3,251,303 | no error |
 | Waiting for a slot | `MC_slots_live` | 1,873 | progress holds |
 | One cache key: load, eviction, take-over, clear | `MC_cache_no_sweep` | 3,674,651 | no error |
 | | `MC_cache_live` | 147,839 | progress holds |
-| The same with a resource sweep | `MC_hunt_cache_sweep` | 328 until the error | **violated: F1** |
-| | `MC_cache_sweep_repaired` | 3,674,651 | no error with the proposed repair |
+| The same with a resource sweep | `MC_hunt_cache_sweep` | 328 until the error | **violated: F1**, the code before the repair |
+| | `MC_cache_sweep_repaired` | 3,674,651 | no error, the code now |
 | Combining fragments, two pages | `MC_fragments` | 6,685 | no error |
 | Combining fragments, one page | `MC_fragments_same_key` | 843 | no error |
 | | `MC_fragments_live` | 1,482 | progress holds |
 | Budget of overflow values | `MC_overflow` | 24,811,478 | no error |
-| Closing a session during a read | `MC_hunt_close_steal` | 355 until the error | **violated: F2** |
-| | `MC_hunt_close_leak` | 333 until the error | **violated: F2** |
-| | `MC_close_coordinated` | 1,757 | no error when the close waits for the running move |
+| Closing a session during a read | `MC_close` | 27,471 | no error, the code now |
+| | `MC_close_live` | 6,591 | progress holds |
+| | `MC_hunt_close_steal` | 547 until the error | **violated: F2**, without the exchange |
+| | `MC_hunt_close_leak` | 293 until the error | **violated: F2**, without the look at the latch |
+| | `MC_hunt_close_null` | 225 until the error | **violated: F2**, without the exchange: the close fails |
+| Removing a database under readers | `MC_removal` | 131,281 | no error |
+| | `MC_removal_live` | 5,170 | progress holds |
+| | `MC_hunt_removal_id` | 57 until the error | violated on purpose: only fresh database ids protect |
+| Closing a session during a change | `MC_hunt_writer_foreign` | 131 until the error | **violated: F4**, open |
+| | `MC_hunt_writer_neighbour` | 308 until the error | **violated: F4**, open |
+| | `MC_writer_commit` | 3,028 | no error: a commit is not torn |
+| | `MC_writer_locked` | 4,168 | no error with the proposed repair |
+| | `MC_writer_locked_live` | 781 | progress holds with it |
+| `HOTMiniPageCache` | `MC_hunt_mini_sweep` | 650 until the error | **violated: F5**, open |
+| | `MC_mini_code` | 270,612 | no other error in the code now |
+| | `MC_mini` | 246,375 | no error with the proposed repair |
+| | `MC_mini_live` | 1,701 | progress holds with it |
+| | `MC_hunt_mini_generation` | 68 until the error | violated on purpose: the generation is needed |
+| `HOTLookupCache` | `MC_lookup` | 232,871 | no error |
+| | `MC_lookup_quiet` | 14,551 | no error, no old answer served when no lookup overlaps the truncation |
+| | `MC_hunt_lookup_fence` | 2,382 until the error | violated on purpose: the fence is needed (store buffers are modelled) |
+| | `MC_hunt_lookup_again` | 2,397 until the error | violated on purpose: the second look is needed |
+
+`Databases.shutdown` closes every session as in `SessionClose` and frees no page: the caches stay warm.
 
 Every run without an error covered all states within its bounds; the bounds are in the configurations.
 `MC_*_never` must be violated: they show that the premise of a property is reached.

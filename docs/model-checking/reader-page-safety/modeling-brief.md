@@ -30,8 +30,8 @@ zero; the last guard closes otherwise.
 In `CacheSweep`, `FragmentCombine` and `OverflowBudget` guard and close are one action, because
 `PageGuards` checks their inside.
 
-**Not modelled.** Bytes of pages beyond "which page do they belong to"; queries; writers other than
-the take-over of a page and the wait for a frame; commit and recovery (another session's target); the
+**Not modelled.** Bytes of pages beyond "which page do they belong to"; queries; what a writer does
+besides taking over a page, waiting for a frame, and changing pages beside a close; commit and recovery (another session's target); the
 hardware memory model: TLC explores sequentially consistent interleavings, so the fences of the
 stamps are an assumption here.
 
@@ -65,3 +65,16 @@ run on; `acquireSlotOrWait` parks for a bounded time and tries again. Faults are
 | `WithinBudget`, `ChargedOnce`, `SwizzledIsCharged`, `RetiredReleases`, `RightPayload` | OverflowBudget | safety | MEM-204 |
 | `BystanderKeepsItsPage` | SessionClose | safety | JAPI-104, TXN-201, MEM-104 |
 | `ClosedHoldsNothing` | SessionClose | safety | JAPI-103, MEM-108, MEM-201 |
+| `CloseSucceeds`, `CloseEnds` | SessionClose | safety, progress | TXN-503: the close does not fail by its own race, and it waits for no read |
+| `NewReaderSeesItsDatabase`, `HeldPagesLive` | DatabaseRemoval | safety | TXN-201, MEM-104: a database at the path of a removed one shows nothing of it |
+| `NothingStays` | DatabaseRemoval | safety | MEM-201, MEM-108: what stays of the removed database can be evicted |
+| `RemovalEnds` | DatabaseRemoval | progress | nothing waits forever |
+| `NoForeignWrite` | WriterClose | safety | TXN-504, MEM-104 |
+| `NeighbourStoresItsOwn` | WriterClose | safety | JAPI-104, TXN-201 |
+| `CommitIsWhole` | WriterClose | safety | TXN-505: the close does not tear a commit |
+| `CloseEnds` | WriterClose | progress | the close gets the lock from a writer that goes on |
+| `NoOldEntry` | MiniPages | safety | TXN-201 after a truncation |
+| `Accounted`, `Balanced`, `AsksOnce` | MiniPages | safety | MEM-104, MEM-201: a page is mapped or retired, guards balance, one page asks once for its leaf |
+| `SweepEnds` | MiniPages | progress | the sweep gets every stripe lock |
+| `NoOldAnswerStays` | LookupCache | safety | TXN-201: no answer from before the truncation is left |
+| `NoOldAnswerServed` | LookupCache | safety | TXN-201, only when no lookup overlaps the truncation, as `truncateTo` requires |

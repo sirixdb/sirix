@@ -19,7 +19,7 @@ vars == <<map, pg, gen, lock, pc, seen, val, prev, ops, held, content, sw, asked
 None == 0
 Pages == 1..(Cardinality(Admitters) * MaxOps)
 Threads == Admitters \cup Readers
-Init == /\ map = None /\ pg = [p \in Pages |-> [used |-> FALSE, guards |-> 0, retired |-> FALSE, has |-> {}, vals |-> {}, asked |-> FALSE]]
+Init == /\ map = None /\ pg = [p \in Pages |-> [used |-> FALSE, guards |-> 0, retired |-> FALSE, n |-> 0, vals |-> {}, asked |-> FALSE]]
         /\ gen = 0 /\ lock = "free" /\ pc = [t \in Threads |-> "idle"] /\ seen = [a \in Admitters |-> 0]
         /\ val = [a \in Admitters |-> 0] /\ prev = [a \in Admitters |-> None] /\ ops = [t \in Threads |-> 0]
         /\ held = [r \in Readers |-> None] /\ content = 1 /\ sw = "idle" /\ asked = 0
@@ -43,7 +43,7 @@ Put(a) == /\ pc[a] = "put" /\ Go(a, "drop")
           /\ IF prev[a] # None /\ pg[prev[a]].asked THEN UNCHANGED <<map, pg, asked>>
              ELSE \/ /\ prev[a] # None /\ pg' = [pg EXCEPT ![prev[a]].asked = TRUE] /\ asked' = asked + 1 /\ UNCHANGED map
                   \/ LET new == [used |-> TRUE, guards |-> 0, retired |-> FALSE, asked |-> FALSE,
-                                 has |-> {a} \cup (IF prev[a] # None THEN pg[prev[a]].has ELSE {}),
+                                 n |-> 1 + (IF prev[a] # None THEN pg[prev[a]].n ELSE 0),
                                  vals |-> {val[a]} \cup (IF prev[a] # None THEN pg[prev[a]].vals ELSE {})] IN
                      /\ pg' = [p \in Pages |-> IF p = Fresh THEN new ELSE IF p = map THEN [pg[p] EXCEPT !.retired = TRUE] ELSE pg[p]]
                      /\ map' = Fresh /\ UNCHANGED asked

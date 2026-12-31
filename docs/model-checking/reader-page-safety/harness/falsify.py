@@ -12,7 +12,9 @@ import sys
 FINAL = {'guards': ('guard', lambda v: v + 1), 'stamp': ('closed', lambda v: not v),
          'slots': ('credit1', lambda v: v + 1), 'cache': ('map', lambda v: v + 1),
          'overflow': ('entries', lambda v: v + 3), 'fragments': ('guards', lambda v: v + 1),
-         'close': ('page2', lambda v: v + 1)}
+         'close': ('page2', lambda v: v + 1), 'writer': ('closed', lambda v: not v),
+         'mini': ('entries', lambda v: v + 5), 'lookup': ('answer', lambda v: 1),
+         'removal': ('guards', lambda v: v + 1)}
 
 
 def falsify(kind, trace):

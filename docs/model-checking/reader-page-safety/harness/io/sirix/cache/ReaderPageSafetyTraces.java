@@ -13,7 +13,12 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.cache.HOTLookupCache;
+import io.sirix.index.hot.cache.HOTLookupKey;
+import io.sirix.index.hot.cache.HOTMiniPageCache;
+import io.sirix.index.hot.page.HOTLeafEntry;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.index.hot.page.HOTMiniPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.OverflowTraceAccess;
@@ -67,6 +72,10 @@ public final class ReaderPageSafetyTraces {
     harness.overflow(false);
     harness.fragments();
     harness.sessionClose();
+    harness.writerClose();
+    harness.miniPages();
+    harness.lookups();
+    harness.removal();
   }
 
   @FunctionalInterface
@@ -616,6 +625,266 @@ public final class ReaderPageSafetyTraces {
     }
     JsonTestHelper.closeEverything();
     JsonTestHelper.deleteEverything();
+  }
+
+  // ------------------------------------------------------------------------------ WriterClose
+
+  private void writerClose() throws Exception {
+    JsonTestHelper.deleteEverything();
+    final Database<JsonResourceSession> database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
+    try (JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
+      wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1]"));
+      wtx.commit();
+    }
+    final MemorySegmentAllocator allocator = Allocators.getInstance();
+    record("writer", 300, recorder -> {
+      final JsonResourceSession session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+      final JsonNodeTrx writer = session.beginNodeTrx();
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      for (int insert = 0; insert < 300; insert++) {
+        writer.insertNumberValueAsFirstChild(insert).moveToParent();
+      }
+      final Map<String, TraceRecorder.Script> scripts = new LinkedHashMap<>();
+      scripts.put("writer", log -> {
+        for (int insert = 0; insert < 4; insert++) {
+          if (log.record("insert", 0, () -> {
+            try {
+              writer.insertNumberValueAsFirstChild(7).moveToParent();
+              return 1;
+            } catch (final RuntimeException | AssertionError refused) {
+              return 0;
+            }
+          }) == 0) {
+            return;
+          }
+        }
+      });
+      final int[] pauses = {random.nextInt(200), random.nextInt(200)};
+      final List<MemorySegment> frames = new ArrayList<>();
+      // One thread, because the other owner takes the frames that the close has just given back.
+      scripts.put("closer", log -> {
+        pause(pauses[0]);
+        log.record("close", 0, () -> {
+          session.close();
+          return 1;
+        });
+        log.record("take", 0, () -> {
+          for (int size = 4 << 10; size <= 256 << 10; size *= 2) {
+            for (int i = 0; i < 8; i++) {
+              final MemorySegment frame = allocator.allocate(size);
+              frame.fill((byte) 0);
+              frames.add(frame);
+            }
+          }
+          return 1;
+        });
+      });
+      final Map<String, TraceRecorder.Log> logs = TraceRecorder.run(scripts);
+      boolean changed = false;
+      for (final MemorySegment frame : frames) {
+        changed |= frame.mismatch(MemorySegment.ofArray(new byte[(int) frame.byteSize()])) >= 0;
+        allocator.release(frame);
+      }
+      recorder.write(logs, "{\"changed\":" + changed + ",\"closed\":" + writer.isClosed() + "}");
+    });
+    JsonTestHelper.closeEverything();
+    JsonTestHelper.deleteEverything();
+  }
+
+  // -------------------------------------------------------------------------------- MiniPages
+
+  /** Slot {@code 2 * lookup + version} holds what a lookup read: version 0 from before the sweep. */
+  private void miniPages() throws Exception {
+    final PageReference key = new PageReference().setKey(4096).setDatabaseId(1).setResourceId(1);
+    record("mini", WARM_UP, recorder -> {
+      final HOTMiniPageCache cache = new HOTMiniPageCache(1 << 20);
+      final AtomicInteger content = new AtomicInteger(1);
+      final Map<String, TraceRecorder.Script> scripts = new LinkedHashMap<>();
+      for (int thread = 1; thread <= 2; thread++) {
+        final int first = 4 * thread;
+        final int[] pauses = pauses(2);
+        scripts.put("a" + thread, log -> {
+          for (int i = 0; i < 2; i++) {
+            pause(pauses[i]);
+            final int slot = first + 2 * i;
+            log.record("admit", 0, () -> {
+              final long generation = cache.generation(key);
+              final byte[] entry = {(byte) (slot + content.get() - 1)};
+              cache.admit(key, generation, 1, entry, -1, new HOTLeafEntry(new byte[] {1}, null));
+              return 0;
+            });
+          }
+        });
+      }
+      final int[] pauses = pauses(3);
+      scripts.put("r1", log -> {
+        for (int i = 0; i < 2; i++) {
+          pause(pauses[i]);
+          log.record("read", 0, () -> versions(cache.getAndGuard(key)));
+        }
+      });
+      scripts.put("x1", log -> {
+        pause(pauses[2]);
+        log.record("sweep", 0, () -> {
+          content.set(2);
+          cache.invalidate(ignored -> true);
+          return 0;
+        });
+      });
+      final Map<String, TraceRecorder.Log> logs = TraceRecorder.run(scripts);
+      final HOTMiniPage left = cache.getAndGuard(key);
+      final int entries = left == null
+          ? 0
+          : left.getEntryCount();
+      recorder.write(logs, "{\"vals\":" + versions(left) + ",\"entries\":" + entries + "}");
+    });
+  }
+
+  /** Which versions a guarded mini page has entries of, as bits; gives the guard back. */
+  private static int versions(final HOTMiniPage page) {
+    if (page == null) {
+      return 0;
+    }
+    int versions = 0;
+    for (byte slot = 4; slot < 12; slot++) {
+      if (page.find(new byte[] {slot}, -1) >= 0) {
+        versions |= 1 << (slot & 1);
+      }
+    }
+    page.releaseGuard();
+    return versions;
+  }
+
+  // ------------------------------------------------------------------------------ LookupCache
+
+  private void lookups() throws Exception {
+    final HOTLookupKey key =
+        HOTLookupKey.probe(1, 1, 1, IndexType.CAS, 0, new byte[] {1}, 0, 1).owned();
+    record("lookup", WARM_UP, recorder -> {
+      final HOTLookupCache cache = new HOTLookupCache(64);
+      final AtomicInteger file = new AtomicInteger(1);
+      final Map<String, TraceRecorder.Script> scripts = new LinkedHashMap<>();
+      for (final String reader : List.of("a1", "a2", "a3")) {
+        final int pause = pauses(1)[0];
+        scripts.put(reader, log -> {
+          pause(pause);
+          log.record("lookup", 0, () -> {
+            final long generation = cache.generation();
+            final int answer = file.get();
+            if (answer == 0) {
+              return 2;
+            }
+            return cache.put(key, new long[] {answer}, generation)
+                ? 1
+                : 0;
+          });
+        });
+      }
+      final int pause = pauses(1)[0];
+      scripts.put("x1", log -> {
+        pause(pause);
+        log.record("truncate", 0, () -> {
+          file.set(0);
+          cache.invalidateResource(1, 1);
+          file.set(2);
+          return 0;
+        });
+      });
+      final Map<String, TraceRecorder.Log> logs = TraceRecorder.run(scripts);
+      final long[] answer = cache.get(key);
+      recorder.write(logs, "{\"answer\":" + (answer == null
+          ? 0
+          : answer[0]) + "}");
+    });
+  }
+
+  // -------------------------------------------------------------------------- DatabaseRemoval
+
+  private static final int REMOVED_VALUES = 2_000;
+
+  private static Database<JsonResourceSession> createDatabase(final Path path, final int firstValue) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+    database.createResource(configuration());
+    final StringBuilder json = new StringBuilder("[").append(firstValue);
+    for (int value = 1; value < REMOVED_VALUES; value++) {
+      json.append(',').append(firstValue + value);
+    }
+    try (JsonResourceSession session = database.beginResourceSession("traces");
+        JsonNodeTrx wtx = session.beginNodeTrx()) {
+      wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()));
+      wtx.commit();
+    }
+    return database;
+  }
+
+  private void removal() throws Exception {
+    final Path path = PATHS.PATH2.getFile();
+    Databases.removeDatabase(path);
+    final Cache<PageReference, KeyValueLeafPage> records = Databases.getGlobalBufferManager().getRecordPageCache();
+    record("removal", 20, recorder -> {
+      final Database<JsonResourceSession> database = createDatabase(path, 0);
+      records.clear();
+      final long oldId = database.getDatabaseConfig().getDatabaseId();
+      final Map<String, TraceRecorder.Script> scripts = new LinkedHashMap<>();
+      for (final String reader : List.of("r1", "r2")) {
+        final JsonNodeReadOnlyTrx rtx = database.beginResourceSession("traces").beginNodeReadOnlyTrx();
+        rtx.moveTo(6);
+        final int[] pauses = pauses(2);
+        scripts.put(reader, log -> {
+          for (int move = 0; move < 2; move++) {
+            pause(pauses[move]);
+            if (log.record("move", 0, () -> {
+              try {
+                return rtx.moveTo(1_500)
+                    ? 1
+                    : 0;
+              } catch (final RuntimeException refused) {
+                return 0;
+              }
+            }) == 0) {
+              return;
+            }
+            try {
+              rtx.moveTo(6); // the other page is not modelled: the reader leaves the one that is
+            } catch (final RuntimeException closed) {
+              return;
+            }
+          }
+        });
+      }
+      final int pause = random.nextInt(200);
+      scripts.put("x1", log -> {
+        pause(pause);
+        log.record("remove", 0, () -> {
+          Databases.removeDatabase(path);
+          return 0;
+        });
+        log.record("read", 0, () -> {
+          try (Database<JsonResourceSession> next = createDatabase(path, REMOVED_VALUES);
+              JsonResourceSession session = next.beginResourceSession("traces");
+              JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx()) {
+            rtx.moveTo(1_500);
+            return rtx.getNumberValue().intValue() >= REMOVED_VALUES
+                ? 2
+                : 1;
+          }
+        });
+      });
+      final Map<String, TraceRecorder.Log> logs = TraceRecorder.run(scripts);
+      int kept = 0;
+      int guards = 0;
+      for (final Map.Entry<PageReference, KeyValueLeafPage> entry : records.asMap().entrySet()) {
+        if (entry.getKey().getDatabaseId() == oldId && entry.getValue().getPageKey() == 1) {
+          kept++;
+          guards += entry.getValue().getGuardCount();
+        }
+      }
+      recorder.write(logs, "{\"kept\":" + kept + ",\"guards\":" + guards + "}");
+      Databases.removeDatabase(path);
+    });
   }
 
   private static int guards(final Cache<PageReference, KeyValueLeafPage> records, final long pageKey) {
