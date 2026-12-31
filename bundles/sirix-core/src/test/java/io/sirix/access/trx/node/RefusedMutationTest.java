@@ -6,6 +6,7 @@ package io.sirix.access.trx.node;
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.JsonParser;
@@ -23,6 +24,7 @@ import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.access.trx.node.xml.InternalXmlNodeTrx;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -358,7 +360,14 @@ final class RefusedMutationTest {
           w.moveToParent();
           assertEquals(first, w.getFirstChildKey());
           w.moveSubtreeToFirstChild(second);
-        }),
+        }), json("move right during append-only projection load", w -> {
+          armProjection(w);
+          w.moveToFirstChild();
+          w.moveToFirstChild();
+          w.moveToRightSibling();
+        }, (w, r) -> w.moveSubtreeToRightSibling(w.getLeftSiblingKey())),
+        json("string of a number", RefusedMutationTest::jsonObject,
+            (w, r) -> w.insertObjectRecordAsFirstChild("x", new InvalidValue(NodeKind.STRING_VALUE, 5))),
         json("stream first child of number", RefusedMutationTest::jsonScalar,
             (w, r) -> w.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[]"), JsonNodeTrx.Commit.NO)),
         json("stream left sibling of root", JsonNodeTrx::moveToFirstChild,
@@ -444,6 +453,30 @@ final class RefusedMutationTest {
           r.moveToFirstChild();
           r.moveToNamespace(1);
           w.replaceNode(r);
+        }),
+        xml("replace attribute with invalid name", RefusedMutationTest::xmlAttribute,
+            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(new QNm("bad name"), "v")),
+        xml("replace attribute with invalid value", RefusedMutationTest::xmlAttribute,
+            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(new QNm("n"), "\uD800")),
+        xml("replace attribute at an element", XmlNodeTrx::moveToFirstChild,
+            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(new QNm("n"), "v")),
+        xml("replace attribute with element", RefusedMutationTest::xmlAttribute, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
+        }), xml("replace namespace with element", RefusedMutationTest::xmlNamespace, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
+        }), xml("replace document with element", w -> {
+        }, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
+        }), xml("replace root with element after a top-level PI", w -> {
+          w.moveToFirstChild();
+          w.insertPIAsLeftSibling("pre", "v");
+          w.moveToRightSibling();
+        }, (w, r) -> {
+          r.moveToFirstChild();
+          w.replaceNode(r);
         }), xml("copy left sibling of document", w -> {
         }, (w, r) -> {
           r.moveToFirstChild();
@@ -496,6 +529,30 @@ final class RefusedMutationTest {
         writer.setName(new QNm("updated"));
         writer.commit();
         assertEquals(revision + 1, session.getMostRecentRevisionNumber());
+      }
+    }
+  }
+
+  /** What is in place needs no move, so nothing about the load speaks against the call. */
+  @Test
+  @Verifies("JAPI-312")
+  void aMoveToTheSamePlaceIsAcceptedDuringAnAppendOnlyLoad() {
+    final Path path = directory.resolve("same-place");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").build());
+      try (final JsonResourceSession session = database.beginResourceSession("data");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[1,{\"a\":2}]"), JsonNodeTrx.Commit.NO);
+        writer.commit();
+        armProjection(writer);
+        jsonScalar(writer);
+        final long first = writer.getNodeKey();
+        final long second = writer.getRightSiblingKey();
+        writer.moveSubtreeToRightSibling(second);
+        assertTrue(writer.moveTo(first));
+        assertEquals(second, writer.getRightSiblingKey());
+        writer.rollback();
       }
     }
   }
