@@ -2058,10 +2058,27 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [99]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "cd059c26e15d69f36d65a0d1c57eec788792ba1f"
+checked_at = "b5be4c7eb5b34918cc880800ba6b1af70dd77f47"
 justification = """The wait ends when no time is left; the mutant ends it only when less than none is left. The two
 differ if the clock shows exactly zero nanoseconds. Then LockSupport.parkNanos(0) returns at once, the
 thread looks at the lock one more time, and the next reading of the clock is later. The thread gets the
 lock if it became free in between, as it would have with a clock that is a nanosecond late. The contract
 gives a longest time to wait and no exact one, so no result, error or state that a caller can rely on
 differs, and the extra look costs one read."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.TransactionExecutionLock"
+method = "takeFromPaused"
+descriptor = "(J)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "b5be4c7eb5b34918cc880800ba6b1af70dd77f47"
+justification = """The mutant lets a close that already waits take a free lock here, where the original takes it one
+call later in takeTurn. The saved holder is then NOBODY, so endClose() gives the lock back as unlock()
+does, and the saved depth is never read. Only the order can differ, if another thread waits too and
+announced itself first: the close then takes the free lock before it. The two waited at the same time and
+TXN-506 gives neither a right to be first; clause 3 orders a waiting close only against changes that begin
+later, and those still wait. The other thread keeps its announcement and is next. The lock is taken by the
+same compare-and-set, so two threads never hold it."""
