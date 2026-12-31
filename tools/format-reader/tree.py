@@ -5,6 +5,7 @@ from __future__ import annotations
 import pages
 from codecs_page import decode
 from document import Document
+from history import HistoryPage, outside_history
 from leaf import JSON_DOCUMENT, Leaf
 from pages import Page, Reference, container, require
 from store import Store
@@ -150,6 +151,37 @@ class Resource:
         raw = self.store.image(key, None, crc)
         self.reached.setdefault(key, pages.OVERFLOW)
         return overflow_payload(raw)
+
+    def histories(self, revision: int) -> dict:
+        """Node key -> the revisions in which the node was changed, or REMOVED."""
+        root, out = self.root(revision), {}
+        for key, reference in self.trie(root.refs.get(pages.HISTORY_SLOT), root.history_levels, 3):
+            said = {}
+            for fragment in self._history_fragments(reference):
+                require(fragment.key == key, f"history page {fragment.key} in the place of {key}")
+                for slot, what in fragment.runs.items():
+                    said.setdefault(slot, what)
+                for slot, place in fragment.overflow.items():
+                    if slot not in said:
+                        said[slot] = outside_history(self.outside(place))
+            out.update({key << 10 | s: said[s] for s in sorted(said)})
+        return out
+
+    def _history_fragments(self, reference: Reference) -> list:
+        def read(key, checksum):
+            page = self._page(key, checksum)
+            if not hasattr(page, "history"):
+                page.history = HistoryPage(page)
+            return page.history
+
+        head = read(reference.key, reference.hash)
+        checks = head.page.older or [None] * len(reference.fragments)
+        require(len(checks) == len(reference.fragments), "checksums for another number of fragments")
+        out = [head]
+        for (revision, key), checksum in zip(reference.fragments, checks):
+            out.append(read(key, checksum))
+            require(out[-1].revision == revision, f"a history fragment of revision {out[-1].revision}")
+        return out
 
     def names(self, root: pages.RevisionRoot) -> dict:
         """Dictionary number -> (name key -> name)."""
