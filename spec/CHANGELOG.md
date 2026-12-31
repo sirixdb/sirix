@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [MEM-104](MEM-memory-pool.md#mem-104--release-protocol-and-reader-safety). It now says when a
+  retired page may be freed: its guard count is zero after the retirement mark. No stored byte changes.
+
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
