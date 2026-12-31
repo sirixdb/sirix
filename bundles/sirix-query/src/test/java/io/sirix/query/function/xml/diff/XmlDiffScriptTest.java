@@ -9,6 +9,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.service.xml.content.XmlContent;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -499,6 +500,50 @@ final class XmlDiffScriptTest {
   void theNameOfTheResourceIsQuoted() {
     assertScript("o'neil", "<r/>", at(1, writer -> writer.setName(new QNm("s"))),
         "rename node sdb:select-item($doc, 1) as \"s\"");
+  }
+
+  static Stream<Arguments> prefixRenames() {
+    return Stream.of(HashType.values()).flatMap(hashes -> Stream.of(false, true).flatMap(changed -> Stream.of(
+        Arguments.of(hashes, changed, "element", "<p:r xmlns:p='urn:x' xmlns:q='urn:x'/>",
+            "<q:r xmlns:p='urn:x' xmlns:q='urn:x'/>"),
+        Arguments.of(hashes, changed, "attribute", "<r xmlns:p='urn:x' xmlns:q='urn:x' p:a='v'/>",
+            "<r xmlns:p='urn:x' xmlns:q='urn:x' q:a='v'/>"),
+        Arguments.of(hashes, changed, "namespace", "<r xmlns:p='urn:x'/>", "<r xmlns:q='urn:x'/>"))));
+  }
+
+  @ParameterizedTest
+  @MethodSource("prefixRenames")
+  void prefixOnlyRenamesReplayTheLiteralDocument(final HashType hashes, final boolean changed, final String kind,
+      final String before, final String after) {
+    final XmlResourceSession session = replay.create(
+        ResourceConfiguration.newBuilder(RESOURCE).hashType(hashes).build(), RESOURCE, before);
+    try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveToFirstChild();
+      switch (kind) {
+        case "attribute" -> assertTrue(writer.moveToAttribute(0));
+        case "namespace" -> assertTrue(writer.moveToNamespace(0));
+        default -> { }
+      }
+      if (changed) {
+        final QNm oldName = writer.getName();
+        writer.setName(new QNm(oldName.getNamespaceURI(), "q", oldName.getLocalName()));
+      }
+      writer.commit();
+    }
+    assertEquals(XmlContent.of(before), XmlContent.of(session, 1));
+    assertEquals(XmlContent.of(changed ? after : before), XmlContent.of(session, 2));
+    for (final boolean reverse : new boolean[] {false, true}) {
+      final int from = reverse ? 2 : 1;
+      final int to = reverse ? 1 : 2;
+      final String script = replay.diff(RESOURCE, from, to);
+      if (changed) {
+        assertNotNull(script);
+        final int revision = replay.run(RESOURCE, script);
+        assertEquals(XmlDiffReplay.nodes(session, to), XmlDiffReplay.nodes(session, revision));
+      } else {
+        assertNull(script);
+      }
+    }
   }
 
   @Test

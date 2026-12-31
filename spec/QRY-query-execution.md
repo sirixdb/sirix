@@ -833,6 +833,9 @@ Two documents are *equal* when they have the same nodes in document order, each 
 kind, name with prefix and namespace URI, value and set of attributes, and each element with the same
 namespace bindings in scope. Node keys are not part of it, because an inserted node is a new node;
 neither is the order of attributes, nor whether a binding is declared on an element or inherited.
+A prefix-only rename of an element, attribute or namespace binding MUST be reported as a name
+change, even when its namespace URI and local name stay the same. The script MUST reproduce the
+new prefix, and equal documents MUST still produce no script.
 
 A node *stays* when both revisions hold it under the same parent and in the same order among the
 nodes that stay. From the definition above it follows that:
