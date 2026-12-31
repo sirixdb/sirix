@@ -221,8 +221,8 @@ final class ShapeStore {
 
   /** The number of a field, which is a new one if no shape before has had it. */
   private int field(final int path, final int valueClass) {
-    final long key = (long) path << FIELD_SHIFT | valueClass;
-    int slot = slotOf(key);
+    final long key = keyOf(path, valueClass);
+    int slot = slotOf(key, slotsOfFields.length);
     for (int stored; (stored = slotsOfFields[slot]) != 0; slot = slot + 1 & slotsOfFields.length - 1) {
       if (keyOfField[stored - 1] == key) {
         return stored - 1;
@@ -243,15 +243,20 @@ final class ShapeStore {
   }
 
   private int freeSlot(final long key) {
-    int slot = slotOf(key);
+    int slot = slotOf(key, slotsOfFields.length);
     while (slotsOfFields[slot] != 0) {
       slot = slot + 1 & slotsOfFields.length - 1;
     }
     return slot;
   }
 
-  private int slotOf(final long key) {
-    return (int) HashCommon.mix(key) & slotsOfFields.length - 1;
+  static long keyOf(final int path, final int valueClass) {
+    return (long) path << FIELD_SHIFT | valueClass;
+  }
+
+  /** Where the search for a field starts in a table of so many slots, a power of two. */
+  static int slotOf(final long key, final int slots) {
+    return (int) HashCommon.mix(key) & slots - 1;
   }
 
   private void index(final int shape) {

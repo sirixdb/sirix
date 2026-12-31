@@ -3871,10 +3871,10 @@ class = "io.sirix.page.row.RowRecords"
 method = "parse"
 descriptor = "(Lio/sirix/page/row/RowRecords;Ljava/lang/foreign/MemorySegment;[I)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanTrueReturnValsMutator"
-indexes = [73]
+indexes = [82]
 description = "replaced boolean return with true for io/sirix/page/row/RowRecords::parse"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """This return belongs to the method for a whole page, which only RowPageEncoder.encodeAgain calls, with the
 images that RowRecords.write gave for a page that RowPageDecoder has read completely. The decoder has
 refused every value, kind, revision and link that has no exact image, so each record parses and the
@@ -3995,10 +3995,10 @@ class = "io.sirix.page.row.ShapeStore"
 method = "copy"
 descriptor = "(III)Lio/sirix/page/row/ShapeStore;"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [76]
+indexes = [152]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "8de3c1de12fef0fc65c800f9d8fb11a2cf77dfaf"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The mutant enters shape keptShapes into the index of the copy before that shape is there. A copy has room
 for at least one shape more, so the arrays are long enough. The index only says where to look: a shape is
 found when its number is below the number of visible shapes and its hash and every field are equal. The
@@ -4202,10 +4202,10 @@ class = "io.sirix.page.row.RowSizeBound"
 method = "addNumbers"
 descriptor = "([J[I[BI)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
-indexes = [70]
+indexes = [72]
 description = "Replaced integer addition with subtraction"
 kind = "equivalent"
-checked_at = "656387290f35606ef2a65166692cacd19f3ad5c7"
+checked_at = "3b71c9272561514320b6d5cb4884479c57879200"
 justification = """The table is searched from the place of the key until an equal key or a free place. The mask is a power of
 two less one, so stepping back visits every place as stepping on does, and all steps of one page go the same
 way. The table is cleared for each page and has twice as many places as it can get columns. A column is

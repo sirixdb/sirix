@@ -130,6 +130,39 @@ final class ShapeAppenderTest {
     assertEquals(List.of(known, shape), ShapeFixture.shapes(appender.table()));
   }
 
+  /** Two transactions start from one table, the second after the first was given up. Neither sees what the other one added. */
+  @Test
+  void aShapeThatOnlyAnotherTableHasIsNew() {
+    final Shape known = ShapeFixture.named(1);
+    final Shape shape = ShapeFixture.named(2);
+    final ShapeAppender base = new ShapeAppender(ShapeTable.EMPTY);
+    assertEquals(0, ShapeFixture.add(base, known));
+    final ShapeAppender first = new ShapeAppender(base.table());
+    final ShapeAppender second = new ShapeAppender(base.table());
+    assertEquals(1, ShapeFixture.add(first, shape));
+    final ShapeBatch asked = batch(shape);
+    second.find(asked);
+    assertEquals(ShapeBatch.NEW, asked.numbers[0], "another table has the shape");
+    assertEquals(1, ShapeFixture.add(second, ShapeFixture.named(3)));
+    assertEquals(2, ShapeFixture.add(second, shape));
+    assertEquals(List.of(known, shape), ShapeFixture.shapes(first.table()));
+    assertEquals(List.of(known, ShapeFixture.named(3), shape), ShapeFixture.shapes(second.table()));
+    assertEquals(List.of(known), ShapeFixture.shapes(base.table()));
+  }
+
+  @Test
+  void aTableTakesNoShapeTwice() {
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    final List<Shape> shapes = List.of(ShapeFixture.named(1), ShapeFixture.named(2), ShapeFixture.named(3));
+    for (final Shape shape : shapes) {
+      assertTrue(appender.append(shape.longs(), shape.entries().size()));
+    }
+    for (final Shape shape : shapes) {
+      assertFalse(appender.append(shape.longs(), shape.entries().size()));
+    }
+    assertEquals(shapes, ShapeFixture.shapes(appender.table()));
+  }
+
   /** A shape that takes so many bytes: leaves of 6, and up to 4 more in each of the last two with a long name key. */
   private static Shape shapeOf(final int bytes, final int name) {
     final List<Entry> entries = new ArrayList<>();

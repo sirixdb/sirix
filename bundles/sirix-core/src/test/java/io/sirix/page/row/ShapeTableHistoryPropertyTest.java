@@ -149,6 +149,19 @@ final class ShapeTableHistoryPropertyTest {
     assertFalse(ShapeTable.EMPTY.isStoredAt(second.head));
   }
 
+  /** The segments of both have the same places, sizes and numbers of shapes; only their hashes tell them apart. */
+  @Test
+  void anOlderSegmentOfAnotherHistoryIsNotTaken() {
+    final Store store = new Store();
+    final Revision start = commit(store, ShapeTable.EMPTY, 200, 240);
+    final Revision first = commit(store, start.table, 240, 245);
+    store.end = start.head.getKey();
+    final Revision second = commit(store, commit(store, ShapeTable.EMPTY, 300, 340).table, 340, 345);
+    assertEquals(first.head.getKey(), second.head.getKey());
+    assertEquals(second.shapes, ShapeFixture.shapes(ShapeFixture.read(first.table, second.head, store)));
+    assertEquals(first.shapes, ShapeFixture.shapes(first.table));
+  }
+
   private static Revision commit(final Store store, final ShapeTable base, final int from, final int to) {
     final ShapeAppender appender = new ShapeAppender(base);
     for (int name = from; name < to; name++) {
