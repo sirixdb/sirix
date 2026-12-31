@@ -1569,6 +1569,12 @@ here, for the page cache of the platform is left as it is; the campaigns of Clic
   `sum(for $u in jn:doc('db','r')[] where (some $t in $u.tags[] satisfies $t eq "t1") return $u.id)` gives 0, and `… let $n := $u.name group by $n return …` gives nothing.
   With `$u.tags[] = "t1"` in place of `some … satisfies` both are right, and so is `count`. `executePredicateAggregate` and `executePredicateGroupByCount` answer though they do not read the
   array. This was found and left like the one above. Until they do, they have to decline a predicate with `hasArrayContains`.
+- **A diff that ends with an error, on `main` as here, on slots as on rows:** `jn:diff` between two revisions of which one changes a number to 10^65, or to
+  any number of 1,024 characters or more. The number is stored right, and the diff file of the commit has it right too. The strict number reader of Gson 2.14.0
+  refuses it: it adds the digits up in 64 bits, takes a sum that has become 0 for a leading zero, and gives up when a number fills its buffer. `jn:diff` then
+  says `jn:BIJS0001`, and `getUpdateOperations` computes the diff from the two revisions, but its `value` is a string instead of a number. After a truncation the diff
+  file keeps the old incarnation id, with an error in the log, and is not used any more. It was found on 31 December in the log of a history that passed,
+  and left like the ones above. The repair is a reader of such numbers that does not depend on Gson, with its own write-up and test.
 - `RecordPagePrefetcher` can ask a transaction that its session has just closed. With assertions on, its thread ends
   with "Transaction is already closed!"; without them the page is only not fetched ahead. It is older than row pages.
 - `ShapeReader` accepts a link over 0 node keys, which FMT-261 excludes and no writer makes. The scans read such a

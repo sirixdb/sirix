@@ -304,7 +304,10 @@ final class ModelHistoryConformanceTest {
           final JsonResourceSession session = database.beginResourceSession(RESOURCE);
           final JsonNodeTrx writer = writer(session, seed)) {
         history.begin(session, writer);
-        for (int step = 0; step < STEPS; step++) {
+        // A rollback writes nothing, so a history whose recorded steps are rollbacks goes on until it writes.
+        boolean written = false;
+        for (int step = 0; step < STEPS || !written; step++) {
+          final int newest = history.newest();
           if (step >= first) {
             stored.add(new ArrayList<>(history.revisions));
             recorder.mark("step " + step, history.newest());
@@ -314,6 +317,7 @@ final class ModelHistoryConformanceTest {
           } else {
             history.step(writer);
           }
+          written |= step >= first && history.newest() != newest;
         }
         stored.add(new ArrayList<>(history.revisions));
         recorder.mark("end", history.newest());
