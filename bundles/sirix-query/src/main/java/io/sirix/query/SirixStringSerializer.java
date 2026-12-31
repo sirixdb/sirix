@@ -100,6 +100,7 @@ public final class SirixStringSerializer extends StringSerializer {
    */
   private void serialize(final @Nullable Item head, final Iter iterator) {
     XmlNodePrinter printer = null;
+    boolean flushed = false;
     Item item = head;
     try {
       while (item != null) {
@@ -107,16 +108,20 @@ public final class SirixStringSerializer extends StringSerializer {
           if (printer == null) {
             printer = printer();
           }
+          flushed = false;
           printer.print(node);
           item = iterator.next();
         } else {
           final OtherItems others = new OtherItems(item, iterator);
           super.serialize(others);
+          flushed = true; // Brackit flushes what it wrote
           item = others.node;
         }
       }
     } finally {
-      out.flush();
+      if (!flushed) {
+        out.flush();
+      }
     }
   }
 

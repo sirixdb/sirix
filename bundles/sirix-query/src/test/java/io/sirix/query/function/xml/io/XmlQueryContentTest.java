@@ -4,6 +4,7 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBNode;
 import java.lang.reflect.Proxy;
@@ -15,6 +16,7 @@ import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.access.Databases;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.SirixCompileChain;
+import io.sirix.query.ColumnarRecordSequence;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixStringSerializer;
 import io.sirix.query.XmlDBSerializer;
@@ -442,6 +444,26 @@ final class XmlQueryContentTest {
   void aSequenceOfNodesAndValuesIsWrittenInItsOrder(final String items, final String expected) {
     assertEquals(expected, result("(" + items + ")", false));
     assertEquals(expected.replaceAll("\\s", ""), result("(" + items + ")", true).replaceAll("\\s", ""));
+  }
+
+  /** Records that can be written in one piece are indented too when that is asked for. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void recordsOfAnyKindFollowTheAskedForm(final boolean pretty) {
+    final Sequence records = new ColumnarRecordSequence(new QNm[] {new QNm("n")}, new ColumnarRecordSequence.Column[] {
+        ColumnarRecordSequence.longs(new long[] {1, 2}, new boolean[] {true, true})}, new int[] {1, 0});
+    final StringWriter expected = new StringWriter();
+    try (final StringSerializer reference = new StringSerializer(new PrintWriter(expected))) {
+      reference.setFormat(pretty);
+      reference.serialize(records);
+    }
+    final StringWriter text = new StringWriter();
+    try (final SirixStringSerializer serializer = new SirixStringSerializer(new PrintWriter(text))) {
+      serializer.setFormat(pretty);
+      serializer.serialize(records);
+    }
+    assertEquals(expected.toString(), text.toString());
+    assertEquals(pretty, text.toString().contains("\n"));
   }
 
   @Test
