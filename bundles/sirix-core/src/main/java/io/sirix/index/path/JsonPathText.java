@@ -49,7 +49,7 @@ public final class JsonPathText {
         throw new PathException("A step with the empty name in front of another step is written .\"\": '%s'", text);
       }
       final int behind = behindEmptyName(text, name);
-      if (behind >= 0) {
+      if (behind != -1) {
         if (path == null) {
           path = new Path<>();
         }
@@ -79,9 +79,6 @@ public final class JsonPathText {
   public static String print(final Path<QNm> path) {
     final List<Step<QNm>> steps = path.steps();
     final int last = steps.size() - 1;
-    if (!hasEmptyNameBefore(steps, last)) {
-      return path.toString();
-    }
     final StringBuilder text = new StringBuilder();
     boolean behindDots = false;
     for (int i = 0; i <= last; i++) {
@@ -133,24 +130,13 @@ public final class JsonPathText {
     return printNames(joined.split("/", -1)).substring(1);
   }
 
-  private static boolean hasEmptyNameBefore(final List<Step<QNm>> steps, final int last) {
-    for (int i = 0; i < last; i++) {
-      if (isEmptyName(steps.get(i))) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private static boolean isEmptyName(final Step<QNm> step) {
     final QNm name = step.getValue();
     return name != null && name.getLocalName().isEmpty();
   }
 
   private static void appendNamed(final Path<QNm> path, final String text, final int from, final int to) {
-    if (from < to) {
-      path.append(Path.parse(text.substring(from, to), PathParser.Type.JSON));
-    }
+    path.append(Path.parse(text.substring(from, to), PathParser.Type.JSON));
   }
 
   /** The position behind the empty name at {@code name}, or -1 if the step has a name. */

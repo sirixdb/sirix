@@ -1204,7 +1204,7 @@ tests = ["io.sirix.page.GlobalValueDictionaryStoreTest", "io.sirix.index.project
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexCatalog"
-tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest"]
+tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest"]
 
 [[association]]
 class = "io.sirix.index.projection.GlobalValueDictionary"
@@ -1232,7 +1232,7 @@ tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix
 
 [[association]]
 class = "io.sirix.index.projection.ProjectionIndexChangeListener"
-tests = ["io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.RefusedMutationTest"]
+tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest", "io.sirix.index.projection.GlobalValueDictionaryHistoryTest", "io.sirix.budget.GlobalValueDictionaryWriteWorkBudgetTest", "io.sirix.access.trx.node.RefusedMutationTest"]
 
 # FMT-240: where a column segment lies is tested through slots written one by one.
 [[association]]
@@ -1736,3 +1736,11 @@ tests = [
   "io.sirix.index.changelog.ChangeLogSlabPropertyTest",
   "io.sirix.index.changelog.ChangeLogTextTest",
 ]
+
+[[association]]
+class = "io.sirix.index.Indexes"
+tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest"]
+
+[[association]]
+class = "io.sirix.index.projection.ProjectionIndexMetadata"
+tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest"]

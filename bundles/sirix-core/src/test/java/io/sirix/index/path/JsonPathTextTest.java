@@ -31,7 +31,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 final class JsonPathTextTest {
 
   private enum Kind {
-    CHILD, DESCENDANT, ARRAY, DESCENDANT_ARRAY, WILDCARD
+    CHILD, DESCENDANT, ARRAY, DESCENDANT_ARRAY, WILDCARD, SELF, PARENT
   }
 
   private record PathStep(Kind kind, String name) {
@@ -58,6 +58,8 @@ final class JsonPathTextTest {
         case ARRAY -> path.childArray();
         case DESCENDANT_ARRAY -> path.descendantArray();
         case WILDCARD -> path.childObjectField();
+        case SELF -> path.self();
+        case PARENT -> path.parent();
       }
     }
     return path;
@@ -69,7 +71,23 @@ final class JsonPathTextTest {
     // ends with a backslash.
     final Arbitrary<String> names =
         Arbitraries.of("", "", "", "a", "b.c", "\"\"", "\"", "a/b", "/", "//", " ", "x[]", "ä", "a\\b");
-    return Combinators.combine(Arbitraries.of(Kind.values()), names).as(PathStep::new).list().ofMaxSize(7);
+    return Combinators.combine(Arbitraries.of(Kind.CHILD, Kind.DESCENDANT, Kind.ARRAY, Kind.DESCENDANT_ARRAY, Kind.WILDCARD),
+        names).as(PathStep::new).list().ofMaxSize(7);
+  }
+
+  /** Paths with the steps {@code .} and {@code ..} too, whose text the parser of the query processor does not read back. */
+  @Provide
+  Arbitrary<List<PathStep>> pathsWithDots() {
+    return Combinators.combine(Arbitraries.of(Kind.values()), Arbitraries.of("a", "b.c", "a/b", "ä"))
+                      .as(PathStep::new)
+                      .list()
+                      .ofMaxSize(7);
+  }
+
+  @Property(tries = 1000)
+  void aPathWithDotsKeepsItsText(@ForAll("pathsWithDots") final List<PathStep> steps) {
+    final Path<QNm> path = path(steps);
+    assertEquals(path.toString(), JsonPathText.print(path));
   }
 
   @Property(tries = 3000)
@@ -106,6 +124,11 @@ final class JsonPathTextTest {
     final StringBuilder read = new StringBuilder();
     steps(JsonPathText.parse(text)).forEach(read::append);
     assertEquals(steps, read.toString());
+    // At the end of a path the name may be written or left out; it is printed in the shorter way.
+    final String printed = "/.\"\"".equals(text)
+        ? "/"
+        : text;
+    assertEquals(printed, JsonPathText.print(JsonPathText.parse(text)));
   }
 
   @ParameterizedTest

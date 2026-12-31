@@ -4082,3 +4082,18 @@ writer stores one: every change adds at its start and takes the same away at its
 endpoint without a difference is absent, so the differences of a part add up to 0 and it has no
 endpoint or two at least. For such bytes from elsewhere the answer and the refusals are the same, and
 the mutant allocates one row that it does not read, once for the part."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.JsonHashingMutation"
+method = "addToParent"
+descriptor = "(JLjava/lang/Runnable;)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [115]
+description = "removed call to io/sirix/api/StorageEngineWriter::persistRecord"
+kind = "equivalent"
+checked_at = "61e08b5493ac434df6cad05f604dddc4cd4927ea"
+justification = """TXN-709: the hash of a container after an import. The node comes from
+prepareRecordForModification in the same method. It is either the writer's node bound to the page, which has
+stored the count and the hash at once and for which persistRecord returns without a change, or the object
+that already stands in the records of the page, which persistRecord puts into the same place again. The
+record of a container does not grow past the inline limit, so no other storage of it depends on the call."""
