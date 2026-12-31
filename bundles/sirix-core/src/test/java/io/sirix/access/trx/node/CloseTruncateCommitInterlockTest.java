@@ -168,9 +168,9 @@ final class CloseTruncateCommitInterlockTest {
         close.awaitEnd();
         writer.awaitEnd();
         assertNull(close.failure, "round " + round);
-        // The moves of the cursor between two changes take no lock; on a closed transaction they assert.
-        assertTrue(writer.failure instanceof IllegalStateException || writer.failure instanceof AssertionError,
-            () -> "round " + number + ": " + writer.failure);
+        if (!(writer.failure instanceof IllegalStateException)) {
+          throw new AssertionError("round " + number + ": not the refusal of a closed transaction", writer.failure);
+        }
         assertThrows(IllegalStateException.class, wtx::commit);
 
         fixture.db.close();
@@ -184,21 +184,39 @@ final class CloseTruncateCommitInterlockTest {
   private static final class History {
     private final List<int[]> removed = new ArrayList<>();
     private int next = 1;
+    private int target;
+    private List<Integer> kept = List.of();
 
     private void writeUntilClosed(final BackgroundCommitFixture fixture, final NodeTrx wtx, final Random random) {
       while (true) {
         for (int inserts = random.nextInt(30); inserts >= 0; inserts--) {
-          FaultedStore.insert(wtx, next++);
+          inOneChange(wtx, () -> FaultedStore.insert(wtx, next++));
         }
         wtx.awaitPendingAsyncCommit();
-        final int target = 1 + random.nextInt(fixture.session.getMostRecentRevisionNumber());
-        final List<Integer> kept = values(fixture, target);
+        inOneChange(wtx, () -> {
+          target = 1 + random.nextInt(fixture.session.getMostRecentRevisionNumber());
+          kept = values(fixture, target);
+        });
         wtx.truncateTo(target);
         // Until the rollback the transaction still stands on what was removed.
         removed.add(new int[] {kept.isEmpty()
             ? 0
             : kept.getFirst(), next});
         wtx.rollback();
+      }
+    }
+
+    /**
+     * A move of the cursor takes no lock, so a close or a timed commit may come between it and the
+     * insertion. One change keeps both out, and what is left of a closed transaction is its refusal.
+     */
+    private static void inOneChange(final NodeTrx wtx, final Runnable steps) {
+      final InternalNodeTrx<?> writer = (InternalNodeTrx<?>) wtx;
+      writer.beginChange();
+      try {
+        steps.run();
+      } finally {
+        writer.endChange();
       }
     }
 
