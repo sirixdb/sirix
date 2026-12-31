@@ -9,6 +9,7 @@ import io.vertx.core.http.HttpServer
 import io.vertx.core.http.HttpServerOptions
 import io.vertx.core.http.HttpServerRequest
 import io.vertx.core.json.JsonObject
+import io.vertx.ext.web.Router
 import io.vertx.ext.web.client.WebClient
 import io.vertx.ext.web.client.WebClientOptions
 import io.vertx.kotlin.coroutines.coAwait
@@ -28,9 +29,12 @@ internal object OfflineRestServer {
      * under `<directory>/sirix-data`.
      */
     suspend fun withHttp(directory: Path, block: suspend (WebClient, Int) -> Unit) =
-        withHttp(directory, JsonObject(), block)
+        withHttp(directory, JsonObject(), block = block)
 
-    suspend fun withHttp(directory: Path, configuration: JsonObject, block: suspend (WebClient, Int) -> Unit) {
+    /** [routes], when given, receives the router the started verticle serves. */
+    suspend fun withHttp(directory: Path, configuration: JsonObject, routes: ((Router) -> Unit)? = null,
+                         block: suspend (WebClient, Int) -> Unit) {
+        val settings = JsonObject().put("auth.mode", "none").put("use.http", true).put("port", 0).mergeIn(configuration)
         val vertx = Vertx.vertx()
         // The server factory is the transport boundary: use a real ephemeral listener and retain
         // its public actualPort(), without exposing or reflecting on the verticle's private state.
@@ -38,16 +42,17 @@ internal object OfflineRestServer {
         val server = Mockito.mock(HttpServer::class.java, AdditionalAnswers.delegatesTo<Any>(listener))
         Mockito.`when`(server.requestHandler(Mockito.any<Handler<HttpServerRequest>>())).thenAnswer { call ->
             val router = call.getArgument<Handler<HttpServerRequest>>(0)
-            // Keycloak authentication pauses the stream before coroutine dispatch. The offline
-            // all-permissions identity skips that step, so supply the same paused transport here.
-            listener.requestHandler { request -> request.pause(); router.handle(request) }
+            routes?.invoke(router as Router)
+            listener.requestHandler(router)
             server
         }
         val facade = Mockito.spy(vertx)
         Mockito.doReturn(server).`when`(facade).createHttpServer(Mockito.any(HttpServerOptions::class.java))
+        // A spy owns no context, so its own lookup would run each handler on a second one, queued behind
+        // the request's body. The router must see the context the request is on, as in a deployment.
+        Mockito.doAnswer { vertx.orCreateContext }.`when`(facade).orCreateContext
         val context = Mockito.spy(vertx.orCreateContext)
-        Mockito.doReturn(JsonObject().put("auth.mode", "none").put("use.http", true).put("port", 0).mergeIn(configuration))
-            .`when`(context).config()
+        Mockito.doReturn(settings).`when`(context).config()
         val previousHome = System.getProperty("user.home")
         val verticle = try {
             System.setProperty("user.home", directory.toString())

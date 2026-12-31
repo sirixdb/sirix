@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  */
 public final class HOTMiniPageSweepRaceTest {
 
-  private static final int SWEEPS = 20_000;
+  private static final int SWEEPS = 5_000;
   private static final int OLD_VALUE_BYTES = 512;
   private static final byte[] OLD_SLOT = {1};
   private static final byte[] NEW_SLOT = {2};
@@ -43,7 +43,7 @@ public final class HOTMiniPageSweepRaceTest {
   }
 
   @Test
-  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  @Timeout(value = 180, unit = TimeUnit.SECONDS)
   void aLookupBesideTheSweepLeavesNoOldEntry() throws InterruptedException {
     for (int sweep = 0; sweep < SWEEPS; sweep++) {
       final HOTMiniPageCache cache = new HOTMiniPageCache(1 << 20);

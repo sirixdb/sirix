@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), the consistency of the path summary after every write (TXN-911), and that a write takes effect or is refused (TXN-912). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
+Node and page writers, persistent FILE_CHANNEL/MEMORY_MAPPED resources, IN_MEMORY exceptions, recovery, async modes, lifecycle hooks, backup consistency, the maintenance of stored descendant counts by ordinary transactions and streaming imports (TXN-901 to TXN-908), the consistency of the path summary after every write (TXN-911), that a write takes effect or is refused (TXN-912), and restricted index membership after a retained-class rename (TXN-913). Existing sample IDs TXN-101 through TXN-705 retain their subject; new decisions extend the chapter, among them TXN-405 for atomic resource replacement.
 
 ## Requirements
 
@@ -605,7 +605,43 @@ A writer MUST NOT release its write permit or free worker-accessible memory unti
 - **Evidence class:** code+test (source inspection); decided target has unverified implementation gaps
 - **Gap/note:** Session close uses internal abort for dirty JSON/XML writers, fences workers and retains unfinished dependencies for retry. See NodeTransactionAbortLifecycleTest. Unknown-outcome teardown and its evidence are owned by [TXN-705](#txn-705--unknown-durability-outcome-and-no-fsync-retry).
 
-Session close MUST safely discard known uncommitted dirty work without committing it, using rollback or an internal abort path. It MUST preserve known committed N under TXN-307 and MUST NOT roll back, retry fsync or claim absence for an unknown candidate under TXN-705. Uncommitted tails, unknown outcomes and incomplete repair MUST retain recovery responsibility; worker fences MUST precede owner release.
+Session close MUST safely discard known uncommitted dirty work without committing it, using rollback or an internal abort path. It MUST preserve known committed N under TXN-307 and MUST NOT roll back, retry fsync or claim absence for an unknown candidate under TXN-705. Uncommitted tails, unknown outcomes and incomplete repair MUST retain recovery responsibility; worker fences MUST precede owner release. A close beside a writer that is still working follows [TXN-506](#txn-506--a-close-waits-for-the-change-in-progress).
+
+### TXN-506 — A close waits for the change in progress
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [TransactionExecutionLock.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/TransactionExecutionLock.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`
+- **Verified by:** [TransactionExecutionLockTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TransactionExecutionLockTest.java); [SessionCloseDuringWriteTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringWriteTest.java); [SessionCloseDuringLongChangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringLongChangeTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** A caller that writes through the `StorageEngineWriter` of a transaction instead of its own methods has to do so inside `runLocked`. Nothing checks it.
+
+A change is a call that modifies the document, its indexes or the transaction: one insert, update or
+removal, the insertion of a subtree, a bulk load, the creation or removal of indexes, a commit, a
+rollback, and everything inside one `runLocked` call or between the start and the end of an XML atomic
+operation. A session, a transaction or a database can be closed by another thread than the writer's.
+
+1. The close MUST NOT free or reuse memory of the writer while one of its changes runs.
+2. The close MUST wait for the change that runs, and for no longer than the close timeout
+   (`sirix.notifications.closeTimeoutMillis`, 5 seconds by default). When that time is over it MUST fail,
+   MUST have freed nothing of the writer and MUST NOT have ended it; the close can be repeated. A subtree
+   insertion, a bulk import, an index build or a commit that takes longer than the timeout therefore
+   refuses the close.
+3. The close MUST NOT wait for a writer that is idle: between two changes a writer holds nothing. A close
+   that waits MUST have its turn before a change that begins later. A shredder that loads a document
+   record by record, and the streaming import of the REST server, MUST let a close or a timed commit that
+   waits go first between two records. A load of JSON that SirixDB opened from a URI, also as one subtree,
+   MUST let a close go first while it waits for the next block of that input, but no commit and no other
+   change: a stalled connection holds up no close. After a close the load fails as clause 4 says and
+   touches nothing of the writer.
+4. After the close the next change MUST throw `IllegalStateException` and MUST write nothing. The
+   uncommitted work is discarded (TXN-505) and the last committed revision stays as it was.
+5. The order of the close and a change is taken once for the outermost change: once for a subtree or a
+   load, not for each record of it. It allocates nothing.
+6. A thread inside a change that closes the transaction of that change, its session or its database handle
+   MUST get an `IllegalStateException`, and nothing is closed. It can close every other session and
+   database handle, also of the same resource: the input of a load may open and close its own.
 
 ### TXN-601 — Marker identity
 
@@ -1970,7 +2006,7 @@ cover (TXN-909). On a ROLLING resource:
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`adaptPathForChangedNode`, `adaptPathForMovedSubtree`, `remapMovedPath`, `getPathNodeKey`, `remove`, `removePathSummaryNode`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`setName`, `removeName`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`setObjectKeyName`
-- **Verified by:** [PathSummaryRenameRemoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryRenameRemoveTest.java):`insertBelowTheOtherElementAfterRenameAndRemoval`, `insertAfterACommittedRename` (the reported crash: an insert of a child, an attribute and a namespace below an element whose path class a removal released after a rename), `renameOfASharedAttributeSplitsItsPathClass`, `renameThatSplitsOrMergesThenRemovalAndInsert` (clause 3 for an attribute, a namespace, a processing instruction, an element with a deep subtree, an element with processing instructions and attributes below it, and elements merging into an existing class), `reopenedResourceAfterRenameAndRemovalIsConsistent` (clause 4), `pathIndexAfterTheRenameOfASharedAttribute` (a path index lists each record under the class of its path), `jsonRenameAndRemovalOfASharedMember`; [PathSummaryEditScriptPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryEditScriptPropertyTest.java):`xmlStepsKeepThePathSummaryEqualToAFreshBuild`, `jsonStepsKeepThePathSummaryEqualToAFreshBuild` (clauses 1 to 4 on generated documents and generated scripts of inserts, renames, moves, removals, commits and reopens; the oracle is [PathSummaryOracle.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryOracle.java), which builds the summary afresh in a scratch resource and follows every stored link); [PathSummaryMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryMoveTest.java) (moves and renames followed by moves against a fresh build).
+- **Verified by:** [PathSummaryRenameRemoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryRenameRemoveTest.java):`insertBelowTheOtherElementAfterRenameAndRemoval`, `insertAfterACommittedRename` (the reported crash: an insert of a child, an attribute and a namespace below an element whose path class a removal released after a rename), `renameOfASharedAttributeSplitsItsPathClass`, `renameThatSplitsOrMergesThenRemovalAndInsert` (clause 3 for an attribute, a namespace, a processing instruction, an element with a deep subtree, an element with processing instructions and attributes below it, and elements merging into an existing class), `reopenedResourceAfterRenameAndRemovalIsConsistent` (clause 4), `pathIndexAfterTheRenameOfASharedAttribute` (a path index lists each record under the class of its path), `jsonRenameAndRemovalOfASharedMember`; [PathSummaryEditScriptPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryEditScriptPropertyTest.java):`xmlStepsKeepThePathSummaryEqualToAFreshBuild`, `jsonStepsKeepThePathSummaryEqualToAFreshBuild` (clauses 1 to 4 on generated documents and generated scripts of inserts, renames, moves, removals, commits and reopens; the oracle is [PathSummaryOracle.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryOracle.java), which builds the summary afresh in a scratch resource and follows every stored link); [PathSummaryMoveTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryMoveTest.java) (moves and renames followed by moves against a fresh build); [XmlRenameIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/XmlRenameIndexTest.java) (clause 5, full keyed PATH, CAS and NAME postings before commit, after commit and in earlier revisions for generated edits and each versioning type); [XmlRenameIndexQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlRenameIndexQueryTest.java):`renamedDescendantsAreFoundAtTheirNewPath` (explicit index scan, fresh index and traversal).
 - **Evidence class:** code+test (source inspection and focused execution); writers outside the ordinary transaction are not covered
 - **Gap/note:** Found on 2026-12-23 while working on `xn:diff` ([write-up](../docs/postmortems/path-summary-shared-rename.md)). A rename of a record whose path class other records shared created a new class only for an element or a JSON member. For an attribute, a namespace or a processing instruction it created none, and the renamed record was given its parent's path node, so a path index listed the attribute under the element's path. When the record's element was removed afterwards, that path node lost one reference too many and was deleted while other elements still named it, and the next insert below one of them failed with a `ClassCastException`; a commit in between persisted the dangling link. The same branch also attached the path classes of a renamed element's grandchildren to the wrong parent and skipped its processing instructions, and a rename into an existing class merged descendants by level rather than by parent. Every rename that splits or merges classes now re-attributes the subtree as a move does. JSON was not affected: a JSON rename always renames a member, which that branch handled. The property covers the ordinary transaction's operations; the bulk page assembler, the parallel importer and diff-driven writers are not covered by it. Found on 2026-12-25: after an automatic commit, a path class whose record was read again had no name yet when its last member was removed, so the lookup of children by name kept its entry and the next use of the name failed with a `ClassCastException` ([PathClassLookupAfterCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathClassLookupAfterCommitTest.java)).
 
@@ -1995,6 +2031,15 @@ keep it so:
    rename to a path that exists moves the subtree's records into the existing classes.
 4. A commit MUST persist only a path summary that meets clauses 1 to 3, so that a reopened resource
    and every reader of the revision see the same classes as the writer did.
+5. After a rename that splits or merges path classes, every PATH and CAS index MUST contain the
+   same entries as a fresh build over the renamed document. This includes attributes, namespaces,
+   processing instructions and values whose path is inherited from their parent. Records outside
+   the renamed subtree retain their index entries. A NAME index MUST reflect the renamed record's
+   new name and retain the other records' names. These invariants hold before commit and in every
+   committed revision, and rolling back a rename restores the earlier entries. A rename that
+   changes path classes MUST maintain the affected entries without another subtree walk or
+   retaining a list of the document records. Resources without PATH and CAS indexes incur no
+   additional subtree work.
 
 ### TXN-912 — A write takes effect or is refused
 
@@ -2029,6 +2074,26 @@ record in a page, outside it. The page is an implementation detail, so:
 
 A rename with hashing disabled performs no own-hash computation: it has no hash state to
 maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHashesComputesNoHash`.
+
+### TXN-913 — Restricted index membership follows a retained path class
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`adaptPathForChangedNode`
+- **Verified by:** [XmlRenameIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/XmlRenameIndexTest.java):`restrictedIndexesTrackExclusiveRenameMembership`, `eachRevisionAgreesWithAFreshBuild`; [XmlFilteredRenameIndexQueryTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/XmlFilteredRenameIndexQueryTest.java):`filteredPathIndexAfterAnExclusivePathIsRenamed`
+- **Evidence class:** code+test (focused execution)
+- **Gap/note:** Restricted PATH and CAS definitions depend on path expressions, even when a rename preserves the numeric path class key.
+
+1. If an XML rename keeps the path classes of its descendants, a PATH or CAS index restricted to
+   path expressions MUST add the postings of classes that begin to match its expressions and remove
+   the postings of classes that cease to match. A posting whose class still matches or still fails
+   to match MUST remain as before. CAS values that inherit a parent's class follow that class.
+2. Before commit and in every committed revision, these postings MUST equal a fresh build of the
+   index. A rollback restores the entries of the prior revision.
+3. An unrestricted PATH or CAS definition MUST incur no descendant index maintenance on a retained-class
+   rename. Restricted definitions incur a document subtree walk only if their matching class membership
+   changes. The implementation MUST NOT retain a list of the document records.
 
 ### TXN-921 — A value is stored exactly, or the call fails
 
@@ -2233,6 +2298,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-503 | See [requirement mapping](#txn-503--independent-cleanup). | partial |
 | TXN-504 | See [requirement mapping](#txn-504--worker-ownership-fence). | partial |
 | TXN-505 | See [requirement mapping](#txn-505--session-abort). | designed |
+| TXN-506 | See [requirement mapping](#txn-506--a-close-waits-for-the-change-in-progress). | partial |
 | TXN-601 | See [requirement mapping](#txn-601--marker-identity). | partial |
 | TXN-602 | [PowerLossSimulationTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/PowerLossSimulationTest.java); [CrashRecoveryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/CrashRecoveryTest.java):`tornWriteWithoutMarker_lastCommittedRevisionStillReadable`; [DirectoryEntryDurabilityTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/DirectoryEntryDurabilityTest.java):`lostRecoveryMarkerLeavesCommittedStateAndWriterAdmissionIntact` **Planned:** MarkerLossCrashConformance: stale-forward SECONDARY then second crash. | designed |
 | TXN-603 | See [requirement mapping](#txn-603--marker-removal). | partial |
@@ -2276,4 +2342,5 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-910 | See [TXN-910 verification](#txn-910--hash-maintenance-of-moves-and-renames). | partial |
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
+| TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

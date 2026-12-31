@@ -40,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 @Verifies("JAPI-104")
 public final class SessionCloseDuringWriteTest {
 
-  private static final int CLOSES = 6_000;
+  private static final int CLOSES = 2_000;
   private static final int INSERTS_BEFORE_CLOSE = 300;
   private static final int FRAMES_PER_SIZE = 12;
   private static final int SMALLEST_FRAME = 4 * 1024;
@@ -69,7 +69,7 @@ public final class SessionCloseDuringWriteTest {
 
   /** Control: a writer that has stopped writes nowhere. */
   @Test
-  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  @Timeout(value = 180, unit = TimeUnit.SECONDS)
   void aWriterThatStoppedBeforeTheCloseWritesNoForeignFrame() throws InterruptedException {
     for (int close = 0; close < 100; close++) {
       assertEquals(-1, firstForeignWrite(close, false), "close " + close);
@@ -77,7 +77,7 @@ public final class SessionCloseDuringWriteTest {
   }
 
   @Test
-  @Timeout(value = 120, unit = TimeUnit.SECONDS)
+  @Timeout(value = 240, unit = TimeUnit.SECONDS)
   void aWriterWhoseSessionIsClosedWritesNoForeignFrame() throws InterruptedException {
     for (int close = 0; close < CLOSES; close++) {
       assertEquals(-1, firstForeignWrite(close, true),

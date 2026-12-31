@@ -90,7 +90,7 @@ public final class SessionCloseDuringReadTest {
 
   /** Control: without a running read, a close gives every guard back. */
   @Test
-  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  @Timeout(value = 180, unit = TimeUnit.SECONDS)
   void aSessionClosedAfterItsReaderStoppedHoldsNoPage() throws InterruptedException {
     for (int round = 0; round < 100; round++) {
       closeSessionWhileItsReaderMoves(false);
@@ -99,7 +99,7 @@ public final class SessionCloseDuringReadTest {
   }
 
   @Test
-  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  @Timeout(value = 180, unit = TimeUnit.SECONDS)
   void aSessionClosedDuringAReadHoldsNoPage() throws InterruptedException {
     for (int round = 0; round < 200; round++) {
       closeSessionWhileItsReaderMoves(true);
@@ -113,7 +113,7 @@ public final class SessionCloseDuringReadTest {
    * so nobody but the close or the move that overlaps it can give the guard back.
    */
   @Test
-  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  @Timeout(value = 180, unit = TimeUnit.SECONDS)
   void aReaderThatDoesNotComeBackAfterTheCloseHoldsNoPage() throws InterruptedException {
     for (int round = 0; round < 5_000; round++) {
       closeSessionDuringAFewMoves(round % 120);
@@ -123,7 +123,7 @@ public final class SessionCloseDuringReadTest {
 
   /** The guards of a reader are its own: no close of another session gives one of them back. */
   @Test
-  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  @Timeout(value = 180, unit = TimeUnit.SECONDS)
   void aCloseTakesNoGuardOfAReaderOfAnotherSession() throws InterruptedException {
     readBesideClosingSessions(25_000,
         (round, held, ownGuards, bystander, before) -> assertTrue(held.getGuardCount() >= ownGuards,

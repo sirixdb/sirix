@@ -7,7 +7,7 @@ Existing test links are evidence inventories, not assertions that tests passed i
 
 ## Scope
 
-P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-206), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), kernels with a pinned vector width (CONV-310), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
+P0 document conventions, traceability rollout, mutation dispositions, test associations, mutant scope and the scheduled full-scope report for the PR mutation lane (CONV-201 to CONV-207), the accepted work-budget classification, the timed acceptance verdict with its results ledger, nightly trend tier and nightly benchmark set (CONV-302 to CONV-305), every exact-zero allocation budget in the repository (CONV-306), and the evidence manifest with its freshness check, the mechanical fail-before proof, the command-line input both accept (CONV-307 to CONV-309), kernels with a pinned vector width (CONV-310), and the traceability tool with its reference forms, lane classification, waivers, rollout and derived test selection (CONV-401 to CONV-406). The mutation requirements are implemented in the CI reporter, its PIT interceptor plugin and the scheduled workflow. Code fields for process requirements point to the authoritative workflow artifacts; no product method enforces them.
 
 ## Requirements
 
@@ -211,7 +211,7 @@ A re-confirmation that matches no mutant of a class whose generated set is incom
 
 The job summary and `results.json` MUST keep the two kinds apart and list, per module: the changed-line mutants killed, otherwise detected, dispositioned as equivalent, dispositioned as killed out of lane (with the named test) and failing; each dispositioned mutant with its matching entry's `checked_at` and justification (the summary MAY truncate the justification; `results.json` MUST NOT); each failing mutant with its reason (no entry, not dispositionable status); and every entry in a failing or reported state (needs re-confirmation, unconfirmed, contradicted, superseded, stale, not judged, detected-other) with its identity, its position in the file and the action that resolves it, naming the local helper command for stale and re-confirmation states. The summary and `results.json` MUST also state, per module, how many mutants the restriction removed and where the report on those mutants lives (CONV-206), and MUST NOT present a census count as a mutation score. A census record the reporter refuses MUST be reported with the reason it was refused, naming the field at fault, because the restriction wrote that record and a defect in it has to be findable; the reported reasons MAY be bounded, and the bound MUST then say how many it left out. Validation errors MUST name the entry's position in the file and the violated rule. All file-derived text MUST be escaped as existing summary text is.
 
-A report with no mutant is incomplete unless the run's census explains it: a run that executed, generated mutants for its target classes and had none of them on a changed line MUST be reported as complete, with a changed-line mutant count of zero and no disposition claim, because there is nothing to judge rather than nothing to measure. A report with no mutant and no census entry MUST stay incomplete, as MUST one from a run that failed or was killed.
+An empty report MUST satisfy CONV-205's empty-scope evidence rules before the run can be complete. An eligible run MUST report zero changed-line mutants and no disposition claim. A run that failed or was killed MUST stay incomplete.
 
 A module whose analysis its deadline killed MUST report every mutant status recorded before the kill. The lane MUST take those statuses from a result stream the analysis flushes as each analysed class completes, not from an end-of-run report, and MUST still report the module as incomplete. When that stream cannot be read, the module MUST keep the state its deadline gave it and MUST report, beside it, why nothing was recovered. Preserved statuses MUST be used by the status rules (rule 4) and the summary, and MUST NOT make an incomplete module clean, satisfy rule 1, or prove a generated set complete. An added entry matched only by a preserved `SURVIVED` status MUST be reported as *not judged*, with its unfinished-run provenance stated, and MUST NOT contribute to either dispositioned count. This applies to statuses recovered from the stream or read from XML after a failed or timed-out run.
 
@@ -244,7 +244,7 @@ Malformed, unreadable or changed-line-violating census evidence MUST appear in t
 The repository file `.github/mutation-test-associations.toml` MUST state which existing behavior tests the lane must run for a changed class, and nothing more. Its only top-level key MUST be `association`, an array of tables with exactly the fields `class`, the binary name of a top-level main class declared by a source the lane can select, and `tests`, a non-empty list of binary names of top-level test classes declared in the same module. Names MUST be exact; a pattern character, an unknown or missing field, a duplicate `class`, a class with no declaring main source, or a test not declared in that module MUST make the file invalid, and an invalid file MUST make the run not clean with a message naming the entry and the rule. Ownership MUST follow the declared package and top-level Java/Kotlin types, including Kotlin file facades for top-level functions or properties (the default `<File>Kt`, or the file's `JvmName`), independently of source filenames and directories. Class literals and other member references MUST NOT count as declarations or hide subsequent declarations. When a source is selected, the tests associated with every top-level binary class it declares MUST be added to its candidate tests and mark it resolved even if no name-based rule matched; they MUST count toward that source's candidate limit as other candidates do; the union across sources MUST NOT be truncated.
 
 **Tests that need a service.** A behaviour test that needs a service started by the repository's own test fixture MUST be selectable by the same rules as any other test, and the lane MUST analyse that module with the service running. For `sirix-rest-api` the service is the Keycloak container of the module's Docker Compose test fixture. Before the module's analysis, the lane MUST start it and MUST select the module's Keycloak-backed tests together with its `offline` tests. It MUST stop the container afterwards. A tag that marks a test as needing Keycloak MUST NOT exclude it from the lane. Code reachable only through a Keycloak-protected route MUST NOT be exempted, dispositioned or filtered because of that dependency; its `NO_COVERAGE` mutants are resolved as CONV-202 lists. No tag of the module is excluded beyond the baseline exclusions that hold for every module (this requirement's note), and the summary MUST name every excluded tag.
-The module's analysis MAY run in a job of its own with its own deadline. Coverage MUST still be collected once per module per run or part (CONV-205, CONV-207), and that job's verdict MUST be part of the PR's mutation verdict.
+The module's analysis MAY run in a job of its own with its own deadline. Coverage MUST still be collected once per module per run or part (CONV-205, CONV-207), and that job's verdict MUST be part of the PR's mutation verdict. Each part MUST use the complete module test selection, including associations of sources whose lines belong to other parts.
 
 ### CONV-205 — PR mutation lane mutant scope
 
@@ -283,7 +283,7 @@ A mutant MUST be removed only when its class's `SourceFile` attribute names a `.
 
 **Logging calls.** The lane MUST also exclude from its mutation domain the mutant that removes a call to a logging method, and only that mutant: a call to `trace`, `debug`, `info`, `warn` or `error`, any overload, of `org.slf4j.Logger` or of `io.sirix.utils.LogWrapper`, which only forwards to it (shape L1). The arguments are still evaluated, so the mutant's only effect is a missing log line; a requirement that does specify log output, such as TXN-904's exhaustion warning or NATIVE-508's single ERROR line, is verified by its own check rather than by this lane. Mutants of the arguments' own computation, of the logger's construction and of an `is…Enabled` test are kept. The filter MUST record each mutant it removes in its census with shape L1, under the same rules as the Kotlin shapes above, and it applies to classes compiled from Java and from Kotlin alike. A logging method of any other type stays in the domain until this paragraph names it.
 
-A zero-exit run MAY resolve an empty changed-line scope only when its report is absent, zero-byte, or well-formed XML with zero mutation elements, and its census is non-empty and fully readable. Malformed or unreadable report data MUST remain an error even when the census contains off-diff identities. Recovery MUST decode stream and census records independently so a torn UTF-8 tail preserves earlier complete records; unreadable census records MUST retain their refusal reasons.
+A zero-exit run MAY resolve an empty changed-line scope only when its report is absent, zero-byte, or well-formed XML with zero mutation elements, and either its fully readable census is non-empty or its controller log proves that PIT completed with zero mutations. The log MUST contain either exactly one final generated-mutation statistic with a count of zero, or no final statistic and both the zero-mutation pre-scan and the message that coverage and analysis were skipped because no mutations were found. Malformed or unreadable report data MUST remain an error even when the census or log explains an empty scope. Recovery MUST decode stream and census records independently so a torn UTF-8 tail preserves earlier complete records; unreadable census records MUST retain their refusal reasons.
 
 A PR mutation job consuming the Build job's compiled output MUST use matching compiler inputs, including Error Prone configuration, and restore the producer's project-local task history alongside those outputs. The scheduled job MAY compile its own output without consuming that cache.
 
@@ -292,7 +292,7 @@ Test selection for one invocation MUST equal the union of the per-source selecti
 Completed mutation analysis units MUST reach the result stream without waiting for earlier submitted units. A deadline that interrupts an unfinished unit MUST preserve the statuses of later units that already finished, without duplicating records or marking the module complete.
 If the completion adapter's wait is interrupted, it MUST propagate failure with the calling thread's interrupt status restored; a failed analysis unit MUST propagate failure without marking the run complete.
 
-Coverage MUST be collected at most once per module per run, or per part of a divided run (CONV-207): the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, target classes, test selection, time limits or thread count, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
+Coverage MUST be collected at most once per module per run, or per part of a divided run (CONV-207): the lane MUST NOT execute one module's test scope for more than one mutation scope in the same run. Apart from leaving out comment-only and not-built sources, nothing in this requirement changes mutators, test selection, time limits or thread count; CONV-207 defines part-specific target classes, and the restriction MUST NOT be used to remove a mutant for any other reason than its line.
 
 ### CONV-206 — Scheduled full-scope mutation report
 
@@ -318,25 +318,31 @@ The scheduled run MUST NOT read the dispositions file for a verdict. It MAY repo
 - **Code:** [pr_mutation.py](../.github/scripts/pr_mutation.py) `divide`, `run_part`, `read_part`, `judge`; [gradle.yml](../.github/workflows/gradle.yml) (`Build`, `MutationParts`, `MutationTesting`, `MutationTestingRest`); [pr-mutation.gradle](../gradle/pr-mutation.gradle)
 - **Verified by:** [test_pr_mutation_parts.py](../.github/scripts/tests/test_pr_mutation_parts.py) `DivisionTest`, `DivisionPropertyTest` (against a plain model: every line in exactly one part, sizes, determinism), `PartRunTest`, `JudgePartsTest` (the divided verdict equals the undivided one; a missing, doubled, foreign or incomplete part is never clean); [pr_mutation_build_contract.py](../.github/scripts/tests/pr_mutation_build_contract.py) `PitMemoryContractTest`
 - **Evidence class:** code+test (local execution; the CI jobs arrive with the same change)
-- **Gap/note:** Issue 1411. A PR lane job has 40 minutes for PIT. Over 184 measured runs the slowest core analyses took 36 minutes for 570 changed lines and used the whole budget for 842, while others judged 1,490 lines in 22 minutes: the cost of a line varies by a factor of about five. 400 lines per part keep the slowest measured rate at about 26 minutes. Coverage is collected again in every part; that is the price of the division, and a change of 400 lines or fewer does not pay it. A single-module change above 25,600 lines, or a mixture of modules requiring more than 64 parts, gets larger parts and may run out of its budget; it is then reported incomplete. The 64-part ceiling per lane permits both lanes to share a single matrix of at most 128 jobs.
+- **Gap/note:** Issue 1411. A PR lane job has 40 minutes for PIT. Over 184 measured runs the slowest core analyses took 36 minutes for 570 changed lines and used the whole budget for 842, while others judged 1,490 lines in 22 minutes: the cost of a line varies by a factor of about five. 400 lines per part keep the slowest measured rate at about 26 minutes. A mutant of `sirix-rest-api` costs about 20 seconds, because its tests send HTTP requests: in run 52842410395 of [PR 1742](https://github.com/sirixdb/sirix/pull/1742), 675 changed lines in two parts, one part needed 37 of its 40 minutes for 116 mutants and the other judged 97 and ran out. 200 lines keep the slower of the two rates below 30 minutes, coverage included. Coverage is collected again in every part; that is the price of the division, and a change of 400 lines or fewer (200 for REST) does not pay it. A single-module change above 25,600 lines (12,800 for REST), or a mixture of modules requiring more than 64 parts, gets larger parts and may run out of its budget; it is then reported incomplete. The 64-part ceiling per lane permits both lanes to share a single matrix of at most 128 jobs.
 
-The lane MUST use at most 400 changed lines per analysis whenever the module-aware division fits
-64 parts. For a single module this accommodates up to 25,600 changed lines. For each mutation job
+The lane MUST use at most `B` changed lines per analysis whenever the module-aware division fits
+64 parts. `B` is 200 for a job that analyses `sirix-rest-api` and 400 for every other job. For a
+single module this accommodates up to 12,800 and 25,600 changed lines. For each mutation job
 (CONV-204) the lane divides the changed lines that job analyses into **parts**:
 
-1. A job with at most 400 lines has one part and runs it itself; no further job starts.
-2. Otherwise the number of parts is at least the number of lines divided by 400, rounded up. A module with more than
-   400 lines is divided by itself, its lines dealt out in turn in the order of source and line, so
-   the parts of one module differ by at most one line. Modules with at most 400 lines are packed
-   together, whole, up to 400 lines a part.
-3. A job has at most 64 parts. When rule 2 needs more, the 400 is raised to the smallest number of lines that fits 64 parts,
+1. A job with at most `B` lines has one part and runs it itself; no further job starts.
+2. Otherwise the number of parts is at least the number of lines divided by `B`, rounded up. A module with more than
+   `B` lines is divided by itself into contiguous slices of its lines in source and line order, so
+   the parts of one module differ by at most one line and a source crosses a part boundary only
+   when its lines cross that boundary. Modules with at most `B` lines are packed
+   together, whole, up to `B` lines a part.
+3. A job has at most 64 parts. When rule 2 needs more, `B` is raised to the smallest number of lines that fits 64 parts,
    and the summary MUST say how many lines a part holds.
 
 The division MUST depend on the selection alone, so every job that computes it gets the same parts.
-Every changed line MUST be in exactly one part. A part MUST select the same target classes and tests
-for a module as an undivided run (CONV-204, CONV-205), so a mutant meets the same tests whichever
-part it is in; only the changed-line map differs. Each part has the time budget of an undivided run.
-The PR PIT controller MUST have a 4 GiB heap for the full selected coverage baseline, with
+Every changed line MUST be in exactly one part; the judge MUST check that partition against the
+selection. A part MUST select exactly the compiled classes attributed by CONV-205 to its sources
+with assigned lines, including nested classes and Kotlin file facades. A selected source with
+no new-side lines MUST be assigned once, to the first part of its module, to retain its census
+and disposition evidence. Every part MUST select the same tests for a module as an undivided
+run (CONV-204), so a mutant meets the same tests whichever part it is in. The judge MUST
+independently derive and check each part’s target scope. Each part has the time budget of an undivided run.
+The PR PIT controller MUST have a 4 GiB heap for the part’s selected coverage baseline, with
 a single-use Gradle daemon capped at 2 GiB and at most two 3 GiB minion heaps, each with a
 1 GiB direct-memory limit. An exhausted controller or failed minion MUST leave incomplete evidence.
 
@@ -345,13 +351,15 @@ of all parts, and MUST be the one an undivided run gives for the same statuses. 
 be clean when a part is missing, was made for another selection, revision or division, appears twice
 or did not complete. A disposition entry MUST be judged once, against all parts together. A mutant
 that a part's census removed because its line belongs to another part is judged where it was
-measured; a mutant on a changed line that every part removed MUST fail the run (CONV-205).
-Compare identities within each module. PIT may filter an equivalent mutant after the restriction,
+measured; a mutant on a changed line that every part targeting its class removed MUST fail the
+run (CONV-205). Compare identities within each module. PIT may filter an equivalent mutant after the restriction,
 so its presence in only the other parts' censuses does not establish that every part removed it.
-If a part reports neither a measured mutant nor a compiler-generated one for the module and another
-part's census names a mutant on one of its assigned lines, the judge MUST fail the run and name
-the empty part. This includes a part whose only mutants PIT filtered as equivalent, since the
-evidence cannot distinguish it from a lost report.
+If a part has assigned lines for a module yet reports neither a measured mutant nor a
+compiler-generated one, the judge MUST require evidence that PIT completed with zero mutations.
+CONV-205 owns the required zero-mutation completion evidence, including when every mutant was
+filtered as equivalent.
+The judge MUST compare the recorded report count against the report it reads again. A missing,
+contradictory or incomplete completion record or an unexplained lost report MUST fail the run and name the part.
 The judge compares each part with the effective analysis scope derived from its own selection:
 targets, tests, unmapped sources and their resolution, restriction flag, excluded tags, services
 and mutants per class. A difference makes the evidence unusable.

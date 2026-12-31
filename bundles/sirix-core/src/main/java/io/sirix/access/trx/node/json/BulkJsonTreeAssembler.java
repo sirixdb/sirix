@@ -248,12 +248,15 @@ public final class BulkJsonTreeAssembler {
       throw new IllegalArgumentException(
           "bulk assembly requires the standard JsonNodeTrx implementation, got " + wtx.getClass().getName());
     }
-    refuseUnsupportedShape(impl);
+    impl.beginChange();
     try {
+      refuseUnsupportedShape(impl);
       new BulkJsonTreeAssembler(new WtxBulkRecordSink(impl), impl.bulkPathSummaryWriter(), impl.bulkBuildPathSummary(),
           scanner, impl.getMaxNodeKey() + 1).run();
     } catch (final IOException e) {
       throw new UncheckedIOException(e);
+    } finally {
+      impl.endChange();
     }
   }
 
