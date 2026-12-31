@@ -5893,7 +5893,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final PageReference pageReference =
         storageEngineReader.getPageReference(newRevisionRootPage, indexType, indexNumber);
     if (pageReference == null) {
-      return readPageResolution; // a dictionary that the resource does not have
+      return readPageResolution; // a dictionary or vector index that the revision does not have
     }
     final PageReference reference = storageEngineReader.getReferenceToLeafOfSubtree(pageReference, recordPageKey,
         indexNumber, indexType, newRevisionRootPage);

@@ -163,6 +163,11 @@
   revision and what differs. Flag `0x08` of the page announces them. A page without such lists has the bytes
   it had. A loaded page decodes a common list once and keeps it, within a limit that its cache size contains.
   Added for the maintainer's decision before the freeze.
+- Add [VER-501](VER-versioning-bitemporal.md#ver-501--a-vector-index-finds-every-vector-that-is-not-deleted)
+  to [VER-504](VER-versioning-bitemporal.md#ver-504--work-of-the-vector-index-does-not-grow-with-the-vectors-deleted-before),
+  the first requirements for vector indexes: every vector that is not deleted can be found whatever was
+  deleted before, a revision without the index finds nothing, the recall with the default parameters,
+  and bounds for the work of a search, an insertion and a deletion. A vector index with `M` 1 is refused.
 - Add [JAPI-306](JAPI-java-api.md#japi-306--a-flat-json-diff-applied-to-the-first-revision-yields-the-second):
   the flat JSON diff of any two revisions, applied to the first, yields the second, node keys
   included, and holds no operation without effect. A diff served from the file a commit wrote serves
@@ -270,6 +275,19 @@
   An XML collection answers a selection by revision or instant with the document that exists when
   the selection is evaluated. A document kept from before a truncation, or whose reader is closed,
   is not answered again, and an instant is resolved for every selection.
+- Amend [TXN-911](TXN-transactions-durability.md#txn-911--path-summary-consistency-after-every-write)
+  with clause 5. A rename or a removal gives up a record's names only after the path summary has let go
+  of them, because a freed dictionary key goes to the next name with the same hash code.
+- Amend [FMT-503](FMT-disk-format.md#fmt-503--the-entry-of-a-removed-name). A history copy stores a kept
+  entry for each free key in front of a copied name, so that a name behind another one with the same
+  hash is found by name in the copy and keeps its one key. No byte of an ordinary commit changes.
+- Amend [FMT-248](FMT-disk-format.md#fmt-248--a-page-that-cannot-be-read). The error of a page that
+  cannot be read names the page, its resource and its database. The cursor keeps its position, no guard
+  of the failed read remains, and an index build over such a page fails.
+- Amend [JAPI-105](JAPI-java-api.md#japi-105--cursor-movement-failure): `moveTo` returns false for an
+  absent node only; a node on an unreadable page fails the movement.
+- Amend [REST-209](REST-api.md#rest-209--error-status-and-safe-response): an unreadable page answers
+  500 with the message that names it, also when the failure arrives inside a query error.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

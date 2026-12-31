@@ -28,6 +28,7 @@
 
 package io.sirix.index.hot.reader;
 
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.index.hot.cache.HOTMiniPageCache.ReadScope;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -205,8 +206,9 @@ public final class HOTTrieReader implements AutoCloseable {
     return storageEngineReader.readSideOverflowPage(reference);
   }
 
-  public boolean verifyChecksumsOnRead() {
-    return storageEngineReader.getResourceSession().getResourceConfig().verifyChecksumsOnRead;
+  /** The resource this reader reads. */
+  public ResourceConfiguration resourceConfig() {
+    return storageEngineReader.getResourceSession().getResourceConfig();
   }
 
   /** The storage engine reader. */

@@ -47,6 +47,7 @@ import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.PrimitiveNumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
@@ -121,6 +122,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.IntFunction;
 import io.sirix.service.json.replay.JsonIdentityDelta;
 import io.sirix.service.json.replay.JsonReplayPaths;
 import io.sirix.service.json.replay.JsonReplayHistory;
@@ -3980,9 +3982,6 @@ final class JsonNodeTrxImpl extends
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
 
       final int nameKey = node.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(nameKey, NodeKind.OBJECT_NAMED_OBJECT, storageEngineWriter);
-
       if (buildPathSummary) {
         pathSummaryWriter.remove((ImmutableNameNode) node);
 
@@ -4007,6 +4006,7 @@ final class JsonNodeTrxImpl extends
           }
         }
       }
+      releaseObjectKeyName(nameKey);
     } else if (kind == NodeKind.OBJECT_NAMED_OBJECT || kind == NodeKind.OBJECT_NAMED_ARRAY) {
       // Fused structural records (OBJECT_NAMED_OBJECT/ARRAY) carry a name + nested subtree.
       // The subtree is removed by the caller's PostOrderAxis cascade; here we only need to
@@ -4018,9 +4018,6 @@ final class JsonNodeTrxImpl extends
       notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
 
       final int nameKey = node.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(nameKey, NodeKind.OBJECT_NAMED_OBJECT, storageEngineWriter);
-
       if (buildPathSummary) {
         // OBJECT_NAMED_ARRAY's pathNodeKey points at the `__array__/ARRAY` entry (level N+1)
         // because insertion bumped both that and its OBJECT_KEY parent (level N). Symmetric
@@ -4035,7 +4032,20 @@ final class JsonNodeTrxImpl extends
           pathSummaryWriter.decrementObjectKeyRefByKey(objectKeyParentForFusedArray);
         }
       }
+      releaseObjectKeyName(nameKey);
     }
+  }
+
+  /**
+   * Give up one record's occurrence of a field name. The path summary resolves names through the
+   * dictionary, and a name that is gone leaves its key to the next colliding name, so the summary has
+   * to be adapted before this is called (TXN-911 clause 6).
+   *
+   * @param nameKey the dictionary key the record held
+   */
+  private void releaseObjectKeyName(final int nameKey) {
+    storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage())
+                       .removeName(nameKey, NodeKind.OBJECT_NAMED_OBJECT, storageEngineWriter);
   }
 
   @Override
@@ -4112,13 +4122,10 @@ final class JsonNodeTrxImpl extends
       }
       notifySubtreeIndexChange(nameNode.getNodeKey(), IndexController.ChangeType.DELETE);
 
-      // Fused NamePage entries live in the OBJECT_KEY namespace, so remove+create always uses OBJECT_KEY.
-      final NodeKind nameNamespaceKind = NodeKind.OBJECT_NAMED_OBJECT;
+      // Fused NamePage entries live in the OBJECT_KEY namespace. The old name stays in the dictionary
+      // until the path summary has let go of it: see releaseObjectKeyName below.
       final int oldNameKey = nameNode.getLocalNameKey();
-      final NamePage page = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
-      page.removeName(oldNameKey, nameNamespaceKind, storageEngineWriter);
-
-      final int newNameKey = storageEngineWriter.createNameKey(key, nameNamespaceKind);
+      final int newNameKey = storageEngineWriter.createNameKey(key, NodeKind.OBJECT_NAMED_OBJECT);
 
       // Install the stable cursor record in the modified page before touching its fields.
       // On a sparse page it can still be bound to the complete page. setRecord detaches that
@@ -4153,6 +4160,7 @@ final class JsonNodeTrxImpl extends
               OPType.SETNAME);
         }
       }
+      releaseObjectKeyName(oldNameKey);
 
       // Array fields anchor their path key at the synthetic ARRAY layer, already adopted above.
       // Other kinds use the target path node selected by adaptPathForChangedNode.
@@ -4876,10 +4884,14 @@ final class JsonNodeTrxImpl extends
         }
       }
       final var namePage = storageEngineWriter.getNamePage(storageEngineWriter.getActualRevisionRootPage());
+      final StorageEngineReader sourceEngine = source.getStorageEngineReader();
+      final NamePage sourceNamePage = sourceEngine.getNamePage(sourceEngine.getActualRevisionRootPage());
+      final IntFunction<@Nullable String> sourceNames =
+          key -> sourceNamePage.getName(key, NodeKind.OBJECT_NAMED_OBJECT, sourceEngine);
       for (final var record : delta.puts().values()) {
         final String name = record.name();
         if (name != null) {
-          namePage.importJsonName(record.nameKey(), name, storageEngineWriter);
+          namePage.importJsonName(record.nameKey(), name, sourceNames, storageEngineWriter);
         }
         ReplayWorkDiagnostics.recordStaged();
         storageEngineWriter.persistRecord(JsonReplayNodeFactory.stage(record, manifest, hashFunction),

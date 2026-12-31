@@ -2644,8 +2644,7 @@ public abstract class AbstractHOTIndexWriter<K> {
     return NodeReferencesSerializer.resolveReferencedPayload(leaf, NodeReferencesSerializer.referencedKey(leaf, ref),
         NodeReferencesSerializer.referencedPayloadLength(leaf, ref),
         NodeReferencesSerializer.referencedPayloadHash(leaf, ref),
-        storageEngineWriter.getResourceSession().getResourceConfig().verifyChecksumsOnRead,
-        storageEngineWriter::readSideOverflowPage);
+        storageEngineWriter.getResourceSession().getResourceConfig(), storageEngineWriter::readSideOverflowPage);
   }
 
   /**

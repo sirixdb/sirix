@@ -1110,7 +1110,13 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
 
     boolean moved = bindWritePageSlot(nodeKey, page, slotOffset, false, writer);
     if (!moved) {
-      moved = moveToLegacyWrite(nodeKey, writer);
+      try {
+        moved = moveToLegacyWrite(nodeKey, writer);
+      } catch (final RuntimeException | Error unreadable) {
+        currentPage = previousPage;
+        currentPageKey = previousPageKey;
+        throw unreadable;
+      }
     }
     if (moved) {
       if (singletonMode) {
@@ -1144,12 +1150,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   }
 
   private boolean moveToLegacyWrite(final long nodeKey, final StorageEngineWriter writer) {
-    DataRecord newNode;
-    try {
-      newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException _) {
-      newNode = null;
-    }
+    final DataRecord newNode = writer.getRecord(nodeKey, IndexType.DOCUMENT, -1);
     if (newNode == null) {
       return false;
     }
@@ -1452,12 +1453,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @return true if the move was successful
    */
   private boolean moveToLegacy(final long nodeKey) {
-    DataRecord newNode;
-    try {
-      newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
-    } catch (final IllegalArgumentException _) {
-      newNode = null;
-    }
+    // An unreadable page fails the move; "false" says that there is no such node (JAPI-105, FMT-248).
+    final DataRecord newNode = storageEngineReader.getRecord(nodeKey, IndexType.DOCUMENT, -1);
 
     if (newNode == null) {
       return false;

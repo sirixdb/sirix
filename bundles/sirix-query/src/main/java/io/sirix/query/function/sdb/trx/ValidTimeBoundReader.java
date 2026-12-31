@@ -64,13 +64,9 @@ final class ValidTimeBoundReader {
   }
 
   private static @Nullable DateTime ofObject(final Object object, final String field) {
-    try {
-      // JSON stores no xs:dateTime, so a bound is a string or it is none.
-      return object.get(new QNm(field)) instanceof Str text
-          ? ValidTimeSupport.toDateTime(text.stringValue())
-          : null;
-    } catch (final Exception e) {
-      return null;
-    }
+    // JSON stores no xs:dateTime, so a bound is a string or it is none.
+    return object.get(new QNm(field)) instanceof Str text
+        ? ValidTimeSupport.toDateTime(text.stringValue())
+        : null;
   }
 }

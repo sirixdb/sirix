@@ -3,8 +3,9 @@ package io.sirix.index.vector.hnsw;
 /**
  * Storage abstraction for HNSW graph data: vectors, neighbor lists, and graph metadata.
  *
- * <p>Implementations may store data in-memory (for testing) or backed by SirixDB pages
- * (for production). All methods must be safe for single-threaded use during graph construction.
+ * <p>
+ * Implementations may store data in-memory (for testing) or backed by SirixDB pages (for
+ * production). All methods must be safe for single-threaded use during graph construction.
  */
 public interface VectorStore {
 
@@ -21,7 +22,7 @@ public interface VectorStore {
    * Returns the neighbor keys for a node at a given layer.
    *
    * @param nodeKey the node key
-   * @param layer   the HNSW layer (0 = bottom)
+   * @param layer the HNSW layer (0 = bottom)
    * @return array of neighbor keys; length may exceed actual neighbor count
    */
   long[] getNeighbors(long nodeKey, int layer);
@@ -30,7 +31,7 @@ public interface VectorStore {
    * Returns the number of actual neighbors for a node at a given layer.
    *
    * @param nodeKey the node key
-   * @param layer   the HNSW layer
+   * @param layer the HNSW layer
    * @return the neighbor count
    */
   int getNeighborCount(long nodeKey, int layer);
@@ -46,10 +47,10 @@ public interface VectorStore {
   /**
    * Sets the neighbor list for a node at a given layer.
    *
-   * @param nodeKey   the node key
-   * @param layer     the HNSW layer
+   * @param nodeKey the node key
+   * @param layer the HNSW layer
    * @param neighbors array of neighbor keys
-   * @param count     number of valid entries in the neighbors array
+   * @param count number of valid entries in the neighbors array
    */
   void setNeighbors(long nodeKey, int layer, long[] neighbors, int count);
 
@@ -57,8 +58,8 @@ public interface VectorStore {
    * Creates a new node in the store with the given vector and layer assignment.
    *
    * @param documentNodeKey the document-level node key for this vector
-   * @param vector          the embedding vector
-   * @param maxLayer        the maximum layer this node is assigned to
+   * @param vector the embedding vector
+   * @param maxLayer the maximum layer this node is assigned to
    * @return the node key of the newly created node
    */
   long createNode(long documentNodeKey, float[] vector, int maxLayer);
@@ -67,7 +68,7 @@ public interface VectorStore {
    * Updates the global entry point of the HNSW graph.
    *
    * @param entryPointKey the node key of the new entry point
-   * @param maxLevel      the maximum level of the graph
+   * @param maxLevel the maximum level of the graph
    */
   void updateEntryPoint(long entryPointKey, int maxLevel);
 
@@ -93,8 +94,8 @@ public interface VectorStore {
   int getDimension();
 
   /**
-   * Marks a vector node as tombstone-deleted. The node remains in the graph
-   * for neighbor traversal continuity but is excluded from search results.
+   * Marks a vector node as deleted. {@link HnswGraph#delete} calls this after it has taken the node
+   * out of the graph; marking alone would cut off what is only reached through the node.
    *
    * @param nodeKey the node key of the vector to mark as deleted
    * @throws UnsupportedOperationException if this store is read-only
