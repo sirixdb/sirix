@@ -1977,8 +1977,8 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java)
-- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`
+- **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
+- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`
 - **Evidence class:** code+test (source inspection and focused execution)
 - **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
 
@@ -1993,6 +1993,9 @@ type. In particular, replacing a matching array or its elements, moving a subtre
 ancestor MUST preserve the membership rule. Arrays containing both objects and other kinds of
 elements MUST remain maintainable. A query whose source semantics cannot be answered completely
 from the maintained rows, including the document route’s error semantics, MUST use the document.
+In particular, applying `[]` to a non-array document selects no rows: an aggregate MUST NOT
+read a same-named field on that document's object root. Comparing an array-valued field as a
+scalar MUST preserve the document engine's atomization error, even when no scalar row matches.
 Mixed element kinds alone MUST NOT invalidate the projection. Field path classes outside the
 selected array cannot supply values to its rows. Each live field path class links to a live
 parent path class or to the synthetic document root (key 0). A missing or negative parent

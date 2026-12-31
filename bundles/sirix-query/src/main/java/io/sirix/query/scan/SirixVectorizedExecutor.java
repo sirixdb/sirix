@@ -996,6 +996,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private final ConcurrentHashMap<String, CountPathScope> countPathScopeCache = new ConcurrentHashMap<>();
 
+  /** Immutable-revision root array check: 0 unknown, 1 absent, 2 present. */
+  private volatile byte rootArrayPresence;
+
   /**
    * Cache of {@link #sourcePathIsPresent(String[])} verdicts, keyed by the source path alone. Stable
    * for the executor's (session, revision) lifetime for the same reason {@link #pathNodeKeyCache} is.
@@ -1541,6 +1544,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // guard. With statistics off nothing here can be proven, so the predicate is served as before.
       final var resourceConfig = session.getResourceConfig();
       if (resourceConfig.withPathSummary) {
+        if (scalarPredicateHoldsArray(sourcePath, predicate)) {
+          return false;
+        }
         // Keep the conservative array-only admission invariant documented by
         // anyFieldHoldsNonArrayValues; other field shapes use the generic pipeline.
         final Set<String> unboxed = new HashSet<>(2);
@@ -1562,6 +1568,39 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Never let a gate throw — an unresolvable path simply keeps the previous behaviour.
       return true;
     }
+  }
+
+  /** Scalar comparisons must reach the document evaluator when atomization can fail. */
+  private boolean scalarPredicateHoldsArray(final String[] sourcePath, final PredicateNode predicate) {
+    final String field = switch (predicate) {
+      case PredicateNode.NumCmp n -> n.field();
+      case PredicateNode.FpCmp n -> n.field();
+      case PredicateNode.DecCmp n -> n.field();
+      case PredicateNode.StrEq n -> n.field();
+      case PredicateNode.StrNe n -> n.field();
+      case PredicateNode.StrCmp n -> n.field();
+      case PredicateNode.StrContains n -> n.field();
+      default -> null;
+    };
+    if (field != null) {
+      return resolveCountPathScope(sourcePath, field).anonymousArrayPathNodeKey() >= 0L;
+    }
+    if (predicate instanceof PredicateNode.And and) {
+      for (final PredicateNode child : and.children()) {
+        if (scalarPredicateHoldsArray(sourcePath, child)) {
+          return true;
+        }
+      }
+    } else if (predicate instanceof PredicateNode.Or or) {
+      for (final PredicateNode child : or.children()) {
+        if (scalarPredicateHoldsArray(sourcePath, child)) {
+          return true;
+        }
+      }
+    } else if (predicate instanceof PredicateNode.Not not) {
+      return scalarPredicateHoldsArray(sourcePath, not.child());
+    }
+    return false;
   }
 
   /** Fields the predicate unboxes with {@code []} (array membership), over the whole tree. */
@@ -6314,11 +6353,24 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * <p>
    * Declining is always safe: every caller carries the generic pipeline as its fallback, and the
-   * generic pipeline reads the same binding. A source path with no named steps ({@code /[]} — the
-   * bench shape) has nothing to resolve and is admitted without touching the summary, so the hot
-   * analytical routes pay one map probe and no I/O.
+   * generic pipeline reads the same binding. The root {@code /[]} source must also prove the
+   * document is an array. This cursor check is cached for the immutable revision; a live writer
+   * is checked on each call with its cursor restored.
    */
   private boolean sourcePathIsPresent(final String[] sourcePath) {
+    if (sourcePath != null && sourcePath.length == 1 && "[]".equals(sourcePath[0])) {
+      if (wtx != null) {
+        return documentRootIsArray(wtx);
+      }
+      byte presence = rootArrayPresence;
+      if (presence == 0) {
+        try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+          presence = (byte) (documentRootIsArray(rtx) ? 2 : 1);
+          rootArrayPresence = presence;
+        }
+      }
+      return presence == 2;
+    }
     final String[] named = namedAncestorChain(sourcePath);
     if (named.length == 0) {
       return true;
@@ -6336,6 +6388,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final boolean present = computeSourcePathIsPresent(named);
     sourcePathPresenceCache.putIfAbsent(cacheKey, Boolean.valueOf(present));
     return present;
+  }
+
+  private static boolean documentRootIsArray(final JsonNodeReadOnlyTrx rtx) {
+    final long saved = rtx.getNodeKey();
+    try {
+      rtx.moveToDocumentRoot();
+      return rtx.moveToFirstChild() && rtx.isArray();
+    } finally {
+      rtx.moveTo(saved);
+    }
   }
 
   /**

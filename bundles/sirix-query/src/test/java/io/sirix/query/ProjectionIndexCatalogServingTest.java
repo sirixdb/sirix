@@ -15,6 +15,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.service.json.JsonNewVersion;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -3625,6 +3626,58 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
           }
         }
       }
+    }
+  }
+
+  @Test
+  @Verifies("TXN-914")
+  void nonArrayAggregateUsesDocumentSemantics() throws IOException {
+    verifyUnsupportedShape("{\"Aa\":88}", "sum(for $r in $d[] return $r.Aa)", "0");
+  }
+
+  @Test
+  @Verifies("TXN-914")
+  void unrepresentablePredicatePreservesDocumentError() throws IOException {
+    verifyUnsupportedShape("[{\"Aa\":[]},{\"Aa\":2}]",
+        "count(for $r in $d[] where $r.Aa = 1 return $r)", "ERROR:err:FOTY0012");
+  }
+
+  private void verifyUnsupportedShape(final String json, final String expression, final String expected)
+      throws IOException {
+    query("jn:store('json-path1','shape.jn','[]')");
+    query("let $d := jn:doc('json-path1','shape.jn') "
+        + "let $i := jn:create-projection-index($d,'/[]',('/[]/Aa'),('long')) return sdb:commit($d)");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store);
+        final SirixCompileChain generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn")) {
+        session.getNodeTrx().ifPresent(writer -> writer.close());
+        JsonNewVersion.store(session, json);
+        final int revision = session.getMostRecentRevisionNumber();
+        final String expressionQuery = "let $d := jn:doc('json-path1','shape.jn'," + revision + ") return " + expression;
+        Assertions.assertEquals(expected, queryOutcome(generic, ctx, expressionQuery));
+        Assertions.assertEquals(expected, queryOutcome(chain, ctx, expressionQuery), "automatic routing");
+        final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, revision, 2);
+        SequentialPipelineStrategy.setVectorizedExecutor(executor);
+        try {
+          Assertions.assertEquals(expected, queryOutcome(chain, ctx, expressionQuery), "explicit executor");
+        } finally {
+          SequentialPipelineStrategy.setVectorizedExecutor(null);
+          executor.close();
+        }
+      }
+    }
+  }
+
+  private static String queryOutcome(final SirixCompileChain chain, final SirixQueryContext ctx, final String query)
+      throws IOException {
+    try {
+      return evaluateQuery(chain, ctx, query);
+    } catch (final QueryException failure) {
+      return "ERROR:" + failure.getCode();
     }
   }
 
