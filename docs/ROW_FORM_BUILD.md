@@ -1038,7 +1038,8 @@ came in between concerns the first opening of a page only.
 **What is above `main` in these stores.** In sum no workload is, neither cold nor warm, neither in instructions nor in allocated bytes; first-level misses are 2 % above for cold ClickBench and JSONBench. Of single queries:
 
 - *Cold, instructions:* ClickBench Q0 (1.03), Q4 (1.10), Q8 (1.08), Q12 (1.07), Q16 (1.08), Q32 (1.07) and Q40 (1.11). Each is the first query of its process, after 12 runs for warming up, so much of it still runs in code of the first
-  compiler. Q0 after 150 runs takes 15.0 million instructions and `main` 16.0.
+  compiler. After 150 runs, in processes of their own, all of them are below `main`: Q0 15.1 and 16.0 million instructions, Q4 28.6 and 28.9, Q8 39.3 and 40.2, Q12 43.8 and 45.2, Q16 45.1 and 46.0, Q32 56.3 and 57.0, Q40 27.5 and 28.2. Their first-level
+  misses are 2 to 9 % above.
 - *Cold, allocation:* ClickBench Q24, Q25, Q26 and Q36, 1.02 each, and Supply History 1 Q8, 1.14 (see below).
 - *Warm, instructions:* Supply History 1 Q6 (1.09, see below) and Q4 (1.03); ClickBench Q20 (1.04), Q31, Q36, Q38, Q39 and Q4 (1.02 each); Supply History 1 Q8 (1.02); five more by less than 1 %. Two runs of one query differ by up to 3 %.
 - *Warm, allocation:* Supply History 1 Q6, 1.01.
