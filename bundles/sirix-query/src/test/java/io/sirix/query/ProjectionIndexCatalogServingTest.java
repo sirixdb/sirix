@@ -3819,7 +3819,7 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
 
   @Test
   @Verifies("TXN-914")
-  void scalarComparisonAdmissionOfALiveWriterFollowsItsCommittedRevision() {
+  void aLiveWriterLeavesEveryComparisonToTheDocument() {
     query("jn:store('json-path1','shape.jn','[{\"Aa\":[1],\"number\":2}]')");
     try (final BasicJsonDBStore store =
         BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
@@ -3829,13 +3829,15 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
         final SirixVectorizedExecutor live = new SirixVectorizedExecutor(writer, 2);
         final String[] source = {"[]"};
         try {
-          Assertions.assertTrue(live.acceptsPredicate(source, new PredicateNode.NumCmp("number", "eq", 2L)));
+          Assertions.assertFalse(live.acceptsPredicate(source, new PredicateNode.NumCmp("number", "eq", 2L)));
+          Assertions.assertFalse(live.acceptsPredicate(source, new PredicateNode.AlwaysTrue()));
+          Assertions.assertTrue(live.acceptsPredicate(source, null), "a query without a comparison");
           writer.moveToDocumentRoot();
           Assertions.assertTrue(writer.moveToFirstChild());
           writer.insertObjectAsFirstChild();
           writer.commit();
           Assertions.assertFalse(live.acceptsPredicate(source, new PredicateNode.NumCmp("Aa", "eq", 1L)));
-          Assertions.assertTrue(live.acceptsPredicate(source, new PredicateNode.NumCmp("number", "eq", 2L)));
+          Assertions.assertFalse(live.acceptsPredicate(source, new PredicateNode.NumCmp("number", "eq", 2L)));
         } finally {
           live.close();
         }

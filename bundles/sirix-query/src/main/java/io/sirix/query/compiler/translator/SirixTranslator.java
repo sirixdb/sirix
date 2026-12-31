@@ -73,6 +73,7 @@ import io.brackit.query.module.Namespaces;
 import io.sirix.query.compiler.optimizer.ComputedAggregateDetectionStage;
 import io.sirix.query.compiler.optimizer.HashMembershipStage;
 import io.sirix.query.scan.SirixExecutorProvider;
+import io.sirix.query.scan.SirixVectorizedExecutor;
 import io.brackit.query.expr.Accessor;
 import io.brackit.query.jdm.Axis;
 import io.brackit.query.jdm.Expr;
@@ -333,6 +334,16 @@ public class SirixTranslator extends TopDownTranslator {
         && SirixPipelineStrategy.needsGroupingFallback(node.getChild(0))) {
       return new FunctionExpr(node.getStaticContext(), ctx.getFunctions().resolve(function, 1),
           new Expr[] {expr(node.getChild(0), true)});
+    }
+    if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
+        && "count".equals(function.getLocalName()) && node.getChild(0).getType() == XQ.PipeExpr
+        && Boolean.TRUE.equals(node.getChild(0).getProperty("VECTORIZED_COUNT_DISTINCT"))
+        && SequentialPipelineStrategy.getVectorizedExecutor() instanceof SirixVectorizedExecutor executor
+        && executor.readsLiveWriter()) {
+      // A committed revision answers each of these; a live writer refuses what its projection lacks.
+      final AST genericCall = node.copyTree();
+      genericCall.getChild(0).setProperty("VECTORIZED_COUNT_DISTINCT", false);
+      return new VectorizedFallbackExpr(super.functionCall(node), super.functionCall(genericCall));
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
         && Set.of("sum", "avg", "min", "max").contains(function.getLocalName())

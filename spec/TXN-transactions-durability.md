@@ -1978,7 +1978,7 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ProjectionIndexChangeListener.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexChangeListener.java); [ProjectionIndexBuilder.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexBuilder.java); [ProjectionBulkLoad.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionBulkLoad.java); [ProjectionIndexRowExtractor.java](../bundles/sirix-core/src/main/java/io/sirix/index/projection/ProjectionIndexRowExtractor.java); [SirixVectorizedExecutor.java](../bundles/sirix-query/src/main/java/io/sirix/query/scan/SirixVectorizedExecutor.java)
-- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java)
+- **Verified by:** [JsonProjectionMembershipTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonProjectionMembershipTest.java); [ProjectionIndexCatalogServingTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ProjectionIndexCatalogServingTest.java):`mixedArrayCoveredRowsAgreeWithDocument`, `nonArrayAggregateUsesDocumentSemantics`, `unrepresentablePredicatePreservesDocumentError`; [RootArrayGateAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/RootArrayGateAllocationBudgetTest.java); [LiveWriterArrayFieldPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/LiveWriterArrayFieldPropertyTest.java); [TimedCommitRootCheckTest.java](../bundles/sirix-query/src/test/java/io/sirix/access/trx/node/TimedCommitRootCheckTest.java)
 - **Evidence class:** code+test (source inspection and focused execution)
 - **Gap/note:** The explicit abandonment route for an unsupported maintenance operation is not exercised by these histories.
 
@@ -2010,6 +2010,15 @@ Whether the source is an array, and whether a compared field holds arrays, is de
 committed revision. A repeated query over the same source and fields MUST NOT allocate or read a record
 for these checks. A live writer decides the kind of its root again after a change, a rollback or a
 revert, and not between two queries without one.
+
+A query over the uncommitted state of a live writer MUST give the document's answer or the document's
+error. The projection answers it only without a comparison, and only when its columns represent every
+value: which fields hold arrays or nulls is known for committed revisions alone. Everything else MUST
+reach the document over the same transaction; it MUST NOT fail, and MUST NOT ask for the path summary
+of a revision that does not exist yet. The writer's cursor moves for the kind of the root only under
+the transaction's lock, and returns before the lock is released. The kind is kept only when the
+mutation sequence is the same before and after it was read, so that a timed commit on another thread
+neither breaks the check nor leaves a wrong answer. Asking again takes no lock.
 
 ## Conditional write preconditions (TXN-311)
 

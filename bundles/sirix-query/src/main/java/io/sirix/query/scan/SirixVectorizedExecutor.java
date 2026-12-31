@@ -615,9 +615,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Wtx-visible serving mode: when non-null, the executor is bound to an OPEN write transaction and
    * serves queries from its uncommitted state. Only the projection fast paths run in this mode — they
    * read through the transaction log via {@code IndexController#openProjectionIndex} (which applies
-   * pending incremental maintenance first, read-your-writes) — and every miss returns {@code null} so
-   * the caller's generic pipeline (which reads the same transaction) answers. Result caches and the
-   * generic kernels are committed-revision scoped and are bypassed entirely.
+   * pending incremental maintenance first, read-your-writes) — and only for queries without a
+   * comparison. Every miss is declined or refused, so that the caller's generic pipeline (which reads
+   * the same transaction) answers. Result caches and the generic kernels are committed-revision
+   * scoped and are bypassed entirely.
    */
   private final @Nullable JsonNodeTrx wtx;
 
@@ -1523,6 +1524,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (predicate == null) {
       return true;
     }
+    if (declinesOnWriter(predicate)) {
+      return false;
+    }
     // Decomposed shapes first: these arrive ONLY under the count claim (the walker keeps every
     // anchored claim off for them), and the substitution is irreversible, so this is the last
     // point at which "cannot compute the totals" can still mean "generic pipeline" rather than
@@ -1548,11 +1552,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // guard. With statistics off nothing here can be proven, so the predicate is served as before.
       final var resourceConfig = session.getResourceConfig();
       if (resourceConfig.withPathSummary) {
-        // Nothing can be proven about a revision that a live writer has not committed yet: its path
-        // summary cannot be opened, and asking for it would fail for each query.
-        if (wtx != null && revision > session.getMostRecentRevisionNumber()) {
-          return true;
-        }
         if (scalarPredicateHoldsArray(sourcePath, predicate)) {
           return false;
         }
@@ -1577,6 +1576,30 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Never let a gate throw — an unresolvable path simply keeps the previous behaviour.
       return true;
     }
+  }
+
+  /**
+   * A live writer leaves every comparison to the document. Whether a compared field holds an array or
+   * a null, and which key its name has, is only known for committed revisions.
+   */
+  private boolean declinesOnWriter(final @Nullable PredicateNode predicate) {
+    return wtx != null && predicate != null;
+  }
+
+  /**
+   * An unpredicated answer for a live writer. Only a projection can give it, and the SPI takes a
+   * {@code null} for a failure or an empty result, so a projection that cannot has to refuse.
+   */
+  private static Sequence servedOnWriter(final @Nullable Sequence projected) {
+    if (projected == null) {
+      throw new VectorizedRouteRefusedException("no projection answers for the live writer");
+    }
+    return projected;
+  }
+
+  /** Whether this executor reads an open write transaction, where only a projection can serve. */
+  public boolean readsLiveWriter() {
+    return wtx != null;
   }
 
   /** Scalar comparisons must reach the document evaluator when atomization can fail. */
@@ -1882,9 +1905,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     try {
       if (wtx != null) {
         // Wtx mode: projection-only, no result caches (uncommitted state is
-        // mutable); a miss returns null and the interpreter — which reads
+        // mutable); a miss is refused and the interpreter — which reads
         // the same transaction — answers.
-        return tryProjectionIndexGroupByCountOnly(sourcePath, groupField);
+        return servedOnWriter(tryProjectionIndexGroupByCountOnly(sourcePath, groupField));
       }
       final String cacheKey = pathCacheKey(sourcePath, groupField);
       Sequence cached = groupByCountCache.get(cacheKey);
@@ -6389,7 +6412,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return rootIsArray();
     }
     final String[] named = namedAncestorChain(sourcePath);
-    if (named.length == 0) {
+    // A live writer's answers come from the projection alone, which has rows for this path only.
+    if (named.length == 0 || wtx != null) {
       return true;
     }
     // No summary means no claim either way — keep the previous behaviour rather than decline
@@ -6416,23 +6440,44 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final long state = wtx == null
         ? 0L
         : wtx.getMutationSequence();
-    long verdict = rootArrayVerdict;
-    if (verdict >> 1 != state) {
-      verdict = state << 1 | (readRootIsArray()
-          ? 1L
-          : 0L);
-      rootArrayVerdict = verdict;
+    final long verdict = rootArrayVerdict;
+    if (verdict >> 1 == state) {
+      return (verdict & 1L) != 0L;
     }
-    return (verdict & 1L) != 0L;
+    return wtx == null
+        ? readCommittedRootIsArray()
+        : readWriterRootIsArray();
   }
 
-  private boolean readRootIsArray() {
-    if (wtx != null) {
-      return documentRootIsArray(wtx);
-    }
+  private boolean readCommittedRootIsArray() {
     try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-      return documentRootIsArray(rtx);
+      final boolean array = documentRootIsArray(rtx);
+      keepRootArrayVerdict(0L, array);
+      return array;
     }
+  }
+
+  /**
+   * Under the transaction's lock: a timed commit replaces the engine below the cursor on a thread of
+   * its own, and counts no mutation for it. The answer is kept only for the state that it was read
+   * in.
+   */
+  private boolean readWriterRootIsArray() {
+    final boolean[] array = new boolean[1];
+    wtx.runLocked(() -> {
+      final long state = wtx.getMutationSequence();
+      array[0] = documentRootIsArray(wtx);
+      if (state == wtx.getMutationSequence()) {
+        keepRootArrayVerdict(state, array[0]);
+      }
+    });
+    return array[0];
+  }
+
+  private void keepRootArrayVerdict(final long state, final boolean array) {
+    rootArrayVerdict = state << 1 | (array
+        ? 1L
+        : 0L);
   }
 
   private static boolean documentRootIsArray(final JsonNodeReadOnlyTrx rtx) {
@@ -12430,7 +12475,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     try {
       if (wtx != null) {
         // Wtx mode: projection-only, no result caches — see executeGroupByCount.
-        return tryProjectionIndexCountDistinct(sourcePath, field);
+        return servedOnWriter(tryProjectionIndexCountDistinct(sourcePath, field));
       }
       final String cdKey = pathCacheKey(sourcePath, field);
       final Sequence cached = countDistinctResultCache.get(cdKey);
@@ -12493,8 +12538,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       countDistinctResultCache.putIfAbsent(cdKey, computed);
       return computed;
     } catch (Exception e) {
-      throw new QueryException(e, ErrorCode.BIT_DYN_INT_ERROR, "Sirix vectorized count-distinct failed: %s",
-          e.getMessage());
+      throw vectorizedFailure(e, "count-distinct");
     }
   }
 
@@ -13805,7 +13849,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         if (projected != null) {
           return statsToSequence(func, projected);
         }
-        return tryServeDoubleAggregate(sourcePath, field, null, func);
+        return servedOnWriter(tryServeDoubleAggregate(sourcePath, field, null, func));
       }
       // Prefer an explicitly maintained projection; a summary shortcut must not shadow its serving route.
       final long[] projectedFirst = tryProjectionAggregate(sourcePath, field, null, aggMaskFor(func));
@@ -15685,6 +15729,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       if (projectionRegistryKey == null || !anyProjectionAvailable()) {
         return declineGroupAgg("no projection available");
+      }
+      if (declinesOnWriter(predicateOrNull)) {
+        return declineGroupAgg("comparisons of a live writer are left to the document");
       }
       final int keyCount = groupFields.length;
       if (keyCount < 1 || keyCount > ProjectionIndexByteScan.MAX_GROUP_COLUMNS || keyNames.length != keyCount) {
@@ -19093,7 +19140,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final String[] sourcePath, final PredicateNode predicateOrNull, final String[] funcs, final String[] aggFields,
       final long[] offsets, final String[] outNames, final boolean wholeLeafOnly, final boolean budgetRefused) {
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      if (declinesOnWriter(predicateOrNull) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       // Only the plain scalar folds: an unrecognized function must decline HERE, not reach
@@ -21534,7 +21581,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   public long[] predicateScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final long limit) {
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null) {
+      if (projectionRegistryKey == null || !anyProjectionAvailable() || predicateOrNull == null || wtx != null) {
         return null;
       }
       // Unanchored: the mask visits every row with per-leaf presence — same contract as the
@@ -21774,7 +21821,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private long[] sortedScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] orderFields, final boolean[] descending, final long limit, final boolean wholeLeafOnly) {
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      // The records are read from a committed revision afterwards, which a live writer's are not in.
+      if (wtx != null || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       final int keyCount = orderFields.length;
@@ -22226,7 +22274,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      if (declinesOnWriter(predicateOrNull) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       final CompiledPredicate cp = predicateOrNull == null
@@ -22419,7 +22467,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     try {
-      if (projectionRegistryKey == null || !anyProjectionAvailable()) {
+      if (declinesOnWriter(predicateOrNull) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return null;
       }
       if (!validProgram(code, consts, fields.length)) {

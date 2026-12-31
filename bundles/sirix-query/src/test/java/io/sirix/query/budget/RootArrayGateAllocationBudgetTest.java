@@ -157,9 +157,19 @@ final class RootArrayGateAllocationBudgetTest {
               }
               return left;
             });
-        assertEquals(gateBytes(executor, NO_FIELD), gateBytes(executor, NUMBER),
-            "a scalar comparison costs a live writer's gate no byte more than a predicate without a field");
-        assertEquals(gateBytes(executor, NO_FIELD), gateBytes(executor, NUMBERS));
+        ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "the refusal of a live writer's comparisons",
+            OPERATIONS, 3, (operations, plantedObjects) -> {
+              long refused = 0;
+              for (int i = 0; i < operations; i++) {
+                if (!executor.acceptsPredicate(SOURCE, NUMBERS)) {
+                  refused++;
+                }
+                if (i < plantedObjects) {
+                  ZeroAllocationBudget.plant();
+                }
+              }
+              return refused;
+            });
       } finally {
         executor.close();
       }
