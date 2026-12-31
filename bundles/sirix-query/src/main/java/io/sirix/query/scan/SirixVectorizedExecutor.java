@@ -1524,22 +1524,25 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (predicate == null) {
       return true;
     }
-    if (declinesOnWriter(predicate)) {
-      return false;
-    }
+    return !declinesOnWriter(predicate) && acceptsPredicate(sourcePath, predicate, predicate);
+  }
+
+  /** The gate for one part of {@code whole}, whose fields the first question reads together. */
+  private boolean acceptsPredicate(final String[] sourcePath, final PredicateNode predicate,
+      final PredicateNode whole) {
     // Decomposed shapes first: these arrive ONLY under the count claim (the walker keeps every
     // anchored claim off for them), and the substitution is irreversible, so this is the last
     // point at which "cannot compute the totals" can still mean "generic pipeline" rather than
     // "wrong answer or runtime error".
     if (predicate instanceof PredicateNode.Not not) {
-      return topLevelRecordCountOrUnknown(sourcePath) >= 0L && acceptsPredicate(sourcePath, not.child());
+      return topLevelRecordCountOrUnknown(sourcePath) >= 0L && acceptsPredicate(sourcePath, not.child(), whole);
     }
     if (predicate instanceof PredicateNode.Or or && predicate.findSoundAnchorField() == null) {
       if (or.children().size() < 2 || or.children().size() > MAX_UNION_BRANCHES_LINEAR) {
         return false;
       }
       for (final PredicateNode branch : or.children()) {
-        if (branch.findSoundAnchorField() == null || !acceptsPredicate(sourcePath, branch)) {
+        if (branch.findSoundAnchorField() == null || !acceptsPredicate(sourcePath, branch, whole)) {
           return false;
         }
       }
@@ -1552,14 +1555,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // guard. With statistics off nothing here can be proven, so the predicate is served as before.
       final var resourceConfig = session.getResourceConfig();
       if (resourceConfig.withPathSummary) {
-        if (scalarPredicateHoldsArray(sourcePath, predicate)) {
+        if (scalarPredicateHoldsArray(sourcePath, predicate, whole)) {
           return false;
         }
         // Keep the conservative array-only admission invariant documented by
         // anyFieldHoldsNonArrayValues; other field shapes use the generic pipeline.
         final Set<String> unboxed = new HashSet<>(2);
         collectArrayContainsFields(predicate, unboxed);
-        if (!unboxed.isEmpty() && anyFieldHoldsNonArrayValues(sourcePath, unboxed)) {
+        if (!unboxed.isEmpty() && anyFieldHoldsNonArrayValues(sourcePath, unboxed, whole)) {
           return false;
         }
       }
@@ -1571,7 +1574,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (ordered.isEmpty()) {
         return true;
       }
-      return !anyPathHoldsNull(sourcePath, ordered);
+      return !anyPathHoldsNull(sourcePath, ordered, whole);
     } catch (final RuntimeException e) {
       // Never let a gate throw — an unresolvable path simply keeps the previous behaviour.
       return true;
@@ -1603,7 +1606,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /** Scalar comparisons must reach the document evaluator when atomization can fail. */
-  private boolean scalarPredicateHoldsArray(final String[] sourcePath, final PredicateNode predicate) {
+  private boolean scalarPredicateHoldsArray(final String[] sourcePath, final PredicateNode predicate,
+      final PredicateNode whole) {
     final String field = switch (predicate) {
       case PredicateNode.NumCmp n -> n.field();
       case PredicateNode.FpCmp n -> n.field();
@@ -1615,25 +1619,25 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       default -> null;
     };
     if (field != null) {
-      return resolveCountPathScope(sourcePath, field).anonymousArrayPathNodeKey() >= 0L;
+      return comparedPathScope(sourcePath, field, whole).anonymousArrayPathNodeKey() >= 0L;
     }
     // By position: each query asks this, and an iterator would be an object for each question.
     if (predicate instanceof PredicateNode.And and) {
       final List<PredicateNode> children = and.children();
       for (int i = 0; i < children.size(); i++) {
-        if (scalarPredicateHoldsArray(sourcePath, children.get(i))) {
+        if (scalarPredicateHoldsArray(sourcePath, children.get(i), whole)) {
           return true;
         }
       }
     } else if (predicate instanceof PredicateNode.Or or) {
       final List<PredicateNode> children = or.children();
       for (int i = 0; i < children.size(); i++) {
-        if (scalarPredicateHoldsArray(sourcePath, children.get(i))) {
+        if (scalarPredicateHoldsArray(sourcePath, children.get(i), whole)) {
           return true;
         }
       }
     } else if (predicate instanceof PredicateNode.Not not) {
-      return scalarPredicateHoldsArray(sourcePath, not.child());
+      return scalarPredicateHoldsArray(sourcePath, not.child(), whole);
     }
     return false;
   }
@@ -1661,31 +1665,12 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * semantics to the generic pipeline. An absent path has no members; an unscoped one (ambiguous or
    * corrupt summary) cannot be proven and declines.
    */
-  private boolean anyFieldHoldsNonArrayValues(final String[] sourcePath, final Set<String> fields) {
+  private boolean anyFieldHoldsNonArrayValues(final String[] sourcePath, final Set<String> fields,
+      final PredicateNode whole) {
     for (final String field : fields) {
-      final CountPathScope scope = resolveCountPathScope(sourcePath, field);
-      if (scope.absent()) {
-        continue;
-      }
-      if (scope.namedPathNodeKey() < 0L) {
+      final CountPathScope scope = comparedPathScope(sourcePath, field, whole);
+      if (!scope.absent() && (scope.namedPathNodeKey() < 0L || scope.holdsOtherThanArrays())) {
         return true;
-      }
-      try (var rtx = session.beginNodeReadOnlyTrx(revision);
-          var summary = rtx.getResourceSession().openPathSummary(revision)) {
-        if (!summary.moveTo(scope.namedPathNodeKey())) {
-          return true;
-        }
-        final long keyReferences = summary.getPathNode().getReferences();
-        long arrayReferences = 0L;
-        if (scope.anonymousArrayPathNodeKey() >= 0L) {
-          if (!summary.moveTo(scope.anonymousArrayPathNodeKey())) {
-            return true;
-          }
-          arrayReferences = summary.getPathNode().getReferences();
-        }
-        if (keyReferences > arrayReferences) {
-          return true;
-        }
       }
     }
     return false;
@@ -1750,25 +1735,51 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * Whether any of {@code fields} carries at least one JSON null on its path. Answered from the
-   * maintained per-path statistics — ONE transaction and ONE path summary for the whole predicate,
-   * never a scan. Opening them per field instead would put a transaction begin and a summary open per
-   * compared field on every compile, which is what the aggregate path next door already avoids.
+   * maintained per-path statistics, never by a scan. A path that cannot be resolved makes no claim
+   * either way and keeps the previous behaviour.
    */
-  private boolean anyPathHoldsNull(final String[] sourcePath, final Set<String> fields) {
-    try (var rtx = session.beginNodeReadOnlyTrx(revision);
-        PathSummaryReader summary = rtx.getResourceSession().openPathSummary(revision)) {
+  private boolean anyPathHoldsNull(final String[] sourcePath, final Set<String> fields, final PredicateNode whole) {
+    for (final String field : fields) {
+      if (comparedPathScope(sourcePath, field, whole).holdsNull()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The scope of one compared field. The first question reads what the whole predicate asks. */
+  private CountPathScope comparedPathScope(final String[] sourcePath, final String field, final PredicateNode whole) {
+    final CountPathScope known = knownCountPathScope(sourcePath, field);
+    if (known != null) {
+      return known;
+    }
+    readComparedShapes(sourcePath, whole);
+    return resolveCountPathScope(sourcePath, field);
+  }
+
+  /**
+   * Read with one transaction what a query over a committed revision asks before its first answer:
+   * the scopes and the name keys of all compared fields, and whether the root is an array.
+   */
+  private void readComparedShapes(final String[] sourcePath, final PredicateNode whole) {
+    final LinkedHashSet<String> fields = new LinkedHashSet<>();
+    collectLiterals(whole, fields, new LinkedHashSet<>());
+    final String[] ancestors = namedAncestorChain(sourcePath);
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      // Not closed: it would close the reader of the transaction, which it shares.
+      final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
       for (final String field : fields) {
-        final long pathNodeKey = resolveTargetPathNodeKey(sourcePath, field);
-        if (pathNodeKey == -1L) {
-          // Unresolvable path: no claim either way, keep the previous behaviour.
-          continue;
+        if (knownCountPathScope(sourcePath, field) == null) {
+          keepCountPathScope(sourcePath, field, computeCountPathScope(summary, ancestors, field));
         }
-        final PathNode pathNode = summary.getPathNodeForPathNodeKey(pathNodeKey);
-        if (pathNode != null && pathNode.getStatsNullCount() > 0L) {
-          return true;
+        // A name that the summary does not hold is left to resolveFieldKey.
+        if (!fieldKeyCache.containsKey(field) && summary.containsLocalName(field)) {
+          fieldKeyCache.put(field, rtx.keyForName(field));
         }
       }
-      return false;
+      if (isRootArraySource(sourcePath) && rootArrayVerdict < 0L) {
+        keepRootArrayVerdict(0L, documentRootIsArray(rtx));
+      }
     }
   }
 
@@ -6289,18 +6300,35 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (field == null || !session.getResourceConfig().withPathSummary) {
       return CountPathScope.UNSCOPED;
     }
+    final CountPathScope known = knownCountPathScope(sourcePath, field);
+    if (known != null) {
+      return known;
+    }
+    final CountPathScope resolved;
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      // Not closed: it would close the reader of the transaction, which it shares.
+      final PathSummaryReader summary = PathSummaryReader.getInstance(rtx.getStorageEngineReader(), session);
+      resolved = computeCountPathScope(summary, namedAncestorChain(sourcePath), field);
+    }
+    keepCountPathScope(sourcePath, field, resolved);
+    return resolved;
+  }
+
+  private @Nullable CountPathScope knownCountPathScope(final String[] sourcePath, final String field) {
     for (FieldScope known = countPathScopeCache.get(field); known != null; known = known.next) {
       if (Arrays.equals(known.sourcePath, sourcePath)) {
         return known.scope;
       }
     }
-    final CountPathScope resolved = computeCountPathScope(sourcePath, field);
+    return null;
+  }
+
+  private void keepCountPathScope(final String[] sourcePath, final String field, final CountPathScope resolved) {
     final String[] ownSourcePath = sourcePath == null
         ? null
         : sourcePath.clone();
     // Two callers that resolve a path at once may both list it, with the same scope.
     countPathScopeCache.compute(field, (_, others) -> new FieldScope(ownSourcePath, resolved, others));
-    return resolved;
   }
 
   /** The scope of a field below one source path, and those below the other paths asked for so far. */
@@ -6317,33 +6345,35 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
   }
 
-  private CountPathScope computeCountPathScope(final String[] sourcePath, final String field) {
-    final String[] expectedAncestors = namedAncestorChain(sourcePath);
-    try (var rtx = session.beginNodeReadOnlyTrx(revision);
-        var summary = rtx.getResourceSession().openPathSummary(revision)) {
-      PathNode onlyMatch = null;
-      for (final PathNode candidate : summary.findPathsByLocalName(field)) {
-        if (!candidateMatchesAncestorChain(summary, candidate, expectedAncestors)) {
-          continue;
-        }
-        if (onlyMatch != null) {
-          // A consistent summary interns one node per exact path. Never turn corruption or an
-          // ambiguous scope into a resource-wide name count.
-          return CountPathScope.UNSCOPED;
-        }
-        onlyMatch = candidate;
+  private static CountPathScope computeCountPathScope(final PathSummaryReader summary, final String[] ancestors,
+      final String field) {
+    PathNode onlyMatch = null;
+    for (final PathNode candidate : summary.findPathsByLocalName(field)) {
+      if (!candidateMatchesAncestorChain(summary, candidate, ancestors)) {
+        continue;
       }
-      if (onlyMatch == null) {
-        // The fully-qualified field path is provably absent in this revision. This is distinct
-        // from an unavailable summary: nested same-name fields must not turn count(missing) nonzero.
-        return CountPathScope.ABSENT;
-      }
-      final long anonymousArrayPathNodeKey = uniqueAnonymousArrayChild(summary, onlyMatch.getNodeKey());
-      if (anonymousArrayPathNodeKey == CountPathScope.AMBIGUOUS_ARRAY_CHILD) {
+      if (onlyMatch != null) {
+        // A consistent summary interns one node per exact path. Never turn corruption or an
+        // ambiguous scope into a resource-wide name count.
         return CountPathScope.UNSCOPED;
       }
-      return new CountPathScope(onlyMatch.getNodeKey(), anonymousArrayPathNodeKey, false);
+      onlyMatch = candidate;
     }
+    if (onlyMatch == null) {
+      // The fully-qualified field path is provably absent in this revision. This is distinct
+      // from an unavailable summary: nested same-name fields must not turn count(missing) nonzero.
+      return CountPathScope.ABSENT;
+    }
+    final long namedPathNodeKey = onlyMatch.getNodeKey();
+    final long anonymousArrayPathNodeKey = uniqueAnonymousArrayChild(summary, namedPathNodeKey);
+    if (anonymousArrayPathNodeKey == CountPathScope.AMBIGUOUS_ARRAY_CHILD) {
+      return CountPathScope.UNSCOPED;
+    }
+    final long arrays = anonymousArrayPathNodeKey < 0L
+        ? 0L
+        : summary.getPathNodeForPathNodeKey(anonymousArrayPathNodeKey).getReferences();
+    return new CountPathScope(namedPathNodeKey, anonymousArrayPathNodeKey, false, onlyMatch.getReferences() > arrays,
+        onlyMatch.getStatsNullCount() > 0L);
   }
 
   /** Return the sole anonymous ARRAY child, {@code -1} when absent, or the ambiguity sentinel. */
@@ -6373,12 +6403,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /**
    * A named field path plus the alternate key carried by fused array-valued slots. {@code absent}
    * means the summary proved the exact field path does not exist; two negative keys without that
-   * proof require the cursor-ancestry source matcher.
+   * proof require the cursor-ancestry source matcher. {@code holdsOtherThanArrays} and
+   * {@code holdsNull} (which needs path statistics) are known for a named path only.
    */
-  private record CountPathScope(long namedPathNodeKey, long anonymousArrayPathNodeKey, boolean absent) {
+  private record CountPathScope(long namedPathNodeKey, long anonymousArrayPathNodeKey, boolean absent,
+      boolean holdsOtherThanArrays, boolean holdsNull) {
     private static final long AMBIGUOUS_ARRAY_CHILD = -2L;
-    private static final CountPathScope UNSCOPED = new CountPathScope(-1L, -1L, false);
-    private static final CountPathScope ABSENT = new CountPathScope(-1L, -1L, true);
+    private static final CountPathScope UNSCOPED = new CountPathScope(-1L, -1L, false, false, false);
+    private static final CountPathScope ABSENT = new CountPathScope(-1L, -1L, true, false, false);
 
     private boolean matches(final long pathNodeKey) {
       return namedPathNodeKey < 0L || pathNodeKey == namedPathNodeKey
@@ -6408,7 +6440,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * is an array; {@link #rootIsArray()} decides that once for each state of the document.
    */
   private boolean sourcePathIsPresent(final String[] sourcePath) {
-    if (sourcePath != null && sourcePath.length == 1 && "[]".equals(sourcePath[0])) {
+    if (isRootArraySource(sourcePath)) {
       return rootIsArray();
     }
     final String[] named = namedAncestorChain(sourcePath);
@@ -6447,6 +6479,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return wtx == null
         ? readCommittedRootIsArray()
         : readWriterRootIsArray();
+  }
+
+  private static boolean isRootArraySource(final String[] sourcePath) {
+    return sourcePath != null && sourcePath.length == 1 && "[]".equals(sourcePath[0]);
   }
 
   private boolean readCommittedRootIsArray() {

@@ -2008,7 +2008,8 @@ Previously committed revisions retain their own projection state.
 
 Whether the source is an array, and whether a compared field holds arrays, is decided once for each
 committed revision. A repeated query over the same source and fields MUST NOT allocate or read a record
-for these checks. A live writer decides the kind of its root again after a change, a rollback or a
+for these checks. The first query with comparisons reads what they ask of the revision, the shapes and
+names of all compared fields and the kind of the root, with one read transaction. A live writer decides the kind of its root again after a change, a rollback or a
 revert, and not between two queries without one.
 
 A query over the uncommitted state of a live writer MUST give the document's answer or the document's
