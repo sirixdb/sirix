@@ -298,7 +298,7 @@ final class RowPageConformanceTest {
     page.close();
   }
 
-  /** FMT-262: removed records are in rows of powers of two up to 64. Those of a page before in the same encoder do not count. */
+  /** FMT-261: removed records are in rows of powers of two up to 64. Those of a page before in the same encoder do not count. */
   @Test
   void rowsOfRemovedRecordsEndWithThePage() {
     for (final int removed : new int[] {1_024, 5, 3, 1_023, 66, 1}) {

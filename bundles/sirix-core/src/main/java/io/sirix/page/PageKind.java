@@ -28,6 +28,7 @@
 
 package io.sirix.page;
 
+import static io.sirix.page.RowFormChoice.leastSlottedBytes;
 import static io.sirix.cache.ShardedPageCache.retainCleanupFailure;
 import static io.sirix.cache.ShardedPageCache.rethrowCleanupFailure;
 
@@ -82,7 +83,6 @@ import io.sirix.page.pax.GlobalStringDictionaries;
 import io.sirix.page.pax.ResolvedGlobalStrings;
 import io.sirix.page.pax.StringRegion;
 import io.sirix.page.pax.TemporalTextCodec;
-import io.sirix.page.pax.VarInt;
 import io.sirix.page.row.RowSizeBound;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
@@ -1879,7 +1879,7 @@ public enum PageKind {
       } else {
         boolean rows = false;
         try {
-          rows = choice.isRowsFirst() && choice.isCertain(leastSlottedBytes(keyValueLeafPage, 0))
+          rows = choice.isRowsFirst() && choice.isCertain(leastSlottedBytes(keyValueLeafPage, Integer.BYTES))
               || !writeSlottedPage(resourceConfig, sink, keyValueLeafPage, slottedPage, disposableWriterTable,
                   chunkedBody, choice);
           if (rows) {
@@ -1901,28 +1901,6 @@ public enum PageKind {
         PageLayout.initializeSalt(slottedPage, resourceConfig.saltRecordPages);
       }
       return PageLayout.saltForWrite(slottedPage, resourceConfig.saltRecordPages);
-    }
-
-    /**
-     * The fields of the slotted form that every page has: page kind, version, flags, revision and index type; header,
-     * bitmap and salt; the body with its counts, codec and lengths, of which a chunked one has more; the number of
-     * regions; the bitmap and number of the overflow pages; the marker of the symbol table.
-     */
-    private static final int LEAST_SLOTTED_BYTES = 3 + Integer.BYTES + 1 + PageLayout.DISK_HEADER_BITMAP_SIZE
-        + (4 * Integer.BYTES + 2) + Integer.BYTES + (Short.BYTES + Integer.BYTES) + Integer.BYTES;
-
-    /**
-     * Fewer bytes than this the slotted form of a page does not have.
-     *
-     * @param regionBytes the bytes of its regions, without their number
-     */
-    private static long leastSlottedBytes(final KeyValueLeafPage page, final long regionBytes) {
-      final Map<Long, PageReference> references = page.getReferencesMap();
-      return LEAST_SLOTTED_BYTES + OlderFragmentChecksums.bytes(page.getOlderFragmentChecksums())
-          + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references.isEmpty()
-          ? 0
-          : 1 + references.size()
-              * (long) (Long.BYTES + OverflowReferences.hashBytes(OverflowReferences.form(references.values()))));
     }
 
     /**
@@ -2000,7 +1978,7 @@ public enum PageKind {
           regionWire = PooledGrowingSegment.forPage();
           regionTable.write(new PooledBytesOut(regionWire),
               resourceConfig.regionCompressionType == RegionCompressionType.LZ77);
-          if (choice.isCertain(leastSlottedBytes(keyValueLeafPage, regionWire.position() - Integer.BYTES))) {
+          if (choice.isCertain(leastSlottedBytes(keyValueLeafPage, regionWire.position()))) {
             return false;
           }
         }

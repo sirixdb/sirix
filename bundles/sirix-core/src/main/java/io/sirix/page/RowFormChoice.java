@@ -8,6 +8,7 @@ import io.sirix.access.trx.node.HashType;
 import io.sirix.index.IndexType;
 import io.sirix.io.IOStorage;
 import io.sirix.node.BytesOut;
+import io.sirix.page.pax.VarInt;
 import io.sirix.page.row.RowPageEncoder;
 import io.sirix.page.row.RowSizeBound;
 import io.sirix.page.row.ShapeAppender;
@@ -272,6 +273,28 @@ final class RowFormChoice {
     }
     RowPageImage.write(sink, pageKey, page.getRevision(), salt, references, page.getOlderFragmentChecksums(), encoder);
     return null;
+  }
+
+  /**
+   * The fields of the slotted form that every page has: page kind, version, flags, revision and index type; header,
+   * bitmap and salt; the body with its counts, codec and lengths, of which a chunked one has more; the
+   * bitmap and number of the overflow pages; the marker of the symbol table.
+   */
+  private static final int LEAST_SLOTTED_BYTES = 3 + Integer.BYTES + 1 + PageLayout.DISK_HEADER_BITMAP_SIZE
+      + (4 * Integer.BYTES + 2) + (Short.BYTES + Integer.BYTES) + Integer.BYTES;
+
+  /**
+   * Fewer bytes than this the slotted form of a page does not have.
+   *
+   * @param regionBytes the bytes of its regions and of their number, which every page has
+   */
+  static long leastSlottedBytes(final KeyValueLeafPage page, final long regionBytes) {
+    final Map<Long, PageReference> references = page.getReferencesMap();
+    return LEAST_SLOTTED_BYTES + OlderFragmentChecksums.bytes(page.getOlderFragmentChecksums())
+        + VarInt.sizeOfUnsigned(page.getPageKey()) + regionBytes + (references.isEmpty()
+        ? 0
+        : 1 + references.size()
+            * (long) (Long.BYTES + OverflowReferences.hashBytes(OverflowReferences.form(references.values()))));
   }
 
   /** How many bytes a row page may still spend on shapes, below 0 if it is too large itself. */
