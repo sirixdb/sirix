@@ -287,7 +287,12 @@ final class RowPageDirectory {
       sorted[shape] = number;
       rowsOfShape[shape] = 0;
     }
-    final ShapeStore store = table.with(shapeNumber, shapes);
+    Arrays.sort(sorted, 0, shapes);
+    for (int shape = 1; shape < shapes; shape++) {
+      require(sorted[shape] != sorted[shape - 1], "it names a shape twice");
+    }
+    // In the order of their numbers no shape is read over that the page names too.
+    final ShapeStore store = table.with(sorted, shapes);
     entries = store.entries;
     fieldsOfValues = store.fieldOfValue;
     fields = store.fields;
@@ -300,10 +305,6 @@ final class RowPageDirectory {
       valuesOfShape[shape] = ShapeStore.valuesOf(found);
       listedOfShape[shape] = ShapeStore.listedOf(found);
       anyListed |= listedOfShape[shape] != 0;
-    }
-    Arrays.sort(sorted, 0, shapes);
-    for (int shape = 1; shape < shapes; shape++) {
-      require(sorted[shape] != sorted[shape - 1], "it names a shape twice");
     }
   }
 

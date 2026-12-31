@@ -149,18 +149,45 @@ final class ShapeLoadingConformanceTest {
     assertThrows(IndexOutOfBoundsException.class, () -> table.with(-1));
   }
 
+  /** Neither those behind a shape that is asked for nor those in front of it, wherever it stands. */
   @Test
-  void theShapesBehindTheOneThatIsAskedForAreNotTaken() {
+  void onlyTheShapesThatAreAskedForAreTaken() {
     final Store store = new Store();
-    final ShapeTable table = store.open(ShapeTable.EMPTY, commit(store, 1_000).getLast().head);
+    final Revision newest = commit(store, 1_000).getLast();
+    final ShapeTable table = store.open(ShapeTable.EMPTY, newest.head);
     assertEquals(0, table.store().shapes);
     table.with(10);
-    assertEquals(11, table.store().shapes);
+    assertEquals(1, table.store().shapes);
     assertTrue(table.store().has(10));
+    assertFalse(table.store().has(9));
     assertFalse(table.store().has(11));
     table.with(new int[] {3, 12, 999}, 2);
-    assertEquals(13, table.store().shapes, "what stands behind the count was not asked for");
+    assertEquals(3, table.store().shapes, "what stands behind the count was not asked for");
     assertSame(table.store(), table.with(new int[] {12, 3}, 2));
+    final int[] far = {999, 0, 500, 998, 11, 501};
+    final ShapeStore loaded = table.with(far, far.length);
+    assertEquals(9, loaded.shapes);
+    for (final int number : new int[] {0, 3, 10, 11, 12, 500, 501, 998, 999}) {
+      assertEquals(newest.shapes.get(number), shape(loaded, number));
+    }
+    assertEquals(newest.shapes, ShapeFixture.shapes(table));
+    assertEquals(1, store.reads(), "each shape is found in what was read once");
+  }
+
+  /** A page that names the newest shapes of a resource, as the last page of an import does, pays for these and not for all in front of them. */
+  @ParameterizedTest
+  @ValueSource(ints = {1, 4, 30})
+  void thePageGetsRoomForItsShapesWhereverTheyStand(final int named) {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 1_000).getLast();
+    final int[] numbers = numbers(1_000 - named, 1_000);
+    if (named > 1) {
+      numbers[0] = 0;
+      numbers[1] = 500;
+    }
+    final ShapeStore loaded = store.open(ShapeTable.EMPTY, newest.head).with(numbers, named);
+    assertEquals(named, loaded.shapes);
+    assertTrue(room(loaded) <= Math.max(2, Math.ceilDiv(named * 9, 8)), room(loaded) + " for " + named);
   }
 
   /** Any shapes of any revisions in any order, with any other table known, against the model. */
@@ -456,6 +483,28 @@ final class ShapeLoadingConformanceTest {
     assertEquals(2, rooms.size(), "the segments behind the newest one");
     assertEquals(0, rooms.getFirst(), "nothing was asked for before");
     assertTrue(rooms.getLast() >= 600 && rooms.getLast() <= 675, rooms + " for 600 shapes");
+  }
+
+  /** The page that a table was opened with is let go with the last of its shapes, in whatever order they were asked for, and not before. */
+  @Test
+  void aPageIsKeptUntilAllItsShapesAreTaken() {
+    final Store store = new Store();
+    final Revision newest = commit(store, ShapeLoadingConformanceTest::ofFortyRecords, 50).getLast();
+    ShapeTablePage page = store.read(newest.head);
+    final WeakReference<Object> bytes = new WeakReference<>(page.storedShapes());
+    final ShapeTable table = ShapeTable.of(ShapeTable.EMPTY, page, newest.head, store);
+    page = null;
+    for (int number = 49; number > 0; number--) {
+      table.with(number);
+    }
+    assertEquals(1, store.reads());
+    assertEquals(newest.shapes.get(0), loaded(table, 0));
+    assertEquals(1, store.reads(), "the first shape is in the page that was read");
+    for (int tries = 0; tries < 50 && bytes.get() != null; tries++) {
+      System.gc();
+    }
+    assertNull(bytes.get(), "the bytes of a page that nobody will read");
+    assertEquals(newest.shapes, ShapeFixture.shapes(table));
   }
 
   /** A table of an older revision, all of whose shapes the table in memory has, takes them from there. The page that said so is not kept. */

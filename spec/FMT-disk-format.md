@@ -2692,9 +2692,11 @@ holds in memory, together with its cached pages.
 *Readers.* One table in memory serves all transactions of a resource, whatever revision they read. Opening a
 resource or a transaction reads nothing of it. The newest page of a table is read when the first page of a
 revision that names a shape is opened, because it says where the other segments are. An older segment is read
-when a page names a shape of it, and never before. In a segment that was read the shapes are taken up to the
-largest number that was asked for; the others stay as they were stored. So what a cold read spends on shapes
-grows with the shapes that its pages name and not with those that the resource has. This is true of memory as well: the room for
+when a page names a shape of it, and never before. From a segment that was read only the shapes that
+were asked for are taken into the memory of the table. Those in front of the largest one are read over and checked, for a shape has no
+length of its own, and it is kept where each of them starts, four bytes for a shape; those behind it are not looked at. A shape that is asked for
+later is read at its place, and the segment stays as it was stored until all its shapes are taken. So the memory that a cold read takes for shapes
+grows with the shapes that its pages name and not with those that the resource has, nor with their numbers. This is true of memory as well: the room for
 loaded shapes is made for those that the first page names, doubles when it is full, and does not grow beyond what the whole table
 seems to need.
 A segment that a table in memory has too is not read again. A process keeps the table with the most shapes,
@@ -2714,7 +2716,8 @@ writer adds shapes. Count locks and allocations of a read: none.
 Count the pages read for the tables of many revisions that are asked for in turn, and by two threads at once.
 Ask tables of several segments for shapes in any order, by several threads too, and compare with the model: each
 segment is read once, and one of which no shape was asked for is not read. Open a page that names the first shape of
-a table of a thousand, and pages that name 40, 100 and 300 of them, and bound what is allocated. Merge fragments that were opened with tables of different
+a table of a thousand, and pages that name 40, 100 and 300 of them, and bound what is allocated. Ask for the last shape of a table
+of a thousand, and for a few that stand far from each other, and require that no other is taken, and room for no more than these. Merge fragments that were opened with tables of different
 revisions, which loaded their shapes in different orders.
 
 ### FMT-268 — Refusal of a damaged row page or shape table

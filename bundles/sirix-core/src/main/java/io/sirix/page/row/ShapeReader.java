@@ -228,6 +228,15 @@ public final class ShapeReader {
     MemorySegment.copy(bytes, ValueLayout.JAVA_BYTE, windowAt, window, 0, windowEnd - windowAt);
   }
 
+  /** Read on at the start of a shape that was read before, or behind the last of those. */
+  void moveTo(final int start) {
+    if (start < windowAt || start > windowEnd) {
+      // The next byte is read into the window.
+      windowEnd = start;
+    }
+    position = start;
+  }
+
   /** How many bytes are read. */
   int position() {
     return position;
