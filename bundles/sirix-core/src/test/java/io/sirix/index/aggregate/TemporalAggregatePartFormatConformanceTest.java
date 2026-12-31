@@ -600,6 +600,58 @@ final class TemporalAggregatePartFormatConformanceTest {
     refused(firstChunk(counted(0, 1, table + 1)));
   }
 
+  /**
+   * The start of a vector has as many bits as the size of the vector table needs, its size as many as
+   * its octet says. In a table of 2^33 bits with sizes of 31 bits the two have 65 bits, more than one
+   * load gives: they are read one after the other, and the size in full. One record, one node, one
+   * vector of 2^30 + 1 entries of one bit: the first is 0, the last is 1, and the last bit of the
+   * size is its highest. The part has a gigabyte, of which the store makes the chunks that are read.
+   * The same node with a table of eight bits reads start and size with one load.
+   */
+  @Test
+  @Verifies("FMT-601")
+  @Verifies("FMT-605")
+  void theStartAndTheSizeOfAVectorAreReadWhereTheyDoNotFitOneWord() {
+    final TemporalAggregateParts parts = parts(8, List.of(EXTREMA));
+    // No bits for coordinates, counts and missing values: one endpoint at 0 with one record. A node row
+    // has two links of one bit, then the start and the size of its vector.
+    final byte[] head = hex(HexFormat.of()
+                                     .formatHex(TemporalAggregatePartImage.header(1, 8, 1,
+                                         List.of(0, 0, 0, 0, 0, 31, 1, 0), numbers(1, 1, 1L << 33, 0, 2, 0, 1, 0, 0)))
+        // Links in bits 0 and 1, the start 0 in bits 2 to 35, the size in bits 36 to 66, the table from bit 67.
+        + "00000000" + "10000000" + "04");
+    final long table = (head.length - 9) * 8L + 67;
+    final long last = table + (1L << 30);
+    final int length = Math.toIntExact(head.length - 9 + (67 + (1L << 33) + 7) / 8);
+    final TemporalAggregateParts.Store sparse = (part, chunk) -> {
+      if (chunk >= TemporalAggregateParts.chunkCount(length)) {
+        return null;
+      }
+      final long from = chunk * 2040L;
+      final byte[] bytes = new byte[(int) Math.min(TemporalAggregateParts.CHUNK_BYTES, length - from)];
+      if (from < head.length) {
+        System.arraycopy(head, (int) from, bytes, 0, Math.min(bytes.length, head.length - (int) from));
+      }
+      final long at = (last >>> 3) - from;
+      if (at >= 0 && at < bytes.length) {
+        bytes[(int) at] |= (byte) (1 << (last & 7));
+      }
+      return bytes;
+    };
+    final AggregateSummary answer = parts.point(sparse, new long[] {1}, 15);
+    assertEquals(1, answer.count());
+    assertEquals(1, answer.present(0));
+    assertEquals(0, answer.min(0), "the first entry of the vector");
+    assertEquals(1, answer.max(0), "the last of its 2^30 + 1 entries");
+    // The start has 4 bits here: links, start in bits 2 to 5, size 1 in bits 6 to 36, a value of eight
+    // bits from bit 37.
+    final byte[] narrow = TemporalAggregatePartImage.header(1, 8, 1, List.of(0, 0, 0, 0, 0, 31, 8, 0),
+        numbers(1, 1, 8, 0, 2, 0, 1, 0, 0));
+    final AggregateSummary small = point(parts, 15, hex(HexFormat.of().formatHex(narrow) + "40000000" + "400b"));
+    assertEquals(90, small.min(0));
+    assertEquals(90, small.max(0));
+  }
+
   private static byte[] firstChunk(final byte[] start) {
     return Arrays.copyOf(start, 2048);
   }
