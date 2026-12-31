@@ -9,9 +9,12 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.PageGuard;
 import io.sirix.index.IndexType;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.FlyweightNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.NamePage;
+import io.sirix.page.PageReference;
 import io.sirix.page.SlottedPages;
 import io.sirix.page.ValuePage;
 import io.sirix.settings.StringCompressionType;
@@ -408,6 +411,125 @@ final class DocumentPageLookupTest {
         assertArrayEquals(table, ValuePage.symbolTable(id, reader));
         assertArrayEquals(table, ValuePage.symbolTable(id, reader), "and once more");
       }
+    }
+  }
+
+  /** Records of pages in memory: the reader holds the page of the one it read last, and no other. */
+  @Verifies("JAPI-119")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void aRecordOfAPageInMemoryGivesThePageBeforeBack(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeStorageEngineReader first = store.engineReader()) {
+      final KeyValueLeafPage a = recordPage(first, ON_A);
+      final KeyValueLeafPage b = recordPage(first, ON_B);
+      final long absent = first.getActualRevisionRootPage().getMaxNodeKeyInDocumentIndex() + 5L * CursorStore.PAGE_SPAN;
+      try (NodeStorageEngineReader reader = store.engineReader()) {
+        // A lookup without a result leaves nothing to come back to.
+        assertNull(reader.acquireDocumentPage(absent));
+        assertNotNull(reader.getRecord(ON_A, IndexType.DOCUMENT, -1));
+        assertEquals(1, a.getGuardCount());
+        assertNotNull(reader.getRecord(ON_B, IndexType.DOCUMENT, -1));
+        assertEquals(0, a.getGuardCount(), "the page of the record before");
+        assertEquals(2, b.getGuardCount(), "held by both readers");
+        assertNotNull(reader.getRecord(ON_A, IndexType.DOCUMENT, -1));
+        assertEquals(1, b.getGuardCount(), "the page of the record before");
+      }
+      assertEquals(0, a.getGuardCount());
+    }
+  }
+
+  /** A page that its reference has is the page of the reader, also if no cache knows it. */
+  @Verifies("JAPI-119")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void thePageOfAReferenceIsTakenAsItIs(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeStorageEngineReader reader = store.engineReader()) {
+      final IndexLogKey summary = new IndexLogKey(IndexType.PATH_SUMMARY, 0, 0, reader.getRevisionNumber());
+      for (final IndexLogKey key : new IndexLogKey[] {
+          new IndexLogKey(IndexType.DOCUMENT, 1, -1, reader.getRevisionNumber()), summary}) {
+        store.evictEverything();
+        final PageReference reference =
+            reader.getLeafPageReference(key.getRecordPageKey(), key.getIndexNumber(), key.getIndexType());
+        final KeyValueLeafPage own = reader.readRecordPageForRewrite(reference);
+        reference.setPage(own);
+        assertSame(own, reader.getRecordPage(key).page(), "the first read: " + key);
+        assertEquals(1, own.getGuardCount());
+        reference.setPage(null);
+        assertSame(own, reader.getRecordPage(key).page(), "the page read last: " + key);
+        assertEquals(1, own.getGuardCount());
+        final KeyValueLeafPage other = recordPage(reader, ON_B);
+        assertEquals(0, own.getGuardCount(), "given back for the next page: " + key);
+        assertEquals(1, other.getGuardCount());
+        if (key == summary) {
+          assertSame(own, reader.getRecordPage(key).page(), "the summary remembers its page beside those of others");
+          recordPage(reader, ON_B);
+          assertEquals(0, own.getGuardCount());
+        }
+        own.close();
+        final KeyValueLeafPage anew = (KeyValueLeafPage) reader.getRecordPage(key).page();
+        assertNotSame(own, anew, "a closed page is not served: " + key);
+        assertFalse(anew.isClosed());
+      }
+    }
+  }
+
+  /** Who looks a page up gets it with the strings that it has only the numbers of. */
+  @Verifies("JAPI-119")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @SlottedPages("only a slotted page has numbers of strings from outside")
+  void aPageThatIsLookedUpHasItsStrings(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeStorageEngineReader reader = store.engineReader()) {
+      final KeyValueLeafPage page = recordPage(reader, ON_B);
+      assertFalse(page.needsGlobalStringResolution());
+      assertNull(page.resolvedGlobalStrings());
+      try (NodeStorageEngineReader other = store.engineReader()) {
+        assertSame(page, other.acquireDocumentPage(ON_B));
+        assertNull(page.resolvedGlobalStrings(), "a page without such strings is not asked for them");
+        assertTrue(PageGuard.release(page));
+      }
+      page.setHasGlobalStringTags(true);
+      assertTrue(page.needsGlobalStringResolution());
+      try (NodeStorageEngineReader other = store.engineReader()) {
+        assertSame(page, other.acquireDocumentPage(ON_B));
+        assertFalse(page.needsGlobalStringResolution());
+        assertTrue(PageGuard.release(page));
+      }
+    }
+  }
+
+  @Verifies("JAPI-119")
+  @ParameterizedTest
+  @EnumSource(value = VersioningType.class, names = "FULL")
+  void aClosedReaderHasNoShapes(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 10)) {
+      final NodeStorageEngineReader reader = store.engineReader();
+      reader.close();
+      assertThrows(AssertionError.class, reader::shapes);
+    }
+  }
+
+  /** What a record says is asked after its page is gone, in each form of the page. */
+  @Verifies("JAPI-119")
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @SlottedPages("the page of rows has a test of its own")
+  void aDetachedRecordOfASlottedPageNeedsNoPage(final VersioningType versioning) throws Exception {
+    try (CursorStore store = CursorStore.create(directory, Format.JSON, versioning, 4_000);
+        NodeStorageEngineReader reader = store.engineReader()) {
+      final KeyValueLeafPage page = recordPage(reader, ON_B);
+      int records = 0;
+      for (int slot = 0; slot < CursorStore.PAGE_SPAN; slot++) {
+        final DataRecord dataRecord = reader.readDetachedRecord(page, 2 * CursorStore.PAGE_SPAN + slot);
+        if (dataRecord != null) {
+          records++;
+          assertFalse(dataRecord instanceof FlyweightNode node && node.isBound(), "slot " + slot);
+        }
+      }
+      assertTrue(records > 0);
     }
   }
 }

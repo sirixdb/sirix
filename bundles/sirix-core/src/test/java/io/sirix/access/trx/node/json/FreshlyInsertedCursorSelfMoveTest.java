@@ -13,6 +13,7 @@ import io.sirix.access.trx.node.InternalNodeReadOnlyTrx;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.StructNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.settings.StringCompressionType;
 import org.junit.jupiter.api.AfterEach;
@@ -24,6 +25,7 @@ import java.lang.reflect.Field;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Correctness gates for the one-shot freshly-inserted write-cursor self-move. */
@@ -60,6 +62,26 @@ final class FreshlyInsertedCursorSelfMoveTest {
       assertTrue(delegate.moveTo(objectKey), "direct physical self-move must succeed");
       assertMoveSideEffectsApplied(delegate);
       assertEquals(NodeKind.OBJECT, delegate.getKind());
+      trx.commit();
+    }
+  }
+
+  /** A writer looks at the records it moves to without a copy of each: two of one kind are the same object. */
+  @Test
+  void aWriterMovesWithoutACopyOfTheRecord() throws ReflectiveOperationException {
+    try (final var database = JsonTestHelper.getDatabase(PATHS.PATH1.getFile());
+        final var session = database.beginResourceSession(JsonTestHelper.RESOURCE);
+        final var trx = session.beginNodeTrx()) {
+      trx.insertArrayAsFirstChild();
+      final long first = trx.insertNumberValueAsFirstChild(1).getNodeKey();
+      final long second = trx.insertNumberValueAsRightSibling(2).getNodeKey();
+      final AbstractNodeReadOnlyTrx<?, ?, ?> delegate = delegate(trx);
+      assertTrue(delegate.moveTo(first));
+      final StructNode view = delegate.getStructuralNodeView();
+      assertEquals(first, view.getNodeKey());
+      assertTrue(delegate.moveTo(second));
+      assertSame(view, delegate.getStructuralNodeView());
+      assertEquals(second, view.getNodeKey());
       trx.commit();
     }
   }

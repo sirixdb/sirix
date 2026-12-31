@@ -8,6 +8,7 @@ import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -27,8 +28,10 @@ import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageFragmentKeyImpl;
 import io.sirix.page.PageReference;
 import io.sirix.page.RegionsOnlyPage;
+import io.sirix.page.RevisionRootPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.RegionTable;
+import io.sirix.page.row.ShapeAppender;
 import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
@@ -455,5 +458,20 @@ final class RowPageFragmentsConformanceTest {
     final AbstractForwardingStorageEngineReader forwarding = mock(AbstractForwardingStorageEngineReader.class, CALLS_REAL_METHODS);
     doReturn(worker).when(forwarding).delegate();
     assertSame(fragments, forwarding.getRecordPageFragmentRegions(key, NUMBERS, true));
+
+    final ShapeTable shapes = mock(ShapeTable.class);
+    when(worker.shapes()).thenReturn(shapes);
+    assertSame(shapes, forwarding.shapes());
+
+    final RevisionRootPage root = mock(RevisionRootPage.class);
+    final ShapeAppender appender = mock(ShapeAppender.class);
+    final StorageEngineWriter writer = mock(StorageEngineWriter.class);
+    when(writer.shapeAppender()).thenReturn(appender);
+    final AbstractForwardingStorageEngineWriter forwardingWriter =
+        mock(AbstractForwardingStorageEngineWriter.class, CALLS_REAL_METHODS);
+    doReturn(writer).when(forwardingWriter).delegate();
+    assertSame(appender, forwardingWriter.shapeAppender());
+    forwardingWriter.commitShapeTable(root);
+    verify(writer).commitShapeTable(root);
   }
 }

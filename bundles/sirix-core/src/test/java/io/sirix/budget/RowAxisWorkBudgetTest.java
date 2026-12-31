@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * FMT-272, <em>Work</em>: a step of a cursor over row pages needs the pages that it needs with slots, seldom a search for
@@ -107,6 +108,9 @@ final class RowAxisWorkBudgetTest {
           : 0];
       assertEquals(slotted.get(axis).result(), steps, axis);
       slotted.get(axis).work().assertZero(EngineWorkCounters.ROW_LOOKUPS, axis + ": the control has rows");
+      if (!writing) {
+        assertTrue(work.of(EngineWorkCounters.ROW_PAGE_LOOKUPS) > 0, axis + ": the control moves to another page");
+      }
       work.assertExactly(EngineWorkCounters.ROW_PAGE_LOOKUPS,
           slotted.get(axis).work().of(EngineWorkCounters.ROW_PAGE_LOOKUPS), axis + ": other pages than with slots")
           .assertBetween(EngineWorkCounters.ROW_LOOKUPS, 1, steps * bounds[0] / 1_000,

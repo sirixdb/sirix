@@ -7,20 +7,26 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.Database;
 import io.sirix.api.StorageEngineReader;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.io.fault.FaultInjectingStorage;
+import io.sirix.io.fault.FaultInjectingWriter;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.node.NodeKind;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.PageReference;
 import io.sirix.page.row.ShapeFixture;
 import io.sirix.page.row.ShapeFixture.Shape;
 import io.sirix.page.row.ShapeTable;
@@ -28,6 +34,7 @@ import io.sirix.service.json.serialize.JsonSerializer;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,8 +53,11 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -204,6 +214,76 @@ final class RowFormShapeLifeConformanceTest {
       assertEquals(nodes(1) + OBJECTS * 6L + 1, nodes(2));
       reopen();
     }
+  }
+
+  /** The table that the process has in memory: without a reader it cannot get one from the file. */
+  private @Nullable ShapeTable tableInMemory(final PageReference head) {
+    final InternalResourceSession<?, ?> internal = (InternalResourceSession<?, ?>) session;
+    try {
+      return internal.getShapes().table(head, null, session.getResourceConfig());
+    } catch (final SirixIOException _) {
+      return null;
+    }
+  }
+
+  private PageReference tableOf(final int revision) {
+    try (final StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+      assertFalse(ShapeFixture.shapes(reader.shapes()).isEmpty());
+      return requireNonNull(reader.getActualRevisionRootPage().getShapeTableReference());
+    }
+  }
+
+  /**
+   * FMT-267: with the pages that are cut off a process forgets the tables that it has in memory. The next writer reads that
+   * of the newest revision again, so the test asks for an older one.
+   */
+  @Test
+  void aProcessForgetsTheTablesOfWhatIsCutOff() {
+    final PageReference head;
+    FaultInjectingStorage.install(directory);
+    try {
+      reopen();
+      insertAndCommit(3);
+      head = tableOf(1);
+      assertNotNull(tableInMemory(head));
+      try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+        insert(writer, 7);
+        FaultInjectingStorage.lastWriter().injectAt(FaultInjectingWriter.Point.BEFORE_WRITE, 2);
+        assertThrows(FaultInjectingWriter.SimulatedCrashException.class, writer::commit);
+        // The writer after it would forget them as well.
+        FaultInjectingStorage.failNextWriterCreation();
+        assertThrows(RuntimeException.class, writer::rollback);
+      }
+      assertNull(tableInMemory(head), "after a commit that failed");
+    } finally {
+      FaultInjectingStorage.uninstall();
+    }
+    reopen();
+    insertAndCommit(5);
+    insertAndCommit(6);
+    tableOf(1);
+    assertNotNull(tableInMemory(head));
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.truncateTo(2);
+      assertNull(tableInMemory(head), "after a truncation");
+    }
+    tableOf(1);
+    assertNotNull(tableInMemory(head));
+    ((InternalResourceSession<?, ?>) session).requireCommitRecovery();
+    try (final JsonNodeTrx _ = session.beginNodeTrx()) {
+      assertNull(tableInMemory(head), "after a recovery");
+    }
+  }
+
+  /** A shape that is added after the end would be in no revision. */
+  @Test
+  void aClosedWriterTakesNoShapes() {
+    reopen();
+    insertAndCommit(3);
+    final JsonNodeTrx writer = session.beginNodeTrx();
+    final StorageEngineWriter engine = writer.getStorageEngineWriter();
+    writer.close();
+    assertThrows(AssertionError.class, engine::shapeAppender);
   }
 
   /**
