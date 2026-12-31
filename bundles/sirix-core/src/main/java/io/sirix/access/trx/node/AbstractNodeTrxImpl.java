@@ -1380,7 +1380,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         ? storageEngineWriter.isAsyncFlushLogBoundaryReached()
         : isStorageEpochDue()) {
       flushIntermediateAsyncEpoch(asyncFlush);
-      assertNotTerminal();
     }
   }
 

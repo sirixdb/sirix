@@ -31,9 +31,11 @@ final class JsonHashingMutation {
   private static final int COUNT_DELTA = 6;
   private static final int NEW_PARENT = 7;
   private static final int PENDING = 8;
-  /** An entry of {@link #open}: a container, and the hashes and records its visited children add. */
+  /**
+   * An entry of {@link #open}: the key of a container first, then the hashes and records its visited
+   * children add.
+   */
   private static final int OPEN_WIDTH = 3;
-  private static final int OPEN_KEY = 0;
   private static final int OPEN_HASHES = 1;
   private static final int OPEN_COUNT = 2;
 
@@ -166,7 +168,7 @@ final class JsonHashingMutation {
     } else {
       long childHashes = 0;
       final int last = open.size() - OPEN_WIDTH;
-      if (last >= 0 && open.getLong(last + OPEN_KEY) == key) {
+      if (last >= 0 && open.getLong(last) == key) {
         childHashes = open.getLong(last + OPEN_HASHES);
         count = open.getLong(last + OPEN_COUNT);
         open.size(last);
@@ -181,7 +183,7 @@ final class JsonHashingMutation {
       cursor.moveTo(key);
     }
     final int top = open.size() - OPEN_WIDTH;
-    if (top >= 0 && open.getLong(top + OPEN_KEY) == parent) {
+    if (top >= 0 && open.getLong(top) == parent) {
       open.set(top + OPEN_HASHES, open.getLong(top + OPEN_HASHES) + hash);
       open.set(top + OPEN_COUNT, open.getLong(top + OPEN_COUNT) + count + 1);
     } else {

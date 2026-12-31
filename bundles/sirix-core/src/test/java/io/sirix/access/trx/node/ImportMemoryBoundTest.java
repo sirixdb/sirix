@@ -96,6 +96,12 @@ final class ImportMemoryBoundTest {
     StorageEpochTestSupport.setPlainTransactionBound(NEVER);
     final Imported unflushed = imported(xml, hashes, versioning, AfterCommitState.KEEP_OPEN, RECORDS);
 
+    if (mode == AfterCommitState.KEEP_OPEN_ASYNC_FLUSH) {
+      final Imported ownBound = imported(xml, hashes, versioning, mode, RECORDS);
+      assertTrue(ownBound.pagesHeld() <= 2 * StorageEpochTestSupport.IMPORT_BOUND,
+          "this mode has its own bound, whatever that of a plain transaction is: " + ownBound);
+    }
+
     assertTrue(unflushed.pagesHeld() > 6 * BOUND, "the import touches many more pages than one flush: " + unflushed);
     assertTrue(small.pagesHeld() <= 2 * BOUND && large.pagesHeld() <= 2 * BOUND,
         "pages in memory after an import, small " + small.pagesHeld() + " and large " + large.pagesHeld());
