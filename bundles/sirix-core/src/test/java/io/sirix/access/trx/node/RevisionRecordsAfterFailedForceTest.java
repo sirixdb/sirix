@@ -4,6 +4,7 @@
 package io.sirix.access.trx.node;
 
 import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration.ResourcePaths;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
@@ -17,9 +18,9 @@ import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -35,12 +36,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Acknowledged revisions after a failed force of the revisions file (TXN-705, TXN-204).
  *
  * <p>
- * The counterexample comes from {@code docs/model-checking/commit/Commit.tla}. The test states the
- * requirement and fails on the present code; set {@code SIRIX_OPEN_FAULTS=true} to run it.
+ * The counterexample comes from {@code docs/model-checking/commit/Commit.tla}.
  */
 @Isolated
-@EnabledIfEnvironmentVariable(named = "SIRIX_OPEN_FAULTS", matches = "true",
-    disabledReason = "open fault, see docs/model-checking/README.md")
 final class RevisionRecordsAfterFailedForceTest {
 
   /**
@@ -68,15 +66,20 @@ final class RevisionRecordsAfterFailedForceTest {
   /**
    * The force that makes records durable before they leave the tail log fails. Its records stay
    * readable and are clean for the kernel. The store is reopened and commits on; the same force now
-   * succeeds and covers nothing. After a power loss every acknowledged revision must still be there.
+   * succeeds and covers nothing. After a power loss every acknowledged revision must still be there,
+   * however many commits came before it.
    */
-  @Test
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, IOStorage.REVISION_RECORD_TAIL_LOG_CAPACITY + 1})
   @Verifies("TXN-705")
-  void recordsOfAFailedForceSurviveTheirEvictionFromTheTailLog() throws IOException {
+  void recordsOfAFailedForceSurviveTheirEvictionFromTheTailLog(final int commitsAfter) throws IOException {
     final Path store = workRoot.resolve("db");
+    final Path revisions;
     FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      revisions = session.getResourceConfig().resourcePath.resolve(ResourcePaths.DATA.getPath())
+                                                          .resolve(IOStorage.REVISIONS_FILENAME);
       final NodeTrx writer = session.beginNodeTrx();
       for (int revision = session.getMostRecentRevisionNumber() + 1; revision < FIRST_OF_NEXT_PAGE; revision++) {
         FaultedStore.insert(writer, revision);
@@ -93,12 +96,14 @@ final class RevisionRecordsAfterFailedForceTest {
       }
     }
 
+    final long page = IOStorage.revisionsFileOffset(FIRST_OF_NEXT_PAGE - 1) / ForceFaults.PAGE_BYTES;
+    assertTrue(faults.isInDoubt(revisions, page), "the device lacks records");
     faults.arm(0, Loss.KEPT);
     final List<String> contents = new ArrayList<>();
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
       try (final NodeTrx writer = session.beginNodeTrx()) {
-        for (int commit = 0; commit <= IOStorage.REVISION_RECORD_TAIL_LOG_CAPACITY; commit++) {
+        for (int commit = 0; commit < commitsAfter; commit++) {
           FaultedStore.insert(writer, 1000 + commit);
           writer.commit();
         }
@@ -108,7 +113,7 @@ final class RevisionRecordsAfterFailedForceTest {
       }
     }
 
-    assertTrue(faults.powerLoss() > 0, "the device lacks records");
+    faults.powerLoss();
     Databases.clearGlobalCaches();
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {

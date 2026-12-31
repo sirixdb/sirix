@@ -1,13 +1,12 @@
 # Findings, ordered by harm
 
-Every finding has a test that fails on the unchanged code. The tests are off in the default build
-(`@EnabledIfEnvironmentVariable`, `SIRIX_OPEN_FAULTS=true` turns them on); the [README](README.md)
-gives the command and the reason. Each repair below is the proposal made with the finding. Findings 2 and 6 and the
-known hang are repaired and their tests are on: see [Repaired](README.md#repaired).
+Every finding has a test that failed on the code before its repair. All are repaired and all tests run in the default build:
+see [Repaired](README.md#repaired). Scenario, harm and "smallest repair" are kept as they were written with the
+finding; "Repair" says what was built where that differs.
 "On main" was checked at `266721b0` with the same test files.
 [findings.json](findings.json) is the same list for tools.
 
-## 1. A reader that is late for a truncation makes the next commit store removed records
+## 1. A reader that is late for a truncation makes the next commit store removed records (repaired)
 
 - **Scenario.** A thread opens revision 2. It has read a page of records from the file but not yet put it
   into the page cache. Another thread truncates to revision 1, which empties the cache, and ends. Now the
@@ -32,6 +31,8 @@ known hang are repaired and their tests are on: see [Repaired](README.md#repaire
   empty. In `Truncate.tla` (`Fenced`) this removes every violation. It costs one shared acquisition for each
   begin of a reader, not for each read. A generation number in the keys of the caches would also do, but
   touches every lookup.
+- **Repair.** Both, without either price. Opening a reader compares one volatile reference and takes nothing. The keys already
+  held the id of the resource; that id now changes with a truncation, so no key and no lookup grew.
 
 ## 2. A second hardening takes an acknowledged revision back (repaired)
 
@@ -49,7 +50,7 @@ known hang are repaired and their tests are on: see [Repaired](README.md#repaire
   `NodeStorageEngineWriter.cancelEnqueuedAsyncSnapshotWrite` does for the flush. `Pipeline.tla` with `Claimed` has no
   violation. `setLastCommittedUberPage` could also refuse to go back outside a truncation.
 
-## 3. A process that dies in a truncation leaves a store that the next commit can destroy
+## 3. A process that dies in a truncation leaves a store that the next commit can destroy (repaired)
 
 - **Scenario.** The process stops inside `truncateTo` after both beacons were written and before they were
   forced. The machine keeps running. The next process sees the lower revision, needs no recovery, because a truncation leaves no
@@ -63,7 +64,7 @@ known hang are repaired and their tests are on: see [Repaired](README.md#repaire
   make both beacon slots equal first, and remove the marker at the end. The next writer then recovers and forces the frontier. No
   violation in `Commit.tla` with `TruncRepair`. It costs one or two forces for a truncation and nothing for a commit.
 
-## 4. A failed force of the revisions file loses records that recovery does not write again
+## 4. A failed force of the revisions file loses records that recovery does not write again (repaired)
 
 - **Scenario.** A commit has to force `sirix.revisions`, because its ring entry is about to be reused, and
   that force fails. The kernel may drop the changed pages and call them clean. The database is reopened and recovery
@@ -78,8 +79,11 @@ known hang are repaired and their tests are on: see [Repaired](README.md#repaire
 - **Smallest repair.** Recovery writes the records that the ring still holds again and forces them, before it
   settles the frontier. No violation in `Commit.tla` with `RecordRepair`. It costs a recovery at most 16 records
   and one force.
+- **Repair.** As proposed. Each record is written whole from what the file or the ring holds, so a second crash in that
+  recovery leaves a file from which the next recovery does the same again. Records that only an older force could prove
+  are not in the ring any more, and a record leaves the ring only after a force that succeeded.
 
-## 5. A truncation with one whole beacon
+## 5. A truncation with one whole beacon (repaired)
 
 - **Scenario.** One beacon is torn or older after an earlier power failure. An explicit truncation writes
   both beacons under one force. If the power fails there, the only good beacon can be torn as well, or the store opens at
@@ -103,7 +107,7 @@ known hang are repaired and their tests are on: see [Repaired](README.md#repaire
 - **Smallest repair.** A coordinator that sees no progress takes the window back with a compare-and-set and
   serializes it itself. No violation in `Flush.tla` with `BoundedJoin`.
 
-## 7. A parallel bulk import on a transaction that commits by itself
+## 7. A parallel bulk import on a transaction that commits by itself (repaired)
 
 - **Scenario.** `ParallelBulkJsonImporter` keeps the storage writer it began with. After the first automatic commit that writer is
   closed.
@@ -114,6 +118,49 @@ known hang are repaired and their tests are on: see [Repaired](README.md#repaire
   a silent loss; the real code never showed one.
 - **On main.** Yes, the test fails in the same way.
 - **Smallest repair.** Refuse the combination before the import starts, with a message that says so.
+- **Repair.** The import works: automatic commits wait until its last record is in (TXN-309).
+
+## 8. Early pages of the next revision lie on a revision that is still hardened (repaired)
+
+- **Scenario.** Revision N is synced in the background. The next revision begins where the last durable one ends, which is
+  the start of N. An importer hands long values to the storage writer before the commit, and those are
+  written at once, over the pages of N. N is then acknowledged and cannot be read. It was hypothesis H4.
+- **Test.** `SuccessorOfHardeningCommitTest`. Without the repair, 291 writes land on the revision during its sync.
+- **Requirements.** TXN-703, TXN-302.
+- **Harm.** An acknowledged revision is lost, silently until somebody reads it. It needs `KEEP_OPEN_ASYNC_COMMIT` and a parallel
+  import with more than 64 MiB of long values.
+- **On main.** Not run there.
+- **Repair.** The storage writer keeps such a page in memory while N is synced. It asks once per revision, before
+  the first early page.
+
+## 9. A revertTo that fails half way (repaired)
+
+- **Scenario.** `revertTo` closes its page writer, and a read then fails while it opens the old revision. The transaction
+  still looks usable. The next `commit` ends in `AssertionError`. It was hypothesis H7.
+- **Test.** `FailedRevertConformanceTest` lets each read of a revert fail in turn, for JSON and XML.
+- **Requirement.** TXN-403.
+- **Harm.** An internal error in place of a message. No loss of a committed revision was seen; what a commit after a
+  later failure would store is not known.
+- **On main.** Not run there.
+- **Repair.** The transaction can only be rolled back afterwards, as after a failed rollback.
+
+## 10. The path summary of a reissued revision counts the removed one (repaired)
+
+Not found by a model: the session that repaired the path summary saw it in random histories and asked for it.
+
+- **Scenario.** Somebody reads the path summary of revision 3. The resource is truncated to revision 2, and a commit takes the
+  number 3 again. The summary of the new revision 3 still counts the records of the removed one, until the
+  process ends or the cache lets go of it. The document and the store are right.
+- **Second way.** A thread loads the summary of revision 3 while its session is closed and another thread truncates. It
+  puts the summary into the cache after the truncation has emptied it.
+- **Test.** `PathSummaryAfterTruncationPropertyTest`: random histories next to a list of rows, for JSON and XML and
+  every versioning type. `TruncationAgainstOpeningReaderTest.aPathSummaryLoadedForAClosedSessionAnswersForNoReissuedRevision`
+  for the second way.
+- **Requirement.** TXN-404.
+- **Harm.** Wrong counts and wrong paths. A query that matches paths against the summary can miss records. Nothing is lost.
+- **On main.** By reading: `clearCachesForResource` there does not drop path summaries. Not run there.
+- **Repair.** It is the admission fault of finding 1, so it needed no code of its own. Commit `60cd898f1` drops the
+  summaries in a truncation, which closes the first way. The cache identity of finding 1 closes the second one.
 
 ## The known hang, found again (repaired)
 
@@ -130,5 +177,6 @@ What does, in the model, is that a waiting thread claims a task that nobody has 
 | H1, the harmless part: the stored task hardens again after the writer was closed | It happens, and the second run fails on the closed writer. No visible harm was found |
 | H5, a silent loss of rows | Only in the model; the real import fails first |
 | H6, a commit through the writer that truncated | The model shows a gap in the history. The documentation of `truncateTo` forbids the call, so there is no test |
-| H4, H7 | Not modelled and not tested |
+| H4, H7 | Confirmed: findings 8 and 9 |
+| A `revertTo` copies content of a removed revision | The same cause as finding 1 and closed by its repair: `TruncationAgainstOpeningReaderTest.aRevertCopiesTheReissuedRevision` |
 | H8 | No violation |

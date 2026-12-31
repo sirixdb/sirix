@@ -2,7 +2,7 @@
   {
     "id": "MC-1",
     "title": "A late reader puts pages of a removed revision into the cache; the next commit stores them",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
       "TXN-404",
@@ -14,7 +14,8 @@
     "wrongAnswer": true,
     "onMain": true,
     "tests": [
-      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncationAgainstOpeningReaderTest.java"
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncationAgainstOpeningReaderTest.java",
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncateReaderFenceConformanceTest.java"
     ],
     "model": [
       "truncate/MC_hunt_stored.cfg",
@@ -48,7 +49,7 @@
   {
     "id": "MC-3",
     "title": "Process stop in a truncation, a commit, then a power failure: the resource cannot be opened",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
       "TXN-604",
@@ -70,7 +71,7 @@
   {
     "id": "MC-4",
     "title": "Records of a failed force of the revisions file are not written again",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
       "TXN-705",
@@ -93,7 +94,7 @@
   {
     "id": "MC-5",
     "title": "A truncation with one whole or current beacon can lose it or leave a third history",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
       "TXN-604",
@@ -136,10 +137,11 @@
   {
     "id": "MC-7",
     "title": "A parallel bulk import on a transaction that commits by itself always fails with an internal error",
-    "status": "REPRODUCED",
+    "status": "REPAIRED",
     "known": false,
     "requirements": [
-      "TXN-302"
+      "TXN-302",
+      "TXN-309"
     ],
     "harm": "low",
     "dataLoss": false,
@@ -151,7 +153,66 @@
     "model": [
       "pipeline/MC_hunt_kept_handle.cfg"
     ],
+    "repair": "pipeline/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-8",
+    "title": "Overflow pages that the next revision writes early lie on the revision that is still hardened",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-703"
+    ],
+    "harm": "high",
+    "dataLoss": true,
+    "wrongAnswer": false,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SuccessorOfHardeningCommitTest.java"
+    ],
+    "model": [
+      "pipeline/MC_hunt_early_pages.cfg"
+    ],
+    "repair": "pipeline/MC_repaired.cfg"
+  },
+  {
+    "id": "MC-9",
+    "title": "A revertTo that fails half way leaves a writer that mixes two revisions",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-403"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": false,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FailedRevertConformanceTest.java"
+    ],
+    "model": [],
     "repair": null
+  },
+  {
+    "id": "MC-10",
+    "title": "The path summary of a revision whose number was issued again counts the removed one",
+    "status": "REPAIRED",
+    "known": false,
+    "requirements": [
+      "TXN-404"
+    ],
+    "harm": "medium",
+    "dataLoss": false,
+    "wrongAnswer": true,
+    "onMain": null,
+    "tests": [
+      "bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathSummaryAfterTruncationPropertyTest.java",
+      "bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TruncationAgainstOpeningReaderTest.java#aPathSummaryLoadedForAClosedSessionAnswersForNoReissuedRevision"
+    ],
+    "model": [
+      "truncate/MC_hunt_keys_off.cfg"
+    ],
+    "repair": "truncate/MC_repaired.cfg"
   },
   {
     "id": "KNOWN-1",

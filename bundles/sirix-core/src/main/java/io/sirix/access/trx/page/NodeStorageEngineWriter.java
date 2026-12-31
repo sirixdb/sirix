@@ -40,10 +40,12 @@ import io.sirix.access.trx.node.InternalNodeTrx;
 import io.sirix.access.trx.node.xml.XmlIndexController;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.cache.Cache;
 import io.sirix.cache.IndexLogKey;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.PageContainer;
 import io.sirix.cache.PageGuard;
+import io.sirix.cache.RevisionRootPageCacheKey;
 import io.sirix.cache.ScratchUse;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.diff.JsonDiffSidecar;
@@ -2251,6 +2253,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final boolean grouped = GROUP_SIDE_PAGES && retainAcrossEpochs && payloadLength <= SIDE_GROUP_TARGET_BYTES;
     SidePageBatch batch = activeSidePageBatch(grouped);
     if (batch == null) {
+      if (isPredecessorHardening()) {
+        return false;
+      }
       initializeSidePageBatches(grouped);
       batch = activeSidePageBatch(grouped);
     }
@@ -2285,6 +2290,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       flushStagedSidePagesOnly();
     }
     return true;
+  }
+
+  /**
+   * Whether the revision before this one is still hardened. This writer then takes its frontier from
+   * the revision before that and would write over the pages of the hardening one, so a page stays
+   * resident until the commit, which waits. Asked before the first page only: no later revision can
+   * start to harden while this writer is open. {@code spec: TXN-703}
+   */
+  private boolean isPredecessorHardening() {
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    return session != null && session.getPendingRevisionRoot(newRevisionRootPage.getRevision() - 1) != null;
   }
 
   private @Nullable SidePageBatch activeSidePageBatch(final boolean grouped) {
@@ -5565,7 +5581,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     // Use the retained immutable session/config directly during rollback cleanup, independent of
     // the forwarding reader's lifecycle. Failed close hands recovery to the next admission.
     final ResourceConfiguration resourceConfiguration = storageEngineReader.resourceSession.getResourceConfig();
-    Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+    Databases.clearCachesForResource(resourceConfiguration.getDatabaseId(), storageEngineReader.getCacheIdentity());
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     clearRecordSnapshot();
@@ -7017,16 +7033,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       throw new IllegalStateException("Storage engine writer was closed during hardening");
     }
     requireKnownCommitOutcome();
+    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    // Refuse before waiting for anything, and before an unusable target or backend can hide behind
+    // a reader. Readers may still open until truncateStorageToUnderCommitLock decides.
+    session.assertAccess(revision);
+    requireTruncateSupport(revision);
+    session.requireNoUserReadersAbove(revision);
     awaitInFlightAsyncFlushOnly();
     if (Thread.currentThread().isInterrupted()) {
       throw new SirixThreadedException(new InterruptedException("Interrupted before storage truncation"));
     }
-    final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
     try (var retirement = session.retireHistory(revision)) {
       session.assertAccess(revision);
       final DerivedIndexMaintainer.Resource derived =
           ((AbstractResourceSession<?, ?>) getResourceSession()).getDerivedResource();
-      indexController.notifyTransactionAbort();
       if (derived == null) {
         truncateStorageTo(revision, null);
         return;
@@ -7053,17 +7073,33 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  private void truncateStorageToUnderCommitLock(final int revision,
-      final DerivedIndexMaintainer.@Nullable Resource derived) {
-    // Refuse an unsupported backend while NOTHING has been mutated yet. Everything below is
-    // ordered so the resource is at either the original or the target revision at any instant.
+  // Refuse an unsupported backend while NOTHING has been mutated yet. Everything after it is ordered
+  // so the resource is at either the original or the target revision at any instant.
+  private void requireTruncateSupport(final int revision) {
     if (!storagePageReaderWriter.supportsTruncateTo()) {
       throw new UnsupportedOperationException(
           "Storage backend " + storagePageReaderWriter.getClass().getSimpleName() + " cannot truncate to revision "
               + revision + " — rollback and crash recovery need a persistent StorageType.");
     }
+    if (storageEngineReader.resourceSession.mayRefuseToShortenFiles()) {
+      throw new UnsupportedOperationException("Cannot truncate to revision " + revision
+          + ": this platform cannot shorten a file while it is memory-mapped, and StorageType.MEMORY_MAPPED keeps "
+          + "its files mapped. Nothing was changed. Use StorageType.FILE_CHANNEL for a resource that is truncated.");
+    }
+  }
+
+  private void truncateStorageToUnderCommitLock(final int revision,
+      final DerivedIndexMaintainer.@Nullable Resource derived) {
     storagePageReaderWriter.requireCompatibleRevisionRoots(revision);
     storagePageReaderWriter.readRevisionRootPage(revision, getResourceSession().getResourceConfig());
+    // The last check that can refuse, and the first step that is visible to others: from here until
+    // the removal ends no reader opens a removed revision (TXN-404).
+    try (var removal = storageEngineReader.resourceSession.beginRevisionRemoval(revision)) {
+      removeRevisionsAbove(revision, derived);
+    }
+  }
+
+  private void removeRevisionsAbove(final int revision, final DerivedIndexMaintainer.@Nullable Resource derived) {
     // FMT-209 / TXN-404: publish a fresh incarnation id BEFORE removing anything. A crash
     // between the two leaves the new id with the old data, which only rejects conditional-write
     // tokens that would otherwise have been accepted; the opposite order could accept a token from
@@ -7072,8 +7108,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final long endingIncarnationId = getResourceSession().getResourceConfig().getIncarnationId();
     getResourceSession().getResourceConfig().publishFreshIncarnationId();
 
-    // Rollback semantics: any buffered (uncommitted) page writes refer to the world being
-    // truncated away — discard them before touching the files.
+    // Rollback semantics: any buffered (uncommitted) page writes and the index maintenance derived
+    // from them refer to the world being truncated away — discard them before touching the files.
+    indexController.notifyTransactionAbort();
     bufferBytes.clear();
 
     // An explicit rollback truncates AWAY the revision both uber beacons advertise — unlike
@@ -7099,20 +7136,20 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @SuppressWarnings("java:S1181")
   private void writeTruncatedFrontier(final UberPage rolledBackUberPage) {
     final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
+    // spec: TXN-604 -- before the first beacon. A process that ends below leaves beacons that may be in
+    // the operating system's cache only, and the marker makes the next writer settle them before it
+    // writes where the removed revisions were.
+    session.requireCommitRecovery();
     try {
+      // The one copy that is written first must not be the only one that names the present history.
+      storagePageReaderWriter.mirrorFrontierBeacon();
       storagePageReaderWriter.writeUberPageReference(getResourceSession().getResourceConfig(), new PageReference(),
           rolledBackUberPage, Bytes.elasticOffHeapByteBuffer());
     } catch (final RuntimeException | Error failure) {
       // spec: TXN-705 clause 1 -- the beacons may name either history, or the target only in the
-      // operating system's cache. The marker makes the first writer after the reopen settle which
-      // history it is; without it, that writer would overwrite pages the device's older beacon still
-      // refers to.
+      // operating system's cache. The marker stays: the first writer after the reopen settles which
+      // history it is.
       session.leaveHistoryInDoubt(failure);
-      try {
-        session.requireCommitRecovery();
-      } catch (final RuntimeException | Error markerFailure) {
-        retainFirstFailure(failure, markerFailure);
-      }
       throw failure;
     }
   }
@@ -7131,25 +7168,31 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       final DerivedIndexMaintainer.@Nullable Resource derived, final long endingIncarnationId) {
     final InternalResourceSession<?, ?> session = storageEngineReader.resourceSession;
     final ResourceConfiguration configuration = getResourceSession().getResourceConfig();
+    final int newest = session.getMostRecentRevisionNumber();
     session.setLastCommittedUberPage(published);
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
-    final Runnable[] steps = {() -> session.endRevisionsAfter(revision),
-        () -> session.invalidateIndexCataloguesAfter(revision), () -> storagePageReaderWriter.truncateTo(revision),
+    final Runnable[] steps = {() -> session.invalidateIndexCataloguesAfter(revision),
+        () -> storagePageReaderWriter.truncateTo(revision),
         // The truncated range's offsets are reused by the next commit — drop THIS RESOURCE's cached
         // pages so nothing pre-truncation can be served. Resource-scoped, not database-scoped: a
         // sibling resource's file was not touched, its pages cannot be stale, and it has live readers
         // that the "run this before opening anything that reads the file" precondition never covered.
-        () -> Databases.clearCachesForResource(configuration.getDatabaseId(), storageEngineReader.getResourceId()),
-        this::clearRecordSnapshot, storagePageReaderWriter::discardSpilledWrites, this::closeDurableReadPages,
+        () -> Databases.clearCachesForResource(configuration.getDatabaseId(), storageEngineReader.getCacheIdentity()),
+        // The sweep passes a load that has not ended, and a reader of a revision that stays may ask for
+        // the root of a later one. Removing a root by its key waits for the load of that root.
+        () -> removeRootsOfRevisions(revision + 1, newest, configuration.getDatabaseId()),
+        // Whatever else is still loading ends up under the identity that nobody opens with any more.
+        configuration::startCacheIdentity, this::clearRecordSnapshot, storagePageReaderWriter::discardSpilledWrites,
+        this::closeDurableReadPages,
         // Path-class records are cached per (resource, revision), and truncateTo RE-ISSUES the
         // truncated revision numbers over different content -- the same offset-reuse hazard the page
         // caches are dropped for above. Without this a PathFilter/CASFilter at a re-issued revision is
         // served the discarded history's PCRs and matches records of an unrelated path: reproduced as
         // {12} returned for a path whose true PCR set is empty, with PCR 12 now owned by another path.
         JsonPCRCollector::invalidateCache,
-        // Decoded projections are cached per (resource path, revision) as well, and the pages a scan
-        // may skip per resource path.
+        // The incarnation id in their keys already keeps the removed history's projections and skipped
+        // pages from being served; this releases the memory they hold.
         () -> ProjectionIndexCatalog.invalidateUnder(configuration.getResource().toAbsolutePath().toString()),
         () -> PageSkipRegistry.uninstall(configuration.getResource().toAbsolutePath().toString()),
         () -> JsonDiffSidecar.removeAbove(configuration.getResource(), revision, endingIncarnationId,
@@ -7167,8 +7210,24 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         failure = retainFirstFailure(failure, stepFailure);
       }
     }
+    if (failure == null) {
+      try {
+        // Nothing is left to recover: the beacons are durable and the files are cut.
+        session.endCommitRecovery();
+      } catch (final RuntimeException | Error markerFailure) {
+        failure = markerFailure;
+      }
+    }
     if (failure != null) {
       reportUnfinishedTruncation(revision, failure);
+    }
+  }
+
+  private void removeRootsOfRevisions(final int first, final int last, final long databaseId) {
+    final Cache<RevisionRootPageCacheKey, RevisionRootPage> roots =
+        storageEngineReader.getBufferManager().getRevisionRootPageCache();
+    for (int removed = first; removed <= last; removed++) {
+      roots.remove(new RevisionRootPageCacheKey(databaseId, storageEngineReader.getCacheIdentity(), removed));
     }
   }
 

@@ -10,6 +10,7 @@ import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.Transaction;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.utils.WorkerTermination;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineWriter;
@@ -1187,8 +1188,18 @@ final class DatabaseNotificationLifecycleTest {
         setValue(writer, 1);
         writer.commit();
         assertTrue(entered.await(10, TimeUnit.SECONDS));
+        // The running callback reads revision 2. A truncation that removes it is refused without the
+        // wait (TXN-404); one that keeps it waits for the callback like the other lifecycle calls.
+        final Runnable lifecycle = switch (entry) {
+          case "truncate" -> () -> writer.truncateTo(2);
+          case "page-truncate" -> () -> writer.getStorageEngineWriter().truncateTo(2);
+          default -> action(fixture, writer, entry);
+        };
+        if (entry.endsWith("truncate")) {
+          assertThrows(SirixRevisionInUseException.class, action(fixture, writer, entry)::run);
+        }
         final CompletableFuture<Void> closed = new CompletableFuture<>();
-        final Thread closer = start(action(fixture, writer, entry), closed);
+        final Thread closer = start(lifecycle, closed);
         final Throwable timeout =
             assertThrows(ExecutionException.class, () -> closed.get(10, TimeUnit.SECONDS)).getCause();
         assertTrue(hasTimeout(timeout), timeout.toString());

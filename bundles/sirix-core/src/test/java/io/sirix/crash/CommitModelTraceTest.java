@@ -150,7 +150,8 @@ final class CommitModelTraceTest {
 
   @Test
   void powerFailsDuringACommitAndItsRecovery() throws IOException {
-    for (final String kept : List.of("none", "torn-primary", "only-primary", "only-secondary", "marker-lost")) {
+    for (final String kept : List.of("none", "torn-primary", "only-primary", "only-secondary", "marker-lost",
+        "only-record")) {
       begin();
       open();
       try (final JsonNodeTrx writer = session.beginNodeTrx()) {
@@ -268,6 +269,29 @@ final class CommitModelTraceTest {
     }
   }
 
+  /** Without the marker nobody recovers, so the truncation itself has to copy the one good beacon. */
+  @Test
+  void aTruncationMeetsOneWholeBeacon() throws IOException {
+    begin();
+    open();
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      commit(writer);
+      commit(writer);
+      stopAt("SlotP");
+      commit(writer);
+    }
+    failPower("marker-lost");
+    open();
+    try (final var writer = session.beginStorageEngineWriter()) {
+      writer.truncateTo(1);
+    }
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      commit(writer);
+    }
+    close();
+    end("truncate-one-beacon");
+  }
+
   // ---- the program -----------------------------------------------------------------------------
 
   private void begin() throws IOException {
@@ -286,6 +310,10 @@ final class CommitModelTraceTest {
       }
     }
     seed();
+    attemptOfTimestamp.put(ByteBuffer.wrap(Files.readAllBytes(revisionsFilePath(store)))
+                                     .order(ByteOrder.LITTLE_ENDIAN)
+                                     .getLong((int) IOStorage.revisionsFileOffset(0) + Long.BYTES),
+        0);
     StorageChannels.decorateWriterChannels((file, channel, writeThrough) -> file.startsWith(root)
         ? new FailingChannel(channel, file.endsWith(IOStorage.REVISIONS_FILENAME)
             ? REVISIONS
@@ -393,14 +421,19 @@ final class CommitModelTraceTest {
           applied.add(secondary.seq);
         }
         case "only-secondary" -> applied.add(secondary.seq);
+        case "only-record" -> applied.add(history.reversed()
+                                                 .stream()
+                                                 .filter(op -> op.kind == OpKind.WRITE && op.file == REVISIONS)
+                                                 .findFirst()
+                                                 .orElseThrow().seq);
         default -> applied.add(primary.seq);
       }
     }
     final long instant = history.getLast().seq;
     final Path destination = root.resolve("power-" + stores++);
     writeStateDir(stopped, destination, CrashStateMaterializer.materialize(history, DATA, instant, applied, torn),
-        CrashStateMaterializer.materialize(history, REVISIONS, instant, applied, torn),
-        !kept.equals("marker-lost") && Files.exists(PowerLossSimulationTest.commitMarkerPath(stopped)));
+        CrashStateMaterializer.materialize(history, REVISIONS, instant, applied, torn), !kept.equals("marker-lost")
+            && !kept.equals("only-record") && Files.exists(PowerLossSimulationTest.commitMarkerPath(stopped)));
     attempt = attemptAtStop;
     store = destination;
     seed();

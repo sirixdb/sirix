@@ -94,6 +94,9 @@
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
+  changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
+  `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
 
 - Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
   [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
@@ -233,6 +236,13 @@
   for the commits of its database that are in progress at that moment, and for no later one. It does
   not wait when a full batch of revisions is pending, when it is paused or closed, or when a caller
   waits for the derived resource. A commit announces itself in constant work and never waits.
+- Settle [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). The entry names what
+  can hold a removed revision, the error that names the holders (`SirixRevisionInUseException`), how
+  opening a reader and the check of a truncate are coordinated without a lock on the read path, how
+  the engine's own truncations behave, and that another process is not covered. The decided rule is
+  unchanged. It also says that state a process derived from a revision is never used for another
+  revision with the same number, that the refusal names the remedy, and that a query compile chain
+  holds the readers it keeps.
 - Amend [CONV-205](CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
   A changed source of a bundle that `settings.gradle` does not build is listed as not built and not
   mutated and no longer fails the lane. The built bundles are read from `settings.gradle`, in every

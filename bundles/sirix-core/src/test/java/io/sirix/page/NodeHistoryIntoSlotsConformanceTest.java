@@ -35,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -122,6 +123,38 @@ final class NodeHistoryIntoSlotsConformanceTest {
           ? 0
           : beyond), PageLayout.getHeapUsed(working.getSlottedPage()));
       assertSays(UNSALTED, entries, working);
+    }
+  }
+
+  /** MEM-204: an entry that takes a slot releases what the slot kept of an overflow page. */
+  @Test
+  @Verifies("MEM-204")
+  void anEntryReleasesTheOverflowPageOfItsSlot() {
+    final Object[] entries = new Object[SLOTS];
+    Arrays.fill(entries, 60, 70, new int[] {2, 4});
+    try (KeyValueLeafPage page = encoded(UNSALTED, entries);
+        KeyValueLeafPage working = workingPage(UNSALTED, PAGE_KEY, 12)) {
+      final PageReference[] references = new PageReference[12];
+      final OverflowPage[] payloads = new OverflowPage[references.length];
+      for (int at = 0; at < references.length; at++) {
+        final long key = PAGE_KEY * SLOTS + 59 + at;
+        references[at] = new PageReference().setKey(at);
+        payloads[at] = new OverflowPage(new byte[32]);
+        working.setPageReference(key, references[at]);
+        StoredOverflowPages.GLOBAL.retain(references[at], payloads[at], working, key, 1, 1);
+        assertSame(payloads[at], references[at].getPage());
+      }
+      working.copyNodeHistoryRuns(page, page.getSlotBitmap());
+      for (int at = 0; at < references.length; at++) {
+        final long key = PAGE_KEY * SLOTS + 59 + at;
+        final boolean replaced = entries[59 + at] != null;
+        assertSame(replaced
+            ? null
+            : payloads[at], references[at].getPage(), "slot " + (59 + at));
+        assertSame(replaced
+            ? null
+            : references[at], working.getPageReference(key), "slot " + (59 + at));
+      }
     }
   }
 

@@ -120,6 +120,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 import io.sirix.service.json.replay.JsonIdentityDelta;
 import io.sirix.service.json.replay.JsonReplayPaths;
 import io.sirix.service.json.replay.JsonReplayHistory;
@@ -1366,6 +1367,38 @@ final class JsonNodeTrxImpl extends
 
   void bulkNotifyInsert(final ImmutableNode node, final long pathNodeKey, final long numericValue) {
     notifyPrimitiveNumberIndexChange(node, pathNodeKey, numericValue, false);
+  }
+
+  /** The part of a bulk load that writes. */
+  @FunctionalInterface
+  interface BulkLoad<A> {
+    void run(A admitted) throws IOException;
+  }
+
+  /**
+   * Runs a bulk load as the one mutation it is. The loader holds this transaction's page writer, and
+   * what it has written is no document until it returns: neither the node count nor the timer of the
+   * transaction commits in between, and after a failure only a rollback is left.
+   * {@code spec: TXN-309}
+   *
+   * @param admission refuses the load by an exception, which leaves the transaction usable, or
+   *        returns what the load needs
+   * @param load the load
+   * @throws IOException if the input fails
+   */
+  <A> void runBulkLoad(final Supplier<A> admission, final BulkLoad<A> load) throws IOException {
+    beginAtomicOperation();
+    try {
+      final A admitted = admission.get();
+      try {
+        load.run(admitted);
+      } catch (final IOException | RuntimeException | Error failure) {
+        markRollbackOnly(failure);
+        throw failure;
+      }
+    } finally {
+      endAtomicOperation();
+    }
   }
 
   void bulkAccountRecord(final int mutations) {

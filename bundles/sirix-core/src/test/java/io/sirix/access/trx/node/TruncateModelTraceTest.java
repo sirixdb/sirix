@@ -9,6 +9,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.cache.RevisionRootPageCacheKey;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.io.RevisionFileData;
@@ -91,6 +92,9 @@ final class TruncateModelTraceTest {
 
   /** Where the first reader stops: "root" or "page". */
   private volatile String pauseAt = "";
+
+  /** A truncation waits for a root that is being loaded, so the reader has to go on inside of it. */
+  private volatile boolean goOnAtTheBeacons;
 
   private Database<JsonResourceSession> database;
 
@@ -176,6 +180,7 @@ final class TruncateModelTraceTest {
     truncate(1);
     answer("r1");
     close("r1");
+    truncate(1);
     answer("r2");
     close("r2");
     ModelTrace.write("truncate", "open-reader", events);
@@ -195,20 +200,38 @@ final class TruncateModelTraceTest {
     commits(2);
     evict();
     pauseAt = at;
+    final CountDownLatch removed = new CountDownLatch(1);
+    goOnAtTheBeacons = at.equals("root");
     final CompletableFuture<Void> late = CompletableFuture.runAsync(() -> {
       openNow("r1", 2);
+      if (at.equals("root")) {
+        // Its answer must not fall between the cut of the files and the event that reports the cut.
+        await(removed);
+      }
       answerNow("r1");
       closeNow("r1");
     }, thread("r1"));
     assertTrue(paused.await(20, TimeUnit.SECONDS), "the reader stops");
-    truncate(1);
+    final boolean done = truncate(1);
+    removed.countDown();
     goOn.countDown();
     late.get(20, TimeUnit.SECONDS);
+    if (!done) {
+      truncate(1);
+    }
     commits(1);
     open("r2", 2);
     answer("r2");
     close("r2");
     ModelTrace.write("truncate", "paused-" + at, events);
+  }
+
+  private static void await(final CountDownLatch latch) {
+    try {
+      assertTrue(latch.await(20, TimeUnit.SECONDS), "the truncation ends");
+    } catch (final InterruptedException interrupted) {
+      throw new IllegalStateException(interrupted);
+    }
   }
 
   // ---- the program
@@ -246,19 +269,25 @@ final class TruncateModelTraceTest {
     }
   }
 
-  private void truncate(final int revision) {
+  /** Returns whether the truncation happened; an open reader of what it removes makes it refuse. */
+  private boolean truncate(final int revision) {
     try (final StorageEngineWriter writer = session.beginStorageEngineWriter()) {
       truncating = true;
       writer.truncateTo(FIRST + revision);
       truncating = false;
       emit("TruncClear", "writer", revision);
+      return true;
+    } catch (final SirixRevisionInUseException refused) {
+      truncating = false;
+      emit("Refused", "writer", revision);
+      return false;
     }
   }
 
   /** As after pressure of other resources on the caches. */
   private void evict() {
     final ResourceConfiguration configuration = session.getResourceConfig();
-    Databases.clearCachesForResource(configuration.getDatabaseId(), configuration.getID());
+    Databases.clearCachesForResource(configuration.getDatabaseId(), configuration.getCacheIdentity());
     emit("Evict", "writer", 0);
   }
 
@@ -346,6 +375,9 @@ final class TruncateModelTraceTest {
   private Object writer(final Method method, final Object[] arguments, final Object result) {
     if (truncating && method.getName().equals("writeUberPageReference")) {
       emit("TruncBeacons", "writer", 0);
+      if (goOnAtTheBeacons) {
+        goOn.countDown();
+      }
     } else if (truncating && method.getName().equals("truncateTo")) {
       emit("TruncCut", "writer", 0);
     }
@@ -363,8 +395,8 @@ final class TruncateModelTraceTest {
     final var roots = Databases.getGlobalBufferManager().getRevisionRootPageCache().asMap();
     for (int revision = FIRST; revision < FIRST + REVISIONS; revision++) {
       file.add(attemptOfTimestamp.getOrDefault(timestamp(revision), NOTHING));
-      final RevisionRootPage root =
-          roots.get(new RevisionRootPageCacheKey(configuration.getDatabaseId(), configuration.getID(), revision));
+      final RevisionRootPage root = roots.get(
+          new RevisionRootPageCacheKey(configuration.getDatabaseId(), configuration.getCacheIdentity(), revision));
       cached.add(root == null
           ? NOTHING
           : attemptOfTimestamp.getOrDefault(root.getRevisionTimestampMicros(), NOTHING));

@@ -1,0 +1,67 @@
+/*
+ * Copyright (c) 2026, SirixDB. All rights reserved.
+ */
+package io.sirix.io.filechannel;
+
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
+import io.sirix.api.ResourceSession;
+import io.sirix.io.IOStorage;
+import io.sirix.io.Reader;
+import io.sirix.io.StorageType;
+import io.sirix.io.fault.FaultedStore;
+import io.sirix.io.fault.FaultedStore.Flavor;
+import io.sirix.page.PageReference;
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** Which history the references of a page name that a storage reader has read (TXN-404). */
+@Verifies("TXN-404")
+final class ReaderCacheIdentityTest {
+
+  @TempDir
+  Path root;
+
+  @AfterEach
+  void tearDown() {
+    Databases.clearGlobalCaches();
+  }
+
+  @ParameterizedTest
+  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
+  void aBoundReaderNamesTheHistoryItIsBoundTo(final StorageType type) throws Exception {
+    final Path store = root.toRealPath().resolve("db");
+    FaultedStore.create(store, Flavor.JSON, type);
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      final ResourceConfiguration configuration = session.getResourceConfig();
+      final long databaseId = configuration.getDatabaseId();
+      final long identity = configuration.getCacheIdentity();
+      final IOStorage storage = type.getInstance(configuration);
+      try (final Reader reader = storage.createReader()) {
+        assertNames(databaseId, identity, reader, configuration);
+
+        reader.bindCacheIdentity(databaseId + 1, identity + 1);
+
+        assertNames(databaseId + 1, identity + 1, reader, configuration);
+      } finally {
+        storage.close();
+      }
+    }
+  }
+
+  private static void assertNames(final long databaseId, final long identity, final Reader reader,
+      final ResourceConfiguration configuration) {
+    final PageReference names = reader.readRevisionRootPage(1, configuration).getNamePageReference();
+    assertEquals(databaseId, names.getDatabaseId());
+    assertEquals(identity, names.getResourceId());
+  }
+}

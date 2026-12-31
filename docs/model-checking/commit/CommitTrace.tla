@@ -26,22 +26,25 @@ Stutter(name) == UNCHANGED vars /\ act' = name
 
 Observed ==
   \/ E("Open", Is("Open", Open) /\ head' = Log[l].event.state.head)
-  \/ E("Record", Is("WriteRecord", WriteRecord))
+  \/ E("Record", Is("WriteRecord", WriteRecord) \/ Is("RecoverRecord", RecoverRecord))
   \/ E("Extend", Stutter("-"))          \* zeros behind the last record; Extend is the force after them
   \/ E("ExtendData", Stutter("-"))      \* zeros behind the last page
+  \/ E("Superblock", Stutter("-"))      \* recovery writes it again with the records; its bytes never change
   \/ E("Pages", Is("Pages", Pages))
   \/ E("Ring", Is("RingToSlots", RingToSlots))
-  \/ E("SlotS", Is("Secondary", Secondary) \/ Is("TruncSecondary", TruncSecondary) \/ Is("Align", Align)
+  \/ E("SlotS", Is("Secondary", Secondary) \/ Is("TruncSecondary", TruncSecondary) \/ Is("Align", Align) \/ Is("TruncAlign", TruncAlign)
                 \/ Is("RecoverOther", RecoverOther) \/ Is("RecoverSource", RecoverSource))
-  \/ E("SlotP", Is("Primary", Primary) \/ Is("TruncPrimary", TruncPrimary) \/ Is("Align", Align)
+  \/ E("SlotP", Is("Primary", Primary) \/ Is("TruncPrimary", TruncPrimary) \/ Is("Align", Align) \/ Is("TruncAlign", TruncAlign)
                 \/ Is("RecoverOther", RecoverOther) \/ Is("RecoverSource", RecoverSource))
   \/ E("ForceData", Is("Barrier", Barrier) \/ Is("Acknowledge", Acknowledge) \/ Is("AlignForce", AlignForce)
+                \/ Is("TruncAlignForce", TruncAlignForce)
                 \/ Is("RecoverOtherForce", RecoverOtherForce) \/ Is("RecoverSourceForce", RecoverSourceForce)
                 \/ Is("TruncBarrier", TruncBarrier) \/ Is("TruncForce", TruncForce)
                 \/ Is("CloseForcesData", CloseForcesData)
                 \/ (pc \in {"idle", "ready"} /\ dirty.pg \cup dirty.bc \cup dirty.pd = {} /\ Stutter("-")))
   \/ E("ForceRevs", Is("Extend", Extend) \/ (Evicts /\ Is("Stage", Stage)) \/ Is("ShadowForce", ShadowForce)
                 \/ Is("RingInit", RingInit) \/ Is("TruncRevs", TruncRevs) \/ Is("CloseForcesRevs", CloseForcesRevs)
+                \/ Is("RecoverRecordsForce", RecoverRecordsForce)
                 \/ (pc \in {"idle", "ready"} /\ dirty.rc = {} /\ Stutter("-")))
   \/ E("CutData", Is("RecoverCutData", RecoverCutData) \/ Is("TruncCutData", TruncCutData))
   \/ E("CutRevs", Is("RecoverCutRevs", RecoverCutRevs) \/ Is("TruncCutRevs", TruncCutRevs))
@@ -60,6 +63,8 @@ Silent ==
      \/ Is("Frontier", Frontier) \/ Is("TruncStart", TruncStart) \/ Is("EndWithoutCommit", EndWithoutCommit)
      \/ Is("EarlyPages", EarlyPages /\ UNCHANGED cache) \/ Is("RingInit", RingInit /\ UNCHANGED cache)
      \/ Is("Stage", Stage /\ ~Evicts) \/ Is("Cleanup", mem.need /\ Cleanup)
+     \/ Is("TruncEnd", TruncEnd) \/ Is("RecoverNoRecords", RecoverNoRecords)
+     \/ Is("RecoverCutRevs", RecoverCutRevs /\ UNCHANGED cache)  \* the file is short already
 
 \* The store exists and is closed when the trace begins.
 Begun == [Mem0 EXCEPT !.settled = FALSE]

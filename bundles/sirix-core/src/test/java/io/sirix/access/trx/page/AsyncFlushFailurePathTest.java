@@ -28,6 +28,7 @@ import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -704,6 +705,50 @@ final class AsyncFlushFailurePathTest {
             assertFalse(reader.moveToFirstChild());
           }
         }
+      }
+    }
+  }
+
+  /**
+   * The next write goes to the offsets of the pages that a rollback abandons, so no cache may hold
+   * them.
+   */
+  @Test
+  @Verifies("TXN-702")
+  void aRollbackDropsTheCachedPagesOfItsAbandonedTail() {
+    Databases.createJsonDatabase(new DatabaseConfiguration(PATHS.PATH1.getFile()));
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(PATHS.PATH1.getFile())) {
+      db.createResource(ResourceConfiguration.newBuilder(RESOURCE)
+                                             .buildPathSummary(false)
+                                             .storageType(StorageType.FILE_CHANNEL)
+                                             .build());
+      try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final StorageEngineWriter opened = session.beginStorageEngineWriter()) {
+        final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) opened;
+        final PageReference written =
+            new PageReference().setDatabaseId(writer.getDatabaseId()).setResourceId(writer.getResourceId());
+        final IndirectPage page = new IndirectPage();
+        writer.getLog().put(written, PageContainer.getInstance(page, page));
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        writer.asyncFlush();
+        writer.awaitPendingAsyncFlush();
+        assertTrue(written.getKey() != Constants.NULL_ID_LONG, "the flush wrote the page");
+        final PageReference offset = new PageReference().setDatabaseId(writer.getDatabaseId())
+                                                        .setResourceId(writer.getResourceId())
+                                                        .setKey(written.getKey());
+        final PageReference ofAnotherResource = new PageReference().setDatabaseId(writer.getDatabaseId())
+                                                                   .setResourceId(writer.getResourceId() + 1)
+                                                                   .setKey(written.getKey());
+        final var cache = Databases.getGlobalBufferManager().getPageCache();
+        final IndirectPage kept = new IndirectPage();
+        cache.put(offset, new IndirectPage());
+        cache.put(ofAnotherResource, kept);
+
+        writer.rollback();
+
+        assertNull(cache.get(offset));
+        assertSame(kept, cache.get(ofAnotherResource));
       }
     }
   }

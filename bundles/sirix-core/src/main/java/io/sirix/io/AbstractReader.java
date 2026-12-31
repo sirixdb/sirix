@@ -60,6 +60,13 @@ public abstract class AbstractReader implements Reader {
 
   private @Nullable StoreFeatures storeFeatures;
 
+  /** What {@link #bindCacheIdentity} fixed; written before the first page is read. */
+  private long boundDatabaseId;
+
+  private long boundCacheIdentity;
+
+  private boolean identityBound;
+
   /** Only overflow decoders always finish with independently owned payload bytes. */
   private final boolean borrowOverflowInput;
 
@@ -80,6 +87,31 @@ public abstract class AbstractReader implements Reader {
     this.type = type;
     this.borrowOverflowInput = byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()
         && borrowedInputEnabled("sirix.io.borrowOverflowInput");
+  }
+
+  @Override
+  public final void bindCacheIdentity(final long databaseId, final long cacheIdentity) {
+    this.boundDatabaseId = databaseId;
+    this.boundCacheIdentity = cacheIdentity;
+    this.identityBound = true;
+  }
+
+  /** Completes the references of a decoded page with the ids their cache keys need. */
+  private void identifyReferences(final Page page, final ResourceConfiguration configuration) {
+    if (identityBound) {
+      fixupPageReferenceIds(page, boundDatabaseId, boundCacheIdentity);
+    } else {
+      fixupPageReferenceIds(page, configuration.getDatabaseId(), configuration.getCacheIdentity());
+    }
+  }
+
+  /** {@link #identifyReferences} for a single reference. */
+  protected final void identifyReference(final PageReference reference, final ResourceConfiguration configuration) {
+    if (identityBound) {
+      reference.setDatabaseId(boundDatabaseId).setResourceId(boundCacheIdentity);
+    } else {
+      reference.setDatabaseId(configuration.getDatabaseId()).setResourceId(configuration.getCacheIdentity());
+    }
   }
 
   /** Each input-borrowing option can independently override the runtime's default. */
@@ -295,7 +327,7 @@ public abstract class AbstractReader implements Reader {
     // This follows PostgreSQL pattern where BufferTag context (tablespace, database, relation)
     // is combined with on-disk block numbers when pages are read.
     if (resourceConfiguration != null) {
-      fixupPageReferenceIds(deserializedPage, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      identifyReferences(deserializedPage, resourceConfiguration);
     }
 
     return deserializedPage;
@@ -369,7 +401,7 @@ public abstract class AbstractReader implements Reader {
 
       // CRITICAL: Set database and resource IDs on all PageReferences in the deserialized page
       if (resourceConfiguration != null) {
-        fixupPageReferenceIds(deserializedPage, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+        identifyReferences(deserializedPage, resourceConfiguration);
       }
 
       return deserializedPage;
@@ -395,9 +427,9 @@ public abstract class AbstractReader implements Reader {
       }
     }
     if (result.indirect() != null) {
-      fixupPageReferenceIds(result.indirect(), configuration.getDatabaseId(), configuration.getID());
+      identifyReferences(result.indirect(), configuration);
     } else if (result.entry() != null && result.entry().sideReference() != null) {
-      result.entry().sideReference().setDatabaseId(configuration.getDatabaseId()).setResourceId(configuration.getID());
+      identifyReference(result.entry().sideReference(), configuration);
     }
     return result;
   }
@@ -408,13 +440,13 @@ public abstract class AbstractReader implements Reader {
     if (byteHandler instanceof ByteHandlerPipeline pipeline && pipeline.isEmpty()) {
       final Page page = pagePersister.deserializeHOTLeafFragment(resourceConfiguration,
           new MemorySegmentBytesIn(compressedPage), type);
-      fixupPageReferenceIds(page, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      identifyReferences(page, resourceConfiguration);
       return page;
     }
     try (final var decoded = byteHandler.decompressScoped(compressedPage)) {
       final Page page = pagePersister.deserializeHOTLeafFragment(resourceConfiguration,
           new MemorySegmentBytesIn(decoded.segment()), type);
-      fixupPageReferenceIds(page, resourceConfiguration.getDatabaseId(), resourceConfiguration.getID());
+      identifyReferences(page, resourceConfiguration);
       return page;
     }
   }

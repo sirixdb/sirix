@@ -81,6 +81,12 @@ Categories used:
   ([TXN-705](../spec/TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry),
   clause 2). After a failed mutation in this mode, roll back or close the writer before judging
   the failure.
+- **Windows + MEMORY_MAPPED storage: `truncateTo` is refused.** For the same reason an explicit
+  truncation throws `UnsupportedOperationException` there and changes nothing, open readers or not
+  ([TXN-404](../spec/TXN-transactions-durability.md#txn-404--explicit-truncate)). A coordinated
+  commit over several resources cannot withdraw the commit of such a resource and reports incomplete
+  compensation. Crash recovery fails with the files as they were if it has uncommitted bytes to cut
+  off. Use `FILE_CHANNEL` for a resource that must be truncated.
 
 ## Disabled-but-by-design
 

@@ -183,6 +183,8 @@ final class RevisionAnswers {
       answers.addAll(indexes(session, rtx));
     }
     answers.addAll(nodes("shared node", session.getOrCreateSharedReadOnlyTrx(revision)));
+    // A shared transaction holds its revision, and a truncation is refused while one is open.
+    session.closeSharedReadOnlyTrxs(revision);
     try (PathSummaryReader summary = session.openPathSummary(revision)) {
       final DescendantAxis axis = new DescendantAxis(summary);
       while (axis.hasNext()) {

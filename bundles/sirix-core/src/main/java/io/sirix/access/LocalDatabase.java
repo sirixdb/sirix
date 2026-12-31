@@ -774,7 +774,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
       try {
         final var resourceConfig = ResourceConfiguration.deserialize(resourceFile);
         long databaseId = dbConfig.getDatabaseId();
-        long resourceId = resourceConfig.getID();
+        long resourceId = resourceConfig.getCacheIdentity();
 
         if (bufferManager != null) {
           bufferManager.clearCachesForResource(databaseId, resourceId);
@@ -1320,7 +1320,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
           ? known
           : ResourceConfiguration.deserialize(resourceFile);
       long databaseId = dbConfig.getDatabaseId();
-      long resourceId = resourceConfig.getID();
+      long resourceId = resourceConfig.getCacheIdentity();
 
       if (bufferManager != null) {
         bufferManager.clearCachesForResource(databaseId, resourceId);

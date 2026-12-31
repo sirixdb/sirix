@@ -10,6 +10,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
@@ -31,11 +32,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The readers a session keeps between calls, across a truncation (TXN-404): those of a removed
- * revision end, because its number belongs to a later commit now, and those of a kept revision
+ * The readers a session keeps between calls, across a truncation (TXN-404): one of a revision that
+ * goes holds it, so the truncation refuses until the reader is closed, and those of a kept revision
  * stay.
  */
 final class SharedReadersAfterTruncationTest {
@@ -79,6 +81,9 @@ final class SharedReadersAfterTruncationTest {
     final JsonNodeReadOnlyTrx removed = session.getOrCreateSharedReadOnlyTrx(4);
     assertEquals(3, values(removed));
 
+    assertThrows(SirixRevisionInUseException.class, () -> truncateTo(2));
+    assertEquals(3, values(removed));
+    session.closeSharedReadOnlyTrxs(4);
     truncateTo(2);
     commit(3);
     commitNothing(4);
@@ -93,12 +98,14 @@ final class SharedReadersAfterTruncationTest {
     assertEquals(1, values(target));
   }
 
-  /** The session is asked again only after both; the lower target counts. */
+  /** Its caller closes the reader itself, and the session does not hand it out again. */
   @Test
   @Verifies("TXN-404")
-  void twoTruncationsEndTheReadersOfBoth() {
+  void twoTruncationsPassWhenTheReadersAreClosed() {
     final JsonNodeReadOnlyTrx kept = session.getOrCreateSharedReadOnlyTrx(1);
     final JsonNodeReadOnlyTrx removed = session.getOrCreateSharedReadOnlyTrx(3);
+    assertThrows(SirixRevisionInUseException.class, () -> truncateTo(1));
+    removed.close();
 
     truncateTo(1);
     commit(2);
@@ -107,8 +114,9 @@ final class SharedReadersAfterTruncationTest {
     truncateTo(3);
 
     assertSame(kept, session.getOrCreateSharedReadOnlyTrx(1));
-    assertNotSame(removed, session.getOrCreateSharedReadOnlyTrx(3));
-    assertTrue(removed.isClosed());
+    final JsonNodeReadOnlyTrx reissued = session.getOrCreateSharedReadOnlyTrx(3);
+    assertNotSame(removed, reissued);
+    assertEquals(2, values(reissued));
   }
 
   /** The session keeps a reader of the newest revision for path summaries of that revision. */

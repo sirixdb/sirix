@@ -9,13 +9,12 @@ import io.sirix.access.ResourceAccessScope;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.IntConsumer;
-import java.util.function.IntPredicate;
+import java.util.function.IntFunction;
 import java.util.function.Consumer;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import io.sirix.utils.CommitTimestamps;
-import io.sirix.utils.ObjectPool;
 import io.brackit.query.jdm.DocumentException;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
@@ -25,8 +24,6 @@ import io.sirix.access.User;
 import io.sirix.access.trx.node.xml.XmlResourceSessionImpl;
 import io.sirix.access.trx.page.NodeStorageEngineReader;
 import io.sirix.access.trx.page.StorageEngineWriterFactory;
-import io.sirix.access.trx.page.StorageEngineReaderFactory;
-import io.sirix.access.trx.page.RevisionRootPageReader;
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.api.CommitOutcome;
 import io.sirix.api.NodeCursor;
@@ -278,6 +275,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   private final CopyOnWriteArrayList<IntConsumer> revisionListeners;
+  private final CopyOnWriteArrayList<IntConsumer> revisionSignals;
   private @Nullable Runnable derivedInitializer;
   private volatile DerivedIndexMaintainer.@Nullable Resource derivedResource;
   private boolean retainedForDerivedIndexes;
@@ -346,11 +344,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   /**
    * Cache key for {@link #REVISION_INFO_CACHE}: database ids are random positive longs persisted per
-   * database and claimed per directory in-JVM, resource ids are persisted per resource — the pair is
-   * stable and unique, so (databaseId, resourceId, revision) can never be misattributed across
-   * resources.
+   * database and claimed per directory in-JVM, and a cache identity stands for one history of one
+   * resource — so a key can never be misattributed across resources or across a truncation.
    */
-  private record RevisionInfoKey(long databaseId, long resourceId, int revision) {
+  private record RevisionInfoKey(long databaseId, long cacheIdentity, int revision) {
   }
 
   /**
@@ -395,10 +392,10 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   /** Drops one resource's entries from the global revision-info cache. */
-  public static void invalidateRevisionInfoCache(final long databaseId, final long resourceId) {
+  public static void invalidateRevisionInfoCache(final long databaseId, final long cacheIdentity) {
     REVISION_INFO_CACHE.asMap()
                        .keySet()
-                       .removeIf(key -> key.databaseId() == databaseId && key.resourceId() == resourceId);
+                       .removeIf(key -> key.databaseId() == databaseId && key.cacheIdentity() == cacheIdentity);
   }
 
   /** Drops every entry from the global revision-info cache — cold-process simulation for tests. */
@@ -448,30 +445,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    */
   private final ConcurrentHashMap<SharedTrxKey, R> sharedTrxMap;
 
-  private final AtomicReference<ObjectPool<StorageEngineReader>> pool;
-
   /**
-   * One truncation, in the order they happened. Every handle of the resource walks this chain from
-   * the last one it has seen, so that a truncation through one handle also ends what the others keep.
-   * {@code spec: TXN-404}
+   * Coordinates the opening of readers with explicit truncation; one per resource, shared by the
+   * database-owned session and all its user sessions.
    */
-  private static final class HistoryCut {
-    private final int lastKeptRevision;
-
-    private volatile @Nullable HistoryCut next;
-
-    private HistoryCut(final int lastKeptRevision) {
-      this.lastKeptRevision = lastKeptRevision;
-    }
-  }
-
-  /**
-   * The newest truncation, shared by every handle; only the holder of the write permit replaces it.
-   */
-  private final AtomicReference<HistoryCut> latestHistoryCut;
-
-  /** The last truncation this handle has followed; guarded by this session. */
-  private HistoryCut followedHistoryCut;
+  private final TruncationFence truncationFence;
 
   /**
    * The sorted revisions of every catalogue file of this resource, once any of its sessions has
@@ -569,14 +547,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     trxIDCounter = new AtomicInteger();
     commitLock = new ReentrantLock(false);
     sharedTrxMap = new ConcurrentHashMap<>();
-    followedHistoryCut = new HistoryCut(Integer.MAX_VALUE);
-    latestHistoryCut = new AtomicReference<>(followedHistoryCut);
 
     this.writeLock = requireNonNull(writeLock);
 
     uberPage.getFeatures().requireReadable();
     lastCommittedUberPage = new AtomicReference<>(uberPage);
     revisionListeners = new CopyOnWriteArrayList<>();
+    revisionSignals = new CopyOnWriteArrayList<>();
     notifications = requireNonNull(resourceStore.getNotifications());
     resourceWriters = new ConcurrentHashMap<>();
     this.user = user;
@@ -584,7 +561,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     pendingRevisionRoot = new AtomicReference<>();
     knownIndexCatalogueRevisions = new AtomicReference<>(new CatalogueRevisions(EMPTY_INT_ARRAY, false));
     parsedIndexCatalogues = new Int2ObjectLinkedOpenHashMap<>(PARSED_INDEX_CATALOGUE_CACHE_SIZE);
-    pool = new AtomicReference<>();
+    truncationFence = new TruncationFence(this);
 
     // Use GLOBAL epoch tracker (shared across all databases/resources)
     // This follows PostgreSQL pattern where all sessions register with a global tracker
@@ -617,8 +594,8 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   /**
-   * Create a user session with its own transactions and reader pool over the database's shared
-   * storage, write/commit locks and published revision. No storage is reopened or revision read.
+   * Create a user session with its own transactions over the database's shared storage, write/commit
+   * locks and published revision. No storage is reopened or revision read.
    */
   protected AbstractResourceSession(final AbstractResourceSession<R, W> sharedSession,
       final ResourceStore<? extends ResourceSession<? extends NodeReadOnlyTrx, ? extends NodeTrx>> resourceStore,
@@ -638,6 +615,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     commitLock = sharedSession.commitLock;
     lastCommittedUberPage = sharedSession.lastCommittedUberPage;
     revisionListeners = sharedSession.revisionListeners;
+    revisionSignals = sharedSession.revisionSignals;
     notifications = sharedSession.notifications;
     resourceWriters = sharedSession.resourceWriters;
     pendingRevisionRoot = sharedSession.pendingRevisionRoot;
@@ -649,12 +627,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     storageEngineReaderMap = new ConcurrentHashMap<>();
     storageEngineWriterMap = new ConcurrentHashMap<>();
     sharedTrxMap = new ConcurrentHashMap<>();
-    latestHistoryCut = sharedSession.latestHistoryCut;
-    followedHistoryCut = latestHistoryCut.get();
-    pool = new AtomicReference<>();
-    if (sharedSession.pool.get() != null) {
-      createStorageEnginePool();
-    }
+    truncationFence = sharedSession.truncationFence;
   }
 
   public final synchronized ResourceSession<R, W> openUserSession(
@@ -666,7 +639,9 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     requireNonNull(user);
     userSessionCount++;
     try {
-      return createUserSession(resourceStore, user);
+      final ResourceSession<R, W> session = createUserSession(resourceStore, user);
+      truncationFence.register((AbstractResourceSession<?, ?>) session);
+      return session;
     } catch (final RuntimeException | Error e) {
       userSessionCount--;
       throw e;
@@ -691,19 +666,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         sharedSession.close();
       }
       sharedSession.userSessionCount--;
+      truncationFence.unregister(this);
     }
   }
 
   // REMOVED: ClockSweeper management moved to BufferManager (global lifecycle)
   // This follows PostgreSQL bgwriter pattern - background threads run continuously,
   // not tied to individual session lifecycle
-
-  public void createStorageEnginePool() {
-    if (pool.get() == null) {
-      final StorageEngineReaderFactory factory = new StorageEngineReaderFactory(this);
-      pool.set(new ObjectPool<>(factory, factory));
-    }
-  }
 
   protected void initializeIndexController(final int revision, final AbstractIndexController<?, ?> controller) {
     loadIndexCatalogue(revision, controller.getIndexes());
@@ -961,6 +930,40 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   protected abstract void invalidateIndexControllers(int firstRevision);
+
+  /**
+   * The read-only index controller of {@code revision}: the kept one, or a new one, which is kept
+   * only for a revision that exists and only if no truncation ran while it was built. Without the
+   * second condition a controller built from a removed revision would describe the revision that
+   * later reuses its number (TXN-404). A revision that does not exist yet, which a writer asks about,
+   * answers with the definitions of the most recent one.
+   */
+  protected final <C> C rtxIndexController(final ConcurrentMap<Integer, C> controllers, final int revision,
+      final IntFunction<C> factory) {
+    final Integer key = revision;
+    // First, so that a controller kept from before a truncation is not handed out during it.
+    final TruncationFence.Admission admission = truncationFence.admit(revision);
+    final C kept = controllers.get(key);
+    return kept == null
+        ? newRtxIndexController(admission, controllers, key, factory)
+        : kept;
+  }
+
+  private <C> C newRtxIndexController(final TruncationFence.Admission admitted,
+      final ConcurrentMap<Integer, C> controllers, final Integer revision, final IntFunction<C> factory) {
+    TruncationFence.Admission admission = admitted;
+    for (;;) {
+      // Not getMostRecentRevisionNumber(): a cached query executor may ask through a closed session.
+      final boolean exists = revision <= lastCommittedUberPage.get().getRevisionNumber();
+      final C created = factory.apply(revision);
+      TruncationFence.notifyTestHook("controller.created");
+      // One that lost to another thread's is as good for this caller: both read the same definitions.
+      if (!exists || truncationFence.publishIfCurrent(admission, () -> controllers.putIfAbsent(revision, created))) {
+        return created;
+      }
+      admission = truncationFence.admit(revision);
+    }
+  }
 
   /**
    * Number of index-catalogue directory listings since the JVM started.
@@ -1228,6 +1231,17 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
+  @Override
+  public final void endCommitRecovery() {
+    final Path marker = getCommitFile();
+    try {
+      Files.deleteIfExists(marker);
+    } catch (final IOException failure) {
+      throw new SirixIOException("Cannot remove recovery marker " + marker, failure);
+    }
+    RECOVERY_REQUIRED.remove(marker, recoveryIdentity);
+  }
+
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   private UberPage truncateToLastSuccessfullyCommittedRevisionIfCommitLockFileExists(final Writer writer,
@@ -1259,7 +1273,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       invalidateIndexCataloguesAfter(revision);
       stage = "resource cache invalidation";
       notifyRecoveryTestHook(stage);
-      Databases.clearCachesForResource(resourceConfig.getDatabaseId(), resourceConfig.getID());
+      Databases.clearCachesForResource(resourceConfig.getDatabaseId(), resourceConfig.getCacheIdentity());
       lastCommittedUberPage.set(durable);
       notifyRecoveryTestHook("complete");
       RECOVERY_REQUIRED.remove(marker, recoveryIdentity);
@@ -1432,10 +1446,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     final int count = newest - oldest + 1;
     final RevisionInfo[] result = new RevisionInfo[count];
 
+    final long databaseId = resourceConfig.getDatabaseId();
+    // Taken before a reader opens: what is still loading when a truncation ends keeps the old one.
+    final long cacheIdentity = resourceConfig.getCacheIdentity();
     List<CompletableFuture<Void>> misses = null;
     for (int i = 0; i < count; i++) {
       final int revision = newest - i;
-      final var cacheKey = new RevisionInfoKey(resourceConfig.getDatabaseId(), resourceConfig.getID(), revision);
+      final var cacheKey = new RevisionInfoKey(databaseId, cacheIdentity, revision);
       final RevisionInfo cached = REVISION_INFO_CACHE.getIfPresent(cacheKey);
       if (cached != null) {
         result[i] = cached;
@@ -1444,8 +1461,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         if (misses == null) {
           misses = new ArrayList<>();
         }
-        misses.add(
-            CompletableFuture.runAsync(() -> result[slot] = REVISION_INFO_CACHE.get(cacheKey, this::loadRevisionInfo)));
+        misses.add(CompletableFuture.runAsync(() -> result[slot] = loadRevisionInfo(cacheKey)));
       }
     }
 
@@ -1460,14 +1476,22 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
    * Cold-path loader for one revision's {@link RevisionInfo}: reads the commit credentials and
    * timestamp directly through a {@link StorageEngineReader}, bypassing the full node-transaction
    * machinery (node cursor, item list, per-trx wiring) that {@code beginNodeReadOnlyTrx} sets up.
+   *
+   * <p>
+   * The information is published while the reader is open. A truncation cannot remove the revision
+   * until then, so what it invalidates afterwards includes this entry; an entry published after the
+   * close could outlive the revision and describe the one that reuses its number. Concurrent misses
+   * may load the same revision twice.
    */
   private RevisionInfo loadRevisionInfo(final RevisionInfoKey key) {
     final int revision = key.revision();
     try (final StorageEngineReader reader = beginStorageEngineReader(revision)) {
       final CommitCredentials commitCredentials = reader.getCommitCredentials();
-      return new RevisionInfo(commitCredentials.getUser(), revision,
+      final RevisionInfo information = new RevisionInfo(commitCredentials.getUser(), revision,
           CommitTimestamps.toInstant(reader.getActualRevisionRootPage().getRevisionTimestampMicros()),
           commitCredentials.getMessage());
+      REVISION_INFO_CACHE.put(key, information);
+      return information;
     }
   }
 
@@ -1613,8 +1637,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   private R beginNodeReadOnlyTrx(final int revision, final boolean sessionOwned) {
-    assertAccess(revision);
-
+    // Checks the access to the revision before it does anything else.
     final StorageEngineReader storageEngineReader = beginStorageEngineReader(revision);
 
     // Every failure after the reader exists must close it: it holds an epoch ticket, a page
@@ -2072,14 +2095,6 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       }
       storageEngineReaderMap.clear();
       storageEngineWriterMap.clear();
-      final ObjectPool<StorageEngineReader> currentPool = pool.getAndSet(null);
-      if (currentPool != null) {
-        try {
-          currentPool.close();
-        } catch (final RuntimeException | Error e) {
-          failure = ShardedPageCache.retainCleanupFailure(failure, e);
-        }
-      }
       if (unfinishedWriters != null) {
         // A writer can refuse close while an async worker still owns its pages/channels. Storage
         // and session registration are dependencies of that worker, not independent close targets.
@@ -2100,7 +2115,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
           failure = ShardedPageCache.retainCleanupFailure(failure, e);
         }
         try {
-          StoredOverflowPages.GLOBAL.clear(resourceConfig.getDatabaseId(), resourceConfig.getID());
+          StoredOverflowPages.GLOBAL.clear(resourceConfig.getDatabaseId(), resourceConfig.getCacheIdentity());
         } catch (final RuntimeException | Error e) {
           failure = ShardedPageCache.retainCleanupFailure(failure, e);
         }
@@ -2309,10 +2324,13 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       return;
     }
     lastCommittedUberPage.set(requireNonNull(page));
-    if (revisionListeners.isEmpty()) {
+    if (revisionListeners.isEmpty() && revisionSignals.isEmpty()) {
       return;
     }
     final int revision = page.getRevisionNumber();
+    for (final IntConsumer signal : revisionSignals) {
+      enqueueNotification(revision, signal);
+    }
     for (final IntConsumer listener : revisionListeners) {
       enqueueNotification(revision, publishedRevision -> {
         try (R view = beginPostCommitReadOnlyTrx(publishedRevision)) {
@@ -2328,8 +2346,23 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   }
 
   @Override
+  public final void addRevisionSignal(final IntConsumer signal) {
+    revisionSignals.addIfAbsent(requireNonNull(signal));
+  }
+
+  @Override
+  public final void removeRevisionSignal(final IntConsumer signal) {
+    revisionSignals.remove(requireNonNull(signal));
+  }
+
+  @Override
   public final void removeRevisionListener(final IntConsumer listener) {
     revisionListeners.remove(requireNonNull(listener));
+  }
+
+  @Override
+  public long getIncarnationId() {
+    return resourceConfig.getIncarnationId();
   }
 
   @Override
@@ -2357,26 +2390,7 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
 
   @Override
   public synchronized PathSummaryReader openPathSummary(final int revision) {
-    assertAccess(revision);
-    followHistoryCuts();
-
-    final StorageEngineReader storageEngineReader;
-
-    final ObjectPool<StorageEngineReader> currentPool = this.pool.get();
-
-    if (currentPool != null) {
-      final StorageEngineReader borrowed = currentPool.borrowObject();
-
-      if (borrowed.isClosed() || borrowed.getRevisionNumber() != revision) {
-        currentPool.returnObject(borrowed);
-        storageEngineReader = beginStorageEngineReader(revision);
-      } else {
-        storageEngineReader = borrowed;
-      }
-    } else {
-      storageEngineReader = beginStorageEngineReader(revision);
-    }
-
+    final StorageEngineReader storageEngineReader = beginStorageEngineReader(revision);
     try {
       return PathSummaryReader.getInstance(storageEngineReader, this);
     } catch (final RuntimeException | Error failure) {
@@ -2390,30 +2404,60 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
     }
   }
 
+  /**
+   * {@inheritDoc}
+   *
+   * <p>
+   * Every reader of a committed revision comes from here, whatever wraps it, so this is where
+   * {@link TruncationFence} keeps readers off the revisions that a truncation removes.
+   */
   @Override
   public StorageEngineReader beginStorageEngineReader(final int revision) {
-    assertAccess(revision);
+    for (;;) {
+      final TruncationFence.Admission admission = truncationFence.admit(revision);
+      final NodeStorageEngineReader storageEngineReader;
+      try {
+        assertAccess(revision);
+        storageEngineReader = openStorageEngineReader(revision, storage.createReader());
+      } catch (final RuntimeException failure) {
+        if (truncationFence.isCurrent(admission)) {
+          throw failure;
+        }
+        // The revision may have been cut off while it was being read: ask the fence again.
+        continue;
+      }
+      if (truncationFence.isCurrent(admission)) {
+        return storageEngineReader;
+      }
+      storageEngineReader.close();
+    }
+  }
 
+  /** Opens and registers a reader, which takes over {@code pageReader}. */
+  private NodeStorageEngineReader openStorageEngineReader(final int revision, final Reader pageReader) {
     final int currentStorageEngineID = trxIDCounter.incrementAndGet();
     final NodeStorageEngineReader storageEngineReader =
-        openStorageEngineReader(currentStorageEngineID, revision, storage.createReader());
-    // Remember storage engine reader for debugging and safe close.
+        constructStorageEngineReader(currentStorageEngineID, revision, pageReader);
+    TruncationFence.notifyTestHook("reader.constructed");
+    // Safe close and the fence both find the open readers of this session here.
     if (storageEngineReaderMap.put(currentStorageEngineID, storageEngineReader) != null) {
       throw new SirixThreadedException(ID_GENERATION_EXCEPTION);
     }
-
+    TruncationFence.notifyTestHook("reader.registered");
     return storageEngineReader;
   }
 
   /**
    * Takes over {@code pageReader}: the returned reader closes it, or this method when it fails. The
    * constructor reads the revision root, and the page reader holds a share of the storage's channels
-   * or mappings that nobody else could give back (TXN-205).
+   * or mappings that nobody else could give back (TXN-205). A truncation that overtakes an open fails
+   * it here as well (TXN-404).
    */
-  private NodeStorageEngineReader openStorageEngineReader(final int id, final int revision, final Reader pageReader) {
+  private NodeStorageEngineReader constructStorageEngineReader(final int id, final int revision,
+      final Reader pageReader) {
     try {
-      return new NodeStorageEngineReader(id, this, lastCommittedUberPage.get(), revision, pageReader, bufferManager,
-          new RevisionRootPageReader(), null);
+      return NodeStorageEngineReader.ofCheckedRevision(id, this, lastCommittedUberPage.get(), revision, pageReader,
+          bufferManager);
     } catch (final RuntimeException | Error failure) {
       try {
         pageReader.close();
@@ -2422,6 +2466,21 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
       }
       throw failure;
     }
+  }
+
+  @Override
+  public final boolean mayRefuseToShortenFiles() {
+    return storage.mayRefuseToShortenFiles();
+  }
+
+  @Override
+  public final void requireNoUserReadersAbove(final int revision) {
+    truncationFence.requireNoUserReadersAbove(revision);
+  }
+
+  @Override
+  public final RevisionRemoval beginRevisionRemoval(final int revision) {
+    return truncationFence.beginRemoval(revision);
   }
 
   @Override
@@ -2641,53 +2700,24 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
   @Override
   public synchronized R getOrCreateSharedReadOnlyTrx(final int revision) {
     assertNotClosed();
-    followHistoryCuts();
     final var key = new SharedTrxKey(Thread.currentThread().threadId(), revision);
+    final R shared = sharedTrxMap.get(key);
+    // Its caller may have closed it, for example to let a truncation proceed (TXN-404).
+    if (shared != null && !shared.isClosed()) {
+      return shared;
+    }
     // Shared by every query that reads this revision on this thread, so it outlives any one of them.
-    return sharedTrxMap.computeIfAbsent(key, k -> ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision)));
-  }
-
-  @Override
-  public final void endRevisionsAfter(final int revision) {
-    checkArgument(revision >= 0, "revision must be >= 0!");
-    final HistoryCut cut = new HistoryCut(revision);
-    latestHistoryCut.getAndSet(cut).next = cut;
-  }
-
-  /**
-   * Ends the readers this handle keeps by a revision number that a truncation has freed since: the
-   * shared read-only transactions and the pooled readers. Without a truncation this is one field
-   * read.
-   */
-  private void followHistoryCuts() {
-    HistoryCut next = followedHistoryCut.next;
-    if (next == null) {
-      return;
-    }
-    int lastKept = Integer.MAX_VALUE;
-    for (; next != null; next = next.next) {
-      lastKept = Math.min(lastKept, next.lastKeptRevision);
-      followedHistoryCut = next;
-    }
-    final int kept = lastKept;
-    closeSharedReadOnlyTrxsWhere(revision -> revision > kept);
-    final ObjectPool<StorageEngineReader> stale = pool.getAndSet(null);
-    if (stale != null) {
-      createStorageEnginePool();
-      stale.close();
-    }
+    final R opened = ReadTransactionScope.outside(() -> beginNodeReadOnlyTrx(revision));
+    sharedTrxMap.put(key, opened);
+    return opened;
   }
 
   @Override
   public void closeSharedReadOnlyTrxs(final int revision) {
-    closeSharedReadOnlyTrxsWhere(shared -> shared == revision);
-  }
-
-  private void closeSharedReadOnlyTrxsWhere(final IntPredicate ended) {
     final var iterator = sharedTrxMap.entrySet().iterator();
     while (iterator.hasNext()) {
       final var entry = iterator.next();
-      if (ended.test(entry.getKey().revision())) {
+      if (entry.getKey().revision() == revision) {
         entry.getValue().close();
         iterator.remove();
       }

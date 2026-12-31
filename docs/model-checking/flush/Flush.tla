@@ -62,8 +62,9 @@ Stuck == /\ c = "join"
 TimeOut ==
   /\ f = "insert" /\ permit = 0 /\ Stuck /\ timedOut' = TRUE /\ failed' = TRUE /\ f' = "end"
   /\ UNCHANGED <<epoch, permit, task, c, window, serial, running, freed, writeLock, n>>
+\* Every insert asks for a failure first, with the flush still running or not.
 Finish ==
-  /\ f = "insert" /\ (epoch = MaxEpochs \/ failed) /\ permit = 1 /\ f' = "end"
+  /\ f = "insert" /\ (failed \/ (epoch = MaxEpochs /\ permit = 1)) /\ f' = "end"
   /\ UNCHANGED <<epoch, permit, task, c, window, serial, running, timedOut, failed, freed, writeLock, n>>
 \* rollback and close: refuse while the worker runs or a serializer is inside, else free the pages and release the write permit.
 End ==

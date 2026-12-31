@@ -15,8 +15,8 @@ CONSTANTS
   MaxFail,      \* failed forces and ordinary failures
   MaxTrunc,     \* explicit truncations
   MarkerLoss,   \* whether a power failure may lose the unforced directory entry of the marker
-  TruncRepair,  \* proposed repair: a truncation sets the marker and gives the frontier a second whole beacon
-  RecordRepair  \* proposed repair: recovery writes the records of the tail log again and forces them
+  TruncRepair,  \* the repair of findings 3 and 5: a truncation sets the marker and gives the frontier a second whole beacon
+  RecordRepair  \* the repair of finding 4: recovery writes the records of the tail log again and forces them
 
 Rev   == 0..MaxRev
 Slot  == {"P", "S"}
@@ -32,7 +32,7 @@ VARIABLES
   disk,         \* the same on the device
   dirty,        \* what is written and not yet forced
   marker,       \* [c, d]: log/.commit
-  mem,          \* memory of the process: ring (staged: initialised), hd (durable records), pre (allocated slots), settled, need and rw (recovery)
+  mem,          \* memory of the process: ring (staged: initialised), hd (durable records), pre (allocated slots), settled, need and rw (recovery; rw is the next record to write again)
   pc, rev, att, shadow, src, target,
   head,         \* published revision
   hist,         \* acknowledged content: hist[r+1] is the attempt that wrote revision r
@@ -49,7 +49,7 @@ Files0 == [pg |-> [r \in Rev |-> IF r = 0 THEN 0 ELSE Zero],
            pd |-> [x \in Slot \X Idx |-> IF x[2] = 0 THEN <<0, 0>> ELSE NoEnt],
            rc |-> [r \in Rev |-> IF r = 0 THEN 0 ELSE Zero]]
 Clean == [pg |-> {}, bc |-> {}, pd |-> {}, rc |-> {}]
-Mem0 == [ring |-> NoRing, staged |-> FALSE, hd |-> -1, pre |-> MaxRev, settled |-> FALSE, need |-> FALSE, rw |-> FALSE, fr |-> -1]
+Mem0 == [ring |-> NoRing, staged |-> FALSE, hd |-> -1, pre |-> MaxRev, settled |-> FALSE, need |-> FALSE, rw |-> 0, fr |-> -1]
 
 Init ==
   /\ cache = Files0 /\ disk = Files0 /\ dirty = Clean
@@ -99,8 +99,27 @@ RecoverStart ==
   /\ rev' = Named(cache)
   /\ Readable(cache, Named(cache))
   /\ src' = Source(cache, Named(cache))
-  /\ Go(IF mem.settled /\ cache.bc["P"] = cache.bc["S"] THEN "rCutData" ELSE "rOther")
+  /\ Go(IF mem.settled THEN (IF cache.bc["P"] = cache.bc["S"] THEN "rCutData" ELSE "rOther")
+        ELSE IF RecordRepair THEN "rRecords" ELSE "rOther")
   /\ UNCHANGED <<cache, disk, dirty, mem, att, shadow, target, head, hist, doubt, counters>>
+
+\* rewriteUnprovenRecords: a record may be readable although its force failed, and no later force covers
+\* it. Each one that a tail log names is written again, then all are forced, before any beacon.
+InRing(r) == \E x \in Slot \X Idx : cache.pd[x][1] = r
+Unproven == {r \in mem.rw..rev : InRing(r)}
+RecoverRecord ==
+  /\ pc = "rRecords" /\ Unproven # {}
+  /\ LET r == CHOOSE x \in Unproven : \A y \in Unproven : x <= y
+     IN /\ cache' = WriteRc(cache, {r}, Record(cache, r)) /\ dirty' = [dirty EXCEPT !.rc = @ \cup {r}]
+        /\ mem' = [mem EXCEPT !.rw = r + 1]
+  /\ UNCHANGED <<pc, disk, marker, op, head, hist, doubt, counters>>
+RecoverRecordsForce ==
+  /\ pc = "rRecords" /\ Unproven = {} /\ mem.rw > 0 /\ ForceRevs(cache, dirty.rc) /\ Go("rOther")
+  /\ UNCHANGED <<marker, mem, op, head, hist, doubt, counters>>
+\* A truncation leaves no tail log. It forced the records before its beacons, so nothing is forced here.
+RecoverNoRecords ==
+  /\ pc = "rRecords" /\ Unproven = {} /\ mem.rw = 0 /\ Go("rOther")
+  /\ UNCHANGED <<cache, disk, dirty, marker, mem, op, head, hist, doubt, counters>>
 
 Other(s) == IF s = "P" THEN "S" ELSE "P"
 CopySlot(c, from, to) ==
@@ -133,20 +152,13 @@ CutData(r, next) ==
 CutRevs(r) ==
   /\ cache' = WriteRc(cache, Above(r), Zero) /\ dirty' = [dirty EXCEPT !.rc = @ \cup Above(r)]
 
-\* The proposed repair; without it the step does not exist.
-InRing(r) == \E x \in Slot \X Idx : cache.pd[x][1] = r
-RecoverRecords ==
-  /\ pc = "rCutData" /\ RecordRepair /\ ~mem.rw
-  /\ ForceRevs(cache, dirty.rc \cup {r \in 0..rev : InRing(r)})
-  /\ mem' = [mem EXCEPT !.rw = TRUE]
-  /\ UNCHANGED <<pc, marker, op, head, hist, doubt, counters>>
 RecoverCutData ==
-  /\ pc = "rCutData" /\ (RecordRepair => mem.rw) /\ CutData(rev, "rCutRevs")
+  /\ pc = "rCutData" /\ CutData(rev, "rCutRevs")
   /\ UNCHANGED <<disk, marker, mem, op, head, hist, doubt, counters>>
 \* From here on the frontier is settled: its content is part of the history that must survive.
 RecoverCutRevs ==
   /\ pc = "rCutRevs" /\ CutRevs(rev)
-  /\ mem' = [mem EXCEPT !.ring = NoRing, !.staged = FALSE, !.hd = -1, !.pre = rev, !.settled = TRUE, !.need = FALSE, !.rw = FALSE, !.fr = -1]
+  /\ mem' = [mem EXCEPT !.ring = NoRing, !.staged = FALSE, !.hd = -1, !.pre = rev, !.settled = TRUE, !.need = FALSE, !.rw = 0, !.fr = -1]
   /\ head' = rev
   /\ hist' = [i \in 1..(rev + 1) |-> Record(cache, i - 1)]
   /\ doubt' = "" /\ Go("ready")
@@ -331,9 +343,13 @@ TruncCutData ==
 TruncCutRevs ==
   /\ pc = "tCutRevs" /\ CutRevs(target)
   /\ mem' = [mem EXCEPT !.ring = NoRing, !.staged = FALSE, !.hd = -1, !.pre = target, !.fr = -1]
+  /\ Go("tEnd")
+  /\ UNCHANGED <<disk, marker, op, head, hist, doubt, counters>>
+\* endCommitRecovery: the files show one history, so nobody has to recover.
+TruncEnd ==
+  /\ pc = "tEnd" /\ Go("idle")
   /\ marker' = IF TruncRepair THEN [marker EXCEPT !.c = FALSE] ELSE marker
-  /\ Go("idle")
-  /\ UNCHANGED <<disk, op, head, hist, doubt, counters>>
+  /\ UNCHANGED <<cache, disk, dirty, mem, op, head, hist, doubt, counters>>
 
 -----------------------------------------------------------------------------
 (* Failures. TXN-705: after a failed force nothing is written or forced until the reopen.            *)
@@ -354,7 +370,7 @@ ForceFails ==
   /\ UNCHANGED <<cache, mem, op, head, hist, nAtt, nCrash, nTrunc>>
 Evicts == LET e == mem.ring[rev % RingCap][1] IN e >= 0 /\ e # rev /\ mem.hd < e
 RevForceFails ==
-  /\ pc \in RevForcePcs \/ (pc = "cStage" /\ Evicts)
+  /\ pc \in RevForcePcs \/ (pc = "cStage" /\ Evicts) \/ (pc = "rRecords" /\ Unproven = {} /\ mem.rw > 0)
   /\ nFail < MaxFail /\ nFail' = nFail + 1
   /\ \/ UNCHANGED dirty
      \/ dirty' = [dirty EXCEPT !.rc = {}]
@@ -415,12 +431,12 @@ Open ==
 
 Next ==
   \/ RecoverStart \/ RecoverOther \/ RecoverOtherForce \/ RecoverSource \/ RecoverSourceForce
-  \/ RecoverRecords \/ RecoverCutData \/ RecoverCutRevs \/ Admit
+  \/ RecoverRecord \/ RecoverRecordsForce \/ RecoverNoRecords \/ RecoverCutData \/ RecoverCutRevs \/ Admit
   \/ Begin \/ Frontier \/ Align \/ AlignForce \/ EarlyPages \/ Pages \/ Extend \/ WriteRecord \/ RingInit \/ Stage
   \/ RingToSlots \/ ShadowForce \/ Barrier \/ Secondary \/ Primary \/ Acknowledge \/ Cleanup
   \/ EndWithoutCommit \/ CloseForcesData \/ CloseForcesRevs
   \/ TruncStart \/ TruncAlign \/ TruncAlignForce \/ TruncRevs \/ TruncBarrier \/ TruncSecondary \/ TruncPrimary \/ TruncForce
-  \/ TruncCutData \/ TruncCutRevs
+  \/ TruncCutData \/ TruncCutRevs \/ TruncEnd
   \/ ForceFails \/ RevForceFails \/ OrdinaryFailure \/ Reopen \/ Crash \/ Open
 
 Spec == Init /\ [][Next]_vars

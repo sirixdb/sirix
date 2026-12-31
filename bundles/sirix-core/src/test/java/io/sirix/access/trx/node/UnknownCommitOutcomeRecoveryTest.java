@@ -427,9 +427,9 @@ final class UnknownCommitOutcomeRecoveryTest {
   }
 
   /**
-   * Clause 5: the beacons that an earlier instance left behind are written again once. The marker
-   * stays until the next commit, so each writer admission recovers; only the first one pays the two
-   * forces.
+   * Clause 5: the beacons that an earlier instance left behind are written again once, and so are the
+   * revision records where a commit does not force them itself. The marker stays until the next
+   * commit, so each writer admission recovers; only the first one pays the forces.
    */
   @ParameterizedTest
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
@@ -446,7 +446,11 @@ final class UnknownCommitOutcomeRecoveryTest {
     faults.arm(0, Loss.KEPT);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
-      assertEquals(2, barriersBeforeAdmission(session), () -> "one force for each beacon: " + faults.trace());
+      final int records = storage == StorageType.FILE_CHANNEL
+          ? 1
+          : 0;
+      assertEquals(records + 2, barriersBeforeAdmission(session),
+          () -> "one force for the records and one for each beacon: " + faults.trace());
       assertEquals(0, barriersBeforeAdmission(session), () -> "nothing is left to settle: " + faults.trace());
     }
   }
