@@ -255,6 +255,12 @@ final class XmlPendingUpdatePublicationTest {
     }
   }
 
+  /** The wait for the commit in progress has a bound (TXN-707), so it may be a timed one. */
+  private static boolean isWaiting(final Thread thread) {
+    final Thread.State state = thread.getState();
+    return state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING;
+  }
+
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   void batchWaitsForAnEarlierAsynchronousPublication(final VersioningType versioning) throws Exception {
@@ -301,7 +307,7 @@ final class XmlPendingUpdatePublicationTest {
         try {
           assertTrue(hardening.await(10, TimeUnit.SECONDS));
           assertTrue(started.await(10, TimeUnit.SECONDS));
-          while (worker.get().getState() != Thread.State.WAITING && !application.isDone()) {
+          while (!isWaiting(worker.get()) && !application.isDone()) {
             Thread.onSpinWait();
           }
           assertFalse(applied.get(), "the pending predecessor must be published before the batch starts");
