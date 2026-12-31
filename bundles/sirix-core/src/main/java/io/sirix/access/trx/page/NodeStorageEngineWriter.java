@@ -3154,12 +3154,12 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   /**
    * Writes the pending flush on the thread of the writer if no other thread has started it: its
-   * thread may have died with it. The claim decides who writes; the permit is free afterwards.
+   * thread may have died with it. The claim decides who writes. Claimed either way, the flush needs
+   * no place in the queue any more.
    */
   private void writeUnstartedSnapshot() {
-    if (runAsyncSnapshotWriteTask()) {
-      SNAPSHOT_APPEND_EXECUTOR.remove(asyncSnapshotWriteTask);
-    }
+    runAsyncSnapshotWriteTask();
+    SNAPSHOT_APPEND_EXECUTOR.remove(asyncSnapshotWriteTask);
   }
 
   /** Record every successful foreground permit acquisition exactly once. */
@@ -3342,10 +3342,8 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   /** Writes the pending flush unless another thread has claimed it. */
-  private boolean runAsyncSnapshotWriteTask() {
-    final boolean claimed =
-        ASYNC_SNAPSHOT_WRITE_TASK_STATE.compareAndSet(this, ASYNC_TASK_ENQUEUED, ASYNC_TASK_RUNNING);
-    if (claimed) {
+  private void runAsyncSnapshotWriteTask() {
+    if (ASYNC_SNAPSHOT_WRITE_TASK_STATE.compareAndSet(this, ASYNC_TASK_ENQUEUED, ASYNC_TASK_RUNNING)) {
       try {
         executeSnapshotWrite();
       } catch (final Throwable failure) {
@@ -3366,7 +3364,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         }
       }
     }
-    return claimed;
   }
 
   /** Retain and report one worker failure without weakening the mandatory lifecycle release. */
