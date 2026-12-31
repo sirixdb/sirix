@@ -16,6 +16,7 @@ import io.sirix.query.SirixQueryContext;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.scan.SirixVectorizedExecutor;
+import io.sirix.query.scan.VectorizedRouteRefusedException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -158,6 +161,10 @@ final class RootArrayGateAllocationBudgetTest {
               }
               return left;
             });
+        final VectorizedRouteRefusedException refusal = assertThrows(VectorizedRouteRefusedException.class,
+            () -> executor.executeAggregate(null, SOURCE, "sum", "tags"));
+        assertSame(refusal, assertThrows(VectorizedRouteRefusedException.class,
+            () -> executor.executeAggregate(null, SOURCE, "sum", "tags")), "a refusal is built for each query");
         ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "the refusal of a live writer's comparisons",
             OPERATIONS, 3, (operations, plantedObjects) -> {
               long refused = 0;

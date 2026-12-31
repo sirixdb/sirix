@@ -622,6 +622,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private final @Nullable JsonNodeTrx wtx;
 
+  /** One signal for all queries that a live writer's projection does not answer; it has no trace. */
+  private static final VectorizedRouteRefusedException NOT_SERVED_ON_WRITER = notServedOnWriter();
+
+  private static VectorizedRouteRefusedException notServedOnWriter() {
+    final VectorizedRouteRefusedException refused =
+        new VectorizedRouteRefusedException("no projection answers for the live writer");
+    refused.setStackTrace(new StackTraceElement[0]);
+    return refused;
+  }
+
   /**
    * Cached resource-identifier string used as the {@link ProjectionIndexRegistry} lookup key.
    * Computed once at construction to keep the per-query fast-path check branch-free and
@@ -1595,7 +1605,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private static Sequence servedOnWriter(final @Nullable Sequence projected) {
     if (projected == null) {
-      throw new VectorizedRouteRefusedException("no projection answers for the live writer");
+      throw NOT_SERVED_ON_WRITER;
     }
     return projected;
   }
