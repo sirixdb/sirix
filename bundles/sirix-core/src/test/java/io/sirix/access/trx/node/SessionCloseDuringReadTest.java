@@ -14,6 +14,7 @@ import io.sirix.cache.BufferManager;
 import io.sirix.cache.ShardedPageCache;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,11 +36,13 @@ import static org.junit.jupiter.api.Assertions.fail;
  * MEM-104).
  *
  * <p>
- * The interleavings are the counterexamples of {@code docs/model-checking/reader-page-safety},
- * model {@code SessionClose}. No product hook stops the threads at the right place, so the tests
- * repeat the close; each stops at the first fault.
+ * The interleavings are counterexamples of a model of the close. No product hook stops the threads
+ * at the right place, so the tests repeat the close; each stops at the first fault.
  * </p>
  */
+@Verifies("MEM-104")
+@Verifies("TXN-201")
+@Verifies("JAPI-104")
 public final class SessionCloseDuringReadTest {
 
   private static final int VALUES = 6_000;
@@ -105,6 +108,19 @@ public final class SessionCloseDuringReadTest {
     }
   }
 
+  /**
+   * The reader stops moving at about the moment of the close and never touches its transaction again,
+   * so nobody but the close or the move that overlaps it can give the guard back.
+   */
+  @Test
+  @Timeout(value = 60, unit = TimeUnit.SECONDS)
+  void aReaderThatDoesNotComeBackAfterTheCloseHoldsNoPage() throws InterruptedException {
+    for (int round = 0; round < 5_000; round++) {
+      closeSessionDuringAFewMoves(round % 120);
+      assertEquals(0, guardsOnCachedPages(), "guards of a closed session after close " + round);
+    }
+  }
+
   /** The guards of a reader are its own: no close of another session gives one of them back. */
   @Test
   @Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -157,8 +173,8 @@ public final class SessionCloseDuringReadTest {
         closeSessionDuringAFewMoves(round % 120);
         afterClose.check(round, held, ownGuards, bystander, before);
         if (held.getGuardCount() > ownGuards) {
-          // The other fault, a guard that the closed session never gives back, keeps this page alive
-          // and would hide the one under test: go on with a fresh page.
+          // A guard that the closed session never gives back, which the tests above look for, keeps this
+          // page alive and would hide the fault under test: go on with a fresh page.
           assertTrue(bystander.moveTo(NODE_ON_LATER_PAGE));
           buffers().getRecordPageCache().clear();
           assertTrue(bystander.moveTo(BYSTANDER_NODE));
@@ -239,11 +255,9 @@ public final class SessionCloseDuringReadTest {
     }
     try {
       closing.close();
-    } catch (final NullPointerException failedClose) {
-      // Seen once in some 100,000 closes: the reader nulls a guard field that the close has just
-      // tested. The callers look at the reader of the other session.
+    } finally {
+      thread.join();
     }
-    thread.join();
   }
 
   private static void moveUntilClosed(final JsonNodeReadOnlyTrx reader, final CountDownLatch moving,

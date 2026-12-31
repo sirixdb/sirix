@@ -9,6 +9,7 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Timeout;
@@ -30,11 +31,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * stays in the cache, where eviction finds it, or its last reader frees it.
  *
  * <p>
- * The interleaving is the counterexample of {@code docs/model-checking/reader-page-safety}, model
- * {@code CacheSweep}: the sweep looks a page up, a reader replaces the page the sweep has retired
- * by a fresh one, and only then does the sweep remove the key.
+ * The interleaving is a counterexample of a model of the caches: the sweep looks a page up, a
+ * reader replaces the page the sweep has retired by a fresh one, and only then does the sweep
+ * remove the key.
  * </p>
  */
+@Verifies("MEM-201")
 public final class ResourceSweepRacingLoadTest {
 
   private static final long DATABASE_ID = 987_654_341L;
@@ -103,8 +105,8 @@ public final class ResourceSweepRacingLoadTest {
     cache.put(key, swept);
 
     final CompletableFuture<Void> sweeper;
-    // The sweep needs the monitor of the page to close it. Holding it stops the sweep between the
-    // moment the page is retired and the moment its key is removed; nothing in the product changes.
+    // The sweep needs the monitor of the page to close it. Holding it stops the sweep while
+    // it retires the page, which a sweep in two steps does before it removes the key.
     synchronized (swept) {
       sweeper = CompletableFuture.runAsync(sweep::run);
       while (!swept.isOrphaned()) {

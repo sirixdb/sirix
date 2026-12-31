@@ -89,6 +89,8 @@ jobs:
         run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
       - name: Check the release publishing contract (OPS-104, OPS-105)
         run: python3 -B .github/scripts/tests/release_build_contract.py
+      - name: Check the PR mutation memory contract (CONV-207)
+        run: python3 -B .github/scripts/tests/pr_mutation_build_contract.py
       - name: Cache build output
         uses: actions/cache/save@v4
         with:
