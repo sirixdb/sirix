@@ -346,6 +346,11 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   /**
    * Begin exclusive read/write transaction with auto commit.
    *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
+   *
    * @param maxTime time after which a commit is issued
    * @param timeUnit unit used for time
    * @param afterCommitState determines if the transaction keeps running after committing or not
@@ -359,6 +364,11 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
 
   /**
    * Begin exclusive read/write transaction with auto commit.
+   *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
    *
    * @param maxNodes count of node modifications after which a commit is issued
    * @param maxTime time after which a commit is issued
@@ -400,6 +410,11 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
   /**
    * Begin exclusive read/write transaction with auto commit.
    *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
+   *
    * @param maxTime time after which a commit is issued
    * @param timeUnit unit used for time
    * @return instance of a class, which implements the {@link XmlNodeTrx} interface
@@ -412,6 +427,11 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
 
   /**
    * Begin exclusive read/write transaction with auto commit.
+   *
+   * <p>
+   * The commit after a time comes from another thread and puts the cursor back where it stood when
+   * that commit began. Move the cursor and change what it stands on inside one
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
    *
    * @param maxNodeCount count of node modifications after which a commit is issued
    * @param timeUnit unit used for time
