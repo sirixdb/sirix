@@ -133,6 +133,8 @@ SUMMARY_MUTANT_LIMIT = 100
 # CONV-207: how much one analysis judges before the lane divides the change, and into how many
 # parts at most. The measurements behind both numbers are in the requirement.
 PART_LINES = 400
+# Modules whose mutants cost more: every test of the REST module sends HTTP requests.
+MODULE_PART_LINES = {'sirix-rest-api': 200}
 PART_LIMIT = 64
 PART_FILE = 'part.json'
 # The mutation jobs, by artifact name, and the modules each analyses (CONV-204).
@@ -1680,7 +1682,10 @@ def format_summary(results, dispositions=None, associations=None, partition=None
                           f"Test patterns: {len(result['tests'])}. "
                           'Requested mutant scope: the changed lines, without a per-class limit.', ''])
             lines.extend(format_test_scope(result))
-        if result.get('off_diff_only'):
+        if result.get('off_diff_only') and result.get('_empty_proven'):
+            lines.extend(['PIT completed with zero mutations to analyse on the assigned lines. '
+                          'Nothing is claimed as killed.', ''])
+        elif result.get('off_diff_only'):
             lines.extend(['No mutant of this module sits on a changed line: PIT generated '
                           f"{result['census']['count']} mutant(s) for these classes and the "
                           'changed-line restriction removed every one. Nothing is judged here, '
@@ -1751,9 +1756,9 @@ def write_changed_lines(path, index):
     return path
 
 
-def analysis_scope(root, module, sources, associations, restrict):
+def analysis_scope(root, module, sources, associations, restrict, target_sources=None):
     module_root = root / 'bundles' / DIRECTORIES[module]
-    targets, missing = resolve_targets(module_root, sources)
+    targets, missing = resolve_targets(module_root, sources if target_sources is None else target_sources)
     if missing:
         raise ValueError('No compiled classes for changed sources: ' + ', '.join(missing))
     if not targets:
@@ -1765,14 +1770,14 @@ def analysis_scope(root, module, sources, associations, restrict):
 
 
 def prepare_analysis(root, directory, module, sources, result, associations=None, index=None,
-                     restrict=False):
+                     restrict=False, target_sources=None):
     """The PIT command for one module.
 
     `restrict` is what the lane asks for: mutants on the changed lines of `index` only, with a
     census of what was removed (CONV-205). It is never implied, so a caller that wants the
     restriction states it and supplies the map.
     """
-    result.update(analysis_scope(root, module, sources, associations, restrict))
+    result.update(analysis_scope(root, module, sources, associations, restrict, target_sources))
     targets, tests = result['targets'], result['tests']
     if not tests:
         raise Unmapped('No test maps to any changed source; PIT has no baseline to collect')
@@ -2000,7 +2005,7 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
         index = changed_line_index(root / 'bundles' / DIRECTORIES[module], lines)
         result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
         command = prepare_analysis(root, directory, module, sources, result, associations, index,
-                                   restrict)
+                                   restrict, target_sources=list(lines) if restrict else None)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise subprocess.TimeoutExpired('PIT module execution share', seconds)
@@ -2019,6 +2024,26 @@ def analyze_module(root, output, module, sources, lines, deadline, seconds, asso
     return attach_evidence(result, directory, index, restrict)
 
 
+def pit_completed_without_mutants(log):
+    """PIT 1.30.2 names both ways a successful analysis can have zero mutations."""
+    prescan = skipped = False
+    statistics = []
+    try:
+        with log.open(encoding='utf-8', errors='replace') as lines:
+            for line in lines:
+                line = line.rstrip()
+                if line.endswith(' PIT >> INFO : Created 0 mutation test units in pre scan'):
+                    prescan = True
+                if line.endswith(' PIT >> INFO : Skipping coverage and analysis as no mutations found'):
+                    skipped = True
+                match = re.fullmatch(r'>> Generated (\d+) mutations Killed \d+ \(.*%\)', line)
+                if match:
+                    statistics.append(int(match[1]))
+    except OSError:
+        return False
+    return statistics == [0] or not statistics and prescan and skipped
+
+
 def attach_evidence(result, directory, index, restrict):
     """Read what one PIT run left in `directory` into its result: statuses, censuses, completion."""
     executed = result['executed']
@@ -2027,10 +2052,14 @@ def attach_evidence(result, directory, index, restrict):
     if restrict:
         attach_census(result, directory / CENSUS_FILE, index)
     attach_generated(result, directory / GENERATED_CENSUS_FILE)
+    result['_empty_proven'] = (empty_report and executed is True
+                               and pit_completed_without_mutants(directory / 'pitest.log'))
+    empty_explained = empty_report and (result['_empty_proven'] or
+                                        bool(result.get('census', {}).get('count')))
     value = ModuleEvidence(directory, result, result.get('targets', []), executed,
                            report_supplied=True,
                            report_valid=(result.pop('_report_valid', False)
-                                         or empty_report and bool(result.get('census', {}).get('count'))),
+                                         or empty_explained),
                            census_supplied=restrict, census_valid=True,
                            records=result.get('_mutants', []),
                            summaries=[result['census']] if restrict else [])
@@ -2039,7 +2068,7 @@ def attach_evidence(result, directory, index, restrict):
     result['completion_rejections'] = evidence.rejections
     for record in value.records:
         record['evidence'] = evidence
-    if empty_report and result.get('census', {}).get('count'):
+    if empty_explained:
         resolve_empty_scope(result, index, evidence)
     if evidence.rejections and result['state'] == 'complete':
         result.update(state='error', error=evidence.action)
@@ -2226,13 +2255,17 @@ def run(root, output, seconds, blocking, only=(), skip=()):
     return int(blocking and not clean)
 
 
-def divide(selected, changed, size=PART_LINES, limit=PART_LIMIT):
+def divide(selected, changed, size=None, limit=PART_LIMIT):
     """The parts of one mutation job: [{module: {source: lines}}] and the lines a part may hold.
 
     CONV-207: a module above `size` lines is dealt out over parts of its own, smaller modules are
     packed whole, and `size` grows only as far as `limit` parts require. A pure function of the
-    selection, because every job of the lane computes it for itself.
+    selection, because every job of the lane computes it for itself; so is the default of `size`,
+    the smallest number of lines any selected module allows.
     """
+    if size is None:
+        size = min((MODULE_PART_LINES.get(module, PART_LINES) for module in selected),
+                   default=PART_LINES)
     if size < 1 or limit < 1:
         raise ValueError('A part needs at least one line, and a job at least one part')
     lines = {module: [(source, number) for source in sorted(selected[module])
@@ -2243,7 +2276,14 @@ def divide(selected, changed, size=PART_LINES, limit=PART_LIMIT):
         for module, numbers in lines.items():
             if len(numbers) > size:
                 count = -(-len(numbers) // size)
-                divided.extend({module: numbers[part::count]} for part in range(count))
+                # Contiguous, balanced ranges keep classes together instead of instrumenting
+                # nearly the entire change for each round-robin share.
+                width, extra = divmod(len(numbers), count)
+                start = 0
+                for part in range(count):
+                    end = start + width + (part < extra)
+                    divided.append({module: numbers[start:end]})
+                    start = end
                 continue
             for part in packed:
                 if sum(map(len, part.values())) + len(numbers) <= size:
@@ -2254,11 +2294,22 @@ def divide(selected, changed, size=PART_LINES, limit=PART_LIMIT):
         if len(divided) + len(packed) <= limit:
             break
         size += 1
-    # Every source of the module stays in the part's map, with no line when another part has them
-    # all: its mutants are then attributed as they are in an undivided run.
-    return [{module: {source: [number for name, number in numbers if name == source]
-                      for source in sorted(selected[module])}
-             for module, numbers in part.items()} for part in divided + packed], size
+    parts = []
+    seen = set()
+    for division in divided + packed:
+        part = {}
+        for module, numbers in division.items():
+            sources = {}
+            for source, number in numbers:
+                sources.setdefault(source, []).append(number)
+            if module not in seen:
+                # Preserve the census of deletion-only sources, once per module.
+                sources.update((source, []) for source in sorted(selected[module])
+                               if not changed[module][source])
+                seen.add(module)
+            part[module] = sources
+        parts.append(part)
+    return parts, size
 
 
 def lane_selection(output, partition):
@@ -2344,17 +2395,19 @@ def read_part(root, directory, expected, part, selected, scopes):
             index = changed_line_index(root / 'bundles' / DIRECTORIES[module], part[module])
             result['changed_line_count'] = sum(len(numbers) for numbers in index.values())
             result['_part_lines'] = index
-            results.append(attach_evidence(result, directory / module, index, restrict=True))
+            result = attach_evidence(result, directory / module, index, restrict=True)
+            if record['state'] == 'complete' and result['state'] == 'complete':
+                if type(record.get('total')) is not int or record['total'] != result['total']:
+                    raise ValueError(f'{module}: report count differs from the completed part')
+            results.append(result)
         return results
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ValueError(f'the evidence of the part is unusable: {reason(error)}') from error
 
 
 def empty_part_violation(owner, parts):
-    """A missing report and a part with only filtered equivalents look alike. Fail both
-    when another part saw a mutant on a line assigned to the empty part (CONV-207).
-    """
-    if owner['_mutants'] or owner['_generated']:
+    """A part with assigned lines needs measured or generated evidence (CONV-207)."""
+    if owner['_mutants'] or owner['_generated'] or owner.get('_empty_proven'):
         return None
     for other in parts:
         if other is owner:
@@ -2364,6 +2417,8 @@ def empty_part_violation(owner, parts):
             if record['line'] in owner['_part_lines'].get(key, ()):
                 return (f"part {owner['part']} reported nothing for its lines "
                         f"({identity[0]}:{record['line']})")
+    if any(owner['_part_lines'].values()):
+        return f"part {owner['part']} reported nothing for its lines"
     return None
 
 
@@ -2379,10 +2434,11 @@ def unmeasured_mutants(root, results, changed):
         by_module.setdefault(result['module'], []).append(result)
     for module, parts in by_module.items():
         # PIT can filter equivalents after line selection. Only a removal recorded by every
-        # part of this module proves that the restriction itself left the mutant out.
-        removed = set(parts[0]['_census'])
-        for part in parts[1:]:
-            removed.intersection_update(part['_census'])
+        # part targeting the class proves that the restriction itself left the mutant out.
+        target_counts = Counter(target for part in parts for target in part['targets'])
+        census_counts = Counter(identity for part in parts for identity in part['_census'])
+        removed = {identity for identity, count in census_counts.items()
+                   if count == target_counts[identity[0]]}
         for part in parts:
             violation = empty_part_violation(part, parts)
             if violation:
@@ -2408,8 +2464,13 @@ def judge(root, output, evidence, blocking, only=(), skip=()):
     parts, size = divide(selected, changed)
     associations, association_errors = load_associations(root)
     associations = add_requirement_tests(associations, output)
-    scopes = {module: analysis_scope(root, module, sources, associations, True)
-              for module, sources in selected.items()}
+    expected_lines = Counter((module, source, line) for module, sources in selected.items()
+                             for source in sources for line in changed[module][source])
+    assigned_lines = Counter((module, source, line) for part in parts
+                             for module, sources in part.items()
+                             for source, lines in sources.items() for line in lines)
+    if assigned_lines != expected_lines:
+        raise ValueError('The division does not assign every changed line exactly once')
     directories = {path.name: path for path in evidence.iterdir()} if evidence.is_dir() else {}
     results, unusable = [], CompletionEvidence({'unfinished': COMPLETION_FACTS['unfinished']})
     for number, part in enumerate(parts, start=1):
@@ -2418,6 +2479,9 @@ def judge(root, output, evidence, blocking, only=(), skip=()):
         try:
             if name not in directories:
                 raise ValueError('it left no evidence')
+            scopes = {module: analysis_scope(root, module, selected[module], associations, True,
+                                             list(sources))
+                      for module, sources in part.items()}
             found = read_part(root, directories.pop(name), expected, part, selected, scopes)
         except ValueError as error:
             found = [{'module': module, 'sources': selected[module], 'state': 'error',
