@@ -123,24 +123,34 @@ public final class SessionCloseDuringLongChangeTest {
 
   /**
    * Clause 6: a load may read its input from another session, also of the document that it changes.
+   * Only a writer that commits by itself refuses the close of every session of its document.
    */
   @ParameterizedTest
   @CsvSource({"JSON,0", "JSON,1000000", "XML,0", "XML,1000000"})
   void aThreadInsideAChangeClosesWhatOthersOpenedButNotItsOwnWriter(final Format format, final int maxNodes) {
     commitBase(format);
-    try (ResourceSession<?, ?> session = open(format);
+    try (Database<?> other = format == Format.JSON
+        ? Databases.openJsonDatabase(PATHS.PATH1.getFile())
+        : Databases.openXmlDatabase(XmlTestHelper.PATHS.PATH2.getFile());
+        ResourceSession<?, ?> session = open(format);
         NodeTrx writer = maxNodes == 0
             ? session.beginNodeTrx()
             : session.beginNodeTrx(maxNodes)) {
       writer.runLocked(() -> {
         change(writer);
-        try (Database<?> other = format == Format.JSON
-            ? Databases.openJsonDatabase(PATHS.PATH1.getFile())
-            : Databases.openXmlDatabase(XmlTestHelper.PATHS.PATH2.getFile());
-            ResourceSession<?, ?> source = other.beginResourceSession(JsonTestHelper.RESOURCE);
-            NodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx()) {
+        final ResourceSession<?, ?> source = other.beginResourceSession(JsonTestHelper.RESOURCE);
+        try (NodeReadOnlyTrx reader = source.beginNodeReadOnlyTrx()) {
           assertEquals(1, reader.getRevisionNumber());
         }
+        if (maxNodes == 0) {
+          source.close();
+          other.close();
+        } else {
+          assertThrows(IllegalStateException.class, source::close);
+          assertThrows(IllegalStateException.class, other::close);
+        }
+        assertEquals(maxNodes == 0, source.isClosed());
+        assertEquals(maxNodes != 0, other.isOpen());
         assertThrows(IllegalStateException.class, writer::close);
         assertThrows(IllegalStateException.class, session::close);
         assertThrows(IllegalStateException.class, format == Format.JSON
