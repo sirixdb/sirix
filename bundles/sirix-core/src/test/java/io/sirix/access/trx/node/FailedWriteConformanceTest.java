@@ -483,6 +483,10 @@ final class FailedWriteConformanceTest {
       }
       try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
         final DerivedIndexMaintainer.Resource derived = shape.pausedDerived(session);
+        if (derived != null) {
+          // Finish startup maintenance before numbering the program's writes.
+          derived.drain();
+        }
         files.arm(0, Fault.REFUSED);
         final NodeTrx wtx = begin(session, program);
         work(shape, session, wtx, program, session.getMostRecentRevisionNumber());
@@ -615,6 +619,10 @@ final class FailedWriteConformanceTest {
         }
         try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
           final DerivedIndexMaintainer.Resource derived = shape.pausedDerived(session);
+          if (derived != null) {
+            // Match the reference frontier regardless of work completed before pause.
+            derived.drain();
+          }
           failOnce(session, derived, operation, fault);
           reads(session, "with the fault");
           files.free();
