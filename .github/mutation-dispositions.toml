@@ -3981,3 +3981,22 @@ A part of one endpoint therefore never uses it, and the original gives it the ob
 allocation. With >= for > such a part gets a Sums of its own that nothing writes or reads. The merged
 endpoints, sums and the stored part are the same; the mutant allocates one object of 8 * (1 + 3 * lanes)
 bytes more in a merge of a part with one endpoint."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.PrimitiveReturnsMutator"
+indexes = [507]
+description = "replaced int return with 0 for io/sirix/index/aggregate/TemporalAggregateParts::totals"
+kind = "equivalent"
+checked_at = "5f02f31afc18266aa0ee9c9b2cf1cc77bddca8f4"
+justification = """FMT-605: the line returns NO_ROW where the coordinate is not before the base of the coordinates
+and yet no endpoint is at or before it. The mutant returns 0, FULL_CHUNK, for which the caller
+(PointReader.totalsOrChunk) keeps the chunk, or copies a lent one, and opens the part. The opened part finds
+no endpoint at or before the coordinate either (Part.point: endpointsThrough is 0, nothing is added), so the
+answer is the same. The writer makes no part that takes this line: its base is its first endpoint
+(Builder: coordinateBase = coordinates[0] >>> shift), so the first field is 0 and is at or before every
+coordinate that is not before the base. Only bytes that no writer made reach it, and for them the mutant
+costs the copy of a chunk and nothing in the answer. The line above it, for a coordinate before the base,
+is the one that stored parts take; TemporalAggregatePointWorkBudgetTest pins that it copies nothing."""
