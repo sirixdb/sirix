@@ -1748,4 +1748,12 @@ tests = ["io.sirix.index.projection.ProjectionDefinitionTextTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixValidTimeScanExpr"
-tests = ["io.sirix.query.budget.TemporalAggregateSourceWorkBudgetTest"]
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexOptimizerRewriteTest", "io.sirix.query.function.jn.temporal.ValidTimeEmptySourceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.ValidTimeKeySequence"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexScanDifferentialTest", "io.sirix.query.function.jn.temporal.ValidTimeLazySliceTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.temporal.ValidTimeFilter"
+tests = ["io.sirix.query.function.jn.temporal.ValidTimeIndexScanDifferentialTest", "io.sirix.query.function.jn.temporal.ValidTimeLazySliceTest"]
