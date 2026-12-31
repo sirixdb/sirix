@@ -16,7 +16,13 @@ Each is one merge commit, in this order.
 | `d81e6c94e` | `claude/sirixdb-writer-faults-xetkco`, `579f1228a3` | Commit, locks and truncation (#1701, #1724, #1677) |
 | `a363c7f4a` | `claude/sirixdb-1-0-faults-ssyveq`, `57fc607921` | Queries, indexes and the memory of an import and of a removal |
 
-The writer branch got two more test classes after its merge; `8e5e40259` takes them, with its head `7f1250f090`.
+Two of the branches went on after their merge. These heads are in:
+
+| Merge | Branch and head | What it adds |
+|---|---|---|
+| `8e5e40259` | `claude/sirixdb-writer-faults-xetkco`, `7f1250f090` | Two test classes |
+| `199cb42a0` | the same, `d4b62079cb` | Tests, dispositions and counts of its last round |
+| `d0f412256` | `claude/sirixdb-1-0-faults-ssyveq`, `ccba3360e4` | `where` in the vectorized route (QRY-208), creation of an index in bounded memory (TXN-711), page lists of one revision (QRY-209) |
 
 ## Where two branches met
 
@@ -28,6 +34,8 @@ The writer branch got two more test classes after its merge; `8e5e40259` takes t
 | Lock of a bulk load (TXN-506, TXN-309) | `runBulkLoad` holds it for the whole load | The change that the first branch put around the two loaders: the same lock a second time |
 | Load of a revision root | The reader of the writer branch, through the cache; it names an unreadable page as #1726 asks | The older load |
 | Failure handler of the REST server (REST-209) | A pruned revision answers 410 and an unreadable page 500 | Nothing; each branch knew one of them |
+| Pages that a scan leaves out (QRY-209, TXN-404) | The lists of several revisions, bounded in number, of the query branch; as key the incarnation of the resource, of #1677 | The commit time as key: a caller can choose it. A resource made again with the same time answered 33 instead of 785 (`VectorizedAnswersAfterTruncateTest`). The one list for each field of #1677: queries of two revisions in turn scanned all pages each time |
+| Creation of a resource whose files cannot be forced, wait for a commit in progress | The tests of the writer branch | The repairs made here in the meantime |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
@@ -54,6 +62,8 @@ The writer branch got two more test classes after its merge; `8e5e40259` takes t
 - **Two tests asked for what the other side had changed.** `ReaderOpenWorkBudgetTest` expects the failure of a page as the cause of the named failure
   (FMT-248).
 
+- **A compiled query failed after its session had closed** (QRY-208). It may outlive the session it first ran on, as #1677 has it; the new question for arrays asked that session.
+  The executor takes the answer when it is made. `TruncatedHistoryQueryConformanceTest#aCompiledQueryOverAProjectionCanBeRepeated` failed.
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
@@ -148,9 +158,7 @@ What the methods of `io.sirix` execute in all threads, through `FILE_CHANNEL`; t
 
 ## Tests
 
-The mutation lane over every line that the joining itself wrote, 71 lines in `sirix-core` and `sirix-query`, finds 47 mutants; the tests kill all of them.
-
-The whole suites on the last commit are being repeated; their result comes with the next commit.
+The result of the whole suites on this state comes with the next commit.
 
 ## Commits of the older pull requests
 
@@ -178,6 +186,7 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | After `truncateTo` the transaction refuses every change and every commit until its rollback or close | `truncateTo` rolls back itself: one call less, but the cursor moves, which its documentation excludes, and a close or a coordinator that needs no new writer pays for one |
 | A second `truncateTo` needs no rollback in between | Refusing it as well is one rule more to explain, and `TransactionImpl` takes back several commits |
 | A close that discards changes does not make the transaction ready again; a move beside it may fail | Every move takes the lock of the transaction: two atomic operations for each step of a scan by a writer |
+| The key of a page list is the incarnation of the resource, not the commit time (QRY-209) | The time saves a field in the executor and gives a wrong answer where a caller chooses the times |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## Open
@@ -190,4 +199,7 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
   [JAPI-104](../spec/JAPI-java-api.md) say so now. A repair is a lock in every move or a commit by the thread of the owner.
 - **`JsonDBCollectionAutomaticNamesTest` for `jn:load`** fails now and then: the documents are registered in the order in which the loaders end. The base does the same.
 - **`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`** counts 5,320 bytes in some runs after other tests in the same JVM: 5 of 8 on the base, 1 of 8 here. The bound stays.
-- **Three model configurations did not run** for want of memory and time: `MC_overflow`, `MC_guards_record` and `MC_guards_hot_repaired` of the reader model. Their branch reports them.
+- **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
+- **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
+  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest` shows it in
+  some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function.
