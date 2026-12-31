@@ -181,7 +181,6 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         shape.requireCursorInSubtree(manager, revisions, nodeId)
 
         val withMetaData: String? = ctx.queryParam("withMetaData").getOrNull(0)
-        val prettyPrint = prettyPrints(ctx)
 
         val nextTopLevelNodes = shape.nextTopLevelNodes
         if (nextTopLevelNodes == null) {
@@ -220,7 +219,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
                 shape.maxChildren?.let { serializerBuilder.maxChildren(it) }
 
-                if (prettyPrint) {
+                if (prettyPrints(ctx)) {
                     serializerBuilder.prettyPrint()
                 }
 
@@ -255,10 +254,6 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             shape.maxLevel?.let { serializerBuilder.maxLevel(it) }
 
             shape.maxChildren?.let { serializerBuilder.maxChildren(it) }
-
-            if (prettyPrint) {
-                serializerBuilder.prettyPrint()
-            }
 
             shape.numberOfNodes?.let { serializerBuilder.numberOfNodes(it) }
 
