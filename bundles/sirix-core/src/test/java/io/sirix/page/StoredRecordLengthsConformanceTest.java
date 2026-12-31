@@ -111,7 +111,7 @@ final class StoredRecordLengthsConformanceTest {
         }
         BigInteger rest = wrong;
         while (rest.bitLength() > 7) {
-          payload.write(rest.intValue() & 0x7F | 0x80);
+          payload.write((rest.intValue() & 0x7F) | 0x80);
           rest = rest.shiftRight(7);
         }
         payload.write(rest.intValue());
@@ -212,7 +212,7 @@ final class StoredRecordLengthsConformanceTest {
   private static void varint(final ByteArrayOutputStream out, final long number) {
     long rest = number;
     while (rest > 0x7F) {
-      out.write((int) (rest & 0x7F | 0x80));
+      out.write((int) ((rest & 0x7F) | 0x80));
       rest >>>= 7;
     }
     out.write((int) rest);
@@ -222,7 +222,8 @@ final class StoredRecordLengthsConformanceTest {
   private static boolean intact(final Kind kind, final byte[] record) {
     final Reader reader = new Reader(record, 1 + kind.offsets() + record[kind.offsets()]);
     if (kind.keys()) {
-      return reader.keys() && reader.keys();
+      final boolean attributes = reader.keys();
+      return attributes && reader.keys();
     }
     if (reader.position >= record.length) {
       return false;
@@ -230,7 +231,7 @@ final class StoredRecordLengthsConformanceTest {
     final int first = record[reader.position++];
     if (kind.number()) {
       // FMT-219: 4 is an integer and 5 a decimal of any size, each with an unsigned length.
-      return first != 4 && first != 5 || reader.fits(reader.number());
+      return (first != 4 && first != 5) || reader.fits(reader.number());
     }
     return reader.fits(signed(reader.number()));
   }

@@ -160,14 +160,14 @@ final class StoredRecordLengths {
     if (form == VALUE) {
       // A flag, then the length as a zigzag number: an even one is not negative.
       if ((word & 0x8000) == 0) {
-        return (word & 0x100) == 0 && 2 + (int) (word >>> 9 & 0x3F) <= bytes;
+        return (word & 0x100) == 0 && 2 + ((int) (word >>> 9) & 0x3F) <= bytes;
       }
-      return (word & 0x80_0100) == 0 && 3 + (int) (word >>> 9 & 0x3F | word >>> 10 & 0x1FC0) <= bytes;
+      return (word & 0x80_0100) == 0 && 3 + (((int) (word >>> 9) & 0x3F) | ((int) (word >>> 10) & 0x1FC0)) <= bytes;
     }
     if (form == NUMBER) {
       final int tag = (int) word & 0xFF;
-      return tag != NumberTypeTag.BIG_INTEGER && tag != NumberTypeTag.BIG_DECIMAL
-          || (word & 0x8000) == 0 && 2 + (int) (word >>> 8 & 0x7F) <= bytes;
+      return (tag != NumberTypeTag.BIG_INTEGER && tag != NumberTypeTag.BIG_DECIMAL)
+          || ((word & 0x8000) == 0 && 2 + ((int) (word >>> 8) & 0x7F) <= bytes);
     }
     if (bytes > Long.BYTES) {
       return false;
@@ -176,7 +176,7 @@ final class StoredRecordLengths {
     final int unused = (Long.BYTES - bytes) << 3;
     final long keys = word << unused;
     return (word & 0x81) == 0 && keys >>> 56 == 0
-        && Long.bitCount(~keys & 0x8080_8080_8080_8080L & -1L << unused) == ((int) word >>> 1 & 0x3F) + 2;
+        && Long.bitCount(~keys & 0x8080_8080_8080_8080L & (-1L << unused)) == (((int) word >>> 1) & 0x3F) + 2;
   }
 
   /** The slot of a record by its rank. */
@@ -260,7 +260,7 @@ final class StoredRecordLengths {
       final long nodeKey) {
     final long lengthEnd = varintEnd(memory, offset, end, field, nodeKey);
     final long zigzag = varint(memory, offset, lengthEnd);
-    final long stored = zigzag >>> 1 ^ -(zigzag & 1);
+    final long stored = (zigzag >>> 1) ^ -(zigzag & 1);
     require(stored, end - lengthEnd, field, nodeKey);
     return stored;
   }
@@ -290,7 +290,7 @@ final class StoredRecordLengths {
     }
     long number = 0;
     for (long position = end - 1; position >= offset; position--) {
-      number = number << 7 | memory.get(ValueLayout.JAVA_BYTE, position) & 0x7F;
+      number = (number << 7) | (memory.get(ValueLayout.JAVA_BYTE, position) & 0x7F);
     }
     return number;
   }
