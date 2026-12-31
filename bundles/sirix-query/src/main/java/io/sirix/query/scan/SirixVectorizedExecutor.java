@@ -6336,8 +6336,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Whether the NAMED steps of {@code sourcePath} resolve to a path node in this revision's summary —
-   * the gate every serving entry point below opens with.
+   * Source admission gate: resolve named steps in this revision's summary, or check the document root
+   * kind for {@code /[]}.
    *
    * <p>
    * <b>Why serving must decline when they do not.</b> {@link #resolveTargetPathNodeKey} answers
@@ -6353,9 +6353,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *
    * <p>
    * Declining is always safe: every caller carries the generic pipeline as its fallback, and the
-   * generic pipeline reads the same binding. The root {@code /[]} source must also prove the
-   * document is an array. This cursor check is cached for the immutable revision; a live writer
-   * is checked on each call with its cursor restored.
+   * generic pipeline reads the same binding. The root {@code /[]} source must also prove the document
+   * is an array. This cursor check is cached for the immutable revision; a live writer is checked on
+   * each call with its cursor restored.
    */
   private boolean sourcePathIsPresent(final String[] sourcePath) {
     if (sourcePath != null && sourcePath.length == 1 && "[]".equals(sourcePath[0])) {
@@ -6365,7 +6365,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       byte presence = rootArrayPresence;
       if (presence == 0) {
         try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-          presence = (byte) (documentRootIsArray(rtx) ? 2 : 1);
+          presence = (byte) (documentRootIsArray(rtx)
+              ? 2
+              : 1);
           rootArrayPresence = presence;
         }
       }

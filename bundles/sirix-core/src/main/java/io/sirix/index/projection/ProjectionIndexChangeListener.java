@@ -1381,11 +1381,12 @@ public final class ProjectionIndexChangeListener implements PathNodeKeyChangeLis
   }
 
   /**
-   * Cheap pre-filter for {@link #onChangeDuringBulkLoad}: whether this notification could possibly
-   * announce a new record root. Two facts do the work — a record root's notification carries the
-   * record set's own path class (the enclosing one, which for an array element IS the array's), and
-   * when the declared root path ends in an array step the record roots are array ELEMENTS, which the
-   * fused {@code OBJECT_NAMED_*} kinds never are.
+   * Cheap path-class pre-filter for {@link #onChangeDuringBulkLoad}. The caller also admits ARRAY
+   * notifications for array-element roots: a nested array can be a row despite carrying its own path
+   * class. For other kinds, two facts do the work — a record root's notification carries the record
+   * set's own path class (the enclosing one, which for an array element IS the array's), and when the
+   * declared root path ends in an array step the record roots are array ELEMENTS, which the fused
+   * {@code OBJECT_NAMED_*} kinds never are.
    *
    * <p>
    * A pathNodeKey of zero or less carries no provenance (kinds without a path class) and is never

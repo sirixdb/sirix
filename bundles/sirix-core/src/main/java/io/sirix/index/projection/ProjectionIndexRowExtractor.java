@@ -53,9 +53,12 @@ public final class ProjectionIndexRowExtractor {
 
   /**
    * Flattened (pathNodeKey → column) pairs for the declared fields. A field path resolving to
-   * MULTIPLE pathNodeKeys (same shape under different roots) contributes one pair per PCR —
+   * MULTIPLE pathNodeKeys (same shape under different roots) contributes one pair per eligible PCR —
    * {@link #nextFieldMapping(long, long[], int)} matches all of them. A field whose path resolves to
    * nothing contributes no pair: such records carry only {@code present == false} for that column.
+   * For array-element roots, eligibility follows TXN-914 in
+   * {@code spec/TXN-transactions-durability.md}; {@link #underArrayElement} filters descendant PCRs
+   * during mapping refresh rather than during each row's extraction.
    *
    * <p>
    * Non-final because an INCREMENTAL (load-time) build resolves them against a path summary that is
