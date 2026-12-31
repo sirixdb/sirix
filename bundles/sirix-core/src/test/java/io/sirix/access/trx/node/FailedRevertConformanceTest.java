@@ -19,6 +19,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -135,6 +136,8 @@ final class FailedRevertConformanceTest {
       assertThrows(Throwable.class, () -> FaultedStore.insert(writer, 98), when);
       assertThrows(RuntimeException.class, writer::commit, when);
       assertEquals(NEWEST, session.getMostRecentRevisionNumber(), when);
+      assertTrue(Files.exists(((InternalResourceSession<?, ?>) session).getCommitFile()),
+          () -> when + ": the next writer has to look for what this one left in the files");
       then.run(session, writer);
       assertHistory(session, contents, when);
     }

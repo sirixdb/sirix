@@ -17,7 +17,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 
@@ -36,8 +36,8 @@ final class ReaderCacheIdentityTest {
   }
 
   @ParameterizedTest
-  @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
-  void aBoundReaderNamesTheHistoryItIsBoundTo(final StorageType type) throws Exception {
+  @CsvSource({"FILE_CHANNEL, false", "FILE_CHANNEL, true", "MEMORY_MAPPED, false", "MEMORY_MAPPED, true"})
+  void aBoundReaderNamesTheHistoryItIsBoundTo(final StorageType type, final boolean ofAWriter) throws Exception {
     final Path store = root.toRealPath().resolve("db");
     FaultedStore.create(store, Flavor.JSON, type);
     try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
@@ -46,7 +46,9 @@ final class ReaderCacheIdentityTest {
       final long databaseId = configuration.getDatabaseId();
       final long identity = configuration.getCacheIdentity();
       final IOStorage storage = type.getInstance(configuration);
-      try (final Reader reader = storage.createReader()) {
+      try (final Reader reader = ofAWriter
+          ? storage.createWriter()
+          : storage.createReader()) {
         assertNames(databaseId, identity, reader, configuration);
 
         reader.bindCacheIdentity(databaseId + 1, identity + 1);
