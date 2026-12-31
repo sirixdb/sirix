@@ -870,6 +870,154 @@ final class TemporalAggregatePartFormatConformanceTest {
   }
 
   /**
+   * A read of totals answers for the lanes it was asked what a read of every lane answers, in parts
+   * of 16 lanes, the most a declaration has, and of 9, without extrema: the lengths of their later
+   * numbers lie behind the first word of lengths. The store copies its first chunk or lends it.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void totalsOfSomeOfManyLanesAreThoseOfTheWholeAnswer() {
+    for (final int[] shape : new int[][] {{16, 8}, {9, 20}}) {
+      final int count = shape[0];
+      final List<Lane> lanes = new ArrayList<>();
+      for (int lane = 0; lane < count; lane++) {
+        lanes.add(new Lane(lane % 3 != 2, false));
+      }
+      final TemporalAggregateParts parts = parts(20, lanes);
+      final TemporalAggregateParts.Builder builder = parts.builder();
+      final List<Change> changes = new ArrayList<>();
+      for (int row = 0; row < shape[1]; row++) {
+        final long[] values = new long[count];
+        final List<Long> given = new ArrayList<>();
+        long present = 0;
+        for (int lane = 0; lane < count; lane++) {
+          if ((row + lane) % 5 != 0) {
+            values[lane] = (long) (row - 3) << 3 * (lane % 16);
+            present |= 1L << lane;
+          }
+          given.add((row + lane) % 5 != 0
+              ? values[lane]
+              : null);
+        }
+        builder.add(row * 1_000L + row % 3, 1_000_000 - row * 7L, values, present, 1);
+        changes.add(new Change(row * 1_000L + row % 3, 1_000_000 - row * 7L, given, 1));
+      }
+      final byte[] part = builder.encode(true);
+      assertTrue(part.length < TemporalAggregateParts.CHUNK_BYTES, part.length + " bytes: one chunk, which is lent");
+      final long[] ids = {1};
+      final long all = (1L << count) - 1;
+      for (final long point : new long[] {0, 999, 1_000, 2_002, 7_001, 500_000, 999_951, 999_986, 1_000_000}) {
+        final AggregateSummary whole = parts.point(store(part), ids, point);
+        assertTotals(whole, changes, lanes, point);
+        for (int lane = -1; lane < count; lane++) {
+          final long one = lane < 0
+              ? 0
+              : 1L << lane;
+          for (final long[] asked : new long[][] {{one, 0}, {0, one}, {one, one}, {all & ~one, one},
+              {one, all & ~one}}) {
+            final Lending lender = lending(part);
+            final AggregateSummary lent = parts.point(lender, ids, point, null, asked[0], asked[1], 0);
+            assertEquals(1, lender.lent(), "a read of totals borrows the first chunk");
+            final AggregateSummary copied = parts.point(store(part), ids, point, null, asked[0], asked[1], 0);
+            for (final AggregateSummary answer : List.of(lent, copied)) {
+              final String where =
+                  count + " lanes, point " + point + ", lane " + lane + " of " + Arrays.toString(asked);
+              assertEquals(whole.count(), answer.count(), where);
+              for (int each = 0; each < count; each++) {
+                final boolean sum = (asked[1] >> each & 1) != 0;
+                assertEquals((asked[0] >> each & 1) != 0 || sum
+                    ? whole.present(each)
+                    : 0, answer.present(each), where + " present " + each);
+                assertEquals(sum
+                    ? whole.sum(each)
+                    : BigInteger.ZERO, answer.sum(each), where + " sum " + each);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The numbers of the vectors start behind the totals of the lanes. Here they start at the
+   * seventeenth number of the part, the first whose length lies behind the first word of lengths: in
+   * a tree and in a part of candidates.
+   */
+  @Test
+  @Verifies("FMT-601")
+  void theNumbersOfTheVectorsStartBehindTheFirstWordOfLengths() {
+    for (final List<Lane> lanes : List.of(List.of(ALL, ALL, ALL, EXTREMA, EXTREMA),
+        List.of(ALL, ALL, ALL, ALL, EXTREMA))) {
+      final TemporalAggregateParts parts = parts(12, lanes);
+      final List<Change> changes = new ArrayList<>();
+      for (int row = 0; row < 6; row++) {
+        final List<Long> values = new ArrayList<>();
+        for (int lane = 0; lane < 5; lane++) {
+          values.add((row + lane) % 4 == 0
+              ? null
+              : (row - 2L) * (1_000 + lane) + 70_000);
+        }
+        changes.add(new Change(row * 100L + 5, 4_000 - row * 9L, values, 1));
+      }
+      for (final boolean checkpoint : new boolean[] {true, false}) {
+        final TemporalAggregateParts.Builder builder = parts.builder();
+        for (final Change change : changes) {
+          final long[] values = new long[5];
+          long present = 0;
+          for (int lane = 0; lane < 5; lane++) {
+            if (change.values().get(lane) != null) {
+              values[lane] = change.values().get(lane);
+              present |= 1L << lane;
+            }
+          }
+          builder.add(change.from(), change.to(), values, present, 1);
+        }
+        final byte[] part = builder.encode(checkpoint);
+        assertEquals(HexFormat.of().formatHex(TemporalAggregatePartImage.of(12, lanes, changes, checkpoint).encode()),
+            HexFormat.of().formatHex(part));
+        for (long point = 0; point < 1L << 12; point += 13) {
+          assertAnswer(parts, new byte[][] {part}, changes, lanes, point);
+        }
+      }
+    }
+  }
+
+  /**
+   * What a read was not asked it does not read, and so it adds nothing for that lane: not what the
+   * read before it left in the reader either. Here that is a number of present values which two
+   * parts would add up to more than 64 bits hold.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aReadOfTotalsAddsNothingOfTheReadBeforeToALaneItWasNotAsked() {
+    final List<Lane> lanes = List.of(SUM, SUM);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final TemporalAggregatePartImage image = new TemporalAggregatePartImage(8, lanes);
+    image.endpoints.add(0L);
+    image.counts.add(1L << 62);
+    for (int lane = 0; lane < 2; lane++) {
+      image.missing.get(lane).add(0L);
+      image.sums.get(lane).add(BigInteger.ZERO);
+    }
+    final byte[] large = image.encode();
+    final TemporalAggregateParts.Builder builder = parts.builder();
+    builder.add(10, 20, new long[] {7, 9}, 0b11, 1);
+    final byte[] small = builder.encode(true);
+    for (final TemporalAggregateParts.Store store : List.of(store(large, small, small),
+        lending(large, small, small))) {
+      final TemporalAggregateParts.PointReader reader = parts.reader(store);
+      assertEquals(1L << 62, reader.point(new long[] {1}, 15, null, 0b01, 0b01, 0).present(0));
+      final AggregateSummary answer = reader.point(new long[] {2, 3}, 15, null, 0b10, 0b10, 0);
+      assertEquals(2, answer.count());
+      assertEquals(0, answer.present(0), "the first lane was not asked");
+      assertEquals(BigInteger.ZERO, answer.sum(0));
+      assertEquals(2, answer.present(1));
+      assertEquals(BigInteger.valueOf(18), answer.sum(1));
+    }
+  }
+
+  /**
    * What is asked of a lane is answered as in the answer for every lane, and what is not asked as for
    * a lane without records, over a checkpoint, a delta of candidates and a tail.
    */
