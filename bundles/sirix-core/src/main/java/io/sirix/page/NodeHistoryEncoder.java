@@ -622,8 +622,19 @@ final class NodeHistoryEncoder {
     sink.write(encoded, 0, lanes.length);
     if (overflows > 0) {
       Utils.putVarLong(sink, overflows);
-      final int form = OverflowReferences.form(references.values());
+      long frameBits = 0;
+      boolean hasHash = false;
+      for (final Long key : references.keySet()) {
+        if (says[StorageEngineReader.recordPageOffset(key)] == OVERFLOW) {
+          final PageReference reference = references.get(key);
+          frameBits |= OverflowReferences.frameNumber(reference.getKey());
+          hasHash |= reference.hasHash();
+        }
+      }
+      final int form = hasHash ? SerializationType.HASH_FORM_CRC32C : SerializationType.HASH_FORM_NONE;
+      final int width = OverflowReferences.keyWidth(frameBits);
       sink.writeByte((byte) form);
+      sink.writeByte((byte) width);
       for (int slot = 0; slot < says.length; slot++) {
         if (says[slot] == OVERFLOW) {
           sink.writeShort((short) slot);
@@ -631,7 +642,8 @@ final class NodeHistoryEncoder {
       }
       for (int slot = 0; slot < says.length; slot++) {
         if (says[slot] == OVERFLOW) {
-          sink.writeLong(references.get((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot).getKey());
+          OverflowReferences.writeKey(sink, width,
+              references.get((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot).getKey());
         }
       }
       for (int slot = 0; slot < says.length; slot++) {

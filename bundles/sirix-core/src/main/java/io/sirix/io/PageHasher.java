@@ -2,6 +2,7 @@ package io.sirix.io;
 
 import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
+import java.util.zip.CRC32C;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -12,13 +13,13 @@ import org.jspecify.annotations.Nullable;
  * <ul>
  * <li><b>Zero allocation in hot paths:</b> Use {@code long}-based methods for verification</li>
  * <li><b>Zero-copy:</b> Native memory segments are hashed directly via address</li>
- * <li><b>No ByteBuffer:</b> Direct bit manipulation for conversions</li>
+ * <li><b>Reuse buffers:</b> Checked direct-buffer access and primitive checksums</li>
  * <li><b>Primitive comparison:</b> Long equality instead of Arrays.equals()</li>
  * </ul>
  * </p>
  * 
  * <p>
- * Default algorithm: XXH3 (~15 GB/s throughput)
+ * Default algorithm: XXH3 (~15 GB/s throughput). Record overflow checksums use CRC32C.
  * </p>
  */
 public final class PageHasher {
@@ -90,6 +91,36 @@ public final class PageHasher {
    */
   public static long computeLong(MemorySegment segment, HashAlgorithm hashAlgorithm) {
     return hashAlgorithm.computeHashLong(segment);
+  }
+
+  private static final class OverflowChecksum {
+    static final ThreadLocal<CRC32C> INSTANCE = ThreadLocal.withInitial(CRC32C::new);
+  }
+
+  /** Compute CRC32C of the stored bytes of a record overflow page. */
+  public static long computeOverflowChecksum(final byte[] bytes) {
+    final CRC32C checksum = OverflowChecksum.INSTANCE.get();
+    checksum.reset();
+    checksum.update(bytes, 0, bytes.length);
+    return checksum.getValue();
+  }
+
+  /** Compute CRC32C using the JVM intrinsic while preserving the caller's buffer position. */
+  public static long computeOverflowChecksum(final ByteBuffer buffer) {
+    final CRC32C checksum = OverflowChecksum.INSTANCE.get();
+    checksum.reset();
+    final int position = buffer.position();
+    try {
+      checksum.update(buffer);
+      return checksum.getValue();
+    } finally {
+      buffer.position(position);
+    }
+  }
+
+  /** The JDK checksum pins a scoped direct buffer for the duration of its intrinsic. */
+  public static long computeOverflowChecksum(final MemorySegment segment) {
+    return computeOverflowChecksum(segment.asByteBuffer());
   }
 
   private static final class DirectChecksum {

@@ -67,8 +67,9 @@ final class NodeHistoryImage {
   long overflowCount;
   int[] overflowSlots = {};
   int overflowForm;
+  int overflowWidth;
   long[] overflowKeys = {};
-  /** With form 1 the checksum of every overflow page. */
+  /** With form 4 the checksum of every overflow page. */
   long[] overflowHashes = {};
 
   /** The 1-based number of the varint to write with one needless byte, or 0. */
@@ -152,6 +153,7 @@ final class NodeHistoryImage {
     image.overflowCount = overflow.size();
     image.overflowSlots = overflow.keySet().stream().mapToInt(Integer::intValue).toArray();
     image.overflowKeys = overflow.values().stream().mapToLong(Long::longValue).toArray();
+    image.overflowWidth = Math.max(1, (bits(overflow.values().stream().mapToLong(key -> key / 8).max().orElse(0)) + 7) / 8);
     return image;
   }
 
@@ -384,14 +386,15 @@ final class NodeHistoryImage {
     if ((flags & FLAG_OVERFLOW) != 0) {
       varint(out, overflowCount);
       out.write(overflowForm);
+      out.write(overflowWidth);
       for (final int slot : overflowSlots) {
         littleEndian(out, slot, 2);
       }
       for (final long key : overflowKeys) {
-        littleEndian(out, key, 8);
+        littleEndian(out, key / 8, overflowWidth);
       }
       for (final long hash : overflowHashes) {
-        littleEndian(out, Long.reverseBytes(hash), 8);
+        littleEndian(out, Integer.reverseBytes((int) hash), 4);
       }
     }
     return out.toByteArray();

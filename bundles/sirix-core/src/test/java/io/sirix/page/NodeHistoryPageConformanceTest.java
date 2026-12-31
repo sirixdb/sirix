@@ -128,8 +128,8 @@ final class NodeHistoryPageConformanceTest {
       + "01" + "00 02 03 ff 01 02 e8" // starts
       + "0c" // long ends 0 3 in 2 bits: 11 00
       + "0b 01 00" // 11 revisions from 1 on, one block of width 0
-      + "02 01 0500 e703" // overflow pages of slots 5 and 999, with checksums
-      + "0040000000000000 0100000000000000" + "0102030405060708 fffffffffffffffe";
+      + "02 04 02 0500 e703" // overflow pages of slots 5 and 999, with checksums
+      + "0008 0100" + "01020304 fffffffe";
 
   private static String hex(final String spaced) {
     return spaced.replace(" ", "");
@@ -172,10 +172,10 @@ final class NodeHistoryPageConformanceTest {
       assertSays(entries, read);
       assertEquals(2, read.getReferencesMap().size());
       assertEquals(0x4000, read.getPageReference(SLOTS + 5).getKey());
-      assertEquals(1, read.getPageReference(SLOTS + 999).getKey());
+      assertEquals(8, read.getPageReference(SLOTS + 999).getKey());
       assertTrue(read.getPageReference(SLOTS + 5).hasHash());
-      assertEquals(0x0102030405060708L, read.getPageReference(SLOTS + 5).getHashAsLong());
-      assertEquals(-2, read.getPageReference(SLOTS + 999).getHashAsLong());
+      assertEquals(0x01020304L, read.getPageReference(SLOTS + 5).getHashAsLong());
+      assertEquals(0xFFFF_FFFEL, read.getPageReference(SLOTS + 999).getHashAsLong());
     } finally {
       read.close();
     }
@@ -307,9 +307,9 @@ final class NodeHistoryPageConformanceTest {
       write(config, page);
       final Map<Long, PageReference> references = page.getReferencesMap();
       assertEquals(1, references.size());
-      references.get(SLOTS + 900L).setKey(4711);
+      references.get(SLOTS + 900L).setKey(4712);
 
-      final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4711L));
+      final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4712L));
       entries[900] = null;
       final byte[] image = write(config, page);
       assertArrayEquals(NodeHistoryImage.of(1, 7, 0, entries, overflow).bytes(), image,
@@ -317,7 +317,7 @@ final class NodeHistoryPageConformanceTest {
       final KeyValueLeafPage read = read(config, image);
       try {
         assertSays(entries, read);
-        assertEquals(4711, read.getPageReference(SLOTS + 900L).getKey());
+        assertEquals(4712, read.getPageReference(SLOTS + 900L).getKey());
       } finally {
         read.close();
       }
@@ -334,18 +334,43 @@ final class NodeHistoryPageConformanceTest {
     final KeyValueLeafPage page = workingPage(UNSALTED, 1, 7, entries, false);
     try {
       write(UNSALTED, page); // moves both lists to overflow pages, which are not written yet
-      page.getReferencesMap().get(SLOTS + 900L).setKey(4711);
-      page.getReferencesMap().get(SLOTS + 900L).setHash(0x0102030405060708L);
-      page.getReferencesMap().get(SLOTS + 901L).setKey(4712);
+      page.getReferencesMap().get(SLOTS + 900L).setKey(4712);
+      page.getReferencesMap().get(SLOTS + 900L).setOverflowHash(0x01020304L);
+      page.getReferencesMap().get(SLOTS + 901L).setKey(4720);
       assertThrows(IllegalStateException.class, () -> write(UNSALTED, page), "only one of two has a checksum");
-      page.getReferencesMap().get(SLOTS + 901L).setHash(0L);
+      page.getReferencesMap().get(SLOTS + 901L).setOverflowHash(0L);
       final NodeHistoryImage expected =
-          NodeHistoryImage.of(1, 7, 0, new Object[SLOTS], new TreeMap<>(Map.of(900, 4711L, 901, 4712L)));
-      expected.overflowForm = 1;
-      expected.overflowHashes = new long[] {0x0102030405060708L, 0};
+          NodeHistoryImage.of(1, 7, 0, new Object[SLOTS], new TreeMap<>(Map.of(900, 4712L, 901, 4720L)));
+      expected.overflowForm = 4;
+      expected.overflowHashes = new long[] {0x01020304L, 0};
       assertArrayEquals(expected.bytes(), write(UNSALTED, page));
     } finally {
       page.close();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2, 3, 4, 5, 6, 7, 8})
+  void frameNumberWidthIsTheSmallestForEveryBoundary(final int width) {
+    final long smallest = 1L << ((width - 1) * 8);
+    final long largest = width == 8 ? Long.MAX_VALUE / 8 : (1L << (width * 8)) - 1;
+    for (final long number : new long[] {smallest, largest}) {
+      final long key = number * 8;
+      try (KeyValueLeafPage page = workingPage(UNSALTED, 1, 7)) {
+        page.setPageReference(SLOTS + 5L, new PageReference().setKey(8));
+        page.setPageReference(SLOTS + 900L, new PageReference().setKey(key));
+        final NodeHistoryImage expected = NodeHistoryImage.of(1, 7, 0, new Object[SLOTS],
+            new TreeMap<>(Map.of(5, 8L, 900, key)));
+        assertEquals(width, expected.overflowWidth);
+        final byte[] image = write(UNSALTED, page);
+        assertArrayEquals(expected.bytes(), image);
+        for (final KeyValueLeafPage read : List.of(read(UNSALTED, image), readFromArray(UNSALTED, image))) {
+          try (read) {
+            assertEquals(8, read.getPageReference(SLOTS + 5L).getKey());
+            assertEquals(key, read.getPageReference(SLOTS + 900L).getKey());
+          }
+        }
+      }
     }
   }
 
@@ -515,11 +540,11 @@ final class NodeHistoryPageConformanceTest {
       final long salt = saltOf(page);
       assertNotEquals(0, salt);
 
-      page.getReferencesMap().get(SLOTS + 900L).setKey(4711);
+      page.getReferencesMap().get(SLOTS + 900L).setKey(4712);
       final byte[] image = write(salted, page);
       assertNotNull(page.getCompressedSegment(), "the final bytes are kept for the write that follows");
       entries[900] = null;
-      final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4711L));
+      final SortedMap<Integer, Long> overflow = new TreeMap<>(Map.of(900, 4712L));
       assertArrayEquals(NodeHistoryImage.of(1, 7, salt, entries, overflow).bytes(), image,
           "the page keeps the salt it drew first");
       assertArrayEquals(image, write(salted, page));
@@ -614,7 +639,7 @@ final class NodeHistoryPageConformanceTest {
     final Object[] newer = largeLists(100, 200);
     newer[6] = list(3, 4);
     final KeyValueLeafPage olderPage =
-        read(config, NodeHistoryImage.of(pageKey, 7, 0, older, new TreeMap<>(Map.of(6, 98L))).bytes());
+        read(config, NodeHistoryImage.of(pageKey, 7, 0, older, new TreeMap<>(Map.of(6, 96L))).bytes());
     final Object[] expected = older.clone();
     System.arraycopy(newer, 100, expected, 100, 200);
     expected[6] = newer[6];
@@ -630,12 +655,12 @@ final class NodeHistoryPageConformanceTest {
                 : null;
           }
           final KeyValueLeafPage newerPage =
-              read(config, NodeHistoryImage.of(pageKey, 8, 0, newer, new TreeMap<>(Map.of(5, 99L))).bytes());
+              read(config, NodeHistoryImage.of(pageKey, 8, 0, newer, new TreeMap<>(Map.of(5, 104L))).bytes());
           final KeyValueLeafPage merged = KeyValueLeafPage.mergeNodeHistory(List.of(newerPage, olderPage), 9);
           newerPage.close();
           try {
             assertFalse(merged.holdsNodeHistoryRuns(), "fixture: the lanes exceed the largest frame");
-            assertEquals(99, merged.getPageReference(pageKey * SLOTS + 5).getKey(), "the newer overflow page wins");
+            assertEquals(104, merged.getPageReference(pageKey * SLOTS + 5).getKey(), "the newer overflow page wins");
             assertSlottedPageSays(config, expected, merged);
           } finally {
             merged.close();

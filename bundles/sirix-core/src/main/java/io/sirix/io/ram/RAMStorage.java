@@ -16,6 +16,7 @@ import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesOut;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.OverflowPage;
 import io.sirix.page.PagePersister;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
@@ -168,9 +169,9 @@ public final class RAMStorage implements IOStorage {
    * The committed state of one resource.
    *
    * <p>
-   * Page keys are dense and increase monotonically, so payloads sit in a growable array indexed by
-   * slot (key minus {@link IOStorage#DATA_REGION_START}). There is a single writer per resource (the
-   * resource's write lock); readers run concurrently. A slot is written once with release semantics
+   * Page keys are dense aligned offsets and increase monotonically, so payloads sit in a growable
+   * array indexed by slot (the key minus {@link IOStorage#DATA_REGION_START}, divided by frame
+   * alignment). There is a single writer per resource (the resource's write lock); readers run concurrently. A slot is written once with release semantics
    * before the key can be published to any reader (the commit publishes the uber page only
    * afterwards), and the arrays are replaced, never shrunk in place, so a reader holding an older
    * array still finds every slot it may ask for.
@@ -192,9 +193,9 @@ public final class RAMStorage implements IOStorage {
     final RevisionIndexHolder revisionIndexHolder = new RevisionIndexHolder();
 
     /**
-     * Page payloads by slot. A page's key is {@link IOStorage#DATA_REGION_START} plus its slot, as a
-     * file offset would be: keys never collide with the uber-page beacon offsets, which the storage
-     * engine reads through {@link Reader#read} like any other page.
+     * Page payloads by slot. A page's key is {@link IOStorage#DATA_REGION_START} plus its slot times
+     * {@link Writer#PAGE_FRAGMENT_BYTE_ALIGN}, as a file offset would be: keys never collide with the
+     * uber-page beacon offsets, which the storage engine reads through {@link Reader#read} like any other page.
      */
     // Acquire/release slots, locked array replacement; avoid atomic-array indirection.
     @SuppressWarnings("java:S3077")
@@ -236,13 +237,14 @@ public final class RAMStorage implements IOStorage {
       }
       PAYLOADS.setRelease(current, slot, payload);
       nextSlot = slot + 1;
-      return IOStorage.DATA_REGION_START + slot;
+      return IOStorage.DATA_REGION_START + (long) slot * Writer.PAGE_FRAGMENT_BYTE_ALIGN;
     }
 
     byte[] payload(final long key) {
       final byte[][] current = payloads;
-      final long slot = key - IOStorage.DATA_REGION_START;
-      final byte[] payload = slot >= 0 && slot < current.length
+      final long offset = key - IOStorage.DATA_REGION_START;
+      final long slot = offset / Writer.PAGE_FRAGMENT_BYTE_ALIGN;
+      final byte[] payload = offset >= 0 && (offset & (Writer.PAGE_FRAGMENT_BYTE_ALIGN - 1)) == 0 && slot < current.length
           ? (byte[]) PAYLOADS.getAcquire(current, (int) slot)
           : null;
       if (payload == null) {
@@ -381,11 +383,16 @@ public final class RAMStorage implements IOStorage {
     @Override
     public Writer write(final ResourceConfiguration resourceConfiguration, final PageReference pageReference,
         final Page page, final BytesOut<?> bufferedBytes) {
+      if (pageReference.usesOverflowChecksum() && !(page instanceof OverflowPage)) {
+        throw new IllegalStateException("Only record overflow pages may use CRC32C");
+      }
       final byte[] payload = serialize(resourceConfiguration, page);
-      final long pageHash = PageHasher.computeLong(payload);
+      final long pageHash = pageReference.usesOverflowChecksum()
+          ? PageHasher.computeOverflowChecksum(payload)
+          : PageHasher.computeLong(payload);
       final long key = store.append(payload);
       pageReference.setKey(key);
-      pageReference.setHash(pageHash);
+      pageReference.setWrittenHash(pageHash);
       if (page instanceof RevisionRootPage revisionRootPage) {
         final long timestamp = revisionRootPage.getRevisionTimestampMicros();
         store.stageRevision(revisionRootPage.getRevision(), new RevisionRecord(key, timestamp, pageHash));
