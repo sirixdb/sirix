@@ -277,6 +277,50 @@ exactly. If any value that contributes to a `sum` is a double, the query MUST be
 refused (N2), because the interpreter's sum of doubles depends on order. An empty selection MUST
 give `xs:integer` 0 for `sum` and `count` (N3).
 
+### QRY-206 — A grouping answers for any number of groups
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** sirix `ScanResult.GroupByResult`, `SirixVectorizedExecutor` `parallelGroupByCount`, `typedGroupKeyCounts`, `encodeTypedGroupKey`, `requireDenseGroupField`; `SirixTranslator` `withGenericCall`
+- **Verified by:** `GroupByManyValuesTest` (4,095 to 9,000 values, texts with a common beginning, compressed texts, distinct counts, joins, several fields), `GroupingAndMembershipPropertyTest` (random documents and revisions, all versioning types, against the interpreter), `MembershipBehindAggregatesTest`, `TypedGroupByDifferentialTest`; allocation: `GroupTableAllocationBudgetTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Groupings whose numeric keys the interpreter merges depending on their order (integers beside integral doubles from 2^53 on, decimals that collide with the double of another key, a stored -0.0) still end in an error of the route and not in the interpreter's answer, as `TypedGroupByDifferentialTest` fixes it. The result caches of an executor keep whole group results as long as the executor lives.
+
+A `group by` and a count of distinct values MUST end and MUST give the interpreter's rows for any number of
+distinct values that memory holds, in any number of group fields, for texts that share a beginning of any
+length and for texts a resource stores compressed. The key of a group is the text of the field, never its
+stored form.
+
+- A group key that is an array or an object, whatever it holds, MUST raise the interpreter's error. Its first
+  element is not the value of the field.
+- A record without a group field belongs to the group of the missing value. When the route cannot find those
+  records, it MUST refuse, and the interpreter answers.
+- The table of the groups MUST grow with the number of groups and not with the number of records. Counting a
+  record of an existing group allocates nothing. A new group allocates its text; a table of the text groups has
+  12 bytes per slot, doubles, and is never filled above three quarters.
+
+| groups of an 8-byte text | allocated by one worker's table | per group |
+|---|---|---|
+| 3,000 | 121,216 bytes | 40 |
+| 9,000 | 560,192 bytes | 62 |
+| 200,000 | 17,334,048 bytes | 86 |
+| one more record of an existing group | 0 bytes | — |
+
+### QRY-207 — A membership test decides alike in front of every result
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** sirix `SirixVectorizedExecutor` `loadFields`, `loadFieldsTypedGroups`, `loadArrayElements`, `arrayContainsAt`, `evalCompiled`, `CompiledPredicate.requireDecided`; `SirixTranslator` `withGenericCall`
+- **Verified by:** `MembershipBehindAggregatesTest` (sum, avg, min, max, both counts, groupings by one and two fields; elements that are no strings), `GroupingAndMembershipPropertyTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** The other comparisons of the route (`$r.f eq "x"`, `$r.f gt 1`) still read a value of another type as missing, where the interpreter raises an error (`XPTY0004`, `FOTY0012`), and `where $r.f` selects only `true`, where the interpreter takes the effective boolean value of a number or a text (QRY-201). A maintainer decides whether queries that answer today shall raise that error.
+
+`some $g in $r.f[] satisfies $g eq "L"` MUST select the same records for `count`, `sum`, `avg`, `min`, `max`
+and `group by`, and these MUST be the records the interpreter selects.
+
+- An array that is missing or empty, and a `null` in it, match nothing.
+- An element that is a number, a boolean, an array or an object is an error of the interpreter unless an
+  element before it matches. The route MUST then refuse the whole query after its workers have ended, so that
+  the interpreter answers, also when the aggregated field occurs nowhere in the document.
+
 ## Requirements — scope, attribution and fallback
 
 ### QRY-301 — Scope proof from the path summary
@@ -912,6 +956,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-202 | `RegionPredicatedAggregateDifferentialTest` rows E1–E9 | proposed |
 | QRY-203 | `RegionPredicatedAggregateDifferentialTest` rows T1–T8 | proposed |
 | QRY-204 | `RegionPredicatedAggregateDifferentialTest` rows N1–N3 | proposed |
+| QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableAllocationBudgetTest` | partial |
+| QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |
 | QRY-303 | `RegionPredicatedAggregateSeamTest` | proposed |

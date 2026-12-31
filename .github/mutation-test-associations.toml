@@ -1020,7 +1020,18 @@ tests = [
     "io.sirix.query.CollidingFieldNamesQueryTest",
     "io.sirix.query.ImplicitRevisionResolverTest",
     "io.sirix.query.FailedQueryReaderReleaseTest",
+    "io.sirix.query.scan.GroupByManyValuesTest",
+    "io.sirix.query.scan.MembershipBehindAggregatesTest",
 ]
+
+# QRY-206/207: the group table and the refusals of a route are observed through queries.
+[[association]]
+class = "io.sirix.query.scan.ScanResult"
+tests = ["io.sirix.query.scan.GroupByManyValuesTest"]
+
+[[association]]
+class = "io.sirix.query.compiler.translator.SirixTranslator"
+tests = ["io.sirix.query.scan.MembershipBehindAggregatesTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.

@@ -61,6 +61,7 @@ import io.brackit.query.compiler.AST;
 import io.brackit.query.compiler.XQ;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.compiler.optimizer.SourceRef;
+import io.brackit.query.compiler.optimizer.VectorizedScanAnnotation;
 import io.brackit.query.compiler.translator.PipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.TopDownTranslator;
@@ -340,11 +341,7 @@ public class SirixTranslator extends TopDownTranslator {
         && Boolean.TRUE.equals(node.getChild(0).getProperty("VECTORIZED_AGGREGATE"))
         && node.getChild(0).getProperty("VECTORIZED_AGGREGATE_BINARY") == null
         && SequentialPipelineStrategy.getVectorizedExecutor() != null) {
-      final Expr routed = super.functionCall(node);
-      final AST genericCall = node.copyTree();
-      // Disable only this scalar SPI annotation; nested expressions keep their own routing.
-      genericCall.getChild(0).setProperty("VECTORIZED_AGGREGATE", false);
-      return new VectorizedFallbackExpr(routed, super.functionCall(genericCall));
+      return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE);
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm fn && node.getChild(0).getType() == XQ.PipeExpr
         && Boolean.TRUE.equals(node.getChild(0).getProperty(ComputedAggregateDetectionStage.COMPUTED_AGG))
@@ -371,7 +368,37 @@ public class SirixTranslator extends TopDownTranslator {
         }
       }
     }
+    if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
+        && "count".equals(function.getLocalName()) && SequentialPipelineStrategy.getVectorizedExecutor() != null) {
+      final AST argument = node.getChild(0);
+      if (argument.getType() == XQ.PipeExpr) {
+        if (Boolean.TRUE.equals(argument.getProperty(VectorizedScanAnnotation.VECTORIZED_COUNT))) {
+          return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_COUNT);
+        }
+        if (Boolean.TRUE.equals(argument.getProperty(VectorizedScanAnnotation.VECTORIZED_COUNT_DISTINCT))) {
+          return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_COUNT_DISTINCT);
+        }
+      } else if (argument.getType() == XQ.FunctionCall && argument.getChildCount() == 1
+          && argument.getValue() instanceof QNm inner && "distinct-values".equals(inner.getLocalName())
+          && argument.getChild(0).getType() == XQ.PipeExpr
+          && Boolean.TRUE.equals(argument.getChild(0).getProperty(VectorizedScanAnnotation.VECTORIZED_AGGREGATE))) {
+        return withGenericCall(node, VectorizedScanAnnotation.VECTORIZED_AGGREGATE);
+      }
+    }
     return super.functionCall(node);
+  }
+
+  /** The routed call with the ordinary one behind it, for a route that refuses while it runs. */
+  private Expr withGenericCall(final AST node, final String annotation) {
+    final Expr routed = super.functionCall(node);
+    final AST genericCall = node.copyTree();
+    // Disable only this scalar SPI annotation; nested expressions keep their own routing.
+    AST pipe = genericCall.getChild(0);
+    while (pipe.getType() != XQ.PipeExpr) {
+      pipe = pipe.getChild(0); // the argument of distinct-values
+    }
+    pipe.setProperty(annotation, false);
+    return new VectorizedFallbackExpr(routed, super.functionCall(genericCall));
   }
 
   private static boolean builtinAggregate(final QNm fn) {

@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-206](QRY-query-execution.md#qry-206--a-grouping-answers-for-any-number-of-groups) and
+  [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
+  answers for any number of groups, by the text of the field, and a membership test in an array selects the same
+  records in front of an aggregate, a grouping and a count.
 - Amend [JAPI-303](JAPI-java-api.md#japi-303--xml-subtree-copies-are-exact). The first node of an XML import stands
   at the place the call names, whatever its kind. A comment or processing instruction before the root element, and
   the root element with it, stood below the node they should stand beside.

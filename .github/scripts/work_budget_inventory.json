@@ -90,6 +90,7 @@
     "io.sirix.query.budget.CASMultiMatchWorkBudgetTest",
     "io.sirix.query.budget.ColumnarSerializationWorkBudgetTest",
     "io.sirix.query.budget.EmptyAttributeAxisWorkBudgetTest",
+    "io.sirix.query.budget.GroupTableAllocationBudgetTest",
     "io.sirix.query.budget.IndexRoutedGroupWorkBudgetTest",
     "io.sirix.query.json.IndexedArrayPositionTest",
     "io.sirix.query.budget.IntervalRangeJoinWorkBudgetTest",
