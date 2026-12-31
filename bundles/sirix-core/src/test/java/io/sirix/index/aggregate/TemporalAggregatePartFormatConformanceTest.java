@@ -984,6 +984,50 @@ final class TemporalAggregatePartFormatConformanceTest {
   }
 
   /**
+   * A part of exactly 32 numbers fills two words of lengths, and none of its half bytes is without a
+   * number: fifteen lanes without extrema, seven of them with a sum.
+   */
+  @Test
+  @Verifies("FMT-601")
+  void aPartOfThirtyTwoNumbersHasALengthInEveryHalfByte() {
+    final List<Lane> lanes = new ArrayList<>();
+    for (int lane = 0; lane < 15; lane++) {
+      lanes.add(new Lane(lane % 2 == 1, false));
+    }
+    final TemporalAggregateParts parts = parts(12, lanes);
+    final List<Change> changes = new ArrayList<>();
+    for (int row = 0; row < 9; row++) {
+      final List<Long> values = new ArrayList<>();
+      for (int lane = 0; lane < 15; lane++) {
+        values.add((row + lane) % 4 == 0
+            ? null
+            : (row - 4L) * (300 + lane) << 2 * lane);
+      }
+      changes.add(new Change(row * 50L + 3, 3_000 - row * 11L, values, 1));
+    }
+    for (final boolean checkpoint : new boolean[] {true, false}) {
+      final TemporalAggregateParts.Builder builder = parts.builder();
+      for (final Change change : changes) {
+        final long[] values = new long[15];
+        long present = 0;
+        for (int lane = 0; lane < 15; lane++) {
+          if (change.values().get(lane) != null) {
+            values[lane] = change.values().get(lane);
+            present |= 1L << lane;
+          }
+        }
+        builder.add(change.from(), change.to(), values, present, 1);
+      }
+      final byte[] part = builder.encode(checkpoint);
+      assertEquals(HexFormat.of().formatHex(TemporalAggregatePartImage.of(12, lanes, changes, checkpoint).encode()),
+          HexFormat.of().formatHex(part));
+      for (long point = 0; point < 1L << 12; point += 17) {
+        assertAnswer(parts, new byte[][] {part}, changes, lanes, point);
+      }
+    }
+  }
+
+  /**
    * What a read was not asked it does not read, and so it adds nothing for that lane: not what the
    * read before it left in the reader either. Here that is a number of present values which two parts
    * would add up to more than 64 bits hold.
@@ -1435,6 +1479,23 @@ final class TemporalAggregatePartFormatConformanceTest {
       changed[lengths + number / 2] += (byte) (1 << 4 * (number % 2));
       return changed;
     }
+
+    /**
+     * The part with a number of {@code length} bytes, 9 to 15, where one of at most 8 was: its length
+     * says so, and the bytes it lacks follow the number, so that every later number and the packed
+     * region lie where the lengths put them and the part has the length that its counts give.
+     */
+    private byte[] inflated(final int number, final int length) {
+      final int at = behind(number);
+      final int more = length - length(number);
+      final byte[] changed = new byte[stored.length + more];
+      System.arraycopy(stored, 0, changed, 0, at);
+      Arrays.fill(changed, at, at + more, (byte) 0xFF);
+      System.arraycopy(stored, at, changed, at + more, stored.length - at);
+      final int shift = 4 * (number % 2);
+      changed[lengths + number / 2] = (byte) (changed[lengths + number / 2] & ~(15 << shift) | length << shift);
+      return changed;
+    }
   }
 
   /** Two records in one lane with a sum and extrema: nine octets and eleven numbers. */
@@ -1479,6 +1540,11 @@ final class TemporalAggregatePartFormatConformanceTest {
           final int value = length;
           refusedHeader(
               changed(fixed.stored(), bytes -> bytes[at] = (byte) (bytes[at] & ~(15 << shift) | value << shift)));
+        }
+        // A number of nine bytes or more is refused where the part has the bytes for it, too: no rule
+        // of the lengths of the part or of its counts refuses it then.
+        for (int length = 9; length < 16; length++) {
+          refusedHeader(fixed.inflated(number, length));
         }
         // A number of one byte more, which is zero, is the same number in a second form.
         final byte[] longer = fixed.longer(number);
