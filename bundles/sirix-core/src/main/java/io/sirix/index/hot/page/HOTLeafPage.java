@@ -5176,9 +5176,9 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
    * by the transaction tearing down its page containers, with no lock between them.
    *
    * <p>
-   * Writers are the cache alone: the admission, inside the per-key compute that publishes the mapping,
-   * and the detachments that forget the key. Readers hold no lock. What they get is the reference
-   * and nothing behind it that changes: they compare it by identity, or hand it to the
+   * Writers are the cache alone: the admission, inside the per-key compute that publishes the
+   * mapping, and the detachments that forget the key. Readers hold no lock. What they get is the
+   * reference and nothing behind it that changes: they compare it by identity, or hand it to the
    * cache's map as a key, which reads the five numbers of its identity. Those were written before the
    * reference became a key and stay as they are while it is one, and this field is written after
    * that, so the volatile read that brings the reference brings them too. No reader follows the
