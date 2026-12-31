@@ -4,6 +4,7 @@
 package io.sirix.page.pax;
 
 import io.sirix.node.LE;
+import io.sirix.node.NodeKind;
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.VectorMask;
 import jdk.incubator.vector.VectorOperators;
@@ -115,9 +116,10 @@ public final class ObjectKeyNameKeyRegion {
   private ObjectKeyNameKeyRegion() {}
 
   /** Node kinds of a named member: true or false, number, text, null, object, array. */
-  private static final int FIRST_NAMED_KIND = 48;
-  private static final int LAST_NAMED_KIND = 53;
-  private static final int TEXT_AND_NULL_KINDS = 1 << 50 - FIRST_NAMED_KIND | 1 << 51 - FIRST_NAMED_KIND;
+  private static final int FIRST_NAMED_KIND = NodeKind.OBJECT_NAMED_BOOLEAN.getId();
+  private static final int LAST_NAMED_KIND = NodeKind.OBJECT_NAMED_ARRAY.getId();
+  private static final int TEXT_AND_NULL_KINDS = 1 << NodeKind.OBJECT_NAMED_STRING.getId() - FIRST_NAMED_KIND
+      | 1 << NodeKind.OBJECT_NAMED_NULL.getId() - FIRST_NAMED_KIND;
 
   /** The names from this dictionary position on share one bit of {@link #namesOfOtherValues}. */
   private static final int SHARED_NAME_BIT = 63;
