@@ -73,7 +73,9 @@ final class AggregateSummaryTest {
     assertEquals(7, maximum[0]);
   }
 
-  /** Each lane is merged by itself, and its sum is the exact 128-bit sum of the two. */
+  /**
+   * Each lane is merged by itself, in place and in a table, and its sum is the exact sum of the two.
+   */
   @Test
   void mergingAddsEveryLaneExactly() {
     final BigInteger[] values = {BigInteger.ZERO, BigInteger.ONE, BigInteger.ONE.negate(),
@@ -83,8 +85,14 @@ final class AggregateSummaryTest {
       for (int shift = 0; shift < values.length; shift++) {
         final AggregateSummary merged = lanes(lanes, 1, 0, values);
         final AggregateSummary added = lanes(lanes, 100, shift, values);
+        final AggregateSummary.Table table = new AggregateSummary.Table(lanes, 1);
+        table.append(merged);
+        table.add(0, added);
         merged.add(added);
+        final AggregateSummary row = new AggregateSummary(lanes);
+        table.read(0, row);
         assertEquals(101, merged.count());
+        assertEquals(101, row.count());
         for (int lane = 0; lane < lanes; lane++) {
           final String context = lanes + " lanes, shift " + shift + ", lane " + lane;
           assertEquals(101 + 2 * lane, merged.present(lane), context);
@@ -93,6 +101,15 @@ final class AggregateSummaryTest {
           assertEquals(1 - lane, merged.min(lane), context);
           assertEquals(100 + lane, merged.max(lane), context);
           assertEquals(values[(lane + shift) % values.length], added.sum(lane), context);
+          final BigInteger sum = merged.sum(lane);
+          assertEquals(sum.bitLength() < Long.SIZE, merged.sumFitsLong(lane), context);
+          if (merged.sumFitsLong(lane)) {
+            assertEquals(sum.longValueExact(), merged.sumLongExact(lane), context);
+          }
+          assertEquals(merged.present(lane), row.present(lane), context);
+          assertEquals(sum, row.sum(lane), context);
+          assertEquals(merged.min(lane), row.min(lane), context);
+          assertEquals(merged.max(lane), row.max(lane), context);
         }
       }
     }
