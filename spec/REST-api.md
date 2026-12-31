@@ -600,16 +600,17 @@ before anything is opened, created or connected to. That covers
 - a module import that names a location, which is opened while the query is compiled;
 - `bit:parse` of a document with a document type declaration, because the parser opens what such a
   declaration names;
-- a database name that is absolute or contains a parent directory and does not stay below the data
-  directory, for reading as for writing. A database an operator put into the data directory by a
+- a database name that leads outside the data directory, or contains a `..` path component,
+  for reading as for writing. A database an operator put into the data directory by a
   symbolic link has a name like any other;
 - all of these inside `bit:eval` and `sdb:explain`. `bit:eval` MUST read the stores of the query that
   calls it and no others.
 
-These are named one by one, because a file that is opened never reaches the engine. A test MUST
-therefore fail when the query library gains a class that can open a file, a connection or a process
-and nobody has decided what asks the policy before a query reaches it. Embedded callers and the
-command line are not affected.
+These are named one by one, because a file that is opened never reaches the engine. Tests MUST
+therefore execute the registered function surface against disposable file, directory and connection
+fixtures, asserting that protected calls expose no fixture content, leave fixtures unchanged and
+make no connection. Unbound calls MUST provide positive controls for reads, writes and connections.
+Embedded callers and the command line are not affected.
 
 A query that only reads MUST NOT pay for this: opening its databases, resources and read
 transactions performs no role check and no file access for the decision, and allocates nothing for it

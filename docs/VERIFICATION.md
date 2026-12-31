@@ -1278,7 +1278,8 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
 # the standard core and query `test` tasks already depend on their respective forks.
 ./gradlew :sirix-core:zeroAllocationBudgetTest :sirix-core:topTierAllocationBudgetTest \
           :sirix-core:hotLeafNarrowVectorAllocationTest :sirix-query:zeroAllocationBudgetTest \
-          :sirix-query:bitemporalLoaderAllocationTest
+          :sirix-query:bitemporalLoaderAllocationTest \
+          :sirix-rest-api:queryRightsAllocationBudgetTest
 ./gradlew :sirix-mcp:test --tests 'io.sirix.mcp.*WorkBudgetTest' \
                           --tests 'io.sirix.mcp.BoundedSerializationAllocationBudgetTest'
 ./gradlew :sirix-rest-api:offlineTest --tests 'io.sirix.budget.*'
@@ -1348,6 +1349,3 @@ soak weekly and on demand. Crash recovery has a separate
    implementation. The oracle and property layers exist precisely because they are independent of
    that author. See the
    [development strategy](DEVELOPMENT.md#independence-without-mandatory-separate-authorship).
-
-The exact-zero query rights read budget runs in `:sirix-rest-api:queryRightsAllocationBudgetTest`
-with `ZeroAllocationBudget` in the no-top-tier lane; its remaining comparisons stay comparative.

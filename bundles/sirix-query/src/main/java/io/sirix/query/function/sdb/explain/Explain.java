@@ -39,11 +39,7 @@ import io.sirix.query.node.XmlDBStore;
  * </p>
  *
  * <p>
- * Example:
- * 
- * <pre>{@code
- * sdb:explain('for $x in jn:doc("db","res")[][] where $x.price > 50 return $x')
- * }</pre>
+ * Example: {@code sdb:explain('for $x in jn:doc("db","res")[][] where $x.price > 50 return $x')}.
  */
 public final class Explain extends AbstractFunction {
 
