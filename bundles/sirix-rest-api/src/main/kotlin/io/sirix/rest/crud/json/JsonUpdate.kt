@@ -6,7 +6,13 @@ import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
-import io.sirix.access.trx.node.json.objectvalue.*
+import io.sirix.access.trx.node.json.objectvalue.ArrayValue
+import io.sirix.access.trx.node.json.objectvalue.BooleanValue
+import io.sirix.access.trx.node.json.objectvalue.NullValue
+import io.sirix.access.trx.node.json.objectvalue.NumberValue
+import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue
+import io.sirix.access.trx.node.json.objectvalue.ObjectValue
+import io.sirix.access.trx.node.json.objectvalue.StringValue
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
@@ -21,7 +27,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Path
 import java.time.Instant
-import java.util.*
+import java.util.Locale
 import io.sirix.rest.crud.moveToOrNotFound
 
 

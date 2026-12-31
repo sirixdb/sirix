@@ -1,7 +1,7 @@
 package io.sirix.cli.commands
 
 import io.sirix.api.xml.XmlNodeTrx
-import java.util.*
+import java.util.Locale
 import javax.xml.stream.XMLEventReader
 
 enum class XmlInsertionMode {

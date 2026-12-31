@@ -1,7 +1,8 @@
 # Shell presentation contract
 
-The shell's Ember Night presentation is a terminal adapter. Queries, updates, transaction
-lifetimes and result values are unchanged. No new commands are introduced.
+The shell's Ember Night presentation is a terminal adapter. It preserves query result values
+and introduces no new commands. Read lifetimes follow
+[QRY-806](../spec/QRY-query-execution.md#qry-806--the-release-of-a-failed-query-waits-a-bounded-time).
 
 1. JLine highlights keywords, function calls (including jn/sdb/xn/sirix), variables,
    quoted strings, numbers, nested XQuery comments and delimiters while editing.

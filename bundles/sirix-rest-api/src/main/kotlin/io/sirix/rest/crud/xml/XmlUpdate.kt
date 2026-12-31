@@ -16,7 +16,7 @@ import io.sirix.service.xml.shredder.XmlShredder
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.time.Instant
-import java.util.*
+import java.util.Locale
 import javax.xml.stream.XMLEventReader
 import io.sirix.rest.crud.moveToOrNotFound
 

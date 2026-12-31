@@ -1677,7 +1677,8 @@ stays as the record of what the machine contract must state instead of the retir
   answers it for the whole history too, although the times of its revisions survive; the ranges around it are
   served. Document-root and query precondition scope is no longer
   open: REST-212 decides it. Timestamp precision must conform to VER-201/204; strict generation is decided.
-- Every documented operation and status is held against a running server (REST-101), except those of the path summary above; the immutable 1.0 baseline is planned.
+- Live-server schema coverage and its path-summary exceptions are defined by
+  [REST-101](#rest-101--one-rest-schema-baseline); the immutable 1.0 baseline is planned.
 - A JSON, XML, multipart or text body that cannot be parsed is answered 500 on every route except `/token`, `/logout` and revert, and an absent database or resource is answered 500 on the history route and for the flat diff. The schema records both as served. A client error status would fit both better; the decision is open.
 - REST-301 to REST-310: the diff-annotated read and all three sources are implemented. Count availability is the resource's `descendantCounts` setting (CONF-110), read through `hasDescendantCounts()`, so a hashless resource that stores counts reports exact sizes. Side-qualified ranges, retained-member renames, the independent-count cases and the count-reuse assertion run unconditionally; the large-subtree HTTP allocation prototype remains gated. REST-311 timing is unmeasured; the default of `diffAccumulationMaxOperations` remains 0.
 
