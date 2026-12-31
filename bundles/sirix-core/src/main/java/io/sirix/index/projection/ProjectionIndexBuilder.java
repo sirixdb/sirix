@@ -47,7 +47,7 @@ import java.util.function.LongFunction;
 
 /**
  * Walks a JSON resource's current revision and materialises records into
- * {@link ProjectionIndexRowGroupPage}s. Row membership follows TXN-913 in
+ * {@link ProjectionIndexRowGroupPage}s. JSON array row membership follows TXN-914 in
  * {@code spec/TXN-transactions-durability.md}. Completed leaves are delivered to the internal
  * synchronous sink in append order so the caller can stream them into the HOT backing tree without
  * holding more than one leaf in memory. The public {@code Consumer<byte[]>} surface is preserved by
