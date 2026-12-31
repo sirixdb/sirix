@@ -233,6 +233,7 @@ class Projection:
     def __init__(self, indexes: Indexes, reference):
         self.indexes = indexes
         self.slots = {}
+        self.tail_keys = []
         for key, value, sides in indexes.entries(reference, 10):
             self.slots[signed8(key)] = (value, sides)
 
@@ -301,8 +302,8 @@ class Projection:
             rows, first, last, kinds, entries = self.descriptor(c.take(c.i32()))
             blobs, more = c.i32(), c.i32()
             c.finish("the head of an open tail")
-            self.tail_rows = sum(self.rows(TAILS + (group << 16) + i + 1, kinds) for i in range(blobs))
-            require(self.tail_rows == more, "an open tail of another length")
+            self.tail_keys = [k for i in range(blobs) for k in self.rows(TAILS + (group << 16) + i + 1, kinds)]
+            require(len(self.tail_keys) == more, "an open tail of another length")
         out = {}
         for number, size, check, flags, low, high in entries:
             raw = self.segment(self.slot(group, number + 1))
@@ -324,13 +325,15 @@ class Projection:
                 require(out[HASH_BASE + column].hashes == [fnv1a(v) for v in values], "hashes of other values")
         return rows, kinds, out
 
-    def rows(self, slot: int, kinds: list) -> int:
+    def rows(self, slot: int, kinds: list) -> list:
+        """The record keys of one blob of an open tail."""
         c = Cursor(self.blob(slot))
         require(c.take(4) == b"PIXT" and c.u8() == 1, "no rows of an open tail")
         n = c.i32()
         require(c.u16() == len(kinds) and list(c.take(len(kinds))) == kinds, "tail rows of other columns")
+        out = []
         for _ in range(n):
-            c.i64()
+            out.append(c.i64())
             require(c.u8() <= 1, "order flags of a tail row")
             c.take(c.u16())
             for kind in kinds:
@@ -346,7 +349,7 @@ class Projection:
                 else:
                     c.i64()
         c.finish("the rows of an open tail")
-        return n
+        return out
 
     def derived(self):
         """Reads every slot that is neither metadata nor a row group. Returns how many there are of each family."""
