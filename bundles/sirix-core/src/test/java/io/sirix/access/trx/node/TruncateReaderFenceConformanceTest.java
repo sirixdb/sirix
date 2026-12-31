@@ -571,6 +571,28 @@ final class TruncateReaderFenceConformanceTest {
     }
   }
 
+  /** The definitions of a revision, once read, are kept; the thread that read them holds up nobody. */
+  @ParameterizedTest
+  @EnumSource(Model.class)
+  void aThreadThatReadTheIndexDefinitionsHoldsUpNoTruncation(final Model model) throws Exception {
+    try (Fixture fixture = new Fixture(model, StorageType.FILE_CHANNEL)) {
+      final FutureTask<Object> reading = new FutureTask<>(() -> fixture.session.getRtxIndexController(TARGET));
+      Thread.ofPlatform().daemon().start(reading);
+      assertSame(reading.get(20, TimeUnit.SECONDS), fixture.session.getRtxIndexController(TARGET));
+
+      final FutureTask<Void> truncation = new FutureTask<>(() -> {
+        try (NodeTrx writer = fixture.session.beginNodeTrx()) {
+          writer.truncateTo(TARGET);
+        }
+        return null;
+      });
+      Thread.ofPlatform().daemon().start(truncation);
+      truncation.get(20, TimeUnit.SECONDS);
+
+      assertEquals(TARGET, fixture.session.getMostRecentRevisionNumber());
+    }
+  }
+
   @ParameterizedTest
   @MethodSource("stores")
   void aReaderOvertakenByATruncationOpensTheRevisionThatReusesItsNumber(final Model model, final StorageType storage)
