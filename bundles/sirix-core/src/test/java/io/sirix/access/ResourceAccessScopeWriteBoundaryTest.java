@@ -8,20 +8,23 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
-import java.nio.file.Path;
 import java.nio.file.Files;
-import io.sirix.spec.Verifies;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -156,6 +159,77 @@ final class ResourceAccessScopeWriteBoundaryTest {
       });
     }
     assertFalse(Files.exists(staged.getParent()));
+  }
+
+  private static void write(final Path database) {
+    try (final var db = Databases.openJsonDatabase(database);
+        final var session = db.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      assertFalse(writer.isClosed());
+    }
+  }
+
+  /** The policy decides about the writer of the target, such as its token, and about no other. */
+  @Test
+  @Verifies("REST-226")
+  void thePolicyIsToldAboutTheWriterOfTheTargetAndNotOfTheStagedDatabase() throws IOException {
+    final Path target = createDatabase();
+    final List<Path> admitted = new ArrayList<>();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void writerAdmitted(final NodeTrx writer) {
+        admitted.add(writer.getResourceSession().getResourceConfig().getResource().getParent().getParent());
+      }
+    };
+    try (final var staging = new PrivateStagingDatabase(temporary)) {
+      final Path staged = staging.database();
+      ResourceAccessScope.where(policy).run(() -> {
+        staging.scope().run(() -> {
+          Databases.createJsonDatabase(new DatabaseConfiguration(staged));
+          try (final var db = Databases.openJsonDatabase(staged)) {
+            assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+          }
+          write(staged);
+          assertEquals(List.of(), admitted);
+          write(target);
+          assertEquals(List.of(target), admitted);
+        });
+        write(staged);
+      });
+      assertEquals(List.of(target, staged), admitted);
+    }
+  }
+
+  private static List<String> entriesOf(final Path directory) {
+    try (final Stream<Path> entries = Files.list(directory)) {
+      return entries.map(entry -> entry.getFileName().toString()).sorted().toList();
+    } catch (final IOException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  /**
+   * What is in the directory when the policy is asked, because the staged document is removed again.
+   */
+  @Test
+  @Verifies("REST-226")
+  void anImportIsRefusedBeforeItStagesAnything() {
+    final Path database = createDatabase();
+    final List<List<String>> whenAsked = new ArrayList<>();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkWrite(final ResourceSession<?, ?> session) {
+        whenAsked.add(entriesOf(database));
+        throw new Refusal("no right on the target");
+      }
+    };
+    try (final var db = Databases.openJsonDatabase(database); final var session = db.beginResourceSession(RESOURCE)) {
+      final List<String> before = entriesOf(database);
+      assertThrows(Refusal.class, () -> bound(policy, () -> new JsonFMSEImport().importNewVersion(session, "[3]")));
+      assertEquals(List.of(before), whenAsked);
+      assertEquals(before, entriesOf(database));
+      assertEquals(1, session.getMostRecentRevisionNumber());
+    }
   }
 
   @Test

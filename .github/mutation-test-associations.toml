@@ -1409,6 +1409,21 @@ tests = ["io.sirix.rest.crud.QueryRightsHttpTest", "io.sirix.budget.QueryRightsA
 class = "io.sirix.access.ResourceAccessScope"
 tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
 
+# REST-226: what an import stages for itself is exempt, and nothing else is.
+[[association]]
+class = "io.sirix.access.PrivateStagingDatabase"
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+
+# REST-226: an import asks for the right on its target before it stages anything.
+[[association]]
+class = "io.sirix.diff.service.JsonFMSEImport"
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+
+# REST-226: an import asks for the right on its target before it stages anything.
+[[association]]
+class = "io.sirix.query.function.xml.io.Import"
+tests = ["io.sirix.query.function.xml.io.ImportIntegrationTest"]
+
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlResourceSessionImpl"
