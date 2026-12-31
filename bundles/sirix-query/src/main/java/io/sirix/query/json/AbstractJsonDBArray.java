@@ -266,6 +266,11 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
   }
 
   @Override
+  public JsonNodeReadOnlyTrx getTrxUnpositioned() {
+    return rtx;
+  }
+
+  @Override
   public JsonNodeReadOnlyTrx getTrx() {
     // All items of a query share one cursor; the one asked last has moved it (QRY-930).
     if (!rtx.isClosed()) {
@@ -471,7 +476,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() == other.getTrx().getRevisionNumber() + 1;
+    return this.getTrxUnpositioned().getRevisionNumber() == other.getTrxUnpositioned().getRevisionNumber() + 1;
   }
 
   @Override
@@ -484,7 +489,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() + 1 == other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() + 1 == other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -497,7 +502,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() > other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() > other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -510,7 +515,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() >= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() >= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -523,7 +528,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() < other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() < other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override
@@ -536,7 +541,7 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     if (other == null)
       return false;
 
-    return this.getTrx().getRevisionNumber() <= other.getTrx().getRevisionNumber();
+    return this.getTrxUnpositioned().getRevisionNumber() <= other.getTrxUnpositioned().getRevisionNumber();
   }
 
   @Override

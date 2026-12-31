@@ -125,7 +125,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
       throw new QueryException(new QNm("No valid arguments specified!"));
     }
     final JsonDBItem document = (JsonDBItem) args[0];
-    final JsonResourceSession session = document.getTrx().getResourceSession();
+    final JsonResourceSession session = document.getTrxUnpositioned().getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
     if (!session.getResourceConfig().withPathSummary) {
       throw new QueryException(new QNm("jn:create-projection-index requires a resource created with a path summary "
@@ -172,7 +172,8 @@ public final class CreateProjectionIndex extends AbstractFunction {
       // serve it. The index then built, committed, reported success, and was never used by any
       // numeric predicate, with nothing said unless the query ran with -Dsirix.projDiag=true.
       // The summary already knows what these fields hold; asking it costs one open.
-      try (final PathSummaryReader summary = session.openPathSummary(document.getTrx().getRevisionNumber())) {
+      try (final PathSummaryReader summary =
+          session.openPathSummary(document.getTrxUnpositioned().getRevisionNumber())) {
         for (final Path<QNm> fieldPath : fieldPaths) {
           fieldTypes.add(inferFieldType(summary, fieldPath));
         }
@@ -183,7 +184,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
         ? sortedSpec(args[4], fieldPaths, fieldTypes)
         : null;
 
-    final int revision = document.getTrx().getRevisionNumber();
+    final int revision = document.getTrxUnpositioned().getRevisionNumber();
 
     // The resource's index catalogue is the durable source of truth for
     // which projections exist — same lifecycle as PATH/CAS/NAME indexes.
@@ -278,7 +279,7 @@ public final class CreateProjectionIndex extends AbstractFunction {
     // revertTo. The document's revision is exactly the state the build will
     // run over after the revert, so the committed path summary of that
     // revision is the right validation view.
-    try (PathSummaryReader pathSummary = session.openPathSummary(document.getTrx().getRevisionNumber())) {
+    try (PathSummaryReader pathSummary = session.openPathSummary(document.getTrxUnpositioned().getRevisionNumber())) {
       assertUnambiguousFieldNames(pathSummary, rootPath, fieldPaths, fieldNames);
     }
     final Optional<JsonNodeTrx> existingWtx = session.getNodeTrx();
@@ -291,8 +292,8 @@ public final class CreateProjectionIndex extends AbstractFunction {
     final JsonNodeTrx wtx = existingWtx.orElseGet(session::beginNodeTrx);
     boolean handedToCaller = false;
     try {
-      if (document.getTrx().getRevisionNumber() < session.getMostRecentRevisionNumber()) {
-        wtx.revertTo(document.getTrx().getRevisionNumber());
+      if (document.getTrxUnpositioned().getRevisionNumber() < session.getMostRecentRevisionNumber()) {
+        wtx.revertTo(document.getTrxUnpositioned().getRevisionNumber());
       }
       final JsonIndexController wtxController = session.getWtxIndexController(wtx.getRevisionNumber());
       final var storageEngineWriter = wtx.getStorageEngineWriter();

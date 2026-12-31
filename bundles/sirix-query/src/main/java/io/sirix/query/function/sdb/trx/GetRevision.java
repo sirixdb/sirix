@@ -40,6 +40,6 @@ public final class GetRevision extends AbstractFunction {
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
     final StructuredDBItem<?> document = ((StructuredDBItem<?>) args[0]);
 
-    return new Int32(document.getTrx().getRevisionNumber());
+    return new Int32(document.getTrxUnpositioned().getRevisionNumber());
   }
 }

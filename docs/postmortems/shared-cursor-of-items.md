@@ -17,3 +17,15 @@
   `XmlSequencePassesTest`; before, 24 of the 36 cases of the first two failed.
 - Lesson: a function over items is tested with two items at the same time
   ([lesson](../lessons.d/shared-cursor-of-items.md)).
+
+## Follow-up: the repair moved the cursor once per row of an index scan
+
+- Symptom: `IndexRoutedGroupWorkBudgetTest.timestampSourceKeepsHistoricalProjectionServingWithoutBootstrapPins` failed.
+  A valid-time index scan of 2,600 rows moved the cursor to its document 2,600 times more than before, and a group
+  served from the projection moved it although it reads no record.
+- Root cause: `getTrx()` now places the cursor, and about eighty callers use it only to reach the revision, the reader
+  or the session. The valid-time scan does so for every row.
+- Fix: `getTrxUnpositioned()` gives the transaction without moving it, and those callers use it. `getTrx()` keeps
+  placing the cursor, so that a caller that does not choose gets the right answer.
+- Why it was missed: the repair was checked with the tests of the functions it changed, not with the budget package.
+- Lesson: a getter that begins to do work is a change to all of its callers; run the budget tests of the module.

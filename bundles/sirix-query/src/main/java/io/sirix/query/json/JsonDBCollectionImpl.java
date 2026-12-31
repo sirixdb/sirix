@@ -184,7 +184,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     } catch (final RuntimeException | Error failure) {
       for (int i = 0; i < opened; i++) {
         final JsonDBItem document = documents[i];
-        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+        FailedLookupCleanup.closeAfter(failure,
+            () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned()));
       }
       throw failure;
     }
@@ -301,7 +302,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     final Options resourceOptions = OptionsFactory.createOptions(requireNonNull(options), jsonDbStore.options());
     final JsonDBItem result = createAndWriteResource(resourceName, reader, resourceOptions, true);
     if (result != null) {
-      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
+      ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrxUnpositioned());
     }
   }
 
@@ -351,7 +352,7 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
     for (final JsonReader reader : readers) {
       final JsonDBItem result = writeUnderFreeName(next, reader, resourceOptions, true);
       if (result != null) {
-        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrx());
+        ThreadSafeJsonReadOnlyTrx.releaseOwner(result.getTrxUnpositioned());
       }
     }
   }
@@ -481,7 +482,8 @@ public final class JsonDBCollectionImpl extends AbstractJsonItemCollection<JsonD
       }
     } catch (final RuntimeException | Error failure) {
       for (final JsonDBItem document : documents) {
-        FailedLookupCleanup.closeAfter(failure, () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx()));
+        FailedLookupCleanup.closeAfter(failure,
+            () -> ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned()));
       }
       throw failure;
     }

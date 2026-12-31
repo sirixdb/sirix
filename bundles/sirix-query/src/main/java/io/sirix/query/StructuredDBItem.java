@@ -14,5 +14,16 @@ public interface StructuredDBItem<R extends NodeReadOnlyTrx & NodeCursor> extend
    */
   R getTrx();
 
+  /**
+   * The transaction this item belongs to, with its cursor wherever the item read last has left it.
+   * For what does not depend on the cursor, such as the revision, the reader and the session: a path
+   * that serves many rows from an index does not go back to its document for each of them.
+   *
+   * @return the transaction, positioned anywhere
+   */
+  default R getTrxUnpositioned() {
+    return getTrx();
+  }
+
   long getNodeKey();
 }

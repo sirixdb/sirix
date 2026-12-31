@@ -65,7 +65,7 @@ final class SirixValidTimeScanExpr implements Expr, Reference {
       return null;
     }
     final JsonIndexController controller =
-        source.getResourceSession().getRtxIndexController(source.getTrx().getRevisionNumber());
+        source.getResourceSession().getRtxIndexController(source.getTrxUnpositioned().getRevisionNumber());
     if (controller.getIndexes().getNrOfIndexDefsWithType(IndexType.TEMPORAL_AGGREGATE) == 0) {
       return null;
     }
@@ -76,8 +76,8 @@ final class SirixValidTimeScanExpr implements Expr, Reference {
         break;
       }
     }
-    if (interval == null || !controller.isExactValidTimeArray(source.getTrx().getStorageEngineReader(), interval,
-        source.getNodeKey(), source.len())) {
+    if (interval == null || !controller.isExactValidTimeArray(source.getTrxUnpositioned().getStorageEngineReader(),
+        interval, source.getNodeKey(), source.len())) {
       return null;
     }
     final ValidTimeConfig config = source.getResourceSession().getResourceConfig().getValidTimeConfig();
@@ -111,7 +111,7 @@ final class SirixValidTimeScanExpr implements Expr, Reference {
    */
   static void releaseDocument(final @Nullable Item item) {
     if (item instanceof JsonDBItem document) {
-      ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrx());
+      ThreadSafeJsonReadOnlyTrx.releaseOwner(document.getTrxUnpositioned());
     }
   }
 
@@ -122,7 +122,7 @@ final class SirixValidTimeScanExpr implements Expr, Reference {
       return null;
     }
     if (array.len() == 0) {
-      return new RoutedKeys(new long[0], source.getTrx().getRevisionNumber());
+      return new RoutedKeys(new long[0], source.getTrxUnpositioned().getRevisionNumber());
     }
     final ValidTimeConfig config = source.getResourceSession().getResourceConfig().getValidTimeConfig();
     if (config == null || !from.equals(config.getNormalizedValidFromPath())

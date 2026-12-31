@@ -63,12 +63,22 @@ public final class ScanPathIndex extends AbstractScanIndex {
     if (indexDef == null) {
       throw new QueryException(SDBFun.ERR_INDEX_NOT_FOUND, "Index no %s for collection %s and document %s not found.",
           idx, document.getCollection().getName(),
-          document.getTrx().getResourceSession().getResourceConfig().getResource().getFileName().toString());
+          document.getTrxUnpositioned()
+                  .getResourceSession()
+                  .getResourceConfig()
+                  .getResource()
+                  .getFileName()
+                  .toString());
     }
     if (indexDef.getType() != IndexType.PATH) {
       throw new QueryException(SDBFun.ERR_INVALID_INDEX_TYPE,
           "Index no %s for collection %s and document %s is not a path index.", idx, document.getCollection().getName(),
-          document.getTrx().getResourceSession().getResourceConfig().getResource().getFileName().toString());
+          document.getTrxUnpositioned()
+                  .getResourceSession()
+                  .getResourceConfig()
+                  .getResource()
+                  .getFileName()
+                  .toString());
     }
     final String paths = FunUtil.getString(args, 2, "$paths", null, null, false);
     final PathFilter filter = (paths != null)
@@ -76,6 +86,6 @@ public final class ScanPathIndex extends AbstractScanIndex {
         : null;
 
     return getSequence(document,
-        () -> controller.openPathIndex(document.getTrx().getStorageEngineReader(), indexDef, filter));
+        () -> controller.openPathIndex(document.getTrxUnpositioned().getStorageEngineReader(), indexDef, filter));
   }
 }

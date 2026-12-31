@@ -165,7 +165,7 @@ public final class ValidTimeFilter {
         || !ValidTimeIntervalIndex.isMutable(document)) {
       return document;
     }
-    final var reader = document.getTrx();
+    final var reader = document.getTrxUnpositioned();
     if (!reader.moveTo(document.getNodeKey())) {
       throw new IllegalStateException("Valid-time source is no longer readable: " + document.getNodeKey());
     }

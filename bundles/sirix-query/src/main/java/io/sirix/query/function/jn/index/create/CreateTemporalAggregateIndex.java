@@ -47,7 +47,7 @@ public final class CreateTemporalAggregateIndex extends AbstractFunction {
     if (existing.isPresent()) {
       existing.get().awaitPendingAsyncCommit();
     }
-    final int revision = document.getTrx().getRevisionNumber();
+    final int revision = document.getTrxUnpositioned().getRevisionNumber();
     final boolean usesWriter = IndexDdl.usesWriter(document, existing.orElse(null));
     final Indexes indexes = usesWriter
         ? session.getWtxIndexController(existing.get().getRevisionNumber()).getIndexes()
@@ -59,7 +59,7 @@ public final class CreateTemporalAggregateIndex extends AbstractFunction {
         session.getResourceConfig().getValidTimeConfig(), root, groups, aggregates);
     ProjectionIndexMetadata.requireReady(usesWriter
         ? existing.get().getStorageEngineWriter()
-        : document.getTrx().getStorageEngineReader(), spec.projectionId());
+        : document.getTrxUnpositioned().getStorageEngineReader(), spec.projectionId());
     final IndexDef declared = TemporalAggregateDeclarations.find(indexes, spec);
     if (declared != null) {
       return declared.materialize();

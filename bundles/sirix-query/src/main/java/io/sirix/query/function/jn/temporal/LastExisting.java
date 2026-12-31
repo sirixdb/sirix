@@ -45,7 +45,7 @@ public final class LastExisting extends AbstractFunction {
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
     final JsonDBItem item = (JsonDBItem) args[0];
 
-    final var resourceSession = item.getTrx().getResourceSession();
+    final var resourceSession = item.getTrxUnpositioned().getResourceSession();
     // QRY-801: the store's implicit revision is the most recent one this query sees; the record's
     // revision list read there holds no later revision.
     final int mostRecent = ImplicitRevisionResolver.forItem(ctx, item);

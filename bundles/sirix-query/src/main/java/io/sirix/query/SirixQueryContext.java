@@ -418,7 +418,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     final Set<JsonResourceSession> sessions = Collections.newSetFromMap(new IdentityHashMap<>(2));
     for (final UpdateOp operation : operations) {
       if (operation.getTarget() instanceof JsonDBItem item) {
-        final JsonResourceSession session = item.getTrx().getResourceSession();
+        final JsonResourceSession session = item.getTrxUnpositioned().getResourceSession();
         if (session.getNodeTrx().isEmpty()) {
           sessions.add(session);
         }
@@ -454,7 +454,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
   private void commitJsonTrx(List<UpdateOp> updateList) {
     final Function<Sequence, Optional<JsonNodeTrx>> mapDBNodeToWtx = sequence -> {
       if (sequence instanceof JsonDBItem jsonItem) {
-        return jsonItem.getTrx().getResourceSession().getNodeTrx();
+        return jsonItem.getTrxUnpositioned().getResourceSession().getNodeTrx();
       }
       return Optional.empty();
     };

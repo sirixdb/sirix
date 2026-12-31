@@ -931,7 +931,7 @@ bounds of a record whose interval the index holds exactly.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** `getTrx` of [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java) and [StructuredDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/StructuredDBItem.java); [AbstractScanIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/scan/AbstractScanIndex.java) of `jn:` and `xn:`; [LevelOrder.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/LevelOrder.java)
-- **Verified by:** [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [XmlSequencePassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/index/XmlSequencePassesTest.java)
+- **Verified by:** [StoredItemPositionTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPositionTest.java); [StoredItemPathPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/StoredItemPathPropertyTest.java); [XmlSequencePassesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/index/XmlSequencePassesTest.java); [IndexRoutedGroupWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRoutedGroupWorkBudgetTest.java) (an index route does not move the cursor)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. `sdb:level-order` gives the right siblings of its start node first; whether it should is not decided here.
 
@@ -943,6 +943,10 @@ A sequence that a function returns MUST give the same items on every pass over i
 lies between the passes. A pass opens what it uses up, such as an axis or the iterator of an index.
 
 Placing the cursor MUST NOT open a transaction or allocate.
+
+What does not depend on the cursor, such as the revision, the reader and the session of an item, MUST
+be read without placing it. A route that serves rows from an index MUST NOT go back to its document
+for each row.
 
 ### QRY-931 — The path of an item names its place
 
