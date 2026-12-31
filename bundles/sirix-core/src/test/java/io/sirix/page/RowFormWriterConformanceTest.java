@@ -235,8 +235,8 @@ final class RowFormWriterConformanceTest {
   void theLeastSizeOfTheSlottedFormGrowsWithTheImage() {
     for (final boolean checksums : new boolean[] {false, true}) {
       for (final int references : new int[] {0, 1, 2, 7, 500}) {
+        long left = -1;
         for (final int older : new int[] {0, 1, 5}) {
-          long left = -1;
           for (final long pageKey : new long[] {0, 1, 300, 1L << 30}) {
             try (final KeyValueLeafPage page = pageWith(pageKey, references, checksums, older)) {
               final long least = RowFormChoice.bytesWithoutBody(page, Integer.BYTES);

@@ -99,22 +99,14 @@ final class SegmentXxh3 {
       final long block = done << STRIPE_SHIFT;
       for (int stripe = 0; stripe < inBlock; stripe++) {
         final long at = block + ((long) stripe << STRIPE_SHIFT);
-        final long d0 = input.get(LONG_LE, at);
-        final long d1 = input.get(LONG_LE, at + 8);
-        final long d2 = input.get(LONG_LE, at + 16);
-        final long d3 = input.get(LONG_LE, at + 24);
-        final long d4 = input.get(LONG_LE, at + 32);
-        final long d5 = input.get(LONG_LE, at + 40);
-        final long d6 = input.get(LONG_LE, at + 48);
-        final long d7 = input.get(LONG_LE, at + 56);
-        a0 += d1 + product(d0 ^ secret[stripe]);
-        a1 += d0 + product(d1 ^ secret[stripe + 1]);
-        a2 += d3 + product(d2 ^ secret[stripe + 2]);
-        a3 += d2 + product(d3 ^ secret[stripe + 3]);
-        a4 += d5 + product(d4 ^ secret[stripe + 4]);
-        a5 += d4 + product(d5 ^ secret[stripe + 5]);
-        a6 += d7 + product(d6 ^ secret[stripe + 6]);
-        a7 += d6 + product(d7 ^ secret[stripe + 7]);
+        a0 += lane(input, at, at + 8, secret[stripe]);
+        a1 += lane(input, at + 8, at, secret[stripe + 1]);
+        a2 += lane(input, at + 16, at + 24, secret[stripe + 2]);
+        a3 += lane(input, at + 24, at + 16, secret[stripe + 3]);
+        a4 += lane(input, at + 32, at + 40, secret[stripe + 4]);
+        a5 += lane(input, at + 40, at + 32, secret[stripe + 5]);
+        a6 += lane(input, at + 48, at + 56, secret[stripe + 6]);
+        a7 += lane(input, at + 56, at + 48, secret[stripe + 7]);
       }
       if (inBlock == STRIPES_PER_BLOCK) {
         a0 = scramble(a0, secret[SCRAMBLE]);
@@ -129,22 +121,14 @@ final class SegmentXxh3 {
     }
     final long at = length - STRIPE_BYTES;
     final long[] last = SECRET_OF_LAST_STRIPE;
-    final long d0 = input.get(LONG_LE, at);
-    final long d1 = input.get(LONG_LE, at + 8);
-    final long d2 = input.get(LONG_LE, at + 16);
-    final long d3 = input.get(LONG_LE, at + 24);
-    final long d4 = input.get(LONG_LE, at + 32);
-    final long d5 = input.get(LONG_LE, at + 40);
-    final long d6 = input.get(LONG_LE, at + 48);
-    final long d7 = input.get(LONG_LE, at + 56);
-    a0 += d1 + product(d0 ^ last[0]);
-    a1 += d0 + product(d1 ^ last[1]);
-    a2 += d3 + product(d2 ^ last[2]);
-    a3 += d2 + product(d3 ^ last[3]);
-    a4 += d5 + product(d4 ^ last[4]);
-    a5 += d4 + product(d5 ^ last[5]);
-    a6 += d7 + product(d6 ^ last[6]);
-    a7 += d6 + product(d7 ^ last[7]);
+    a0 += lane(input, at, at + 8, last[0]);
+    a1 += lane(input, at + 8, at, last[1]);
+    a2 += lane(input, at + 16, at + 24, last[2]);
+    a3 += lane(input, at + 24, at + 16, last[3]);
+    a4 += lane(input, at + 32, at + 40, last[4]);
+    a5 += lane(input, at + 40, at + 32, last[5]);
+    a6 += lane(input, at + 48, at + 56, last[6]);
+    a7 += lane(input, at + 56, at + 48, last[7]);
     final long[] join = SECRET_OF_JOIN;
     final long joined = length * PRIME64_1 + folded(a0 ^ join[0], a1 ^ join[1]) + folded(a2 ^ join[2], a3 ^ join[3])
         + folded(a4 ^ join[4], a5 ^ join[5]) + folded(a6 ^ join[6], a7 ^ join[7]);
@@ -152,9 +136,18 @@ final class SegmentXxh3 {
     return mixed ^ mixed >>> 32;
   }
 
-  /** The low half of a word times its high half. */
-  private static long product(final long keyed) {
-    return (keyed & LOW_HALF) * (keyed >>> Integer.SIZE);
+  /**
+   * What a stripe adds to one of the sums: the word beside its own, and the two halves of its own,
+   * under the secret, multiplied.
+   *
+   * <p>
+   * It is a method so that it is compiled early. {@link #hash} is entered once for a page, and it takes hundreds of
+   * pages until the second compiler has it; this one is entered for each word, as the reads of the library are. The
+   * second compiler puts it into the loop and reads each word once.
+   */
+  private static long lane(final MemorySegment input, final long own, final long beside, final long key) {
+    final long keyed = input.get(LONG_LE, own) ^ key;
+    return input.get(LONG_LE, beside) + (keyed & LOW_HALF) * (keyed >>> Integer.SIZE);
   }
 
   private static long scramble(final long sum, final long key) {

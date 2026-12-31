@@ -46,6 +46,25 @@ final class ShapeAppenderTest {
     return batch.missing[0];
   }
 
+  /** The batch is the one of the encoder, and an earlier page of another resource can have left shapes in it. */
+  @Test
+  void onlyTheShapesOfThePageAreRemembered() {
+    final Shape first = ShapeFixture.named(1);
+    final Shape other = ShapeFixture.named(100_000);
+    final ShapeAppender appender = new ShapeAppender(ShapeTable.EMPTY);
+    final ShapeBatch pages = batch(first, other);
+    refill(pages, first);
+    assertFalse(appender.isKnown(pages, 0));
+    appender.remember(pages);
+    assertTrue(appender.isKnown(pages, 0));
+    assertEquals(first.bytes().length - 1, missing(appender, first));
+    assertFalse(appender.isKnown(batch(other), 0));
+    assertEquals(other.bytes().length, missing(appender, other));
+    // What is known gets nothing more.
+    appender.remember(pages);
+    assertEquals(first.bytes().length - 1, missing(appender, first));
+  }
+
   @Test
   void whatAPageSavesIsForItsOwnShapesOnly() {
     final Shape first = ShapeFixture.named(1);

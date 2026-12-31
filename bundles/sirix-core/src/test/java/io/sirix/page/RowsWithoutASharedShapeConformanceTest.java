@@ -95,6 +95,31 @@ final class RowsWithoutASharedShapeConformanceTest {
         outcomeOf(different(20, 28, 1_000), new ShapeAppender(ShapeTable.EMPTY)));
   }
 
+  /** The last row of a page has ended, whatever a change of the page has marked beside its records. */
+  @Test
+  void thePageEndsWithItsLastRecord() {
+    try (final KeyValueLeafPage page = page(different(8, 32, 1_000))) {
+      page.markSlotForPreservation(3);
+      assertEquals(RowPageEncoder.NO_SHAPE_SHARED, write(page, new ShapeAppender(ShapeTable.EMPTY)));
+    }
+  }
+
+  /** A record that the row form cannot give back is the reason wherever it stands. */
+  @ParameterizedTest
+  @ValueSource(ints = {5, 255, 256, 257, 700})
+  void aRecordThatHasNoRowFormIsTheReason(final int slot) {
+    final List<RowRecordFixture> records = new ArrayList<>();
+    for (int at = 0; at < 800; at++) {
+      records.add(new RowRecordFixture(at, 48, new long[] {-1, -1, -1, -1, -1}, 0, 0, 1, 1, -1, 1, new byte[] {at == slot
+          ? (byte) 9
+          : 1}));
+    }
+    try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
+      final String reason = write(page, new ShapeAppender(ShapeTable.EMPTY));
+      assertEquals("a record is not in the form that the row form gives back", reason);
+    }
+  }
+
   /** What stands behind the first 256 records is not looked at, whatever it shares. */
   @Test
   void rowsBehindTheFirst256RecordsSayNothing() {

@@ -7,6 +7,8 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FMT-265: the accounts of the shapes, by hash, against sums. */
 @Verifies("FMT-265")
@@ -30,6 +32,21 @@ final class ShapeCreditsTest {
         for (int shape = 0; shape < 4; shape++) {
           assertEquals(100 - round * (10 + shape), credits.missing(hash(places, shape), 100));
         }
+      }
+    }
+  }
+
+  /** Also in the first of all places, and for a hash that looks like an empty place. */
+  @Test
+  void aShapeHasAnAccountFromItsFirstPaymentOn() {
+    final ShapeCredits credits = new ShapeCredits();
+    assertFalse(credits.has(hash(0, 0)));
+    credits.add(hash(2_047, 9), 1);
+    for (int places = 0; places < 2_048; places++) {
+      for (int shape = 0; shape < 4; shape++) {
+        assertFalse(credits.has(hash(places, shape)), places + ", " + shape);
+        credits.add(hash(places, shape), 1);
+        assertTrue(credits.has(hash(places, shape)), places + ", " + shape);
       }
     }
   }
