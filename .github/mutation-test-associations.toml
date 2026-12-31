@@ -1297,7 +1297,7 @@ tests = ["io.sirix.rest.crud.ConditionalWriteRouteTest", "io.sirix.rest.crud.Con
 # FMT-601 to FMT-605: aggregate parts, heads and keys in narrow columns, and their read work.
 [[association]]
 class = "io.sirix.index.aggregate.TemporalAggregateParts"
-tests = ["io.sirix.index.aggregate.TemporalAggregatePartFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregatePartsTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.budget.TemporalAggregatePointWorkBudgetTest", "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest"]
+tests = ["io.sirix.index.aggregate.TemporalAggregatePartFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregatePartsTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.index.aggregate.TemporalAggregateLentReadAllocationTest", "io.sirix.budget.TemporalAggregatePointWorkBudgetTest", "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.TemporalAggregatePacking"

@@ -221,6 +221,15 @@ final class TemporalAggregatePartFormatConformanceTest {
         HexFormat.of().formatHex(parts(8, List.of(SUM)).builder().encode(true)));
     assertEquals("010801" + "00".repeat(4) + "00".repeat(2),
         HexFormat.of().formatHex(parts(8, List.of(new Lane(false, false))).builder().encode(true)));
+    // An aggregate of record counts alone has no lane, and its part without content is one word.
+    final TemporalAggregateParts counts = parts(8, List.of());
+    final byte[] word = counts.builder().encode(true);
+    assertEquals("010800" + "00".repeat(3) + "00".repeat(2), HexFormat.of().formatHex(word));
+    assertEquals(0, point(counts, 5, word).count());
+    assertEquals(0, counts.point(lending(word), new long[] {1}, 5).count());
+    final TemporalAggregateParts.Builder copied = counts.builder();
+    copied.merge(store(word), 1);
+    assertArrayEquals(word, copied.encode(true));
   }
 
   /** A delta is stored only if its changes do not cancel, whichever lane they differ in. */
@@ -956,6 +965,21 @@ final class TemporalAggregatePartFormatConformanceTest {
         assertThrows(IllegalStateException.class, () -> reader.point(id, 15, null, second, 0, 0));
       }
     }
+    // A read that asks for no extremum takes the totals without opening the part.
+    for (final TemporalAggregateParts.Store one : List.of(store(tree.longer(8)), lending(tree.longer(8)))) {
+      final AggregateSummary answer = parts.point(one, id, 15, null, first, first, 0);
+      assertEquals(2, answer.present(0));
+      assertEquals(BigInteger.valueOf(16), answer.sum(0));
+      assertThrows(IllegalStateException.class, () -> parts.point(one, id, 15, null, first | second, first, 0));
+    }
+    for (final int number : new int[] {9, 10}) {
+      for (final TemporalAggregateParts.Store one : List.of(store(tree.longer(number)), lending(tree.longer(number)))) {
+        final AggregateSummary answer = parts.point(one, id, 15, null, first | second, first, 0);
+        assertEquals(2, answer.present(1));
+        assertEquals(BigInteger.valueOf(16), answer.sum(0));
+        assertThrows(IllegalStateException.class, () -> parts.point(one, id, 15, null, first, second, 0));
+      }
+    }
     // The base of the record counts is number 4, that of the identities number 11. Before the first
     // endpoint no total is read, and without an asked extremum no node.
     final TemporalAggregateParts.PointReader counts = parts.reader(store(tree.longer(4)));
@@ -1157,8 +1181,10 @@ final class TemporalAggregatePartFormatConformanceTest {
           ? 0
           : limits[octet]);
       final List<BigInteger> numbers = numbers(1, 1, 0, 0, 2, 2, 0, 0, 1, 0, 0);
-      assertEquals(1, point(parts, 15,
-          zeros(TemporalAggregatePartImage.header(1, 8, 1, octets(octet, limits[octet]), numbers), bits)).count());
+      final byte[] atLimit =
+          zeros(TemporalAggregatePartImage.header(1, 8, 1, octets(octet, limits[octet]), numbers), bits);
+      assertEquals(1, point(parts, 15, atLimit).count());
+      assertEquals(1, parts.point(store(atLimit), new long[] {1}, 15, null, 1, 1, 0).count(), "octet " + octet);
       for (final int above : new int[] {limits[octet] + 1, 127, 128, 129, 255}) {
         if (above > limits[octet]) {
           final long needed = bits == 2
