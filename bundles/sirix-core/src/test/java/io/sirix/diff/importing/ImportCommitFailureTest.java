@@ -150,6 +150,8 @@ final class ImportCommitFailureTest {
       checkNothingIsLeftBehind(session);
       assertEquals(2, session.getMostRecentRevisionNumber());
     });
+    // TXN-307 cleanup must release database ownership as well as return the stored revision.
+    Databases.reinitializeBufferManagerForTesting(0L, 0L);
   }
 
   /** The importers that open the database themselves. */

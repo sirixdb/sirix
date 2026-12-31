@@ -227,6 +227,8 @@ final class JsonNewVersionFailureTest {
       checkBothVersions(session);
       checkNothingIsLeftBehind(session);
     }
+    // TXN-307 cleanup must release database ownership as well as return the stored revision.
+    Databases.reinitializeBufferManagerForTesting(0L, 0L);
   }
 
   /** The document is stored, and then the two revisions cannot be read for the answer. */

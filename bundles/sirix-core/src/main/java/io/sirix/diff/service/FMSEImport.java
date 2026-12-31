@@ -183,19 +183,24 @@ public final class FMSEImport {
   private static int importStaged(final XmlResourceSession target, final Path staged, final @Nullable QNm idName) {
     final var database = Databases.openXmlDatabase(staged);
     try {
-      // Closed with the database.
-      final var reader = database.beginResourceSession(StagedDatabase.RESOURCE).beginNodeReadOnlyTrx();
-      final XmlNodeTrx writer = target.beginNodeTrx();
+      final var session = database.beginResourceSession(StagedDatabase.RESOURCE);
       try {
-        try (final var fmse = idName == null
-            ? FMSE.createInstance()
-            : FMSE.createWithIdentifier(idName)) {
-          fmse.diff(writer, reader); // committed when fmse is closed
+        final var reader = session.beginNodeReadOnlyTrx();
+        final XmlNodeTrx writer = target.beginNodeTrx();
+        try {
+          try (final var fmse = idName == null
+              ? FMSE.createInstance()
+              : FMSE.createWithIdentifier(idName)) {
+            fmse.diff(writer, reader); // committed when fmse is closed
+          }
+          return CommittedWriter.close(writer);
+        } catch (final RuntimeException | Error failure) {
+          abort(writer, failure);
+          throw failure;
         }
-        return CommittedWriter.close(writer);
-      } catch (final RuntimeException | Error failure) {
-        abort(writer, failure);
-        throw failure;
+      } finally {
+        // Finish session teardown independently: its close can report failure after ending it.
+        StagedDatabase.release(session::close);
       }
     } finally {
       StagedDatabase.release(database::close);

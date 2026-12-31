@@ -208,10 +208,13 @@ final class CommitMetadataConformanceTest {
         writer.commit();
       }
     }
-    try (final var database = open(type, ALICE);
-        final var session = database.beginResourceSession(RESOURCE);
-        final var reader = StorageType.getStorage(session.getResourceConfig()).createReader()) {
-      return reader.getRevisionFileData(3).offset() - reader.getRevisionFileData(2).offset();
+    try (final var database = open(type, ALICE); final var session = database.beginResourceSession(RESOURCE)) {
+      final var storage = StorageType.getStorage(session.getResourceConfig());
+      try (final var reader = storage.createReader()) {
+        return reader.getRevisionFileData(3).offset() - reader.getRevisionFileData(2).offset();
+      } finally {
+        storage.close();
+      }
     }
   }
 

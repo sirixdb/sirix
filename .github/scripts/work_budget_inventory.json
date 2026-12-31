@@ -32,6 +32,8 @@
     "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest",
     "io.sirix.budget.IndexCatalogueResolutionWorkBudgetTest",
     "io.sirix.budget.InlineSlotCopyAllocationBudgetTest",
+    "io.sirix.budget.ImportAllocationBudgetTest",
+    "io.sirix.budget.ImportWorkBudgetTest",
     "io.sirix.budget.JsonBulkInsertCollectionWorkBudgetTest",
     "io.sirix.budget.JsonDiffArrayPositionWorkBudgetTest",
     "io.sirix.budget.JsonDiffBookkeepingWorkBudgetTest",

@@ -47,3 +47,34 @@
 - Lesson: a call that commits for its caller has succeeded when the commit returns; whatever fails
   afterwards is logged and never thrown. The permanent destination is [LESSONS.md](../LESSONS.md), added
   through [the lesson fragment](../lessons.d/import-close-hides-the-stored-revision.md).
+
+## CI follow-up: staged database ownership
+
+The staged-storage close fault exposed a second teardown boundary: database close stops when
+session close reports a failure, even when that session has finished closing. Logging that
+failure and deleting the staging directory left the database registered and its lock owned.
+The next cache-metrics test could not reinitialize the buffer manager on Linux, ARM or macOS
+(and Windows reported the same failure). XML and JSON imports now close their staged session
+independently before closing the database. Session close still owns its readers; a reported
+storage-close failure cannot prevent database retirement. The ordinary path closes the same
+objects in the same dependency order. Commit failures still abort the target writer and both
+staging cleanup steps run before directory removal.
+
+The existing staged-close regressions now also call the public buffer-manager reinitialization
+interface after the target closes. TXN-615 supplies the oracle: a completed teardown must release
+database ownership. A leaked staging handle makes that operation fail, as it did in CI.
+
+Windows also exposed an independently opened storage in the commit-metadata byte regression.
+Closing its reader did not close the storage's revision-index mapping. The test now closes both
+before replacing the resource for its second measurement; the byte-count oracle is unchanged.
+The Python tooling failure was the missing registration of both import budgets in the executable
+inventory. Both are now registered alongside the existing documented budget commands.
+
+Verification of the CI follow-up: 174 focused core tests passed, including both staged-close
+regressions, commit metadata, cache metrics and import work budgets (including projection
+imports). Both import allocation cases, Spotless and all five budget-tooling tests passed.
+Changed-line PIT generated two removal mutants for the independent session cleanup calls;
+both were killed by the staged-close ownership regressions. The broader local core command
+stopped in the storage-epoch prerequisite with a test-process execution failure; the full
+Python tooling run was limited by missing Hypothesis, and a local virtual environment could
+not be created because ensurepip was unavailable. Cross-platform confirmation remains with CI.
