@@ -198,7 +198,9 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
 
   /**
    * Replaces the current node with its subtree by the content of {@code reader}, as one change that
-   * no commit splits. The cursor ends on the first new node.
+   * no commit splits. The cursor ends on the first new node, including a left text neighbour joined
+   * with the content. Empty content removes the target and leaves the cursor as {@link #remove()}
+   * does.
    *
    * @param reader provides the content; if it fails, the transaction must be rolled back
    * @return the transaction instance
@@ -215,6 +217,7 @@ public interface XmlNodeTrx extends XmlNodeReadOnlyTrx, NodeTrx {
    * the text before it is that text.
    *
    * @param rtx the read-only transaction on the node to copy
+   * @throws UnsupportedOperationException if the source is the document node
    * @return the transaction instance
    * @throws IllegalStateException if the new node cannot stand in the place of the current one, for
    *         instance as a second root element; nothing is changed then
