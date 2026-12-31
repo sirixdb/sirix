@@ -387,7 +387,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
       final SubtreeBuilder handler =
           new SubtreeBuilder(this, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
 
-      handler.build(XmlDocumentParser.keepingWhitespace(parser));
+      handler.build(parser);
 
       wtx.commit(commitMessage, commitTimestamp);
 

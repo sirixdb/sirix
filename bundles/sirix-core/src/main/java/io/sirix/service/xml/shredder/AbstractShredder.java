@@ -50,8 +50,8 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     return ((InternalXmlNodeTrx) wtx).beginContentInsertion(insertLocation);
   }
 
-  protected final void endContent(final long previousBoundary, final boolean success) {
-    ((InternalXmlNodeTrx) wtx).endContentInsertion(previousBoundary, success);
+  protected final void endContent(final long previousBoundary, final long mutationSequence, final boolean success) {
+    ((InternalXmlNodeTrx) wtx).endContentInsertion(previousBoundary, mutationSequence, success);
   }
 
   /**

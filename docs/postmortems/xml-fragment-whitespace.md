@@ -21,12 +21,22 @@
   drops the whitespace in the unfiltered fragment cases. Focused command:
   `./gradlew :sirix-core:test --tests io.sirix.service.xml.content.XmlFragmentWhitespaceTest`.
   Content ordering is also checked with text neighbours for all insertion directions. Content scopes
-  reuse replacement's separated right boundary and atomic publication guard, then join at completion;
-  left-sibling text insertion respects the protected text anchor. Failed scopes restore the boundary.
+  reuse replacement's separated right boundary and atomic publication guard only when the following
+  node is text, then join at completion;
+  left-sibling text insertion respects the protected text anchor. Failed protected scopes restore the boundary and become rollback-only only after a mutation;
+  unchanged refusals leave the writer usable; unprotected calls retain
+  normal failure semantics and automatic commits.
   Query parser calls use the same boundary, including parsers without lifecycle callbacks.
   `XmlContentInsertionTest` checks automatic publication, a forked-JVM crash after the leading
   text, rollback and reuse, all insertion directions, text anchors, and unchanged old revisions.
   `XmlContentBoundaryWorkTest` compares counted page-read overhead for 32 and 128 imported nodes
   against the same unscoped primitive insertions; the overhead must remain constant.
-  `XmlDBNodeContentPlaceTest` checks the parser entry points.
+  `XmlDBNodeContentPlaceTest` checks literal spaces through DocumentParser append, prepend,
+  insertBefore, insertAfter and replacement after reopening. Whitespace adaptation lives in build,
+  rather than only in store and collection callers. Revision-count tests compare protected loads
+  with empty-resource, element-boundary and end insertions in both synchronous and asynchronous
+  commit modes. Storage-only epochs bound the live intent log on FILE_CHANNEL and MEMORY_MAPPED
+  except for KEEP_OPEN_ASYNC_COMMIT; async-flush uses its own storage-epoch threshold. Where these
+  storage epochs are unavailable, including asynchronous commits held back by a text boundary,
+  retained memory can grow with the content until the scope completes.
 - Lesson: [reader scope and insertion scope are independent](../lessons.d/xml-fragment-whitespace.md).

@@ -152,15 +152,24 @@ public final class SubtreeBuilder extends AbstractShredder implements NodeSubtre
     subtreeProcessor.notifyFail();
   }
 
+  /**
+   * Stores all parser items in source order, retaining the whitespace of a Brackit document parser.
+   * A following text is protected until completion; other destinations retain automatic commits.
+   * Boundary cleanup runs even if parsing fails, and query-deferred normalization stays deferred.
+   *
+   * @param parser the content source
+   * @throws DocumentException if parsing or insertion fails
+   */
   public void build(final NodeSubtreeParser parser) throws DocumentException {
     requireNonNull(parser);
     final long previous = beginContent();
+    final long mutationSequence = wtx.getMutationSequence();
     boolean success = false;
     try {
-      parser.parse(this);
+      XmlDocumentParser.keepingWhitespace(parser).parse(this);
       success = true;
     } finally {
-      endContent(previous, success);
+      endContent(previous, mutationSequence, success);
     }
   }
 

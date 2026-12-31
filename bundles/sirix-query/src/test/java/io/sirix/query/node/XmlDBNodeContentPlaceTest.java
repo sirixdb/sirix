@@ -4,6 +4,8 @@ import io.brackit.query.Query;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.node.parser.NodeSubtreeParser;
+import io.brackit.query.node.parser.DocumentParser;
+import io.sirix.access.Databases;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.SirixCompileChain;
@@ -118,6 +120,37 @@ final class XmlDBNodeContentPlaceTest {
     }
     try (final XmlResourceSession session = store.lookup("db").getDatabase().beginResourceSession("r")) {
       assertEquals("<r> <new/>right</r>", XmlStoredDocument.text(session, session.getMostRecentRevisionNumber()));
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', value = {
+      "append|<r><anchor/><p> a </p></r>", "prepend|<r><p> a </p><anchor/></r>",
+      "insertBefore|<r><p> a </p><anchor/></r>", "insertAfter|<r><anchor/><p> a </p></r>",
+      "replaceWith|<r><p> a </p></r>"})
+  void documentParserEditsRetainLiteralTextAfterReopening(final String action, final String expected) {
+    final Path databasePath;
+    try (final BasicXmlDBStore edits = BasicXmlDBStore.newBuilder().location(directory.resolve("edits")).build()) {
+      final XmlDBCollection collection = edits.create("db", "r", new DocumentParser("<r><anchor/></r>"));
+      databasePath = collection.getDatabase().getDatabaseConfig().getDatabaseFile();
+      final XmlDBNode root = collection.getDocument("r").getFirstChild();
+      final XmlDBNode anchor = root.getFirstChild();
+      final DocumentParser parser = new DocumentParser("<p> a </p>");
+      final XmlDBNode changed = switch (action) {
+        case "append" -> root.append(parser);
+        case "prepend" -> root.prepend(parser);
+        case "insertBefore" -> anchor.insertBefore(parser);
+        case "insertAfter" -> anchor.insertAfter(parser);
+        default -> anchor.replaceWith(parser);
+      };
+      try (final XmlNodeTrx writer = (XmlNodeTrx) changed.getTrx()) {
+        writer.commit();
+      }
+    }
+    try (final var database = Databases.openXmlDatabase(databasePath);
+        final var session = database.beginResourceSession("r")) {
+      assertEquals(expected, XmlStoredDocument.text(session, session.getMostRecentRevisionNumber()));
+      assertEquals("<r><anchor/></r>", XmlStoredDocument.text(session, 1));
     }
   }
 

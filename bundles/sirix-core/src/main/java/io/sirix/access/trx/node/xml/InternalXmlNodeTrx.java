@@ -10,9 +10,28 @@ import java.util.function.Consumer;
 
 public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNodeTrx {
 
+  /**
+   * Protects a following text at the requested insertion position until the complete content is
+   * placed. Only a text boundary opens an atomic publication scope; other destinations keep normal
+   * automatic commits and failure semantics. The cursor is preserved.
+   *
+   * @param position the position of the first item of the content
+   * @return an opaque token to pass unchanged to {@link #endContentInsertion(long, long, boolean)};
+   *         {@link Long#MIN_VALUE} denotes an insertion without a protected text boundary
+   */
   long beginContentInsertion(InsertPosition position);
 
-  void endContentInsertion(long previousBoundary, boolean success);
+  /**
+   * Completes the scope opened for a content insertion. On success adjacent boundary texts join
+   * unless query normalization is deferred. On failure after a mutation a protected insertion becomes rollback-only.
+   * The previous boundary and publication scope are restored even if completion fails. A token for
+   * an unprotected insertion is a no-op, including on failure.
+   *
+   * @param previousBoundary the token returned by {@link #beginContentInsertion(InsertPosition)}
+   * @param mutationSequence the transaction mutation sequence before inserting the content
+   * @param success whether all content was placed successfully
+   */
+  void endContentInsertion(long previousBoundary, long mutationSequence, boolean success);
 
   /**
    * Replaces the node under the cursor by the nodes that {@code content} inserts, as one change

@@ -206,12 +206,13 @@ public final class XmlShredder extends AbstractShredder implements Callable<Long
   public Long call() {
     final long revision = wtx.getRevisionNumber();
     final long previousBoundary = beginContent();
+    final long mutationSequence = wtx.getMutationSequence();
     boolean success = false;
     try {
       insertNewContent();
       success = true;
     } finally {
-      endContent(previousBoundary, success);
+      endContent(previousBoundary, mutationSequence, success);
     }
     commit.commit(wtx);
     return revision;

@@ -648,11 +648,21 @@ Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchan
 
 `insertSubtreeAs…`, `XmlShredder` and the calls of `XmlDBNode` that take a node or a parser MUST put every node of the content at the place the call names, together and in the order of the content, whatever the kind of the first node is. `insertSubtreeAs…` leaves the cursor on the first element of the content. A call of `XmlDBNode` returns the first node of the content. With a text next to another text, the two become one text, and that text is the first node.
 
-**Publication.** A whole content insertion keeps its following text separate until all items are
-placed, then joins adjacent boundary texts. The insertion is one atomic publication scope: automatic
-node-count and timed commits cannot publish a partial insertion or adjacent unnormalized texts.
-A failure restores the insertion boundary and leaves the writer rollback-only. Query update lists
-that defer text normalization keep it deferred through their enclosing atomic scope.
+**Publication.** Only when a text follows the insertion point does the content insertion open
+an atomic publication scope. It keeps that text separate until all items are placed, then joins
+adjacent boundary texts before releasing the scope. Count-based and timed commits cannot publish
+partial content in that scope. A failure restores the boundary; a failure after mutation leaves the writer rollback-only.
+A refusal that changes nothing leaves the writer usable.
+Without a following text this scope changes neither automatic commit cadence nor failure behavior:
+loads into empty resources, before elements, and at the end can publish intermediate revisions.
+Query update lists that defer normalization retain their enclosing scope and deferred normalization.
+
+Storage-only epochs can still spill record pages without publishing a revision during the scope.
+They bound the live intent log from the off-heap budget on `FILE_CHANNEL` and `MEMORY_MAPPED`,
+except in `KEEP_OPEN_ASYNC_COMMIT`, which uses revision epochs instead. `KEEP_OPEN_ASYNC_FLUSH`
+uses its own storage-epoch threshold on those backends. On other backends, and for
+`KEEP_OPEN_ASYNC_COMMIT` while publication is held back, no storage-epoch bound applies: the
+transaction can retain memory proportional to the content until it completes.
 
 ### JAPI-316 — A text that joins its neighbour leaves the indexes
 

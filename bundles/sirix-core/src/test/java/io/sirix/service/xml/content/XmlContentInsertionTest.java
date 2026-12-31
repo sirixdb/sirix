@@ -2,6 +2,7 @@ package io.sirix.service.xml.content;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.counts.CountSubprocess;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import javax.xml.stream.XMLEventReader;
 import javax.xml.stream.XMLStreamConstants;
@@ -63,7 +65,7 @@ final class XmlContentInsertionTest {
         try (final var writer = session.beginNodeTrx()) {
           writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(before));
         }
-        try (final var writer = session.beginNodeTrx(1)) {
+        try (final var writer = session.beginNodeTrx()) {
           writer.moveToFirstChild();
           if (test.position != InsertPosition.AS_FIRST_CHILD) {
             writer.moveToFirstChild();
@@ -84,6 +86,49 @@ final class XmlContentInsertionTest {
         try (final var reader = session.beginNodeReadOnlyTrx()) {
           assertTrue(reader.moveTo(anchor));
           assertEquals("a", reader.getName().getLocalName());
+        }
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"KEEP_OPEN,empty", "KEEP_OPEN,element", "KEEP_OPEN,end", "KEEP_OPEN,text",
+      "KEEP_OPEN_ASYNC_COMMIT,empty", "KEEP_OPEN_ASYNC_COMMIT,element",
+      "KEEP_OPEN_ASYNC_COMMIT,end", "KEEP_OPEN_ASYNC_COMMIT,text"})
+  void onlyAFollowingTextHoldsBackAutomaticRevisions(final AfterCommitState state, final String target)
+      throws Exception {
+    final Path path = directory.resolve("cadence");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final var session = database.beginResourceSession("r")) {
+        if (!target.equals("empty")) {
+          try (final var writer = session.beginNodeTrx()) {
+            writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader(
+                target.equals("text") ? "<r>right</r>" : "<r><old/></r>"));
+          }
+        }
+        final int before = session.getMostRecentRevisionNumber();
+        try (final var writer = session.beginNodeTrx(100, state)) {
+          writer.moveToDocumentRoot();
+          if (!target.equals("empty")) {
+            writer.moveToFirstChild();
+          }
+          final String tree = "<new>" + "<a>x</a>".repeat(1_000) + "</new>";
+          if (target.equals("end")) {
+            writer.moveToFirstChild();
+            writer.insertSubtreeAsRightSibling(XmlShredder.createStringReader(tree), XmlNodeTrx.Commit.No);
+          } else {
+            writer.insertSubtreeAsFirstChild(target.equals("text") ? fragment("lead" + tree)
+                : XmlShredder.createStringReader(tree), XmlNodeTrx.Commit.No);
+          }
+          if (target.equals("text")) {
+            assertEquals(before, session.getMostRecentRevisionNumber());
+          } else {
+            assertTrue(session.getMostRecentRevisionNumber() > before + 1,
+                "unprotected content retains intermediate commits");
+          }
+          writer.commit();
         }
       }
     }

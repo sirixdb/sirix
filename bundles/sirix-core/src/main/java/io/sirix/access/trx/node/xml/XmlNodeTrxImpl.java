@@ -1036,25 +1036,38 @@ final class XmlNodeTrxImpl extends
   @Override
   public long beginContentInsertion(final InsertPosition position) {
     requireNonNull(position);
-    beginAtomicOperation();
-    final long previous = separateTextKey;
+    if (lock != null) {
+      lock.lock();
+    }
     try {
-      separateTextKey = switch (position) {
+      final long boundary = switch (position) {
         case AS_FIRST_CHILD -> getFirstChildKey();
         case AS_LEFT_SIBLING -> getNodeKey();
         case AS_RIGHT_SIBLING -> getRightSiblingKey();
         default -> throw new IllegalArgumentException("Unsupported XML insertion position");
       };
+      final long cursor = getNodeKey();
+      final boolean text = moveTo(boundary) && getKind() == NodeKind.TEXT;
+      moveTo(cursor);
+      if (!text) {
+        return Long.MIN_VALUE;
+      }
+      beginAtomicOperation();
+      final long previous = separateTextKey;
+      separateTextKey = boundary;
       return previous;
-    } catch (final RuntimeException | Error failure) {
-      separateTextKey = previous;
-      endAtomicOperation();
-      throw failure;
+    } finally {
+      if (lock != null) {
+        lock.unlock();
+      }
     }
   }
 
   @Override
-  public void endContentInsertion(final long previousBoundary, final boolean success) {
+  public void endContentInsertion(final long previousBoundary, final long mutationSequence, final boolean success) {
+    if (previousBoundary == Long.MIN_VALUE) {
+      return;
+    }
     try {
       if (success) {
         final long cursor = getNodeKey();
@@ -1062,7 +1075,7 @@ final class XmlNodeTrxImpl extends
           joinWithLeftText(separateTextKey);
         }
         moveTo(cursor);
-      } else {
+      } else if (getMutationSequence() != mutationSequence) {
         markRollbackOnly(new IllegalStateException("XML content insertion failed"));
       }
     } catch (final RuntimeException | Error failure) {
