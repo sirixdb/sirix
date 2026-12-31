@@ -342,7 +342,7 @@ public final class FileChannelReader extends AbstractReader {
         final HOTProjectionImage image = HOTProjectionImage.copyVerifiedFrame(buffer, reference, configuration);
         final HOTLeafEntry entry = image.select(key, sideReferenceKey);
         if (entry != null && entry.sideReference() != null) {
-          entry.sideReference().setDatabaseId(configuration.getDatabaseId()).setResourceId(configuration.getID());
+          identifyReference(entry.sideReference(), configuration);
         }
         return new HOTProjectionRead(entry, null, image);
       }

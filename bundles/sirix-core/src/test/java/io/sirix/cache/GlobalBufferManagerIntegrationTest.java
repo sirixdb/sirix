@@ -141,8 +141,8 @@ public class GlobalBufferManagerIntegrationTest {
         // Verify IDs match configuration
         assertEquals(session.getResourceConfig().getDatabaseId(), databaseId,
             "Transaction database ID should match resource config");
-        assertEquals(session.getResourceConfig().getID(), resourceId,
-            "Transaction resource ID should match resource config");
+        assertEquals(session.getResourceConfig().getCacheIdentity(), resourceId,
+            "The transaction names the resource by its cache identity");
       }
     }
   }

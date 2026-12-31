@@ -7,7 +7,9 @@ import io.sirix.access.Databases;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
+import io.sirix.exception.SirixRevisionInUseException;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
@@ -17,7 +19,6 @@ import io.sirix.page.RevisionRootPage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -25,10 +26,12 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -36,8 +39,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * What the reader loaded must not stay behind in a cache of the process.
  */
 @Isolated
-@EnabledIfEnvironmentVariable(named = "SIRIX_OPEN_FAULTS", matches = "true",
-    disabledReason = "open fault, see docs/model-checking/README.md")
 final class TruncationAgainstOpeningReaderTest {
 
   private static final int REISSUED = 2;
@@ -111,6 +112,68 @@ final class TruncationAgainstOpeningReaderTest {
     }
   }
 
+  /**
+   * The session of the late reader is closed by another thread, so its reader no longer holds the
+   * revision while it still loads the page. The truncation then goes through, and the page must not
+   * answer for the reissued revision.
+   */
+  @Test
+  @Verifies("TXN-404")
+  void aPageLoadedForAClosedSessionAnswersForNoReissuedRevision(@TempDir final Path root) throws Exception {
+    pauseAfter = KeyValueLeafPage.class::isInstance;
+    final Path store = storeWithTwoRevisions(root);
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      try (final Database<? extends ResourceSession<?, ?>> other = FaultedStore.open(store, Flavor.JSON)) {
+        final ResourceSession<?, ?> closing = other.beginResourceSession(FaultedStore.RESOURCE);
+        final CompletableFuture<Void> late = readLate(() -> {
+          try (final var reader = closing.beginNodeReadOnlyTrx(REISSUED)) {
+            reader.moveToDocumentRoot();
+          }
+        });
+        closing.close();
+        truncate(session);
+        letTheLateReaderEnd(late);
+      }
+      commit(session, 99);
+      assertEquals("[99]", answer(session, REISSUED));
+      commit(session, 98);
+      assertEquals("[98,99]", answer(session, REISSUED + 1));
+    }
+  }
+
+  /**
+   * A reader of a revision that stays asks for the root of the one that goes, as the axes over later
+   * revisions do. Asked again after the number was issued again, it gets the root of the new commit.
+   */
+  @Test
+  @Verifies("TXN-404")
+  void aReaderOfAKeptRevisionSeesTheRootOfTheReissuedOne(@TempDir final Path root) throws Exception {
+    pauseAfter = result -> result instanceof final RevisionRootPage page && page.getRevision() == REISSUED;
+    final Path store = storeWithTwoRevisions(root);
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE);
+        final StorageEngineReader kept = session.beginStorageEngineReader(REISSUED - 1)) {
+      final StorageEngineWriter writer = session.beginStorageEngineWriter();
+      // Nothing but the late reader loads the root from here on.
+      Databases.clearGlobalCaches();
+      final CompletableFuture<Void> late = readLate(() -> kept.loadRevRoot(REISSUED));
+      final CompletableFuture<Void> truncation = CompletableFuture.runAsync(() -> {
+        writer.truncateTo(REISSUED - 1);
+        writer.close();
+      });
+      // The truncation may wait for the load that is in flight, so the load ends whether or not it is
+      // done.
+      awaitQuietly(truncation);
+      letTheLateReaderEnd(late);
+      truncation.get(20, TimeUnit.SECONDS);
+      commit(session, 99);
+      final long stored =
+          kept.getReader().readRevisionRootPage(REISSUED, session.getResourceConfig()).getRevisionTimestampMicros();
+      assertEquals(stored, kept.loadRevRoot(REISSUED).getRevisionTimestampMicros());
+    }
+  }
+
   private Path storeWithTwoRevisions(final Path root) throws Exception {
     final Path store = root.toRealPath().resolve("db");
     FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
@@ -131,20 +194,66 @@ final class TruncationAgainstOpeningReaderTest {
   }
 
   private void truncateUnderTheLateReader(final ResourceSession<?, ?> session) throws Exception {
-    armed.set(true);
-    final CompletableFuture<Void> late = CompletableFuture.runAsync(() -> {
+    final CompletableFuture<Void> late = readLate(() -> {
       try (final var reader = session.beginNodeReadOnlyTrx(REISSUED)) {
         reader.moveToDocumentRoot();
-      } catch (final Exception refused) {
-        // The late reader may be refused: its revision is gone.
+      }
+    });
+    final CompletableFuture<Void> truncation = CompletableFuture.runAsync(() -> {
+      try {
+        truncate(session);
+      } catch (final SirixRevisionInUseException refused) {
+        // The reader is open: the truncation succeeds as soon as it is not.
+        goOn.countDown();
+        late.join();
+        truncate(session);
+      }
+    });
+    awaitQuietly(truncation);
+    letTheLateReaderEnd(late);
+    truncation.get(20, TimeUnit.SECONDS);
+  }
+
+  @FunctionalInterface
+  private interface Read {
+    void run() throws Exception;
+  }
+
+  /** Starts {@code read} on its own thread and returns when it has loaded the page to stop at. */
+  private CompletableFuture<Void> readLate(final Read read) throws Exception {
+    armed.set(true);
+    final CompletableFuture<Void> late = CompletableFuture.runAsync(() -> {
+      try {
+        read.run();
+      } catch (final Exception | AssertionError refused) {
+        // The late reader may be refused: its revision or its session is gone.
       }
     });
     assertTrue(loaded.await(20, TimeUnit.SECONDS), "the reader loads");
+    return late;
+  }
+
+  private void letTheLateReaderEnd(final CompletableFuture<Void> late) throws Exception {
+    goOn.countDown();
+    late.get(20, TimeUnit.SECONDS);
+  }
+
+  private static void truncate(final ResourceSession<?, ?> session) {
     try (final StorageEngineWriter writer = session.beginStorageEngineWriter()) {
       writer.truncateTo(REISSUED - 1);
     }
-    goOn.countDown();
-    late.get(20, TimeUnit.SECONDS);
+  }
+
+  /**
+   * Gives {@code truncation} the time to end before the late reader goes on. One that waits for the
+   * reader does not end here, which is right as well; the verdict does not depend on this wait.
+   */
+  private static void awaitQuietly(final CompletableFuture<Void> truncation) throws Exception {
+    try {
+      truncation.get(2, TimeUnit.SECONDS);
+    } catch (final TimeoutException stillWaiting) {
+      assertFalse(truncation.isDone(), "the truncation waits");
+    }
   }
 
   private static void commit(final ResourceSession<?, ?> session, final int value) {

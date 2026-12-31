@@ -145,7 +145,7 @@ public final class XmlResourceSessionImpl extends AbstractResourceSession<XmlNod
   @SuppressWarnings("unchecked")
   @Override
   public XmlIndexController getRtxIndexController(final int revision) {
-    return rtxIndexControllers.computeIfAbsent(revision, _ -> createIndexController(revision));
+    return rtxIndexController(rtxIndexControllers, revision, this::createIndexController);
   }
 
   @SuppressWarnings("unchecked")

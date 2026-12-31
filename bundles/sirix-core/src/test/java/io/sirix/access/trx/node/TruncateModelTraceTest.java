@@ -258,7 +258,7 @@ final class TruncateModelTraceTest {
   /** As after pressure of other resources on the caches. */
   private void evict() {
     final ResourceConfiguration configuration = session.getResourceConfig();
-    Databases.clearCachesForResource(configuration.getDatabaseId(), configuration.getID());
+    Databases.clearCachesForResource(configuration.getDatabaseId(), configuration.getCacheIdentity());
     emit("Evict", "writer", 0);
   }
 
@@ -363,8 +363,8 @@ final class TruncateModelTraceTest {
     final var roots = Databases.getGlobalBufferManager().getRevisionRootPageCache().asMap();
     for (int revision = FIRST; revision < FIRST + REVISIONS; revision++) {
       file.add(attemptOfTimestamp.getOrDefault(timestamp(revision), NOTHING));
-      final RevisionRootPage root =
-          roots.get(new RevisionRootPageCacheKey(configuration.getDatabaseId(), configuration.getID(), revision));
+      final RevisionRootPage root = roots.get(
+          new RevisionRootPageCacheKey(configuration.getDatabaseId(), configuration.getCacheIdentity(), revision));
       cached.add(root == null
           ? NOTHING
           : attemptOfTimestamp.getOrDefault(root.getRevisionTimestampMicros(), NOTHING));

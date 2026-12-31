@@ -10,6 +10,8 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.SirixRevisionInUseException;
+import io.sirix.exception.SirixRevisionInUseException.OpenReader;
 import io.sirix.index.pageskip.PageSkipRegistry;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -66,9 +68,10 @@ final class VectorizedAnswersAfterTruncateTest {
         assertEquals(count(true), run(chain, context, count));
         assertEquals(sum(true), run(chain, context, sum));
 
-        try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        // The store's session, not a second one: it can close the readers that the chain keeps.
+        try (JsonResourceSession session = store.lookup(DB).getDatabase().beginResourceSession(RESOURCE);
             JsonNodeTrx writer = session.beginNodeTrx()) {
-          writer.truncateTo(1);
+          truncateToFirst(session, writer);
           writer.rollback();
           commitRows(writer, false);
           assertEquals(2, session.getMostRecentRevisionNumber());
@@ -77,6 +80,18 @@ final class VectorizedAnswersAfterTruncateTest {
         assertEquals(count(false), run(chain, context, count));
         assertEquals(sum(false), run(chain, context, sum));
       }
+    }
+  }
+
+  /** The chain keeps readers of the revision it answered for; they must be closed first (TXN-404). */
+  private static void truncateToFirst(final JsonResourceSession session, final JsonNodeTrx writer) {
+    try {
+      writer.truncateTo(1);
+    } catch (final SirixRevisionInUseException refusal) {
+      for (final OpenReader reader : refusal.getReaders()) {
+        session.getNodeReadTrxByTrxId(reader.id()).orElseThrow().close();
+      }
+      writer.truncateTo(1);
     }
   }
 
