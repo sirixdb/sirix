@@ -22,3 +22,11 @@
   raises an error, so the cases now use elements it can decide, or expect its error.
 - Lesson: an operator that is added to one evaluator is compared in front of every kind of result
   ([lesson](../lessons.d/groupings-and-membership.md)).
+- Mutants: the mutation lane cannot instrument `SirixVectorizedExecutor`, so 42 mutants of the changed places were made
+  by hand and run against the tests of this class. 37 are killed. Five are not:
+  - `requireDecided` in the pass for sparse keys: equivalent. That pass runs without a predicate, and only the
+    membership test leaves a query undecided.
+  - the resolution of a page's symbol table before its text dictionary is read: the page is then read slot by slot
+    with the same answer. It only costs more, and no counter shows it.
+  - the test for a dictionary entry that no symbol table reads: the resolution in front of it leaves no such entry.
+  - two in the name of a path node that carries none: the path summary gives every node its name when it is read.
