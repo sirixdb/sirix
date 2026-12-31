@@ -571,7 +571,9 @@ final class TruncateReaderFenceConformanceTest {
     }
   }
 
-  /** The definitions of a revision, once read, are kept; the thread that read them holds up nobody. */
+  /**
+   * The definitions of a revision, once read, are kept; the thread that read them holds up nobody.
+   */
   @ParameterizedTest
   @EnumSource(Model.class)
   void aThreadThatReadTheIndexDefinitionsHoldsUpNoTruncation(final Model model) throws Exception {

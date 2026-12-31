@@ -184,8 +184,8 @@ final class RecoveredRevisionRecordsTest {
   }
 
   /**
-   * The header is covered by the same force as the first records, so it is in doubt with them: a later
-   * force covers only what the recovery wrote again.
+   * The header is covered by the same force as the first records, so it is in doubt with them: a
+   * later force covers only what the recovery wrote again.
    */
   @Test
   @Verifies("TXN-705")

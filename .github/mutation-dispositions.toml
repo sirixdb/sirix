@@ -1092,13 +1092,13 @@ rewrites the parent key of this kind beside every other field and reads all of t
 # and not removed as CONV-201's last sentence would otherwise ask.
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-method = "revertTo"
-descriptor = "(I)Lio/sirix/api/NodeTrx;"
+method = "revertInMemory"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [133]
+indexes = [104]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "7f1250f090d72b4936c686e1e7b3153468b4a8d7"
 justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
 bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
 Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
@@ -1116,13 +1116,13 @@ A comment at the call site says so."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-method = "revertTo"
-descriptor = "(I)Lio/sirix/api/NodeTrx;"
+method = "revertInMemory"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [138]
+indexes = [109]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "7f1250f090d72b4936c686e1e7b3153468b4a8d7"
 justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
 the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
 own brackets end in finally blocks. The argument is that of the document counts: every operation
@@ -1134,6 +1134,23 @@ rollback-only discard() sets a zero depth to zero and clears an empty list, so n
 result, error, allocation or record access differs for any call sequence the transaction admits.
 The call is kept deliberately as a guard on a data-safety path for a later bracket site that fails
 without marking the transaction rollback-only; a comment at the call site says so."""
+
+# TXN-403: the reader of a writer is taken off the old page transaction before it gets the new one.
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
+method = "revertInMemory"
+descriptor = "(I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [75]
+description = "removed call to io/sirix/access/trx/node/InternalNodeReadOnlyTrx::setPageReadTransaction"
+kind = "equivalent"
+checked_at = "7f1250f090d72b4936c686e1e7b3153468b4a8d7"
+justification = """setPageReadTransaction(null) is followed directly by setPageReadTransaction(storageEngineWriter)
+on the same thread. Each call assigns the same fields (engine, node reader, writer, key cache switch and the
+cached keys) and closes nothing; the second overwrites every value of the first and also refreshes the revision
+number, which the first leaves alone. The old engine is closed before both. The first call can only fail when
+the transaction is closed, and then the second fails in the same way. So no result, error, resource or later
+access differs."""
 
 # MEM-301 compact-image pool: size-class arithmetic whose two formulas agree at the boundary each
 [[mutant]]
@@ -4086,12 +4103,12 @@ wait (TXN-707 clause 6), and it had not been exceeded."""
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
 method = "acquireAsyncCommitSlot"
-descriptor = "()Z"
+descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [173]
+indexes = [157]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+checked_at = "7f1250f090d72b4936c686e1e7b3153468b4a8d7"
 justification = """The comparison gives a background part up once the time since its last step has reached
 the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time apart, and
 there by one extra constant-time step: one more bounded look, after which it gives up with the same error. The stall
