@@ -29,6 +29,7 @@ import io.sirix.page.PageReference;
 import io.sirix.page.RegionsOnlyPage;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.pax.RegionTable;
+import io.sirix.page.row.ShapeTable;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.Constants;
 import io.sirix.settings.VersioningType;
@@ -272,6 +273,12 @@ final class RowPageFragmentsConformanceTest {
 
   /** A reader of document page 2 whose head is {@code rows}, as the disk hands it over, and has one older fragment. */
   private static NodeStorageEngineReader readerOf(final KeyValueLeafPage rows, final BufferManager buffers) throws NoSuchFieldException {
+    return readerOf(rows, null, buffers);
+  }
+
+  /** The same, and reading the older fragment ends with {@code damage}, unless that is {@code null}. */
+  private static NodeStorageEngineReader readerOf(final KeyValueLeafPage rows, final @Nullable RuntimeException damage,
+      final BufferManager buffers) throws NoSuchFieldException {
     when(rows.getOlderFragmentChecksums()).thenReturn(new long[] {4_711L});
     when(buffers.getRecordPageCache()).thenReturn(new EmptyCache<>());
     final Reader disk = mock(Reader.class);
@@ -283,7 +290,10 @@ final class RowPageFragmentsConformanceTest {
     // What the disk gets for the page belongs to the reader that the spy is a copy of, so the page is put into the copy.
     final Field handedOver = NodeStorageEngineReader.class.getDeclaredField("rowsInHand");
     handedOver.setAccessible(true);
-    when(disk.readRegionsOnly(any(PageReference.class), any(ResourceConfiguration.class), anyInt(), anyInt(), any())).thenAnswer(_ -> {
+    when(disk.readRegionsOnly(any(PageReference.class), any(ResourceConfiguration.class), anyInt(), anyInt(), any())).thenAnswer(call -> {
+      if (damage != null && call.<PageReference>getArgument(0).getKey() == 4_096) {
+        throw damage;
+      }
       handedOver.set(reader, rows);
       return null;
     });
@@ -302,6 +312,23 @@ final class RowPageFragmentsConformanceTest {
         () -> reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 2, 0, 1), NUMBERS, true)));
 
     verify(rows).close();
+  }
+
+  /** The caller has to learn which fragment is damaged, also when the head cannot be given back after that. The second failure is not lost. */
+  @Test
+  void aFailureToGiveBackDoesNotHideTheDamage() throws NoSuchFieldException {
+    final KeyValueLeafPage head = mock(KeyValueLeafPage.class);
+    final IllegalStateException notGivenBack = new IllegalStateException("not given back");
+    when(head.getPageKey()).thenReturn(2L);
+    doThrow(notGivenBack).when(head).close();
+    final SirixIOException damage = new SirixIOException("damaged");
+    final NodeStorageEngineReader reader = readerOf(head, damage, mock(BufferManager.class));
+    doReturn(ShapeTable.EMPTY).when(reader).shapes();
+
+    assertSame(damage, assertThrows(SirixIOException.class,
+        () -> reader.getRecordPageFragmentRegions(new IndexLogKey(IndexType.DOCUMENT, 2, 0, 1), NUMBERS, true)));
+
+    assertArrayEquals(new Throwable[] {notGivenBack}, damage.getSuppressed());
   }
 
   /** A cache that is being closed takes nothing any more. Then the fragment goes back and the reader gets the error of the cache. */

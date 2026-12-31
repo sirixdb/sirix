@@ -706,7 +706,15 @@ final class RowLeafConformanceTest {
           ? 1
           : 0;
       assertEquals(0, page.getObjectKeySlotsForNameKey(77_777).length);
-      assertArrayEquals(slotted.getDistinctObjectKeyNameKeys(), page.getDistinctObjectKeyNameKeys());
+      // Each record has the names 1 to size, and the value of a name is in the slot of that number.
+      final int[] names = new int[size];
+      for (int name = 1; name <= size; name++) {
+        names[name - 1] = name;
+        assertArrayEquals(new int[] {name}, page.getObjectKeySlotsForNameKey(name), "in rows");
+        assertArrayEquals(new int[] {name}, slotted.getObjectKeySlotsForNameKey(name), "in slots");
+      }
+      assertArrayEquals(names, page.getDistinctObjectKeyNameKeys(), "in rows");
+      assertArrayEquals(names, slotted.getDistinctObjectKeyNameKeys(), "in slots");
       page.close();
       slotted.close();
     }
