@@ -1,6 +1,7 @@
 package io.sirix.index.path.summary;
 
 import io.sirix.access.trx.node.DescendantCountMaintenance;
+import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.NodeFactory;
 import io.sirix.api.Axis;
 import io.sirix.api.NodeCursor;
@@ -669,10 +670,14 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    *        record, after its name keys are set
    */
   public void adaptPathForMovedSubtree(final long rootNodeKey) {
+    adaptPathForMovedSubtree(rootNodeKey, null);
+  }
+
+  private void adaptPathForMovedSubtree(final long rootNodeKey, final @Nullable IndexController<?, ?> renameIndexes) {
     // The path nodes this creates and removes report their count deltas together (TXN-901).
     beginCountedChange();
     try {
-      remapMovedSubtree(rootNodeKey);
+      remapMovedSubtree(rootNodeKey, renameIndexes);
     } finally {
       endCountedChange();
     }
@@ -694,7 +699,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    * Remap every record with a path in the subtree of the cursor's record, parents before children,
    * namespaces and attributes right after their element.
    */
-  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences) {
+  private void remapStructuralSubtree(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences,
+      final @Nullable XmlPathIndexRemap indexRemap) {
     final DescendantAxis descendants = new DescendantAxis(nodeRtx, IncludeSelf.YES);
     while (descendants.hasNext()) {
       descendants.nextLong();
@@ -702,7 +708,9 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       final NodeKind kind = nodeRtx.getKind();
       if (kind == NodeKind.ELEMENT || kind == NodeKind.PROCESSING_INSTRUCTION || kind.playsObjectKeyRole()
           || kind == NodeKind.ARRAY) {
-        remapMovedPath(oldPaths, oldReferences);
+        remapMovedPath(oldPaths, oldReferences, indexRemap);
+      } else if (indexRemap != null) {
+        indexRemap.remapInheritedValue(nodeRtx, nodeKey, kind);
       }
       if (kind == NodeKind.ELEMENT) {
         final XmlNodeReadOnlyTrx xml = (XmlNodeReadOnlyTrx) nodeRtx;
@@ -710,19 +718,19 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
         final int attributes = xml.getAttributeCount();
         for (int i = 0; i < namespaces; i++) {
           xml.moveToNamespace(i);
-          remapMovedPath(oldPaths, oldReferences);
+          remapMovedPath(oldPaths, oldReferences, indexRemap);
           xml.moveTo(nodeKey);
         }
         for (int i = 0; i < attributes; i++) {
           xml.moveToAttribute(i);
-          remapMovedPath(oldPaths, oldReferences);
+          remapMovedPath(oldPaths, oldReferences, indexRemap);
           xml.moveTo(nodeKey);
         }
       }
     }
   }
 
-  private void remapMovedSubtree(final long rootNodeKey) {
+  private void remapMovedSubtree(final long rootNodeKey, final @Nullable IndexController<?, ?> renameIndexes) {
     if (!nodeRtx.moveTo(rootNodeKey)) {
       throw new IllegalArgumentException("Moved subtree does not exist: " + rootNodeKey);
     }
@@ -730,12 +738,15 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     final LongArrayList oldPaths = new LongArrayList();
     final Long2LongOpenHashMap oldReferences = new Long2LongOpenHashMap();
     final NodeKind rootKind = nodeRtx.getKind();
+    final XmlPathIndexRemap indexRemap = renameIndexes == null
+        ? null
+        : new XmlPathIndexRemap(rootNodeKey, renameIndexes);
     if (rootKind == NodeKind.ATTRIBUTE || rootKind == NodeKind.NAMESPACE) {
       // A renamed attribute or namespace is a subtree of its own, which the structural walk never
       // visits.
-      remapMovedPath(oldPaths, oldReferences);
+      remapMovedPath(oldPaths, oldReferences, indexRemap);
     } else {
-      remapStructuralSubtree(oldPaths, oldReferences);
+      remapStructuralSubtree(oldPaths, oldReferences, indexRemap);
     }
     for (int i = oldPaths.size() - 1; i >= 0; i--) {
       final long oldPath = oldPaths.getLong(i);
@@ -771,7 +782,8 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     }
   }
 
-  private void remapMovedPath(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences) {
+  private void remapMovedPath(final LongArrayList oldPaths, final Long2LongOpenHashMap oldReferences,
+      final @Nullable XmlPathIndexRemap indexRemap) {
     final PathSummaryReader pathSummaryReader = getPathSummary();
     final long nodeKey = nodeRtx.getNodeKey();
     final long oldPath = nodeRtx.getPathNodeKey();
@@ -809,6 +821,9 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
     } else {
       newPath = newFieldPath;
     }
+    if (indexRemap != null) {
+      indexRemap.remapNamedNode(nodeRtx, nodeKey, kind, oldPath, newPath);
+    }
     if (kind == NodeKind.ARRAY) {
       final ArrayNode array = storageEngineWriter.prepareRecordForModification(nodeKey, IndexType.DOCUMENT, -1);
       array.setPathNodeKey(newPath);
@@ -839,17 +854,24 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
    */
   public void adaptPathForChangedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
       final int prefixKey, final int localNameKey, final OPType type) {
+    adaptPathForChangedNode(node, name, uriKey, prefixKey, localNameKey, type, null);
+  }
+
+  public void adaptPathForChangedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
+      final int prefixKey, final int localNameKey, final OPType type,
+      final @Nullable IndexController<?, ?> renameIndexes) {
     // The path nodes this creates and removes report their count deltas together (TXN-901).
     beginCountedChange();
     try {
-      adaptPathForRenamedOrMovedNode(node, name, uriKey, prefixKey, localNameKey, type);
+      adaptPathForRenamedOrMovedNode(node, name, uriKey, prefixKey, localNameKey, type, renameIndexes);
     } finally {
       endCountedChange();
     }
   }
 
   private void adaptPathForRenamedOrMovedNode(final ImmutableNameNode node, final QNm name, final int uriKey,
-      final int prefixKey, final int localNameKey, final OPType type) {
+      final int prefixKey, final int localNameKey, final OPType type,
+      final @Nullable IndexController<?, ?> renameIndexes) {
     if (type != OPType.SETNAME) {
       adaptPathForMovedSubtree(node.getNodeKey());
       return;
@@ -868,13 +890,19 @@ public final class PathSummaryWriter<R extends NodeCursor & NodeReadOnlyTrx>
       // path class below it is referenced only from the renamed record's subtree, too.
       final PathNode pathNode =
           storageEngineWriter.prepareRecordForModification(oldPathNodeKey, IndexType.PATH_SUMMARY, 0);
+      final XmlPathIndexMembershipChange membership = renameIndexes != null
+          ? XmlPathIndexMembershipChange.capture(renameIndexes)
+          : null;
       renamePathNode(pathNode, name, uriKey, prefixKey, localNameKey);
+      if (membership != null) {
+        membership.update((XmlNodeReadOnlyTrx) nodeRtx);
+      }
       return;
     }
     // A shared class splits and a destination class merges. Either way every record of the renamed
     // subtree, the renamed record itself included, takes the class its new path names before the old
     // classes are released (TXN-911). Only the move remap does this for every record kind.
-    adaptPathForMovedSubtree(node.getNodeKey());
+    adaptPathForMovedSubtree(node.getNodeKey(), renameIndexes);
   }
 
   /**

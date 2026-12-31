@@ -68,6 +68,7 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             for (hash in listOf(HashType.NONE, HashType.ROLLING)) {
                 val path = "/db/${hash.name}?diffAgainst=1&withMetaData=all"
                 val latest = get(path)
+                assertFalse(requireNotNull(latest.bodyAsString()).contains('\n'), "default diff reads are compact")
                 val root = read(resource = hash.name)
                 assertEquals(setOf("metadata", "value", "diff"), root.fieldNames())
                 assertEquals(root, latest.bodyAsJsonObject())
@@ -147,6 +148,26 @@ internal class DiffReadRequestTest : DiffReadFixture() {
             assertEquals(400, head.statusCode())
             assertNull(head.getHeader("Sirix-Diff-Source"))
             assertTrue(get(base + valid + "&revision=999").statusCode() in 400..599)
+        }
+    }
+
+    /** REST-307 and REST-309: a scope root that its side does not have costs the one read that looks for it. */
+    @Test
+    fun anAbsentScopeRootCostsOneRecordRead() {
+        pair()
+        http {
+            for ((side, revision) in listOf("old" to 1, "new" to 2)) {
+                DefaultDiffReadObservation().observe(side).use { monitor ->
+                    val response = client.get(port, "127.0.0.1",
+                        "/db/res?withMetaData=all&diffAgainst=1&revision=2&nodeId=999&rootSide=$side")
+                        .putHeader("X-Test-Observation", side).send().coAwait()
+                    assertEquals(404, response.statusCode())
+                    monitor.awaitFinished()
+                    val counters = monitor.snapshot()
+                    assertEquals(mapOf(999L to 1L), counters.positions, side)
+                    assertEquals(setOf(revision), counters.positionsByRevisionAndPurpose.keys, side)
+                }
+            }
         }
     }
 

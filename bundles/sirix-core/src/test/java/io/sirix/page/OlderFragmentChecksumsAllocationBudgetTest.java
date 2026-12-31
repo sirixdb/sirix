@@ -7,6 +7,7 @@ import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.budget.ZeroAllocationBudget.Lane;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.page.HOTLeafPage;
+import io.sirix.io.PageHasher;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
@@ -21,6 +22,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static io.sirix.page.NodeHistoryPageFixture.UNSALTED;
@@ -29,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * What the checksums of older fragments allocate: nothing to write, to step over and to compare
- * their number; one array for each page that is read and for each new version of a page.
+ * their number; one array for each page that is read and for each new version of a page. Also
+ * checks the borrowed-buffer overflow checksum.
  */
 @Isolated
 @Verifies("FMT-249")
@@ -68,6 +72,35 @@ final class OlderFragmentChecksumsAllocationBudgetTest {
             }
           });
     }
+  }
+
+  @Test
+  void verifyingOverflowChecksumOfBorrowedDirectBufferAllocatesNothing() throws Exception {
+    final byte[] payload = "123456789".getBytes(StandardCharsets.US_ASCII);
+    final ByteBuffer buffer = ByteBuffer.allocateDirect(64);
+    buffer.position(16).put(payload).position(16).limit(16 + payload.length);
+    assertEquals(0xe3069283L, PageHasher.computeOverflowChecksum(buffer));
+    ZeroAllocationBudget.assertAllocatesNothing(Lane.NO_TOP_TIER, "borrowed overflow checksum", OPERATIONS, 3,
+        new ZeroAllocationBudget.Workload() {
+          @Override
+          public long run(final int operations, final int plantedObjects) {
+            long sum = 0;
+            for (int i = 0; i < operations; i++) {
+              sum += PageHasher.computeOverflowChecksum(buffer);
+              if (i < plantedObjects) {
+                ZeroAllocationBudget.plant();
+              }
+            }
+            return sum;
+          }
+
+          @Override
+          public void verify(final int operations, final long result) {
+            assertEquals(0xe3069283L * operations, result);
+            assertEquals(16, buffer.position());
+            assertEquals(16 + payload.length, buffer.limit());
+          }
+        });
   }
 
   @Test

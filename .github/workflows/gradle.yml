@@ -89,6 +89,8 @@ jobs:
         run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
       - name: Check the release publishing contract (OPS-104, OPS-105)
         run: python3 -B .github/scripts/tests/release_build_contract.py
+      - name: Check the PR mutation memory contract (CONV-207)
+        run: python3 -B .github/scripts/tests/pr_mutation_build_contract.py
       - name: Cache build output
         uses: actions/cache/save@v4
         with:
@@ -1076,7 +1078,10 @@ jobs:
             fi
             sleep 1
           done
-          python -m pytest sirix-python-client -v
+          # --runxfail: the pinned client marks its test of XML commit metadata (REST-223) as a strict
+          # expected failure. The server records the metadata now, so the test runs as an ordinary
+          # one and must pass. Remove the option when the pin moves to a client without the marker.
+          python -m pytest sirix-python-client -v --runxfail
 
   NativeImageTest:
     name: Native Image (${{ matrix.module }})
@@ -1120,6 +1125,11 @@ jobs:
           python3 -m unittest discover -s tests/native -p test_check_executable.py
           ./gradlew :sirix-kotlin-cli:nativeCompile --quick-build-native --no-daemon
           python3 tests/native/check_executable.py bundles/sirix-kotlin-cli/build/native/nativeCompile/sirix-cli
+      - name: Shipped server names no build-host path (NATIVE-508)
+        if: ${{ matrix.module == 'sirix-rest-api' }}
+        run: |
+          ./gradlew :sirix-rest-api:nativeCompile --quick-build-native --no-daemon
+          python3 tests/native/check_executable.py --server bundles/sirix-rest-api/build/native/nativeCompile/sirix-rest-api
 
   Deploy:
     name: Deploy to OSSRH and Docker Hub

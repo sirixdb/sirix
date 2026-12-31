@@ -14,6 +14,7 @@ import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.sirix.index.path.summary.PathSummaryReader;
 import org.jspecify.annotations.Nullable;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -58,29 +59,42 @@ public final class CASIndexListener {
     final boolean matchesPath = matchesIndexedPath(pathNodeKey);
     switch (type) {
       case INSERT -> {
-        // An empty path set means "index ALL paths" (matching CASIndexBuilder); the old guard
-        // checked only getPCRsForPaths(paths).contains(...), which is the empty set for an empty
-        // path config — so a `jn:create-cas-index($doc,'xs:string')` indexed existing data but
-        // every subsequent insert was invisible to the index. (PathIndexListener has this guard.)
         if (matchesPath) {
           insert(nodeKey, pathNodeKey, value);
         }
       }
       case DELETE -> {
         if (matchesPath) {
-          // Converted exactly as insert() converts, because the two must build the SAME key or the
-          // delete misses the entry it is meant to remove. A value that does not convert was never
-          // indexed, so there is nothing to remove and skipping is right.
-          final Atomic typedValue = toTypedOrNull(value, nodeKey);
-          if (typedValue == null) {
-            return;
-          }
-          final CASValue casValue = new CASValue(typedValue, this.type, pathNodeKey);
-          indexWriter.remove(casValue, nodeKey);
+          delete(nodeKey, pathNodeKey, value);
         }
       }
       default -> {
       }
+    }
+  }
+
+  public @Nullable LongSet matchedPathClasses() {
+    return paths.isEmpty()
+        ? null
+        : pathSummaryReader.getPCRsForPaths(paths);
+  }
+
+  public void changeMembership(final IndexController.ChangeType type, final long nodeKey, final long pathNodeKey,
+      final Atomic value) {
+    switch (type) {
+      case INSERT -> insert(nodeKey, pathNodeKey, value);
+      case DELETE -> delete(nodeKey, pathNodeKey, value);
+      default -> {
+      }
+    }
+  }
+
+  private void delete(final long nodeKey, final long pathNodeKey, final Atomic value) {
+    // Use the same typed key as insertion. Values that failed conversion have no posting.
+    final Atomic typedValue = toTypedOrNull(value, nodeKey);
+    if (typedValue != null) {
+      final CASValue casValue = new CASValue(typedValue, this.type, pathNodeKey);
+      indexWriter.remove(casValue, nodeKey);
     }
   }
 
