@@ -138,6 +138,23 @@ public enum FaultedShape {
     }
     db.createResource(resource.build());
     fill(db);
+    if (this == JSON_DERIVED) {
+      maintainAll(db);
+    }
+  }
+
+  /**
+   * Ends with the derived resource at the last revision. A store that is closed before would have work
+   * left, which the worker of each later process does before or after it is paused, as it happens.
+   */
+  private void maintainAll(final Database<? extends ResourceSession<?, ?>> db) {
+    try (final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE)) {
+      final DerivedIndexMaintainer.Resource derived = requireNonNull(pausedDerived(session));
+      while (derived.maintainNextBatch()) {
+        // Until nothing is left.
+      }
+      derived.resume();
+    }
   }
 
   /**
