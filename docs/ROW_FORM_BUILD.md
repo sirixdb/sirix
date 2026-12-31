@@ -1580,6 +1580,16 @@ modules has a result, but for two whose tests are commented out (`LockManagerTes
 - `QueryTryProbeTest` (1) spins for 20 ms and expects 15 ms of processor time. It got 13.3 ms, for the machine had 14 runnable tasks on 4 processors. It passes alone, three times out of three, and in Gradle.
 - `LoadSourceAcquisitionTest` (1) fails if `DiffTest` runs before it in the same process, on `main` (`6257a6bfa6`) too. That is the fault of `jn:load` in [What the next session must know](#what-the-next-session-must-know).
 
+**With the final storage base** and its references of overflow pages, at `3e9c632fb`: 36,602 tests of both modules passed, in 96 processes of 1.8 GB and four of 5 GB. Six failed, none for the code:
+
+- `NativeImageDowncallConfigTest` (4) and `LoadSourceAcquisitionTest` (1), as above. They pass in Gradle.
+- `DocumentRootHeapEncodingTest` (1) allows 1,024 bytes for 20,000 records and saw 5,320, after 16 other classes in the same process. The JVM allocates them once: 200,000 further records took 168 bytes. It passes alone and in Gradle.
+
+The allocation lanes of both modules (211 tests) and the classes that need the build (457 tests) passed in Gradle. `NeutralGroupTransformTest` leaves its group tables to the garbage collector. If
+`FileChannelReadScratchTest` runs behind it in one process, it can find 16 lent buffers; that is so without this branch too.
+
+The counts of reads, axes, commits and loads and the sizes of whole stores in this state stand in [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md).
+
 ## Mutation testing
 
 PIT over all classes that write the row form made about 2,425 mutants when they were built; all but 18 were found by a test. Those that changed
