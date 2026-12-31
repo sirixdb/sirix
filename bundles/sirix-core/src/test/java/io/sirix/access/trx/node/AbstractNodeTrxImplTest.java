@@ -381,6 +381,21 @@ final class AbstractNodeTrxImplTest {
   }
 
   @Test
+  @Verifies("TXN-506")
+  void aWriterHoldsItsLockOnlyDuringAChange() throws Exception {
+    final Path database = createStore(temporary.toRealPath());
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx writer = session.beginNodeTrx()) {
+      final InternalNodeTrx<?> internal = (InternalNodeTrx<?>) writer;
+      internal.assertCanClose();
+      assertFalse(internal.pauseChange(), "there is no change that could wait for its input");
+      writer.runLocked(() -> assertThrows(IllegalStateException.class, internal::assertCanClose));
+      internal.assertCanClose();
+    }
+  }
+
+  @Test
   @Verifies("TXN-305")
   void aCloseRefusesToLoseUncommittedWork() throws Exception {
     final Path database = createStore(temporary.toRealPath());

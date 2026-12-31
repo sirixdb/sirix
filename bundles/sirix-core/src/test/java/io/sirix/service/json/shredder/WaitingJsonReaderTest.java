@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The reader without a load; {@code SessionCloseDuringLongChangeTest} has the load and the close.
  */
 @Verifies("TXN-506")
-@Timeout(9)
+@Timeout(value = 9, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 final class WaitingJsonReaderTest {
 
   @Test

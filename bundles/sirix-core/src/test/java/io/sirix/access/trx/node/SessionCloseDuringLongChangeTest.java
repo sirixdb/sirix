@@ -61,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -90,7 +91,8 @@ public final class SessionCloseDuringLongChangeTest {
   /** The ways to load a document through a writer; each reads its input while it writes. */
   private enum Load {
     SUBTREE(Format.JSON, true), BULK(Format.JSON, true), PARALLEL_BULK(Format.JSON, true), XML_SUBTREE(Format.XML,
-        true), JSON_SHREDDER(Format.JSON, false), JACKSON_SHREDDER(Format.JSON, false), XML_SHREDDER(Format.XML, false);
+        true), JSON_SHREDDER(Format.JSON, false), JACKSON_SHREDDER(Format.JSON,
+            false), JSON_LINES(Format.JSON, false), XML_SHREDDER(Format.XML, false);
 
     private final Format format;
     /** Whether a close waits for the whole load; else it goes between two records. */
@@ -329,7 +331,7 @@ public final class SessionCloseDuringLongChangeTest {
         : document.length() / 2, () -> {
           ownCloseRefused.set(assertThrows(IllegalStateException.class, session::close) != null);
           startClose(session, close);
-          close.orTimeout(60, TimeUnit.SECONDS).join();
+          close.orTimeout(9, TimeUnit.SECONDS).join();
           closedWhileStalled.set(writer.isClosed());
         }, () -> {
         });
@@ -343,36 +345,57 @@ public final class SessionCloseDuringLongChangeTest {
     }
   }
 
-  /**
-   * Clause 3: a half-loaded document is not committed while its input stalls, and a refused close
-   * changes nothing.
-   */
+  /** Clause 3: a half-loaded document is not committed while its input stalls. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void inputThatStallsLetsNoCommitInAndTheLoadGoesOnAfterARefusedClose(final boolean subtree) throws Exception {
+  void inputThatStallsLetsNoCommitIn(final boolean subtree) throws Exception {
     try (JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
         JsonNodeTrx writer = session.beginNodeTrx(1, TimeUnit.MILLISECONDS)) {
-      final AtomicInteger before = new AtomicInteger();
+      final AtomicInteger before = new AtomicInteger(-1);
       final AtomicInteger after = new AtomicInteger();
-      final AtomicReference<Throwable> refusal = new AtomicReference<>();
       loadWaiting(subtree, writer, new PausingReader(document(Format.JSON), () -> {
         before.set(session.getMostRecentRevisionNumber());
         while (!writer.isClosed() && !((AbstractNodeTrxImpl<?, ?, ?, ?, ?>) writer).lock.isAwaited()) {
           Thread.onSpinWait();
         }
-        // A close without an abort is refused while there is uncommitted work.
-        refusal.set(CompletableFuture.supplyAsync(() -> assertThrows(SirixUsageException.class, writer::close)).join());
+        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(10));
         after.set(session.getMostRecentRevisionNumber());
       }, () -> {
       }));
-      assertNotNull(refusal.get());
       assertEquals(before.get(), after.get(), "a timed commit has stored half a document");
       writer.commit();
-      writer.moveToDocumentRoot();
-      toFirstChild(writer);
-      assertEquals(RECORDS, writer.getChildCount());
+      assertHasAllRecords(writer);
     }
   }
+
+  /**
+   * Clause 2: a close that is refused while the input stalls, for uncommitted work here, changes
+   * nothing.
+   */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aLoadGoesOnAfterARefusedClose(final boolean subtree) throws Exception {
+    try (JsonResourceSession session = json.beginResourceSession(JsonTestHelper.RESOURCE);
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      final AtomicReference<Throwable> refusal = new AtomicReference<>();
+      loadWaiting(subtree, writer,
+          new PausingReader(document(Format.JSON),
+              () -> refusal.set(
+                  CompletableFuture.supplyAsync(() -> assertThrows(SirixUsageException.class, writer::close)).join()),
+              () -> {
+              }));
+      assertNotNull(refusal.get());
+      writer.commit();
+      assertHasAllRecords(writer);
+    }
+  }
+
+  private static void assertHasAllRecords(final JsonNodeTrx writer) {
+    writer.moveToDocumentRoot();
+    toFirstChild(writer);
+    assertEquals(RECORDS, writer.getChildCount());
+  }
+
 
   private static void loadWaiting(final boolean subtree, final JsonNodeTrx writer, final Reader input) {
     final WaitingJsonReader json = new WaitingJsonReader(input);
@@ -392,7 +415,8 @@ public final class SessionCloseDuringLongChangeTest {
         : xml;
     final List<ResourceSession<?, ?>> idle = new ArrayList<>();
     for (int i = 0; i < 16; i++) {
-      idle.add(handle.beginResourceSession(JsonTestHelper.RESOURCE));
+      handle.createResource(ResourceConfiguration.newBuilder("idle" + i).build());
+      idle.add(handle.beginResourceSession("idle" + i));
     }
     try (NodeTrx writer = open(format).beginNodeTrx()) {
       writer.runLocked(() -> assertThrows(IllegalStateException.class, handle::close));
@@ -618,6 +642,8 @@ public final class SessionCloseDuringLongChangeTest {
                                                                                                             .call();
       case JACKSON_SHREDDER -> new JacksonJsonShredder.Builder((JsonNodeTrx) writer,
           new JsonFactory().createParser(input), InsertPosition.AS_FIRST_CHILD).build().call();
+      case JSON_LINES -> new JacksonJsonShredder.Builder((JsonNodeTrx) writer, new JsonFactory().createParser(input),
+          InsertPosition.AS_FIRST_CHILD).ldjsonMode().build().call();
       case BULK -> BulkJsonTreeAssembler.assemble((JsonNodeTrx) writer, input);
       case PARALLEL_BULK -> ParallelBulkJsonImporter.assemble((JsonNodeTrx) writer, input, 4096, 2);
       case XML_SUBTREE -> ((XmlNodeTrx) writer).insertSubtreeAsFirstChild(
