@@ -232,8 +232,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * history; retry after delivery. Notification delivery pauses while history is invalidated. Calls
    * from commit hooks/listeners of the same database are rejected before locking, including through
    * another user session. Invoke outside an enclosing {@link #runLocked(Runnable)} scope. The cursor
-   * still refers to the truncated revision afterwards; close or roll back the transaction without
-   * committing through it.
+   * still refers to the truncated revision afterwards; close or roll back the transaction. Until then
+   * every change and every commit is refused, and a timed commit passes.
    *
    * <p>
    * If a durability barrier fails, close and reopen the database before retrying. The published

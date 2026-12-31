@@ -18,4 +18,5 @@
 | WriterGate | a test of the query module: a cancelled `jn:load` whose connection stalls could not be closed | `Pause`: a load that waits for its input lets a close go first and nobody else (`MC_hunt_gate_stall`, `MC_hunt_gate_half`); a close can also be refused and give the lock back |
 | WriterGate | `CloseEnds` in the first version of `Pause` | not a fault of the code: the model let a load wait for input again and again without a record |
 | WriterGate | traces | `TraceWriter` checks the repaired code, where an operation is done or refused as a whole; it no longer has to allow a change that fails in the middle |
+| GateOrder | the repairs of the commit met the lock of the transaction | new: the order in which a close, a truncation, a commit and the maintainer of derived indexes take their locks, and what the background part of a commit needs to end (TXN-506 clause 7) |
 | `validate_traces.sh` | a trace file that did not exist counted as "no error" | no traces is a failure |

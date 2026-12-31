@@ -440,7 +440,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     assertNotTerminal();
     if (rollbackOnlyCause != null) {
       throw new SirixUsageException(
-          "Transaction is rollback-only after a failed atomic operation; rollback is required");
+          "Transaction is rollback-only after a failed atomic operation or a truncation; rollback is required: ",
+          rollbackOnlyCause.toString());
     }
   }
 

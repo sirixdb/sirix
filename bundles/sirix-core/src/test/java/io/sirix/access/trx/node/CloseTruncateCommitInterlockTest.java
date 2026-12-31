@@ -146,7 +146,7 @@ final class CloseTruncateCommitInterlockTest {
    * before it, and a value that a truncation removed is in no revision.
    */
   @ParameterizedTest(name = "timed commits: {0}")
-  @ValueSource(booleans = false)
+  @ValueSource(booleans = {false, true})
   void aCloseAtAnyMomentEndsAndLeavesOneHistory(final boolean timed) throws Exception {
     final Random random = new Random(0x5EED);
     for (int round = 0; round < 60; round++) {

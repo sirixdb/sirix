@@ -7182,6 +7182,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     final ResourceConfiguration configuration = getResourceSession().getResourceConfig();
     final int newest = session.getMostRecentRevisionNumber();
     session.setLastCommittedUberPage(published);
+    if (isBoundToNodeTrx) {
+      // Before anything that can fail: the transaction still stands on a removed revision, and its timed
+      // commit takes the lock as soon as this call gives it back.
+      session.getNodeReadTrxByTrxId(getTrxId())
+             .ifPresent(owner -> ((InternalNodeTrx<?>) owner).markRollbackOnly(
+                 new IllegalStateException("truncateTo(" + revision + ") removed the revision of this transaction")));
+    }
     hasUncommittedReclaimableWrites = false;
     firstUncommittedPageOffset = Long.MAX_VALUE;
     final Runnable[] steps = {() -> session.invalidateIndexCataloguesAfter(revision),
