@@ -1325,7 +1325,7 @@ tests = ["io.sirix.page.pax.HeapBitsTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.TemporalAggregateRoute"
-tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest", "io.sirix.query.TemporalAggregateSingleFunctionTest"]
+tests = ["io.sirix.query.TemporalAggregateColumnarOutputTest", "io.sirix.query.TemporalAggregateIndexTest", "io.sirix.query.TemporalAggregateGroupTypesTest", "io.sirix.query.TemporalAggregateSingleFunctionTest", "io.sirix.query.TemporalAggregateDerivedLagTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.JsonNodeTrxImpl"
