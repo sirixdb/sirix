@@ -33,6 +33,12 @@
   ([CONV-308](../../spec/CONV-conventions.md)).
   On the storage base of 1.0 (`cec07aba`; `fc127dff` changes nothing in it) without the change the fault is the same: 32 of the 40
   tests fail, run in the same way.
+  A 41st test came later, `aSearchStartsWhereItEndedOnTheLayerAboveAndStopsAtTheNearest`. It passes without the change too:
+  the rule was kept already, but no requirement said it and no test would have seen it broken.
+- Mutants of the changed lines: 223. The tests kill 214 and stop 5 more in an endless loop; 4 are equivalent, each with
+  its reason in `.github/mutation-dispositions.toml`. 14 of the 214 were built and run by hand against
+  `VectorIndexWorkBudgetTest`, `VectorIndexRecallAfterChangesTest` and `VectorIndexStoredGraphTest`, because the lane needs
+  more than its 40 minutes for these tests on the machine used. Two of them lived until the 41st test was there.
 - Lesson: see the fragment `vectors-after-deletions.md` in [lessons.d](../lessons.d/README.md).
 
 ## Work
