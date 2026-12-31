@@ -6,6 +6,7 @@ import io.brackit.query.atomic.Int64;
 import io.brackit.query.compiler.optimizer.PredicateNode;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.JsonTestHelper;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.index.projection.ProjectionColumnScan;
@@ -3763,6 +3764,104 @@ public final class ProjectionIndexCatalogServingTest extends AbstractJsonTest {
             live.close();
             committed.close();
           }
+        }
+      }
+    }
+  }
+
+  @Test
+  @Verifies("TXN-914")
+  void liveWriterArrayShapeFollowsCommitRollbackAndRevert() {
+    query("jn:store('json-path1','shape.jn','[{\"Aa\":7}]')");
+    query("let $d := jn:doc('json-path1','shape.jn') "
+        + "let $i := jn:create-projection-index($d,'/[]',('/[]/Aa'),('long')) return sdb:commit($d)");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn")) {
+        final int arrayRevision = session.getMostRecentRevisionNumber();
+        session.getNodeTrx().ifPresent(writer -> writer.close());
+        try (final var writer = session.beginNodeTrx()) {
+          final SirixVectorizedExecutor live = new SirixVectorizedExecutor(writer, 2);
+          final String[] source = {"[]"};
+          try {
+            Assertions.assertEquals(7L, ((Int64) live.executeAggregate(null, source, "sum", "Aa")).longValue());
+            replaceRootByObject(writer);
+            Assertions.assertEquals(0L, ((Int64) live.executePredicateCount(null, source,
+                new PredicateNode.NumCmp("Aa", "eq", 88L))).longValue());
+            writer.rollback();
+            Assertions.assertNull(live.executePredicateCount(null, source, new PredicateNode.NumCmp("Aa", "eq", 88L)),
+                "the array is the root again, and its predicates are left to the document");
+            Assertions.assertEquals(7L, ((Int64) live.executeAggregate(null, source, "sum", "Aa")).longValue());
+            replaceRootByObject(writer);
+            writer.commit();
+            Assertions.assertEquals(0L, ((Int64) live.executePredicateCount(null, source,
+                new PredicateNode.NumCmp("Aa", "eq", 88L))).longValue());
+            writer.revertTo(arrayRevision);
+            Assertions.assertNull(live.executePredicateCount(null, source, new PredicateNode.NumCmp("Aa", "eq", 88L)),
+                "the array is the root of the revision that the writer went back to");
+            writer.rollback();
+          } finally {
+            live.close();
+          }
+        }
+      }
+    }
+  }
+
+  private static void replaceRootByObject(final JsonNodeTrx writer) {
+    writer.moveToDocumentRoot();
+    Assertions.assertTrue(writer.moveToFirstChild());
+    writer.remove();
+    writer.moveToDocumentRoot();
+    writer.insertObjectAsFirstChild().insertObjectRecordAsFirstChild("Aa", new NumberValue(88));
+  }
+
+  @Test
+  @Verifies("TXN-914")
+  void scalarComparisonAdmissionOfALiveWriterFollowsItsCommittedRevision() {
+    query("jn:store('json-path1','shape.jn','[{\"Aa\":[1],\"number\":2}]')");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn");
+          final JsonNodeTrx writer = session.beginNodeTrx()) {
+        final SirixVectorizedExecutor live = new SirixVectorizedExecutor(writer, 2);
+        final String[] source = {"[]"};
+        try {
+          Assertions.assertTrue(live.acceptsPredicate(source, new PredicateNode.NumCmp("number", "eq", 2L)));
+          writer.moveToDocumentRoot();
+          Assertions.assertTrue(writer.moveToFirstChild());
+          writer.insertObjectAsFirstChild();
+          writer.commit();
+          Assertions.assertFalse(live.acceptsPredicate(source, new PredicateNode.NumCmp("Aa", "eq", 1L)));
+          Assertions.assertTrue(live.acceptsPredicate(source, new PredicateNode.NumCmp("number", "eq", 2L)));
+        } finally {
+          live.close();
+        }
+      }
+    }
+  }
+
+  /** One field name below two source paths: each keeps the scope that is its own. */
+  @Test
+  @Verifies("TXN-914")
+  void scalarComparisonAdmissionKeepsSourcePathsApart() {
+    query("jn:store('json-path1','shape.jn','{\"a\":[{\"Aa\":[1]}],\"b\":[{\"Aa\":1}]}')");
+    try (final BasicJsonDBStore store =
+        BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build()) {
+      final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
+      try (final JsonResourceSession session = collection.getDatabase().beginResourceSession("shape.jn")) {
+        final SirixVectorizedExecutor executor =
+            new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
+        final PredicateNode comparison = new PredicateNode.NumCmp("Aa", "eq", 1L);
+        try {
+          for (int round = 0; round < 2; round++) {
+            Assertions.assertFalse(executor.acceptsPredicate(new String[] {"a", "[]"}, comparison));
+            Assertions.assertTrue(executor.acceptsPredicate(new String[] {"b", "[]"}, comparison));
+          }
+        } finally {
+          executor.close();
         }
       }
     }

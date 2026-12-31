@@ -36,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * What the admission checks of TXN-914 cost a repeated query over a plain array of records: the
- * shape of the source and of the compared fields is decided once for a revision, or once for a state
- * of a live writer, and asking again allocates nothing and moves no cursor.
+ * shape of the source and of the compared fields is decided once for a revision, or once for a
+ * state of a live writer, and asking again allocates nothing and moves no cursor.
  *
  * <p>
  * The exact zeros are measured on {@link ZeroAllocationBudget} (CONV-306).
@@ -68,9 +68,11 @@ final class RootArrayGateAllocationBudgetTest {
     try (final BasicJsonDBStore writing = BasicJsonDBStore.newBuilder().location(directory).build();
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(writing);
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(writing)) {
-      new Query(chain, """
-          jn:store('db','r','[{"age":30,"level":2,"dept":"d1","tags":["x"]},{"age":31,"level":2,"dept":"d1","tags":[]}]')
-          """).evaluate(context);
+      new Query(chain,
+          """
+              jn:store('db','r','[{"age":30,"level":2,"dept":"d1","tags":["x"]},{"age":31,"level":2,"dept":"d1","tags":[]}]')
+              """).evaluate(
+              context);
       new Query(chain, """
           let $doc := jn:doc('db','r')
           let $index := jn:create-projection-index($doc, '/[]', ('/[]/age', '/[]/dept'), ('long', 'string'))
@@ -157,6 +159,7 @@ final class RootArrayGateAllocationBudgetTest {
             });
         assertEquals(gateBytes(executor, NO_FIELD), gateBytes(executor, NUMBER),
             "a scalar comparison costs a live writer's gate no byte more than a predicate without a field");
+        assertEquals(gateBytes(executor, NO_FIELD), gateBytes(executor, NUMBERS));
       } finally {
         executor.close();
       }

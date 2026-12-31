@@ -992,12 +992,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * Exact field-occurrence scopes used by {@code count($row.field)}. Unlike the value-scan resolver,
    * this retains the named OBJECT_KEY PathNode when the field is array-valued: fused array slots
    * carry the anonymous child key, but the named node's reference count is still the exact number of
-   * field occurrences. Stable for this executor's immutable (session, revision) view.
+   * field occurrences. Stable for this executor's immutable (session, revision) view. The key is the
+   * field alone and each value lists the source paths asked for, so that a probe composes no key.
    */
-  private final ConcurrentHashMap<String, CountPathScope> countPathScopeCache = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, FieldScope> countPathScopeCache = new ConcurrentHashMap<>();
 
-  /** Immutable-revision root array check: 0 unknown, 1 absent, 2 present. */
-  private volatile byte rootArrayPresence;
+  /**
+   * Whether the root is an array, for the last state that was asked for: twice the state, plus one
+   * for an array. {@code -1} before the first question. See {@link #rootIsArray()}.
+   */
+  private volatile long rootArrayVerdict = -1L;
 
   /**
    * Cache of {@link #sourcePathIsPresent(String[])} verdicts, keyed by the source path alone. Stable
@@ -1544,6 +1548,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // guard. With statistics off nothing here can be proven, so the predicate is served as before.
       final var resourceConfig = session.getResourceConfig();
       if (resourceConfig.withPathSummary) {
+        // Nothing can be proven about a revision that a live writer has not committed yet: its path
+        // summary cannot be opened, and asking for it would fail for each query.
+        if (wtx != null && revision > session.getMostRecentRevisionNumber()) {
+          return true;
+        }
         if (scalarPredicateHoldsArray(sourcePath, predicate)) {
           return false;
         }
@@ -1585,15 +1594,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (field != null) {
       return resolveCountPathScope(sourcePath, field).anonymousArrayPathNodeKey() >= 0L;
     }
+    // By position: each query asks this, and an iterator would be an object for each question.
     if (predicate instanceof PredicateNode.And and) {
-      for (final PredicateNode child : and.children()) {
-        if (scalarPredicateHoldsArray(sourcePath, child)) {
+      final List<PredicateNode> children = and.children();
+      for (int i = 0; i < children.size(); i++) {
+        if (scalarPredicateHoldsArray(sourcePath, children.get(i))) {
           return true;
         }
       }
     } else if (predicate instanceof PredicateNode.Or or) {
-      for (final PredicateNode child : or.children()) {
-        if (scalarPredicateHoldsArray(sourcePath, child)) {
+      final List<PredicateNode> children = or.children();
+      for (int i = 0; i < children.size(); i++) {
+        if (scalarPredicateHoldsArray(sourcePath, children.get(i))) {
           return true;
         }
       }
@@ -6254,16 +6266,32 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (field == null || !session.getResourceConfig().withPathSummary) {
       return CountPathScope.UNSCOPED;
     }
-    final String cacheKey = pathCacheKey(sourcePath, field);
-    final CountPathScope cached = countPathScopeCache.get(cacheKey);
-    if (cached != null) {
-      return cached;
+    for (FieldScope known = countPathScopeCache.get(field); known != null; known = known.next) {
+      if (Arrays.equals(known.sourcePath, sourcePath)) {
+        return known.scope;
+      }
     }
     final CountPathScope resolved = computeCountPathScope(sourcePath, field);
-    final CountPathScope prior = countPathScopeCache.putIfAbsent(cacheKey, resolved);
-    return prior == null
-        ? resolved
-        : prior;
+    final String[] ownSourcePath = sourcePath == null
+        ? null
+        : sourcePath.clone();
+    // Two callers that resolve a path at once may both list it, with the same scope.
+    countPathScopeCache.compute(field, (_, others) -> new FieldScope(ownSourcePath, resolved, others));
+    return resolved;
+  }
+
+  /** The scope of a field below one source path, and those below the other paths asked for so far. */
+  private static final class FieldScope {
+    private final String @Nullable [] sourcePath;
+    private final CountPathScope scope;
+    private final @Nullable FieldScope next;
+
+    private FieldScope(final String @Nullable [] sourcePath, final CountPathScope scope,
+        final @Nullable FieldScope next) {
+      this.sourcePath = sourcePath;
+      this.scope = scope;
+      this.next = next;
+    }
   }
 
   private CountPathScope computeCountPathScope(final String[] sourcePath, final String field) {
@@ -6354,24 +6382,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * <p>
    * Declining is always safe: every caller carries the generic pipeline as its fallback, and the
    * generic pipeline reads the same binding. The root {@code /[]} source must also prove the document
-   * is an array. This cursor check is cached for the immutable revision; a live writer is checked on
-   * each call with its cursor restored.
+   * is an array; {@link #rootIsArray()} decides that once for each state of the document.
    */
   private boolean sourcePathIsPresent(final String[] sourcePath) {
     if (sourcePath != null && sourcePath.length == 1 && "[]".equals(sourcePath[0])) {
-      if (wtx != null) {
-        return documentRootIsArray(wtx);
-      }
-      byte presence = rootArrayPresence;
-      if (presence == 0) {
-        try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-          presence = (byte) (documentRootIsArray(rtx)
-              ? 2
-              : 1);
-          rootArrayPresence = presence;
-        }
-      }
-      return presence == 2;
+      return rootIsArray();
     }
     final String[] named = namedAncestorChain(sourcePath);
     if (named.length == 0) {
@@ -6390,6 +6405,34 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     final boolean present = computeSourcePathIsPresent(named);
     sourcePathPresenceCache.putIfAbsent(cacheKey, Boolean.valueOf(present));
     return present;
+  }
+
+  /**
+   * Whether the document's root is an array. Decided once for a committed revision. A live writer has
+   * another state after each change, rollback and revert, which its mutation sequence tells apart, so
+   * its cursor moves only then.
+   */
+  private boolean rootIsArray() {
+    final long state = wtx == null
+        ? 0L
+        : wtx.getMutationSequence();
+    long verdict = rootArrayVerdict;
+    if (verdict >> 1 != state) {
+      verdict = state << 1 | (readRootIsArray()
+          ? 1L
+          : 0L);
+      rootArrayVerdict = verdict;
+    }
+    return (verdict & 1L) != 0L;
+  }
+
+  private boolean readRootIsArray() {
+    if (wtx != null) {
+      return documentRootIsArray(wtx);
+    }
+    try (final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
+      return documentRootIsArray(rtx);
+    }
   }
 
   private static boolean documentRootIsArray(final JsonNodeReadOnlyTrx rtx) {
