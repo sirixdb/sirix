@@ -3981,3 +3981,20 @@ justification = """`key` is one of the vectors the deleted one was linked with a
 one. The two forms differ only if the deleted vector was linked with itself. VER-501 forbids it: no list
 names its owner, which HnswGraphDeletionPropertyTest checks after every step. For every other key `>` and
 `>=` agree, so the same vectors look for a new place, with the same reads and writes."""
+
+# FMT-605: the totals of a part of one chunk, read where the chunk is stored.
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [773]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c774c124175e01e70fcf22d274e15d25cbf340e4"
+justification = """FMT-601: a sum column wider than 64 bits holds the upper bits behind the lower 64. width > 64
+becomes >= 64, which differs only for a column of exactly 64 bits; the mutant then adds a field of 0
+bits to the upper word. TemporalAggregatePacking.fieldAt masks such a field to 0 and refuses it only if
+it starts behind the end of the chunk, but it starts where the column ends, and the length of the part
+was checked before. Answer, refusals and allocation are the same, and at this single width the mutant
+makes one extra constant-time step, the load of an empty field from the chunk already read."""
