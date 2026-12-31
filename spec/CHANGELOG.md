@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-250](FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page) to FMT-265. The inside of a record
+  page is specified: its parts and frames, slot directory, templates and heap, each form of the columns of node keys
+  and path numbers, each region, the records on overflow pages, and the fields of every record kind. They describe
+  the bytes a 1.0 writer already stores.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
   overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
   number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.

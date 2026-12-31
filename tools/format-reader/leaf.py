@@ -200,7 +200,7 @@ class Leaf:
 
         def frame(raw_length, stored_length, codec, checksum):
             data = c.take(stored_length)
-            require(xxh3_64(data) == checksum, "the checksum of a chunk")
+            require(checksum == (xxh3_64(data) if data else 0), "the checksum of a chunk")
             if codec == 4:
                 require(raw_length == stored_length, "a stored chunk of another length")
                 return data
@@ -293,7 +293,10 @@ class Leaf:
         names = None
         if flags & 0x10:
             if derived:
-                require(c.u8() == 0, "unknown flags of the name section")
+                wide = c.u8()
+                require(wide & ~1 == 0, "unknown flags of the name section")
+                if wide:  # Widths other than the shortest. The field is not rebuilt here, so they say nothing.
+                    self._exceptions(c, [i for i, k in enumerate(kinds) if NAMED_BOOLEAN <= k <= NAMED_NULL], c.u8)
             else:
                 c.take(c.i32be())
             names = regions.name_keys(self.regions[regions.NAME_KEY])
@@ -358,32 +361,34 @@ class Leaf:
     def _values(self, c: Cursor, kinds: list, paths: dict) -> dict:
         """Which records left their value to a column, and that value: (entry -> (type, value))."""
         flags = c.u8()
-        require(flags & ~7 == 0, f"flags {flags:#x} of the value section")
+        require(flags & ~15 == 0, f"flags {flags:#x} of the value section")
         candidates = [i for i, k in enumerate(kinds) if k in (NAMED_BOOLEAN, NAMED_NUMBER, NAMED_STRING)]
         if flags & 0x01:
             chosen = candidates
         else:
             n = len(kinds)
             chosen = [i for i, b in enumerate(bits_lsb(c.take((n + 7) // 8), n, 1, 0)) if b]
-        types = self._exceptions(c, chosen) if flags & 0x02 else {}
-        places = self._exceptions(c, chosen) if flags & 0x04 else {}
+        types = self._exceptions(c, chosen, c.u8) if flags & 0x02 else {}
+        places = self._exceptions(c, chosen, c.svarint) if flags & 0x04 else {}
+        if flags & 0x08:
+            self._exceptions(c, chosen, c.svarint)
         columns = self._columns()
-        names = ()
+        names = {}
         if any(not column.by_path for column in columns.values()):
             names = regions.name_keys(self.regions[regions.NAME_KEY])
         out, seen = {}, {}
         for i in chosen:
             kind = kinds[i]
             column = columns[kind]
-            place = places.get(i)
-            if place is None:
-                slot = self.slots[i]
-                tag = paths[slot] if column.by_path else names[slot]
+            place, slot = places.get(i), self.slots[i]
+            tag = (paths if column.by_path else names).get(slot)
+            if tag in column.tags:  # A record with an exception counts as well.
                 start, count = column.tags[tag]
                 rank = seen.get((kind, tag), 0)
-                require(rank < count, "more records than values of a column")
-                place = start + rank
                 seen[kind, tag] = rank + 1
+                if place is None and rank < count:
+                    place = start + rank
+            require(place is not None and 0 <= place < len(column.values), "a record without a value in its column")
             out[i] = (types.get(i), column.values[place])
         return out
 
@@ -409,11 +414,15 @@ class Leaf:
         return columns
 
     @staticmethod
-    def _exceptions(c: Cursor, chosen: list) -> dict:
+    def _exceptions(c: Cursor, chosen: list, value) -> dict:
         out, at = {}, -1
-        for _ in range(c.svarint()):
-            at += c.svarint()
-            out[chosen[at]] = c.svarint()
+        count = c.svarint()
+        require(count > 0, "an empty list of exceptions")
+        for _ in range(count):
+            step = c.svarint()
+            require(0 < step < len(chosen) - at, "an exception for a record that is not there")
+            at += step
+            out[chosen[at]] = value()
         return out
 
 

@@ -10,6 +10,7 @@ from decimal import Decimal
 from leaf import (ARRAY, ATTRIBUTE, BOOLEAN_VALUE, COMMENT, ELEMENT, FIELDS, INSTRUCTION, JSON_DOCUMENT, NAMED_ARRAY,
                   NAMED_BOOLEAN, NAMED_NULL, NAMED_NUMBER, NAMED_OBJECT, NAMED_STRING, NAMESPACE, NULL_VALUE,
                   NUMBER_VALUE, OBJECT, STRING_VALUE, TEXT, XML_DOCUMENT, record_fields, Record)
+from regions import Numbered
 from wire import Cursor, require
 
 # A number may have more digits than Python turns into text by default.
@@ -146,6 +147,7 @@ class Document:
         record = self.node(key)
         leaf = self.nodes[key][2]
         if record.elided is not None:
+            require(not isinstance(record.elided[1], Numbered), "a text that is a number of a dictionary of the value page")
             raw, packed = record.elided[1]
         else:
             c = Cursor(self._value(key))

@@ -7,8 +7,8 @@ engine. No product code was changed.
 
 **Answer.** The bytes themselves hold: every revision of every store read back equal, every byte of
 every file has a meaning, and I found no case where the engine gives a wrong answer from undamaged
-bytes. What is not ready is the record of them. Two things have to change before the freeze: the
-corpus did not hold five forms that its inventory says it holds, and the inside of a record page is
+bytes. What is not ready is the record of them. Two things had to change before the freeze, and both have: the
+corpus did not hold five forms that its inventory says it holds, and the inside of a record page was
 written down nowhere but in the Java code.
 
 ## Contents
@@ -18,7 +18,8 @@ written down nowhere but in the Java code.
 - [Should change](#should-change)
 - [May stay](#may-stay)
 - [Sentences that close the gaps](#sentences-that-close-the-gaps)
-- [The layout of a record page](#the-layout-of-a-record-page)
+- [Where the bytes and the writer differed](#where-the-bytes-and-the-writer-differed)
+- [The text alone](#the-text-alone)
 - [The questions, structure by structure](#the-questions-structure-by-structure)
 - [Limits a user can reach](#limits-a-user-can-reach)
 - [Checked and found right](#checked-and-found-right)
@@ -87,19 +88,24 @@ longer opened.
 
 ### M2. The body of a record page is specified nowhere
 
-Position: every page of kind 1, from the byte behind its head to its end. Example:
-`json-values`, page at 14856.
+*Status: written on this branch as FMT-250 to FMT-265. No byte changes.*
 
-[DISK_FORMAT.md](DISK_FORMAT.md) names the parts in one paragraph; no document gives their order,
-their fields, their byte order, or the forms of a column. This is the page that holds the
-documents. A second reader cannot be written from the documents, and a later release cannot tell a
-rule from an accident of the writer. The same holds for the records inside it: no table gives the
-fields of a record kind.
+[DISK_FORMAT.md](DISK_FORMAT.md) named the parts in one paragraph; no document gave their order, their
+fields, their byte order, or the forms of a column. No table gave the fields of a record kind. This is
+the page that holds the documents. A second reader could not be written from the documents, and a
+later release could not tell a rule from an accident of the writer.
 
-- **Change:** take [the layout below](#the-layout-of-a-record-page) into the FMT chapter as
-  requirements of their own, with the refusals the engine already makes, and add a table with the fields
-  of each record kind. No byte changes. The layout below is what my reader needs to read all stores of
-  this report; it has not been reviewed against the engine line by line.
+| Requirement | Content |
+|---|---|
+| [FMT-250](../spec/FMT-disk-format.md#fmt-250--numbers-and-lanes-of-a-record-page) | integers, bitmaps, packed lanes |
+| FMT-251, FMT-252 | the parts of the page in their order; the body in one piece and in chunks |
+| FMT-253 | slot directory, templates, heap, what a record leaves out, DeweyIDs |
+| FMT-254, FMT-255 | every form of a column of node keys and of path numbers |
+| FMT-256 | values and names that stand in a region |
+| [FMT-257](../spec/FMT-disk-format.md#fmt-257--the-region-table-and-region-kinds-a-reader-does-not-know) | the region table; an unknown region is stepped over, and why that never changes an answer |
+| FMT-258 to FMT-261 | the content of each region |
+| FMT-262 | records on overflow pages and what remains of them |
+| FMT-263, FMT-264, FMT-265 | the fields of each record kind |
 
 ## Should change
 
@@ -192,8 +198,8 @@ FMT-227 tells a later release to take "the next one". **Change:** one table each
 
 ## Sentences that close the gaps
 
-Each is the smallest I found that let the reader go on without guessing. M2 needs more than a sentence
-and has a section of its own.
+Each is the smallest I found that let the reader go on without guessing. M2 needed more than a sentence;
+its text is FMT-250 to FMT-265.
 
 | # | Belongs to | Sentence |
 |---|---|---|
@@ -201,55 +207,46 @@ and has a section of its own.
 | G2 | FMT-228 | A name page has behind its references: a count i32 and that many largest keys i64; a count and (index i32, next page key i64); a count and heights u8; a count and (length i32, bitmap of the live keys) |
 | G3 | FMT-228 | A path summary page has a count and largest keys i64, and a count and heights u8. A page of node identifiers has one largest key i64 and one height u8, 1 when its child is a record page |
 | G4 | FMT-107 | The payload of a root copy goes through the byte handlers like a page |
-| G5 | FMT-216 | A record with a value on an overflow page is stored whole there, and once more in its page without the value |
-| G6 | number region | Where a column spans 2^56 or more, its codes are the 64-bit values themselves and not distances (width 57 and above) |
-| G7 | record kinds | The byte in front of a stored text is 1 when it is compressed: with the symbol table of the page in JSON, with zlib in XML |
+| G5 (in FMT-262) | FMT-216 | A record with a value on an overflow page is stored whole there, and once more in its page without the value |
+| G6 (in FMT-258) | number region | Where a column spans 2^56 or more, its codes are the 64-bit values themselves and not distances (width 57 and above) |
+| G7 (in FMT-263) | record kinds | The byte in front of a stored text is 1 when it is compressed: with the symbol table of the page in JSON, with zlib in XML |
 | G8 | node history | The list of a node that was removed stays, and a change of its links alone adds no entry |
-| G9 | FMT-403, first row of the table | … or a region of a record page that repeats what the records hold: no bit |
+| G9 (in FMT-257) | FMT-403, first row of the table | … or a region of a record page that repeats what the records hold: no bit |
 | G10 | FMT-101 | A crash can leave files `*.tmp<n>` in `update-operations/`; they are not part of the resource |
 | G11 | DISK_FORMAT, change log | The digest `operations-sha256` is of these bytes: … (the "canonical typed representation" is not described, so my reader cannot check it) |
 | G12 | value dictionaries | The rank record holds its second lane under its key plus one, without a reference; each lane ends with 14 zero bytes |
 | G13 | FMT-248 | Links that form a circle in undamaged pages are not found; a walk of such a document does not end |
 
-## The layout of a record page
+## Where the bytes and the writer differed
 
-Little-endian unless it says BE. `uvarint` and `svarint` are the stop-bit integers of FMT-228, signed
-ones as zigzag.
+FMT-250 to FMT-265 were taken from the bytes and from my reader first and compared with the Java writer
+afterwards. The two sources differed here. "Reader" is `tools/format-reader/` as round 1 left it.
 
-1. **Head.** Envelope (FMT-201), page key uvarint, revision i32, index type u8. Then 32 bytes: key i64,
-   revision i32, records u16, heap end i32, heap used i32, index type u8, flags u8 (1 node
-   identifiers, 2 string table, 4 every value is in a column), salt u64. Then a bitmap of 1,024 slots.
-2. **Sizes.** Records i32, heap bytes i32, templates u8. With templates: structural flags u8 and, with
-   bit `0x80`, extended flags u8. Then the bytes of the templates i32.
-3. **Body.** Length i32, codec u8 and the coded bytes; or, with page flag `0x01`, the frame of chunks,
-   whose codec 4 means stored as it is.
-4. **Inside the decoded body**, each part only if its flag is set: a directory of u16 BE for each
-   record (length in the low 10 bits, kind in the high 6); the templates; a template number u8 for
-   each record; a bitmap of hashes that are zero (`0x01`); the columns, each with its length i32 BE: parent
-   (`0x02`), right sibling (extended `0x01`), left sibling (extended `0x02`), path (`0x04`); the
-   section of values that stand in a region (`0x08`) and of names (`0x10`), both in the derived form with
-   `0x20`; then the records.
-5. **Behind the body.** The table of regions; the overflow references; with page flag `0x02` the slots
-   that do not fit a record, as (0, length i32, bytes); the symbol table.
+| # | Place | The bytes and my reader said | The writer says | Which one the text follows |
+|---|---|---|---|---|
+| D1 | FMT-253, slot directory | this report: length in the low 10 bits, kind in the high 6. The reader itself had it right | kind in the low 6 bits, length in the high 10 | the writer; the report was wrong |
+| D2 | FMT-251, heap end and heap used | two equal numbers of unknown meaning | the length of the heap in memory, with all that the page leaves out put back; not the stored length | the writer |
+| D3 | FMT-258, encodings 4 and 5 | one block of numbers for each tag | one block for all tags | the writer. Every page of the corpus with these encodings has a single tag, where both are the same |
+| D4 | FMT-259, encodings 0 and 1 | a number of tags | with bit 31 set, a list of tags whose texts are left out follows | the writer; no member has it |
+| D5 | FMT-259, encoding 2, length code 3 without *plain* | refused | numbers of entries of a global dictionary | the writer; no member has it |
+| D6 | FMT-259, times | the two forms with *plain*, one byte for form and width | also with a dictionary; form and width are uvarints | the writer |
+| D7 | FMT-256, exceptions of the types | svarint | one plain byte | the writer. Both have one byte, and the reader did not use the value |
+| D8 | FMT-256, exceptions of the widths of values and names | refused | the engine's reader takes them; its writer never makes one | the engine's reader; the note says so |
+| D9 | FMT-252, a chunk without bytes | the checksum of no bytes | 0 | the writer |
+| D10 | FMT-257, region kinds 2, 3, 6, 7 | never seen | declared, never written | both: assigned, without content |
+| D11 | FMT-263, `children` | always there | there and 0 when the resource does not count them; in the raw form of FMT-264 it has no bytes then, but for kinds 52 and 53 | the writer; the members without counts agree |
+| D12 | FMT-264, hash and children | one order for all forms | the raw form has `children` before `hash` in kinds 1, 24 and 25 and after it in kinds 52 and 53 | the writer; of these only kind 1 is raw in the corpus |
+| D13 | FMT-259, encodings 0 and 1, size of a dictionary | taken as it is | a negative size would mean a global dictionary that these encodings cannot name. The engine refuses such a text when it is read | refused |
+| D14 | FMT-256, place of a value | a record with an exception for its place was not counted under its tag | it counts | the writer |
 
-**Column of node keys:** form u8, records u16 BE, then
+D3 to D9, D13 and D14 are repaired in the reader, each with a test on bytes written by hand; its test had passed
+on all members with every one of them. Neither source alone would have shown them, so the text was then given to
+[a third one](#the-text-alone).
 
-| Form | Content |
-|---|---|
-| `0x01` | nothing: no record has the key |
-| `0x02` | i64 BE: all have this one |
-| `0x04` | i64 BE: the first; each next is one more |
-| `0x08` | a bit for each record, lowest first: as the record before; else an svarint step from it. Before the first stands -1, which means none |
-| `0x10` | svarint distance; 2 bits for each record: 0 none, 1 its own key plus the distance, 2 as before, 3 its own key plus an svarint of its own |
-| `+0x20` | the bits or codes as runs: uvarint number, then code u8 and uvarint length of each |
+## The text alone
 
-**Column of paths:** number of paths u8 and an i32 for each; or 0, a form u8, the number u8, the lowest
-i32 and the others in 1, 2 or 4 bytes (bits 0 and 1), as distances to the lowest or, with bit 3, the
-first so and the rest as zigzag steps. Then records u16, a bitmap of 1,024 slots, and the number of the
-path for each: u8, or with bit 2 runs of (svarint step, uvarint length).
-
-The numbers of the flags are those of `PageKind.STRUCT_FLAG_*`, `StructuralKeyColumnCodec` and
-`PathNodeKeyRegion`.
+FMT-250 to FMT-265 are given to somebody who sees nothing but this text and the requirements it refers to, and
+who writes a second decoder from it. *Not finished yet; the questions and their answers will stand here.*
 
 ## The questions, structure by structure
 
@@ -337,6 +334,5 @@ there and not in an exception.
 |---|---|---|
 | M1 is repaired here, since it is test code and the archives are final after the freeze | report only | the corpus could be frozen with the false rows |
 | Two small members were added | lengthen existing members | changes the files of members others may have compared |
-| The layout of M2 stands in this report, not in the FMT chapter | write the requirements now | normative text with a Java writer as its only source needs a review by its owner |
 | The test of the reader runs in the Python job of the CI, outside its coverage | leave it to be run by hand | it would stop working unnoticed |
 | K1 stays | refuse unknown region kinds | a later release would need a feature bit for each new column, though the old reader answers right without it |
