@@ -11,6 +11,7 @@ import io.brackit.query.atomic.QNm;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.json.objectvalue.NullValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
@@ -25,11 +26,13 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.InsertPosition;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.Fixed;
 import io.sirix.spec.Verifies;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -46,7 +49,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 final class MutationAdmissionTest {
   private static final String XML =
       "<r xmlns:p='u' a='1' b='2'><c>text</c><d x='3'><e/>tail</d><!--k--><f y='4'/><?t v?><g>last</g></r>";
-  private static final String JSON = "[1,{\"a\":2,\"b\":{\"c\":[3]}},\"t\",[4],true,{\"d\":5}]";
+  private static final String JSON =
+      "[1,{\"a\":2,\"b\":{\"c\":[3]}},\"t\",[4],true,{\"d\":5,\"e\":null,\"f\":\"s\",\"g\":true},{}]";
 
   @TempDir
   Path directory;
@@ -266,10 +270,22 @@ final class MutationAdmissionTest {
         json("move right", item, (w, r) -> w.moveSubtreeToRightSibling(key(r, 0, 0))),
         json("remove item", item, (w, r) -> w.remove()), json("remove member", member, (w, r) -> w.remove()),
         json("rename", member, (w, r) -> w.setObjectKeyName("n")),
+        json("rename to the same name", member, (w, r) -> w.setObjectKeyName("a")),
         json("rename of an object member", w -> go(w, 0, 1, 1), (w, r) -> w.setObjectKeyName("n")),
         json("string value", item, (w, r) -> w.setStringValue("v")),
         json("number value", w -> go(w, 0, 3, 0), (w, r) -> w.setNumberValue(7)),
         json("boolean value", w -> go(w, 0, 4), (w, r) -> w.setBooleanValue(false)),
+        json("string of a member", w -> go(w, 0, 5, 2), (w, r) -> w.setStringValue("v")),
+        json("boolean of a member", w -> go(w, 0, 5, 3), (w, r) -> w.setBooleanValue(false)),
+        json("number of a member", member, (w, r) -> w.setNumberValue(7)),
+        json("replace null by null", w -> go(w, 0, 5, 1), (w, r) -> w.replaceObjectRecordValue(NullValue.INSTANCE)),
+        json("member last of an empty object", w -> go(w, 0, 6),
+            (w, r) -> w.insertObjectRecordAsLastChild("n", ObjectValue.INSTANCE)),
+        json("string member last of an empty object", w -> go(w, 0, 6),
+            (w, r) -> w.insertObjectRecordAsLastChild("n", value)),
+        json("import of nothing", array,
+            (w, r) -> w.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[]"), JsonNodeTrx.Commit.NO,
+                JsonNodeTrx.CheckParentNode.NO, JsonNodeTrx.SkipRootToken.YES)),
         json("replace member by number", member, (w, r) -> w.replaceObjectRecordValue(new NumberValue(7))),
         json("replace member by string", member, (w, r) -> w.replaceObjectRecordValue(value)),
         json("replace member by object", member, (w, r) -> w.replaceObjectRecordValue(ObjectValue.INSTANCE)));
@@ -475,6 +491,73 @@ final class MutationAdmissionTest {
       }
       writer.rollback();
     });
+  }
+
+  @Test
+  @Verifies("TXN-308")
+  void aRollbackOnlyJsonWriterIsRefusedBeforeTheCallIsJudged() {
+    withJson(-1, (session, writer, source) -> {
+      go(writer, 0, 0);
+      final State before = State.of(writer);
+      final List<Runnable> misplaced = List.of(() -> writer.insertObjectRecordAsLastChild("n", ObjectValue.INSTANCE),
+          () -> writer.insertObjectRecordAsLastChild("n", new StringValue("v")),
+          () -> writer.insertObjectRecordAsFirstChild("n", ObjectValue.INSTANCE),
+          () -> writer.insertObjectRecordAsLeftSibling("n", new StringValue("v")),
+          () -> writer.insertObjectRecordAsRightSibling("n", ObjectValue.INSTANCE),
+          () -> writer.insertObjectAsLastChild(), () -> writer.insertArrayAsLastChild(),
+          () -> writer.insertNullValueAsLastChild(), () -> writer.setObjectKeyName("n"),
+          () -> writer.setStringValue("v"), () -> writer.setBooleanValue(true),
+          () -> writer.replaceObjectRecordValue(ObjectValue.INSTANCE),
+          () -> writer.moveSubtreeToRightSibling(before.node), () -> writer.moveSubtreeToFirstChild(before.node));
+      for (final Runnable call : misplaced) {
+        refuse(writer, call);
+        assertEquals(before, State.of(writer));
+      }
+      writer.rollback();
+    });
+  }
+
+  /** The copy of a node under its own key follows both rules; its source is a longer document. */
+  @Test
+  @Verifies("TXN-308")
+  void aCopyUnderTheSameKeyAsksAndCountsLikeEveryCall() {
+    final Path path = directory.resolve("source");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").build());
+      try (final JsonResourceSession longer = database.beginResourceSession("data");
+          final JsonNodeTrx longWriter = longer.beginNodeTrx()) {
+        longWriter.insertArrayAsFirstChild();
+        for (int i = 0; i < 100; i++) {
+          longWriter.insertStringValueAsFirstChild("s" + i);
+          longWriter.moveToParent();
+        }
+        longWriter.commit();
+        try (final JsonNodeReadOnlyTrx source = longer.beginNodeReadOnlyTrx()) {
+          assertTrue(source.moveTo(source.getMaxNodeKey()));
+          withJson(1, (session, writer, unused) -> {
+            go(writer, 0);
+            final State before = State.of(writer);
+            refuse(writer, () -> writer.copyNodeWithKey(source, InsertPosition.AS_FIRST_CHILD));
+            assertEquals(before, State.of(writer));
+            writer.rollback();
+
+            go(writer, 0, 5, 0);
+            writer.setNumberValue(70);
+            final String due = dump(writer);
+            final int revision = session.getMostRecentRevisionNumber();
+            go(writer, 0);
+            writer.copyNodeWithKey(source, InsertPosition.AS_FIRST_CHILD);
+            assertEquals(source.getNodeKey(), writer.getNodeKey());
+            assertEquals("s99", writer.getValue());
+            try (final JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision + 1)) {
+              assertEquals(due, dump(reader));
+            }
+            writer.rollback();
+          });
+        }
+      }
+    }
   }
 
   private interface XmlBody {
