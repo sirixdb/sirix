@@ -24,6 +24,7 @@ check() {
     *) expected=violated ;;
   esac
   if grep -q 'No error has been found' "$log"; then found="no violation"
+  elif grep -q 'Temporal properties were violated' "$log"; then found="property violated" # TLC does not name it
   else found=$(grep -m1 -oE '(Invariant|property) [A-Za-z]+ (is|was) violated' "$log" | awk '{print $2" violated"}'); fi
   states=$(grep -E '^[0-9]+ states generated' "$log" | tail -1 | awk '{print $1" | "$4}')
   depth=$(grep -oE 'graph search is [0-9]+' "$log" | grep -oE '[0-9]+$')
