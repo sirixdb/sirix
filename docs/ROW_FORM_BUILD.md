@@ -1564,7 +1564,7 @@ stay, and each entry names the rule that needs it.
 
 Mutants that change nothing that can be observed have an entry with the reason in
 [`.github/mutation-dispositions.toml`](../.github/mutation-dispositions.toml). The entries were checked against local reports, and only the
-lane of a pull request can confirm them. One entry that came with the storage base, for `XmlDeweyIDManager.persistUpdatedRecord`, names a method that is gone, and `pr_mutation.py dispositions --check` refuses it.
+lane of a pull request can confirm them. An entry that came with the storage base, for `XmlDeweyIDManager.persistUpdatedRecord`, is deleted here: #1738 removed the method.
 
 ### Mutants of the writer
 
