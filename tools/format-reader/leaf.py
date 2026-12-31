@@ -78,23 +78,23 @@ def record_fields(kind: int, key: int, name: str, raw: bytes):
 def key_column(raw: bytes, keys: list) -> list:
     """One node key for each record.
 
-    Form 0x02: one i64 for all of them.
+    Form 0x01: none for all of them. 0x02: one i64 for all of them. 0x04: an i64 for the first and one more for each.
     Form 0x08: a bit for "as the record before", else the step from the key before. The first follows a none, -1.
     Form 0x10: a code for each record. 0 none, 1 a fixed distance, 2 as the record before, 3 a distance of its own.
-    With 0x20 the bits or codes are runs: u8 count, and u8 code and uvarint length of each.
+    With 0x20 the bits or codes are runs: uvarint count, and u8 code and uvarint length of each.
     """
     c = Cursor(raw)
     form = c.u8()
-    require(form in (0x02, 0x08, 0x10, 0x28, 0x30), f"key column form {form:#x}")
+    require(form in (0x01, 0x02, 0x04, 0x08, 0x10, 0x28, 0x30), f"key column form {form:#x}")
     n = c.u16be()
     require(n == len(keys), "a key column of another length")
-    if form == 0x02:
-        same = c.i64be()
+    if form in (0x01, 0x02, 0x04):
+        first = -1 if form == 0x01 else c.i64be()
         c.finish("a key column")
-        return [None if same == -1 else same] * n
+        return [None if first == -1 else first + (i if form == 0x04 else 0) for i in range(n)]
     usual, bits = (c.svarint(), 2) if form & 0x10 else (0, 1)
     if form & 0x20:
-        runs = [(c.u8(), c.uvarint()) for _ in range(c.u8())]
+        runs = [(c.u8(), c.uvarint()) for _ in range(c.uvarint())]
         require(sum(k for _, k in runs) == n and all(code >> bits == 0 for code, _ in runs), "the runs of a key column")
         codes = [code for code, k in runs for _ in range(k)]
     else:
@@ -118,9 +118,9 @@ def path_column(raw: bytes) -> dict:
     if n:
         paths = [c.i32() for _ in range(n)]
     else:
-        lane = c.u8()  # Bits 0-1: 1 or 2 bytes a number. 2: runs of positions. 3: steps instead of distances to the lowest.
-        require(lane & ~0x0D == 0, f"form {lane:#x} of the short path column")
-        width, n, low = 1 << (lane & 1), c.u8(), c.i32()
+        lane = c.u8()  # Bits 0-1: 1, 2 or 4 bytes a number. 2: runs of positions. 3: steps instead of distances to the lowest.
+        require(lane & ~0x0F == 0 and lane & 3 != 3, f"form {lane:#x} of the short path column")
+        width, n, low = 1 << (lane & 3), c.u8(), c.i32()
         paths = [int.from_bytes(c.take(width), "little") for _ in range(n)]
         if lane & 0x08:
             for i in range(1, n):
@@ -182,6 +182,7 @@ class Leaf:
             blob = decode(codec, c.take(length))
             meta, stored = blob[:len(blob) - heap], blob[len(blob) - heap:]
         self.regions = regions.region_table(c)
+        regions.linkage(self.regions, len(self.slots))
         self.overflow = self._overflow(c)
         self.side = self._side(c) if page.flags & 0x02 else {}
         self._symbols(c)

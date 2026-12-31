@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import struct
+
 from datetime import datetime, timedelta
 
 from codecs_page import LZ77, decode
@@ -19,6 +21,7 @@ def region_table(c: Cursor) -> dict:
         kind, codec, length = c.u8(), c.u8(), c.i32()
         require(codec in (0, LZ77), f"region codec {codec}")
         require(kind not in out, f"region kind {kind} twice")
+        require(kind in (0, 1, 4, 5, 8, 9, 10, 11), f"an unknown region kind {kind}")
         out[kind] = c.take(length) if codec == 0 else decode(codec, c.take(c.i32()), length)
     return out
 
@@ -210,3 +213,68 @@ def name_keys(raw: bytes) -> dict:
     slots = [s for s in range(1024) if bitmap[s >> 3] >> (s & 7) & 1]
     require(len(slots) == count, "name keys for another number of slots")
     return {s: names[i] for s, i in zip(slots, ids)}
+
+
+def real_numbers(raw: bytes) -> Column:
+    """Region kind 11: the numbers that are no 64-bit integers, a second copy of what the records hold."""
+    c = Cursor(raw)
+    require(c.u8() == 1, "an unknown version of the column of doubles")
+    column, total = Column(c.u8() == 1), c.i32()
+    n = c.i32()
+    tags, starts, counts = ([c.i32() for _ in range(n)] for _ in range(3))
+    column.bounds = [struct.unpack("<2d", c.take(8) + c.b[c.i + 8 * n - 8:c.i + 8 * n]) for _ in range(n)]
+    c.take(8 * n)
+    blocks, places = [c.i32() for _ in range(n)], [c.i32() for _ in range(n)]
+    require(sum(counts) == total, "a column of doubles with another count")
+    for tag, start, count, block in zip(tags, starts, counts, blocks):
+        require(start == len(column.values) and block == c.i, "a block of doubles in another place")
+        encoding = c.u8()
+        if encoding == 0:
+            values = list(struct.unpack(f"<{count}d", c.take(8 * count)))
+        elif encoding in (1, 3):
+            up, down, base, width, exceptions = c.u8(), c.u8(), c.i64(), c.u8(), c.u16()
+            require(encoding == 1 or down == exceptions == 0, "exceptions of exact decimals")
+            values = [_signed(base + v & (1 << 64) - 1) for v in _packed(c, count, width)]
+            values = [v / 10 ** up if encoding == 3 else v * 10.0 ** down / 10.0 ** up for v in values]
+            at = [c.u16() for _ in range(exceptions)]
+            for i in at:
+                values[i] = struct.unpack("<d", c.take(8))[0]
+        else:
+            require(encoding == 2, f"encoding {encoding} of doubles")
+            right, words, code, exceptions = c.u8(), c.u8(), c.u8(), c.u16()
+            left = [c.i64() & (1 << 64) - 1 for _ in range(words)]
+            codes, rights = _packed(c, count, code), _packed(c, count, right)
+            lefts = [left[k] if k < words else 0 for k in codes]
+            at = [c.u16() for _ in range(exceptions)]
+            for i in at:
+                lefts[i] = c.u16()
+            values = [struct.unpack("<d", (a << right | b).to_bytes(8, "little"))[0] for a, b in zip(lefts, rights)]
+        column.add(tag, values)
+    for count, place in zip(counts, places):
+        if place != -1:
+            require(place == c.i, "the places of doubles in another place")
+            order = [c.u16() for _ in range(count)]
+            require(order == sorted(set(order)), "places of doubles that do not ascend")
+    c.finish("the column of doubles")
+    return column
+
+
+def linkage(regions: dict, slots: int) -> None:
+    """The regions that only repeat what the records say: 8 a Bloom filter, 10 the record of each field, 11."""
+    if 8 in regions:
+        c = Cursor(regions[8])
+        require(c.u8() == 1 and 0 < c.u8() <= 32 and c.i32() >= 0, "the head of a Bloom filter")
+        size = c.i32()
+        require(size % 8 == 0, "a Bloom filter that ends inside a byte")
+        c.take(size // 8)
+        c.finish("a Bloom filter")
+    if 10 in regions:
+        c = Cursor(regions[10])
+        require(c.u8() == 1, "an unknown version of the record numbers")
+        count, skipped, records, width = c.u16(), c.u16(), c.u16(), c.u8()
+        require(skipped <= count <= slots and width == max(records - 1, 0).bit_length(), "the head of the record numbers")
+        numbers_ = _packed(c, count - skipped, width) if width else [0] * (count - skipped)
+        require(list(dict.fromkeys(numbers_)) == list(range(records)), "record numbers that do not start in order")
+        c.finish("the record numbers")
+    if 11 in regions:
+        real_numbers(regions[11])
