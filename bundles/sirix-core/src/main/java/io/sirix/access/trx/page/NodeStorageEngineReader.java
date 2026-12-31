@@ -2140,7 +2140,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       ref.setPage(fresh);
       return fresh;
     }
-    return (TemporalAggregateIndexPage) getPage(ref);
+    return (TemporalAggregateIndexPage) getIndexRootPage(revisionRoot, ref);
   }
 
   @Override
@@ -2153,7 +2153,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       ref.setPage(fresh);
       return fresh;
     }
-    return (ChangeLogIndexPage) getPage(ref);
+    return (ChangeLogIndexPage) getIndexRootPage(revisionRoot, ref);
   }
 
   @Override

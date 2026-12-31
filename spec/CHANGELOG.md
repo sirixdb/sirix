@@ -12,12 +12,14 @@
   [FMT-273](FMT-disk-format.md#fmt-273--no-record-is-lost-by-the-row-form): the row form of document pages. A
   page says what its rows have in common once, by the number of a shape in a table of the resource, and packs the
   rest; times are numbers. Page kind 22 is such a page, page kind 23 and slot 14 of the revision root hold the
-  shape table. The writer gives a page the row form when that saves a tenth.
+  shape table. The writer gives a page the row form when that is no larger.
 - Amend FMT-220, FMT-260, FMT-262, FMT-263 and
   [FMT-269](FMT-disk-format.md#fmt-269--room-left-in-the-row-form) before a writer emits page kind 22. Flag `0x04` of
   its envelope is reserved for a compressed body, with the codec, the length and the dictionary number in front of it.
   The place of the dictionary number inside the body is free again. Value class 16 and bit 1 of a text
   descriptor are reserved. No image changes.
+- Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits): a row page may take what the slotted form counts for and need not
+  save a tenth, and a page whose first rows share no shape gets the slotted form at once. The bytes of both forms are the same as before.
 - Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits), FMT-267 and FMT-271: when a page is asked for
   its form, for every way that writes pages; what is compared; what becomes of a row page that changes; and that a page
   in the spill file of a transaction adds no shape before it is stored. A

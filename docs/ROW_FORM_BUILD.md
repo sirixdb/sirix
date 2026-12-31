@@ -184,7 +184,7 @@ A large plain transaction writes pages into a spill file and takes back what it 
 out of the table once a later page may have a higher number. So a spilled page has no part in the table:
 
 - `DocumentPageForms.ofSpilledPages` gives the transaction a second set of numbers (`SpilledShapes`) that begins with those of the table. A
-  page gets the row form if it saves a tenth, whatever its shapes cost.
+  page gets the row form if it is no larger than the slotted form, whatever its shapes cost.
 - A reader inside the transaction takes the table by the key of the page: spill keys belong to the second set, all others to the table.
 - The commit copies the image and puts the numbers of the table into it (`RowPageImage.renumber`). All have three bytes, so nothing
   moves, and the checksum is made anew. If the table lacks one of the shapes, the page is read and asked again. So the shapes of images that
@@ -310,10 +310,35 @@ give other shape numbers, and near the limit other forms. The bytes were not the
 which codec the slotted form tries first depends on the pages that the same thread wrote before. FMT-267 says so. The records
 are the same always. A writer on one thread gives the same shape numbers each time.
 
+### Why no tenth has to be saved
+
+Until 31 December a page had to become a tenth smaller. Two loads paid for that rule and got nothing:
+
+- **Generated contracts.** Rows make these pages 10.7 % smaller, so each lies at the limit. To know on which side, the writer made nearly every page in both forms: 134 of
+  156 pages in a load of 20,000 objects. An earlier version of this document said that shapes and columns save nothing there because all texts differ. That was wrong. The choice itself was
+  the cost.
+- **Objects with fields of their own.** The row form was made in full, its shapes did not pay, and the slotted form was made after it: 15 % more than on main. No count had such data before.
+
+The rule is now (FMT-265): rows if the page and its new shapes take no more than the slotted form. The slotted form counts for at least what is known before its
+body is made, and a quarter of a byte for each record. The body is about half of the work, so a page that is smaller than that needs one form only. And if fewer than one in eight of the first rows has a known shape, the row form
+stops after 256 of the 1,024 records. Both follow from the records and the shapes that were met before, never from time.
+
+Instructions of a load for each page, thousands, first compiler, all threads; pages are in brackets that were made in both forms:
+
+(table follows with the counts of this version)
+
+The price of the choice, for the maintainer to confirm:
+
+| Choice | Other choice and its price |
+|---|---|
+| No tenth has to be saved | With the tenth, pages keep the slotted form that all changes in memory have, where rows save 0 to 10 %: ClickBench 0.6 %, generated contracts 1.4 % and long texts 2.6 % larger, and pages near the limit are made twice |
+| The body counts for a quarter of a byte for each record | Without it the generated pages miss by 71 bytes and are made twice. A page can become up to 256 bytes larger than its slotted form if that body is smaller; no page of the eleven data sets has one (least 0.42) |
+| Eight rows and one in eight | A lower share makes fewer pages of rows look twice; a higher one declines pages that could pay later. No page of the real data sets is declined by it |
+
 ### FSST and rows
 
-A page has texts with a symbol table or it has rows. The writer takes rows when they save a tenth **of the slotted form with its
-compressed texts**. Data files in MB, the same load four times:
+A page has texts with a symbol table or it has rows. The writer takes rows when they are no larger than **the slotted form with its
+compressed texts**. Data files in MB, the same load four times, measured while a tenth had to be saved:
 
 | Data | Slotted, plain | Rows allowed, plain | Slotted, FSST | Rows allowed, FSST |
 |---|---:|---:|---:|---:|
@@ -1054,9 +1079,35 @@ nearly all queries of the two workloads were above `main`, by 2 to 64 % in alloc
 those in front of them (FMT-267). The counts above did not show it: they are of stores in which a cold query reads thousands of pages
 ([post-mortem](postmortems/cold-query-loaded-the-shapes-in-front.md)).
 
-**Supply History 1 Q6 and Q8 read more pages, and it is not the rows.** In two processes on each side Q6 read 123 and 139 pages warm and 484 both times cold, on `main` 96 and 98 warm and 391 and 408 cold; Q8 read 320 and 333 cold, on `main` 59 and 61.
-The same classes on a store that was made before the leaves of the aggregate trees got their limit of 4,128 bytes (FMT-604) read 96 pages for Q6 warm, as `main` does. Smaller leaves make a commit cheaper and a query over many keys dearer; [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) has the price for single reads. The limit is a
-rule of the writer and a reader reads a leaf of any size (FMT-604), so it can be changed after the format is fixed.
+**Supply History 1 Q6 warm was 9 to 10 % above main, and it was not the rows.** Q6 asks 25 publications, each in a revision of its own. The page cache takes the root of an index only
+under a key that names its revision, and `getTemporalAggregateIndexPage` and `getChangeLogIndexPage` of `NodeStorageEngineReader` were the only two that asked without one. So each run read both roots of all 25
+revisions from the file again, and every inner page below them, for these hang on the root. `main` does the same. What was new is the number of inner pages: leaves of at most 4,128 bytes (FMT-604) give nearly every
+aggregate tree a second level. Page reads of one run, small store:
+
+| Pages of Q6 warm | Main | Before | Now |
+|---|---:|---:|---:|
+| Roots of the aggregates | 28 | 28 | 0 |
+| Roots of the change log | 27 | 27 | 0 |
+| Inner pages of both trees | 35 | 62 | 0 |
+| First pages of the files | 3 | 3 | 3 |
+| All | 93 | 120 | **3** |
+
+Both roots are asked with their revision now, as all other index roots are. Q8 warm reads 2 pages (24 before, 16 on main). `TemporalAggregateCatchUpWorkBudgetTest.repeatedHistoricalPointsReadNoPage` holds it for the four
+versioning types ([post-mortem](postmortems/two-index-roots-were-read-again.md)).
+
+**Supply History 1 Q8 reads more pages cold, and that comes from the joined format.** Q8 needs the parts of all groups. On `main` these are 7 leaves of up to 256 entries and 64 kB each; the limit of 4,128 bytes cuts them into 218 leaves
+of about 16 entries. The bytes are the same or fewer, and the instructions are below main. The number of reads costs on a disk that answers slowly. The limit is one constant, `LEAF_BYTES` in
+`TemporalAggregateStorage` (its constructor hands it to `limitLeaves`), a rule of the writer that can change after the format is fixed. The same store, loaded with other limits:
+
+| Limit of a leaf | 4,128 | 16,512 | 33,024 | Main |
+|---|---:|---:|---:|---:|
+| Page reads of Q8 cold | 262 | 80 | 52 | 47 |
+| Page reads of Q6 cold | 403 | 345 | 332 | 341 |
+| Bytes of the whole store | 3,904,181 | 3,899,693 | 4,146,565 | 6,696,703 |
+
+16,512 bytes would take most of the reads away and no space. Its price is the publication of a changed record, which stores the leaf that it ends in: [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) has 6,117 bytes with 4,128, 6,328 with 8,256 and 22,978
+without a limit; 16,512 was not measured there. The other repair keeps the limit: `TemporalAggregateRoute.primitiveGroups` asks for the first chunk of each part alone (`TemporalAggregateParts.firstChunk`), a descent for each group. Parts are numbered as they were written, so a
+cursor over their keys in ascending order could read neighbouring leaves together. Neither is part of this branch.
 
 **With the first compiler only** (`TieredStopAtLevel=1`), a step that each method goes through before the top compiler has it. It folds no bounds check of a memory
 segment and no call of the vector interface, so a loop over bytes costs it many times what it costs in the end. Queries that are not listed were not counted there:
@@ -1193,8 +1244,8 @@ come back byte for byte even where the two disagree.
 The recommendations of the design were taken, with an addition to question 3. Numbers 1, 10, 11 and 13 belong to
 later parts.
 
-**When a page falls back (question 3).** The design says: when page and new shapes together are not 10 % smaller.
-Taken page by page this rule shuts out its own benefit. A ClickBench page holds ten rows. Its shapes
+**When a page falls back (question 3).** The design said: when page and new shapes together are not 10 % smaller. The tenth is gone
+([below](#why-no-tenth-has-to-be-saved)); the shapes still have to pay for themselves. Taken page by page such a rule shuts out its own benefit. A ClickBench page holds ten rows. Its shapes
 take 1.7 kB when they are new, and the page saves 0.9 kB. So the first page is declined, its shapes are
 not stored, and the next page meets the same shapes as new. **18 of 20,725 pages** got the row form, although together
 they save 32 %. The writer now remembers in memory what declined pages would have saved, and a shape is stored

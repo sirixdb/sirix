@@ -559,7 +559,7 @@ fail-fast lookups, never ordinals.
   with row pages has one.
 - **Row page** (page kind 22; [FMT-260](../spec/FMT-disk-format.md#fmt-260--row-page)): a document page of a
   JSON resource whose records are stored as rows with a common shape. The writer takes this form for a page when it
-  saves a tenth ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)).
+  is no larger ([FMT-265](../spec/FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits)).
 - **Value page** (page kind 24, reference slot 15 of the revision root, `IndexType` 15;
   [FMT-274](../spec/FMT-disk-format.md#fmt-274--value-page)): the roots of the dictionaries of values, by
   the same numbers in JSON and XML: 0 the FSST symbol tables, 1 the whole text values of projections. A

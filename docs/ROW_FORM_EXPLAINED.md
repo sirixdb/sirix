@@ -330,12 +330,12 @@ SirixDB chooses the form by itself. There is no option for it.
 
 While a page is being changed, it has the slotted form in memory, because single records are easy to change there. The form for the disk is chosen when the page is saved. This choice is never final: the next save of the page decides again. The first change of a page of rows copies its records into the slotted form, once in a transaction.
 
-**The rule:** a page gets the row form only if that makes it at least 10 % smaller, including the new shapes it would need. Otherwise it keeps the slotted form. Both forms can stand side by side in one resource, and every reader understands both.
+**The rule:** a page gets the row form if that makes it no larger, including the new shapes it would need. Otherwise it keeps the slotted form. Both forms can stand side by side in one resource, and every reader understands both.
 
 Pages keep the slotted form in these cases:
 
-- Nothing repeats, so shapes would cost more than they save.
-- Almost everything is long text that cannot be packed. Rows save 3 % on such test data (events of GitHub).
+- Nothing repeats, so shapes would cost more than they save. The writer sees this after the first quarter of a page and stops there.
+- Almost everything is long text that has much in common. The slotted form compresses that and rows do not (events of GitHub).
 - The resource holds XML, or stores a hash or a sortable label for every node.
 - The resource already has 65,536 shapes and the page would need another one.
 - A record has an unusual form that the row form could not give back byte for byte.

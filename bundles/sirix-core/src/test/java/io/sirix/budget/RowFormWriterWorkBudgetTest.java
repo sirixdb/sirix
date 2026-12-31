@@ -155,9 +155,11 @@ final class RowFormWriterWorkBudgetTest {
     final Random random = new Random(2);
     try (final ForcedForms _ = ForcedForms.counted()) {
       final long[] before = counts();
-      create(versioning, 3_000, i -> "{\"id\":" + i + ",\"" + (char) ('a' + random.nextInt(26)) + "\":\""
-          + text(random, 90 + random.nextInt(20)) + "\",\"" + (char) ('A' + random.nextInt(26)) + "\":\""
-          + text(random, 90 + random.nextInt(20)) + "\"}"); // of one length they would be packed (FMT-278)
+      // The regions of the slotted form have the same front of all texts once, and the columns of rows have it in each.
+      final String front = text(random, 90);
+      create(versioning, 3_000, i -> "{\"id\":" + i + ",\"" + (char) ('a' + random.nextInt(26)) + "\":\"" + front
+          + text(random, 2 + random.nextInt(10)) + "\",\"" + (char) ('A' + random.nextInt(26)) + "\":\"" + front
+          + text(random, 2 + random.nextInt(10)) + "\"}");
       changeOneOfEachPage();
       final long[] after = counts();
       assertTrue(after[1] - before[1] >= 20, "slotted pages: " + (after[1] - before[1]));
