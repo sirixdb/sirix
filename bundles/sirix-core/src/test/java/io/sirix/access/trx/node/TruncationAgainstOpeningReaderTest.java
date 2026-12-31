@@ -112,6 +112,29 @@ final class TruncationAgainstOpeningReaderTest {
     }
   }
 
+  /** A revert copies the content of the reissued revision, which is what its number names now. */
+  @Test
+  @Verifies("TXN-403")
+  void aRevertCopiesTheReissuedRevision(@TempDir final Path root) throws Exception {
+    pauseAfter = KeyValueLeafPage.class::isInstance;
+    final Path store = storeWithTwoRevisions(root);
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      truncateUnderTheLateReader(session);
+      commit(session, 99);
+      commit(session, 98);
+      try (final NodeTrx writer = session.beginNodeTrx()) {
+        writer.revertTo(REISSUED);
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<? extends ResourceSession<?, ?>> database = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = database.beginResourceSession(FaultedStore.RESOURCE)) {
+      assertEquals("[99]", answer(session, REISSUED + 2));
+    }
+  }
+
   /**
    * The session of the late reader is closed by another thread, so its reader no longer holds the
    * revision while it still loads the page. The truncation then goes through, and the page must not

@@ -2070,13 +2070,22 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
       return self();
     } catch (final RuntimeException | Error failure) {
-      rollbackOnlyCause = failure;
-      try {
-        resourceSession.requireCommitRecovery();
-      } catch (final RuntimeException | Error markerFailure) {
-        ShardedPageCache.retainCleanupFailure(failure, markerFailure);
-      }
+      replacementFailed(failure);
       throw failure;
+    }
+  }
+
+  /**
+   * The storage writer of this transaction was given up and its replacement is not complete: only a
+   * rollback or a close may follow.
+   */
+  @SuppressWarnings("java:S1181")
+  private void replacementFailed(final Throwable failure) {
+    rollbackOnlyCause = failure;
+    try {
+      resourceSession.requireCommitRecovery();
+    } catch (final RuntimeException | Error markerFailure) {
+      ShardedPageCache.retainCleanupFailure(failure, markerFailure);
     }
   }
 
@@ -2091,6 +2100,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   @Override
+  @SuppressWarnings("java:S1181")
   public W revertTo(final int revision) {
     resourceSession.assertNotInCommitCallback();
     executionLock.lock();
@@ -2100,60 +2110,69 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       awaitPendingAsyncCommit();
       assertNotTerminal();
       resourceSession.assertAccess(revision);
-
-      // Revert severs the current write lineage just like rollback; a load-time builder may not
-      // resume against the replacement writer with counters from discarded row groups.
-      indexController.notifyTransactionAbort();
-
-      // Save the current cursor position before closing the old page transaction.
-      final long revertNodeKey = nodeReadOnlyTrx.getNodeKey();
-
-      // Close current page transaction.
-      final int trxID = getId();
-      final int revNumber = getRevisionNumber();
-
-      // Reset internal transaction state to new uber page.
-      resourceSession.closeNodePageWriteTransaction(getId());
-      storageEngineWriter =
-          resourceSession.createPageTransaction(trxID, revision, revNumber - 1, InternalResourceSession.Abort.NO, true);
-      storageEngineWriter.setStorageEpochSpilling(
-          storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
-      // FMT-209: the commit of this revision publishes a revert; it becomes the last-revert revision.
-      storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
-      nodeReadOnlyTrx.setPageReadTransaction(null);
-      nodeReadOnlyTrx.setPageReadTransaction(storageEngineWriter);
-      resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
-
-      nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
-      // Deliberately redundant today (TXN-906): only the removals leave a count bracket open, they
-      // mark the transaction rollback-only, a revert keeps that marker and the rollback discards.
-      // The discard stays as a guard for a later bracket site that fails without marking.
-      countMaintenance.discard();
-      pathCountMaintenance.discard();
-      nodeHashing.setCountMaintenance(countMaintenance);
-
-      // Reset node factory.
-      nodeFactory = reInstantiateNodeFactory(storageEngineWriter);
-
-      // New index instances.
-      reInstantiateIndexes(false);
-
-      // Discard update-operation tuples recorded against the reverted-from revision.
-      updateOperationsUnordered.clear();
-
-      // Reset modification counter.
-      modificationCount = 0L;
-
-      // Move to document root.
-      moveToDocumentRoot();
-      mutationSequence++;
-      markStructuralMutation();
-      afterRevert();
+      try {
+        revertInMemory(revision);
+      } catch (final RuntimeException | Error failure) {
+        // spec: TXN-403 -- the work staged before is gone, so nothing may be committed.
+        replacementFailed(failure);
+        throw failure;
+      }
     } finally {
       executionLock.unlock();
     }
 
     return self();
+  }
+
+  private void revertInMemory(final int revision) {
+    // Revert severs the current write lineage just like rollback; a load-time builder may not
+    // resume against the replacement writer with counters from discarded row groups.
+    indexController.notifyTransactionAbort();
+
+    // Save the current cursor position before closing the old page transaction.
+    final long revertNodeKey = nodeReadOnlyTrx.getNodeKey();
+
+    // Close current page transaction.
+    final int trxID = getId();
+    final int revNumber = getRevisionNumber();
+
+    // Reset internal transaction state to new uber page.
+    resourceSession.closeNodePageWriteTransaction(getId());
+    storageEngineWriter =
+        resourceSession.createPageTransaction(trxID, revision, revNumber - 1, InternalResourceSession.Abort.NO, true);
+    storageEngineWriter.setStorageEpochSpilling(
+        storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
+    // FMT-209: the commit of this revision publishes a revert; it becomes the last-revert revision.
+    storageEngineWriter.getActualRevisionRootPage().markRevertPublished();
+    nodeReadOnlyTrx.setPageReadTransaction(null);
+    nodeReadOnlyTrx.setPageReadTransaction(storageEngineWriter);
+    resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
+
+    nodeHashing = reInstantiateNodeHashing(storageEngineWriter);
+    // Deliberately redundant today (TXN-906): only the removals leave a count bracket open, they
+    // mark the transaction rollback-only, a revert keeps that marker and the rollback discards.
+    // The discard stays as a guard for a later bracket site that fails without marking.
+    countMaintenance.discard();
+    pathCountMaintenance.discard();
+    nodeHashing.setCountMaintenance(countMaintenance);
+
+    // Reset node factory.
+    nodeFactory = reInstantiateNodeFactory(storageEngineWriter);
+
+    // New index instances.
+    reInstantiateIndexes(false);
+
+    // Discard update-operation tuples recorded against the reverted-from revision.
+    updateOperationsUnordered.clear();
+
+    // Reset modification counter.
+    modificationCount = 0L;
+
+    // Move to document root.
+    moveToDocumentRoot();
+    mutationSequence++;
+    markStructuralMutation();
+    afterRevert();
   }
 
   protected void afterRevert() {}
