@@ -2000,12 +2000,12 @@ justification = "TXN-914. The raw parent has no path key (-1) or a positive path
 [[mutant]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
 method = "scalarPredicateHoldsArray"
-descriptor = "([Ljava/lang/String;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"
+descriptor = "([Ljava/lang/String;Lio/brackit/query/compiler/optimizer/PredicateNode;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [107]
+indexes = [108]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "6e77f442354f9d226a110601d46441a9ad156481"
+checked_at = "cfc19f60406d968948c624d811dabd408efb940f"
 justification = """TXN-914. The boundary >= 0 versus > 0 differs only for key zero.
 CountPathScope.UNSCOPED and ABSENT both carry -1 as the anonymous array path key.
 The other scope uses uniqueAnonymousArrayChild, which returns -1 for no array, -2 for ambiguity
