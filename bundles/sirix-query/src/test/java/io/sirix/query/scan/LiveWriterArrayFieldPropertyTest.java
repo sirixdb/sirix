@@ -59,11 +59,15 @@ final class LiveWriterArrayFieldPropertyTest {
   private static final String THREE = "$r.a gt 0 and $r.b lt 5 and $r.d eq \"x\"";
 
   /** Queries over the records {@code SRC}: no, one and three comparisons for each kind of answer. */
-  private static final String[] QUERIES = {"count(SRC)", "count(for $r in SRC return $r.a)",
-      "sum(for $r in SRC return $r.a)", "min(for $r in SRC return $r.a)", "max(for $r in SRC return $r.a)",
-      "avg(for $r in SRC return $r.b)", "sum(for $r in SRC return $r.b)",
-      "count(for $r in SRC where $r.a eq 1 return $r)", "count(for $r in SRC where $r.a gt 1 return $r)",
-      "count(for $r in SRC where $r.d eq \"x\" return $r)", "count(for $r in SRC where not($r.a eq 1) return $r)",
+  private static final String[] QUERIES = {"count(SRC)", "count(for $r in SRC return $r)",
+      "count(for $r in SRC return $r.a)", "count(for $r in SRC return $r.d)", "min(for $r in SRC return $r.d)",
+      "count(distinct-values(for $r in SRC return $r.d))", "count(for $r in SRC where $r.b return $r)",
+      "count(for $r in SRC where some $x in $r.a[] satisfies $x eq 1 return $r)",
+      "count(for $r in SRC where contains($r.d, \"x\") return $r)", "sum(for $r in SRC return $r.a)",
+      "min(for $r in SRC return $r.a)", "max(for $r in SRC return $r.a)", "avg(for $r in SRC return $r.b)",
+      "sum(for $r in SRC return $r.b)", "count(for $r in SRC where $r.a eq 1 return $r)",
+      "count(for $r in SRC where $r.a gt 1 return $r)", "count(for $r in SRC where $r.d eq \"x\" return $r)",
+      "count(for $r in SRC where not($r.a eq 1) return $r)",
       "count(for $r in SRC where $r.a eq 1 or $r.a eq 2 return $r)",
       "count(for $r in SRC where $r.a eq 1 or $r.d eq \"y\" return $r)",
       "count(for $r in SRC where " + THREE + " return $r)", "sum(for $r in SRC where $r.a eq 1 return $r.b)",

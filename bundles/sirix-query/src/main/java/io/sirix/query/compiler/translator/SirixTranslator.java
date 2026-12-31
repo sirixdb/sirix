@@ -328,6 +328,17 @@ public class SirixTranslator extends TopDownTranslator {
     return scan;
   }
 
+  /** Whether a count over {@code argument}, grouped keys or distinct values, reaches the executor. */
+  private static boolean isRoutedDistinctCount(final AST argument) {
+    if (argument.getType() == XQ.PipeExpr) {
+      return Boolean.TRUE.equals(argument.getProperty("VECTORIZED_COUNT_DISTINCT"));
+    }
+    return argument.getType() == XQ.FunctionCall && argument.getChildCount() == 1
+        && argument.getValue() instanceof QNm function && "distinct-values".equals(function.getLocalName())
+        && argument.getChild(0).getType() == XQ.PipeExpr
+        && Boolean.TRUE.equals(argument.getChild(0).getProperty("VECTORIZED_AGGREGATE"));
+  }
+
   private Expr computedAggregateOrFunction(final AST node) {
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
         && "count".equals(function.getLocalName()) && node.getChild(0).getType() == XQ.PipeExpr
@@ -336,13 +347,17 @@ public class SirixTranslator extends TopDownTranslator {
           new Expr[] {expr(node.getChild(0), true)});
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
-        && "count".equals(function.getLocalName()) && node.getChild(0).getType() == XQ.PipeExpr
-        && Boolean.TRUE.equals(node.getChild(0).getProperty("VECTORIZED_COUNT_DISTINCT"))
+        && "count".equals(function.getLocalName()) && isRoutedDistinctCount(node.getChild(0))
         && SequentialPipelineStrategy.getVectorizedExecutor() instanceof SirixVectorizedExecutor executor
         && executor.readsLiveWriter()) {
       // A committed revision answers each of these; a live writer refuses what its projection lacks.
       final AST genericCall = node.copyTree();
-      genericCall.getChild(0).setProperty("VECTORIZED_COUNT_DISTINCT", false);
+      final AST argument = genericCall.getChild(0);
+      final AST pipe = argument.getType() == XQ.PipeExpr
+          ? argument
+          : argument.getChild(0);
+      pipe.setProperty("VECTORIZED_COUNT_DISTINCT", false);
+      pipe.setProperty("VECTORIZED_AGGREGATE", false);
       return new VectorizedFallbackExpr(super.functionCall(node), super.functionCall(genericCall));
     }
     if (node.getChildCount() == 1 && node.getValue() instanceof QNm function && builtinAggregate(function)
