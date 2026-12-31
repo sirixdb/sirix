@@ -3,7 +3,6 @@
  */
 package io.sirix.index.hot;
 
-import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.ints.IntComparator;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
@@ -237,15 +236,14 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
     // Composite key first, node key second. Grouping below relies on equal keys being adjacent and
     // on each group's node keys being ascending, which is also what the packed payload wants. The
     // node-key tiebreak makes this a total order, so the permutation is deterministic even though
-    // quicksort is not stable. The comparator only reads, so sorting in parallel is safe; fastutil
-    // runs small inputs sequentially anyway.
+    // quicksort is not stable. The comparator only reads, so sorting in parallel is safe.
     final IntComparator byKeyThenNodeKey = (a, b) -> {
       final int cmp = compareKeys(a, b);
       return cmp != 0
           ? cmp
           : Long.compare(nodeKeys[a], nodeKeys[b]);
     };
-    IntArrays.parallelQuickSort(order, byKeyThenNodeKey);
+    BoundedParallelSort.sort(order, byKeyThenNodeKey);
 
     // One counting pass so the entry list is allocated at its exact size rather than doubled into
     // place — at index scale those copies move hundreds of megabytes of references.

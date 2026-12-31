@@ -1710,3 +1710,7 @@ tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryCo
 [[association]]
 class = "io.sirix.io.RecoveryMarker"
 tests = ["io.sirix.io.filechannel.RecoveredRevisionRecordsTest", "io.sirix.access.trx.node.RevisionRecordsAfterFailedForceTest"]
+
+[[association]]
+class = "io.sirix.index.hot.BoundedParallelSort"
+tests = ["io.sirix.index.hot.BoundedParallelSortTest", "io.sirix.index.projection.BulkIndexThreadLossTest"]

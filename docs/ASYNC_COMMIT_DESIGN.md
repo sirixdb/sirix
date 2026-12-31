@@ -130,7 +130,12 @@ operation waits for it forever.
 
 The flush of `KEEP_OPEN_ASYNC_FLUSH` uses the same pass for each window of pages that its serializers encode in advance
 ([TXN-708](../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)): the thread that
-writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken.
+writes the flush starts the pass, writes the window before it, and then takes whatever no serializer has taken. If the thread
+that writes the flush has not taken it when a call waits for it, that call writes the flush itself, 50 milliseconds after it began to wait.
+
+A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
+each splits the ranges of the one before in two, and the last one sorts them. `IntArrays.parallelQuickSort` joins the parts it
+has forked and would wait forever for a lost one. No other work of a commit joins tasks of a pool.
 
 Choices that could be made differently:
 
@@ -140,6 +145,8 @@ Choices that could be made differently:
 | The stall time is 120 s, for each step (`sirix.commit.stallTimeoutMillis`). | A shorter one takes a slow disk for a dead one and forces a reopen; none is the wait without end. |
 | A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
 | The thread that writes a flush encodes pages as well, whenever it would wait. | Encoding only when no serializer has begun keeps the number of encoding threads at the size of the pool, but leaves the pages of a serializer that is slow to start to nobody. |
+| A waiting call leaves a flush to its thread for 50 ms. | Writing it at once would do the work on the thread of the writer whenever the pool is a moment late, and end the parallelism. A longer time delays a writer whose thread is lost. |
+| The parts of a bulk sort are found level by level, each range split at a median of nine. | One split into many parts needs a second array, or an exchange between threads, and more allocation. |
 | A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
 
 ### What an ordinary operation costs
@@ -163,6 +170,7 @@ A commit makes 7.0 write calls on both sides, a transaction with background flus
 same length to the byte. The ranges overlap or differ by less than 0.3 percent in either direction, which is what two
 runs of one tree differ by.
 Budgets: `BoundedParallelPassAllocationBudgetTest` (at most 128 bytes for a pass, none for a page),
+`BoundedParallelSortAllocationBudgetTest` (the same bytes for any number of entries),
 `CommitsInProgressAllocationBudgetTest` (none for an announcement), `GuardedChannelAllocationBudgetTest` (none for a
 guarded transfer).
 
