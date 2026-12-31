@@ -87,7 +87,8 @@
   leaves already-stored overflow records alone. A history of 1,100 large XML values and automatic
   commits every three changes fits a 1 GiB Java heap. No stored byte changes its form.
 - Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). Larger
-  changes keep the full test baseline, with more parts and a larger PIT controller heap.
+  changes keep the full test baseline, with more parts and a larger PIT controller heap. An analysis of
+  `sirix-rest-api` judges at most 200 changed lines, because its mutants cost more.
 
 - Add [JAPI-118](JAPI-java-api.md#japi-118--a-new-version-in-one-call) and
   [JAPI-308](JAPI-java-api.md#japi-308--a-new-version-keeps-the-identity-of-its-fields). One call stores
@@ -611,7 +612,8 @@
 - Add [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an update publishes one revision that
   records `commitMessage` and `commitTimestamp` in every insertion mode of both formats, and refuses
   with 400 a timestamp it cannot record and an XML target that is an attribute or a namespace node.
-  `PUT` and an updating query refuse such a timestamp before they create or change anything.
+  Refusal timing for `PUT` and queries, including the resource-configuration exception, follows
+  [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update).
 - Amend [REST-203](REST-api.md#rest-203--serialization-revision-selection) and
   [REST-205](REST-api.md#rest-205--conditional-write-token-output): HEAD selects revisions exactly as the
   matching GET does, including the range selectors, and carries no `ETag` where that GET carries none.

@@ -410,12 +410,12 @@ room for setup and report upload. Each module may use all the time still left ex
 finishes early donates its remainder to those that follow. If the remaining budget cannot
 provide that floor for every pending module, it is divided equally among them.
 
-A change with more than 400 changed lines for one of the two jobs is **divided**
+Large changes are **divided** under the limits defined by CONV-207
 ([CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs)): `Build`
 lists the parts (`pr_mutation.py parts`), one job `PIT analysis of a divided change (<lane> <k>/<n>)`
 analyses each (`run --part K/N`, with the whole 40-minute budget), and the mutation job downloads
 their evidence and gives the one verdict (`judge --parts DIR`). CONV-207 owns the part ceiling,
-overflow rules, complete per-module selection and evidence-completeness requirements.
+overflow rules, complete per-module test selection and evidence-completeness requirements.
 To judge a large change locally, run
 `select`, then `run --part K/N --output DIR/pr-mutation-part-K` for every part on a copy of the
 selection, then `judge --parts DIR --output ORIGINAL_OUTPUT`. Keep its requirement-test
@@ -596,8 +596,8 @@ including named matches and associated tests. The former union cap is removed so
 coverage once preserves the tests selected by the former partitions; it no longer bounds coverage
 at the cost of dropping another source's tests. Selected names receive a
 trailing `*` to include nested classes; other classes sharing that prefix can also match.
-When any tests are selected, all changed classes remain in `targetClasses`; mutants without
-coverage from those tests report `NO_COVERAGE`. A source without its own mapping may still be
+When any tests are selected, all classes of the part's assigned sources remain in `targetClasses`;
+mutants without coverage from those tests report `NO_COVERAGE`. A source without its own mapping may still be
 covered by tests selected for another source. `results.json` records unresolved sources
 (`unmapped` or `over-limit`) and every source's resolution kind; the job summary lists unresolved
 sources. A module where nothing maps reports state `unmapped` instead of running PIT without a
@@ -632,7 +632,7 @@ result per module, with that split under `changed` and `unchanged`, its `generat
 `dispositioned_out_of_lane` mutants. Each module's `unattributed` counts mutants whose source file
 never mapped to a changed source (normally zero, since `targetClasses` holds only changed classes).
 Setup failures, malformed XML, timeouts and unexplained empty or missing reports are incomplete,
-not 100%; the census-explained empty-scope exception is defined by
+not 100%; the empty-scope evidence rules are defined by
 [CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope).
 
 ### Blocking criterion: the PR's own lines
@@ -657,15 +657,11 @@ debt is now measured by the [scheduled full-scope report](#scheduled-full-scope-
 and reduced in dedicated work, never by widening a PR. Disposition validation still applies to
 entries matching censused mutants (CONV-202).
 
-Incomplete analysis still fails on its own, independently of any line: a module that timed out,
-errored, mapped to no test (`unmapped`), produced zero mutations, or attributed none of its
-mutants to a changed source is never clean - an empty attribution judges nothing and must not
-read as a pass. One case is not incomplete: a run that executed, generated mutants for its target
-classes and had **none of them on a changed line**. Its census proves that, so the module is
-complete with zero mutants judged and claims nothing - the case of a diff that touches only
-declarations, Kotlin comments or lines PIT does not mutate. Zero mutants with an empty census is still a
-broken run. The Gradle `mutationThreshold`/`coverageThreshold` stay at 0, so PIT itself never
-decides the outcome.
+Incomplete analysis still fails on its own, independently of any line. Empty or missing reports
+require the positive completion evidence defined by
+[CONV-205](../spec/CONV-conventions.md#conv-205--pr-mutation-lane-mutant-scope); an eligible empty
+scope judges zero mutants and claims none as killed. The Gradle `mutationThreshold`/`coverageThreshold`
+stay at 0, so PIT itself never decides the outcome.
 
 **Known limitation.** Sampling can no longer hide a changed line, since the lane applies no
 per-class limit and judges every mutant it generates on one. What remains is that PIT generates no
@@ -831,8 +827,18 @@ The opt-in [Gradle configuration](../gradle/pr-mutation.gradle) uses the existin
 executes `:sirix-pit-changed-lines:test`, including its adversarial tests and ordering proof
 against the pinned PIT release, without allocating another runner.
 
-Each module is analysed by one PIT invocation per part, collecting its complete selected coverage
-baseline each time. The single-use daemon described [above](#pr-mutation-testing) uses the heap
+Each module is analysed by one PIT invocation per part, collecting coverage over its own target
+classes with the complete module test selection each time. In the joined-format analysis at
+[the storage-format pull request](https://github.com/sirixdb/sirix/pull/1740), run 52847654406,
+all finished core parts collected coverage in 898–1,239 seconds and exhausted the 4 GiB
+controller before running a mutant. They each still targeted 413 classes with 420 test patterns.
+PIT 1.30.2 derives its coverage agent's filter from `targetClasses`, independently of the
+changed-line interceptor. `CoverageData` holds sets of tests per covered block plus class coverage,
+then materialises an additional list of block and test-name associations for export after logging
+that coverage has completed. Partitioning the mutant lines alone leaves that cost intact.
+The lesson is to bound both the mutation domain and the instrumentation domain when dividing an
+analysis, and retain every selected test so that a test chosen for another source can still kill
+a mutant of this part. A deadline or an exhausted heap is always an incomplete analysis. The single-use daemon described [above](#pr-mutation-testing) uses the heap
 limit owned by [CONV-207](../spec/CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs),
 rather than the workstation-sized heap in `gradle.properties`.
 The PR mutation job uses the Build job's Error Prone compiler
