@@ -85,7 +85,8 @@ final class NodeHistoryPageRefusalConformanceTest {
     breaches.add(new Breach("1: a flag for long lists without one", image -> image.longCount = 0));
     breaches.add(new Breach("1: more long lists than runs", image -> image.longCount = image.codes.length + 1));
     breaches.add(new Breach("1: a flag for overflow pages without one", image -> image.overflowCount = 0));
-    breaches.add(new Breach("1: checksums of overflow pages without their bytes", image -> image.overflowForm = 1));
+    breaches.add(new Breach("1: checksums of overflow pages without their bytes", image -> image.overflowForm = 4));
+    breaches.add(new Breach("8: retired overflow hash form", image -> image.overflowForm = 1));
     breaches.add(new Breach("1: more overflow pages than slots", image -> image.overflowCount = SLOTS + 1));
     breaches.add(new Breach("1: more overflow pages than bytes", image -> image.overflowCount = SLOTS));
     breaches.add(new Breach("1: fewer overflow pages than bytes", image -> image.overflowCount = 1));

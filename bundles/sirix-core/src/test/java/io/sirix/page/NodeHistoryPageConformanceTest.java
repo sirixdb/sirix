@@ -128,8 +128,8 @@ final class NodeHistoryPageConformanceTest {
       + "01" + "00 02 03 ff 01 02 e8" // starts
       + "0c" // long ends 0 3 in 2 bits: 11 00
       + "0b 01 00" // 11 revisions from 1 on, one block of width 0
-      + "02 01 02 0500 e703" // overflow pages of slots 5 and 999, with checksums
-      + "0008 0100" + "0102030405060708 fffffffffffffffe";
+      + "02 04 02 0500 e703" // overflow pages of slots 5 and 999, with checksums
+      + "0008 0100" + "01020304 fffffffe";
 
   private static String hex(final String spaced) {
     return spaced.replace(" ", "");
@@ -174,8 +174,8 @@ final class NodeHistoryPageConformanceTest {
       assertEquals(0x4000, read.getPageReference(SLOTS + 5).getKey());
       assertEquals(8, read.getPageReference(SLOTS + 999).getKey());
       assertTrue(read.getPageReference(SLOTS + 5).hasHash());
-      assertEquals(0x0102030405060708L, read.getPageReference(SLOTS + 5).getHashAsLong());
-      assertEquals(-2, read.getPageReference(SLOTS + 999).getHashAsLong());
+      assertEquals(0x01020304L, read.getPageReference(SLOTS + 5).getHashAsLong());
+      assertEquals(0xFFFF_FFFEL, read.getPageReference(SLOTS + 999).getHashAsLong());
     } finally {
       read.close();
     }
@@ -335,14 +335,14 @@ final class NodeHistoryPageConformanceTest {
     try {
       write(UNSALTED, page); // moves both lists to overflow pages, which are not written yet
       page.getReferencesMap().get(SLOTS + 900L).setKey(4712);
-      page.getReferencesMap().get(SLOTS + 900L).setHash(0x0102030405060708L);
+      page.getReferencesMap().get(SLOTS + 900L).setOverflowHash(0x01020304L);
       page.getReferencesMap().get(SLOTS + 901L).setKey(4720);
       assertThrows(IllegalStateException.class, () -> write(UNSALTED, page), "only one of two has a checksum");
-      page.getReferencesMap().get(SLOTS + 901L).setHash(0L);
+      page.getReferencesMap().get(SLOTS + 901L).setOverflowHash(0L);
       final NodeHistoryImage expected =
           NodeHistoryImage.of(1, 7, 0, new Object[SLOTS], new TreeMap<>(Map.of(900, 4712L, 901, 4720L)));
-      expected.overflowForm = 1;
-      expected.overflowHashes = new long[] {0x0102030405060708L, 0};
+      expected.overflowForm = 4;
+      expected.overflowHashes = new long[] {0x01020304L, 0};
       assertArrayEquals(expected.bytes(), write(UNSALTED, page));
     } finally {
       page.close();

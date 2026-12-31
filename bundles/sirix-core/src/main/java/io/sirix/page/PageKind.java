@@ -2154,7 +2154,7 @@ public enum PageKind {
       if (overlongEntriesSortedByKey.isEmpty()) {
         return;
       }
-      final int form = hasHash ? SerializationType.HASH_FORM_XXH3_64 : SerializationType.HASH_FORM_NONE;
+      final int form = hasHash ? SerializationType.HASH_FORM_CRC32C : SerializationType.HASH_FORM_NONE;
       sink.writeByte((byte) form);
       final int width = OverflowReferences.keyWidth(frameBits);
       sink.writeByte((byte) width);

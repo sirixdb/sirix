@@ -116,15 +116,18 @@ final class OverflowReferences {
     if (!reference.hasHash() && reference.getKey() != Constants.NULL_ID_LONG) {
       throw new IllegalStateException("The overflow page at " + reference.getKey() + " has no checksum, others have");
     }
-    out.writeLong(Long.reverseBytes(reference.getHashAsLong()));
+    if (reference.hasHash() && !reference.usesOverflowChecksum()) {
+      throw new IllegalStateException("The record overflow reference carries a non-CRC32C checksum");
+    }
+    out.writeInt(Integer.reverseBytes((int) reference.getHashAsLong()));
   }
 
   /** Read the hash form; an unknown one is refused, the form of a reference block (3) included. */
   static int readForm(final BytesIn<?> in) {
     final int form = in.readByte() & 0xFF;
-    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_CRC32C) {
       throw new IllegalStateException(FormatReservations.refusedHashFormMessage(form,
-          "Unknown overflow reference hash form " + form + " — supported forms are 0 (none) and 1 (XXH3-64)"));
+          "Unknown overflow reference hash form " + form + " — supported forms are 0 (none) and 4 (CRC32C)"));
     }
     return form;
   }
@@ -133,13 +136,13 @@ final class OverflowReferences {
   static int hashBytes(final int form) {
     return form == SerializationType.HASH_FORM_NONE
         ? 0
-        : Long.BYTES;
+        : Integer.BYTES;
   }
 
   /** Read the checksum of one reference into {@code reference}. */
   static void readHash(final BytesIn<?> in, final int form, final PageReference reference) {
     if (form != SerializationType.HASH_FORM_NONE) {
-      reference.setHash(Long.reverseBytes(in.readLong()));
+      reference.setOverflowHash(Integer.toUnsignedLong(Integer.reverseBytes(in.readInt())));
     }
   }
 }

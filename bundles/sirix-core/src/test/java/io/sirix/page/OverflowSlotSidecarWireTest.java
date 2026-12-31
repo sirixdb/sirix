@@ -150,7 +150,7 @@ final class OverflowSlotSidecarWireTest {
   }
 
   /**
-   * The hash form of the overflow references is 0 or 1; the form of a reference block is no form
+   * The hash form of the overflow references is 0 or 4; the form of a reference block is no form
    * here.
    */
   @ParameterizedTest(name = "chunked={0}")
@@ -166,7 +166,10 @@ final class OverflowSlotSidecarWireTest {
       fixture.page().close();
     }
     final int hashForm = locateSidecar(wire).hashForm();
-    for (int form = 2; form < 256; form++) {
+    for (int form = 1; form < 256; form++) {
+      if (form == 4) {
+        continue;
+      }
       wire[hashForm] = (byte) form;
       final IllegalStateException refusal =
           assertThrows(IllegalStateException.class, () -> deserialize(config, wire), "form " + form);
@@ -210,9 +213,9 @@ final class OverflowSlotSidecarWireTest {
       System.arraycopy(wire, from, overwide, to, 2);
       from += 2;
       to += 3;
-      System.arraycopy(wire, from, overwide, to, Long.BYTES);
-      from += Long.BYTES;
-      to += Long.BYTES;
+      System.arraycopy(wire, from, overwide, to, Integer.BYTES);
+      from += Integer.BYTES;
+      to += Integer.BYTES;
     }
     System.arraycopy(wire, from, overwide, to, wire.length - from);
     assertThrows(SirixIOException.class, () -> deserialize(config, overwide));
@@ -244,13 +247,13 @@ final class OverflowSlotSidecarWireTest {
       try (RegionTable ignored = RegionTable.read(source, RegionTable.ALL_KINDS, 0)) {
         assertEquals(3, SerializationType.deserializeBitSet(source).cardinality());
         assertEquals(3, source.readInt());
-        assertEquals(1, source.readByte());
+        assertEquals(4, source.readByte());
         assertEquals(width, source.readByte());
         for (int i = 0; i < keys.length; i++) {
           for (int b = 0; b < width; b++) {
             assertEquals((byte) ((keys[i] / 8) >>> (b * 8)), source.readByte());
           }
-          assertEquals(referenceHash(slots[i]), Long.reverseBytes(source.readLong()));
+          assertEquals(referenceHash(slots[i]), Integer.toUnsignedLong(Integer.reverseBytes(source.readInt())));
         }
       }
       try (KeyValueLeafPage read = deserialize(config, wire);
@@ -331,7 +334,7 @@ final class OverflowSlotSidecarWireTest {
       final byte[] image) {
     final PageReference reference = new PageReference();
     reference.setKey(referenceKey(slot));
-    reference.setHash(referenceHash(slot));
+    reference.setOverflowHash(referenceHash(slot));
     page.setPageReference(nodeKey(slot), reference);
     final long token = page.prepareSideSlot(kindId, MemorySegment.ofArray(image), image.length);
     page.publishSideSlot(slot, token);
@@ -373,11 +376,11 @@ final class OverflowSlotSidecarWireTest {
       final int referenceCount = source.readInt();
       assertEquals(referenceCount, references.cardinality());
       final int hashFormOffset = Math.toIntExact(source.position());
-      assertEquals(SerializationType.HASH_FORM_XXH3_64, source.readByte());
+      assertEquals(SerializationType.HASH_FORM_CRC32C, source.readByte());
       assertEquals(2, source.readByte(), "all frame numbers fit in two bytes");
       for (final int slot : new int[] {COMPLETE_BOOLEAN_SLOT, STRING_DESCRIPTOR_SLOT, NUMBER_DESCRIPTOR_SLOT}) {
         assertEquals(referenceKey(slot) / 8, source.readShort() & 0xFFFF);
-        assertEquals(referenceHash(slot), Long.reverseBytes(source.readLong()));
+        assertEquals(referenceHash(slot), Integer.toUnsignedLong(Integer.reverseBytes(source.readInt())));
       }
 
       final BitSet sideSlots = SerializationType.deserializeBitSet(source);
@@ -404,7 +407,7 @@ final class OverflowSlotSidecarWireTest {
   }
 
   private static long referenceHash(final int slot) {
-    return 0x0102_0304_0506_0708L * (slot + 1);
+    return (0x0102_0304L * (slot + 1)) & 0xFFFF_FFFFL;
   }
 
   private record SidecarFixture(KeyValueLeafPage page, byte[] booleanImage, byte[] stringDescriptor,

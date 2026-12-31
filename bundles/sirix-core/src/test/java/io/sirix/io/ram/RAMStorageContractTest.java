@@ -20,6 +20,7 @@ import io.sirix.io.StorageType;
 import io.sirix.io.Writer;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
+import io.sirix.page.OverflowPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.page.StoreFeatures;
@@ -115,6 +116,32 @@ final class RAMStorageContractTest {
   /** Byte-handler pipelines a key-value leaf page is stored through. */
   enum Pipeline {
     NONE, DEFLATE, LZ4
+  }
+
+  @Test
+  void recordOverflowChecksumIsRetainedAndVerifiedThroughThePipeline() {
+    final ResourceConfiguration configuration = ResourceConfiguration.newBuilder("overflow")
+        .storageType(StorageType.IN_MEMORY).byteHandlerPipeline(new ByteHandlerPipeline(new DeflateCompressor()))
+        .verifyChecksumsOnRead(true).build();
+    configuration.resourcePath = directory.resolve("overflow");
+    final RAMStorage storage = new RAMStorage(configuration);
+    final byte[] payload = {1, 2, 3, 5, 8};
+    final PageReference reference = new PageReference();
+    reference.requestOverflowChecksum();
+    try (Writer writer = storage.createWriter(); BytesOut<MemorySegment> bytes = Bytes.elasticHeapByteBuffer();
+        OverflowPage page = new OverflowPage(payload)) {
+      writer.write(configuration, reference, page, bytes);
+    }
+    try (Reader reader = storage.createReader()) {
+      assertTrue(reference.usesOverflowChecksum());
+      assertTrue(reference.hasHash());
+      try (OverflowPage page = assertInstanceOf(OverflowPage.class, reader.read(reference, configuration))) {
+        assertArrayEquals(payload, page.getDataBytes());
+      }
+      final PageReference damaged = new PageReference(reference);
+      damaged.setOverflowHash(reference.getHashAsLong() ^ 1);
+      assertThrows(SirixCorruptionException.class, () -> reader.read(damaged, configuration));
+    }
   }
 
   @ParameterizedTest

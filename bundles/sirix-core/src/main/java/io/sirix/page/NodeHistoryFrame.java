@@ -851,9 +851,9 @@ final class NodeHistoryFrame {
     }
     requireRemaining(source, pageKey, 1);
     final int form = source.readByte() & 0xFF;
-    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_XXH3_64) {
+    if (form != SerializationType.HASH_FORM_NONE && form != SerializationType.HASH_FORM_CRC32C) {
       throw new SirixIOException(damage(pageKey, "the hash form of its overflow pages is "
-          + FormatReservations.refusedHashFormMessage(form, form + ", which is unknown")));
+          + FormatReservations.refusedHashFormMessage(form, form + ", supported forms are 0 and 4 (CRC32C)")));
     }
     requireRemaining(source, pageKey, 1);
     final int width = OverflowReferences.readKeyWidth(source, "node-history page", pageKey);
@@ -875,7 +875,7 @@ final class NodeHistoryFrame {
       keyBits |= key;
       final PageReference reference = new PageReference().setKey(key);
       if (form != SerializationType.HASH_FORM_NONE) {
-        source.position(hashesAt + (long) i * Long.BYTES);
+        source.position(hashesAt + (long) i * Integer.BYTES);
         OverflowReferences.readHash(source, form, reference);
       }
       references.put((pageKey << Constants.NDP_NODE_COUNT_EXPONENT) + slot, reference);

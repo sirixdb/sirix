@@ -69,7 +69,7 @@ final class NodeHistoryImage {
   int overflowForm;
   int overflowWidth;
   long[] overflowKeys = {};
-  /** With form 1 the checksum of every overflow page. */
+  /** With form 4 the checksum of every overflow page. */
   long[] overflowHashes = {};
 
   /** The 1-based number of the varint to write with one needless byte, or 0. */
@@ -394,7 +394,7 @@ final class NodeHistoryImage {
         littleEndian(out, key / 8, overflowWidth);
       }
       for (final long hash : overflowHashes) {
-        littleEndian(out, Long.reverseBytes(hash), 8);
+        littleEndian(out, Integer.reverseBytes((int) hash), 4);
       }
     }
     return out.toByteArray();

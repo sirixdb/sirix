@@ -418,7 +418,7 @@ final class StoredForms {
       add("NodeKind." + kind);
       add("outside-its-page:" + kind);
       reference(overflow);
-      hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_XXH3_64");
+      hashForm(overflow.hasHash(), "SerializationType.HASH_FORM_CRC32C");
     }
   }
 

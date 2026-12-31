@@ -1775,7 +1775,7 @@ fields below in this order and ends after the last one.
 | starts | R up to 128 runs, else 128 | with at most 128 runs one byte each: the first slot of the run, modulo 256, in ascending slot order. With more a map of the 1,024 slots, in which bit s modulo 8 of byte s / 8 is set when a run starts at slot s |
 | long ends | lane, L+1 values, width bits(B) | only with flag `0x02`: value 0 is 0, value i the number of bytes of the long lists 1 to i |
 | long bytes | B | only with flag `0x02`: each long list as a *packed history* |
-| overflow count, hash form, key width, slots, frame numbers, hashes | varint, byte, byte, 2 each, width each, 8 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form and frame-number width of FMT-249; the slots in ascending order; the frame numbers of their overflow pages in the same order; with hash form 1 their checksums in the same order. Such a slot has no entry in the runs |
+| overflow count, hash form, key width, slots, frame numbers, hashes | varint, byte, byte, 2 each, width each, 4 each | only with flag `0x04`: how many slots have an overflow page, 1 to 1,024; the hash form and frame-number width of FMT-249; the slots in ascending order; the frame numbers of their overflow pages in the same order; with hash form 4 their checksums in the same order. Such a slot has no entry in the runs |
 
 *Packed history.* The bytes of one long list: a varint n, the number of its revisions, a varint for the
 first revision, and then blocks for the gaps in front of the further revisions, each gap a revision
@@ -2117,7 +2117,7 @@ record is absent. A node that does not exist, in a page that has other nodes, st
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [OlderFragmentChecksums.java](../bundles/sirix-core/src/main/java/io/sirix/page/OlderFragmentChecksums.java); [OverflowReferences.java](../bundles/sirix-core/src/main/java/io/sirix/page/OverflowReferences.java); [PageReference.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageReference.java):`setToFragment`; [VersioningType.java](../bundles/sirix-core/src/main/java/io/sirix/settings/VersioningType.java)
-- **Verified by:** [OlderFragmentChecksumsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/OlderFragmentChecksumsConformanceTest.java); [OlderFragmentChecksumsWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OlderFragmentChecksumsWireTest.java); [OlderFragmentChecksumsReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OlderFragmentChecksumsReadTest.java); [OlderFragmentChecksumsColumnReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OlderFragmentChecksumsColumnReadTest.java); [OlderFragmentChecksumsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OlderFragmentChecksumsAllocationBudgetTest.java); [FragmentReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FragmentReplacementTest.java); [ValuePageFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ValuePageFragmentChecksumsTest.java) (every page below a value page); [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java); [OwnedRecordPageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedRecordPageChecksumConformanceTest.java); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (an entry of a fragment list takes less memory); [HOTProjectionEntryReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/reader/HOTProjectionEntryReadTest.java); [OwnedFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedFragmentChecksumsTest.java); [PageReferenceCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/PageReferenceCommitTest.java); [DocumentLongColumnTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/DocumentLongColumnTest.java)
+- **Verified by:** [OverflowChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/OverflowChecksumConformanceTest.java); [OverflowChecksumWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowChecksumWireTest.java); [OlderFragmentChecksumsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/OlderFragmentChecksumsConformanceTest.java); [OlderFragmentChecksumsWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OlderFragmentChecksumsWireTest.java); [OlderFragmentChecksumsReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OlderFragmentChecksumsReadTest.java); [OlderFragmentChecksumsColumnReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OlderFragmentChecksumsColumnReadTest.java); [OlderFragmentChecksumsAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OlderFragmentChecksumsAllocationBudgetTest.java); [FragmentReplacementTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/FragmentReplacementTest.java); [ValuePageFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/ValuePageFragmentChecksumsTest.java) (every page below a value page); [PageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/PageChecksumConformanceTest.java); [CompactReferenceBlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockTest.java); [CompactReferenceBlockStrictTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/CompactReferenceBlockStrictTest.java); [NodeHistoryPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/NodeHistoryPageConformanceTest.java); [OverflowSlotSidecarWireTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/OverflowSlotSidecarWireTest.java); [OwnedRecordPageChecksumConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedRecordPageChecksumConformanceTest.java); [ReferenceBlockWriteAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ReferenceBlockWriteAllocationBudgetTest.java) (an entry of a fragment list takes less memory); [HOTProjectionEntryReadTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/reader/HOTProjectionEntryReadTest.java); [OwnedFragmentChecksumsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/OwnedFragmentChecksumsTest.java); [PageReferenceCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/PageReferenceCommitTest.java); [DocumentLongColumnTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/pax/DocumentLongColumnTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Written on 2026-12-25 for finding M1 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#1-must-be-changed-before-the-freeze). The maintainer decides after a paired timing whether it stays; the commits of this requirement can be removed alone. The checksums of older fragments stood in the parent page at first, once for every revision that wrote the parent; they moved into the head on 2026-12-29, which saves 8 bytes for each older fragment of each child of each stored parent page and costs 1 + 8·c bytes for each stored fragment ([design, counts and choices](../docs/FRAGMENT_CHECKSUMS.md)). Not covered: the segment references of a projection, whose descriptors hold a checksum of their own, and a resource that is opened with `verifyChecksumsOnRead` off.
 
@@ -2157,21 +2157,29 @@ c = 0 and a list that ends behind the image. A page can be decoded without its r
 stored.
 
 *Overflow pages.* A record page with at least one overflow reference stores two bytes behind their count:
-the *hash form*, 0 = no reference has a hash, 1 = XXH3-64, and the shared *key width* from 1 to 8.
+the *hash form*, 0 = no reference has a hash, 4 = CRC32C (Castagnoli, reflected polynomial
+`0x82F63B78`, initial and final XOR `0xFFFFFFFF`), and the shared *key width* from 1 to 8.
 The key is the file offset divided by the eight-byte page-frame alignment, stored in exactly that
 width, least significant byte first. The writer MUST choose the smallest width that can hold the
 largest frame number of the page, including when there is just one reference. Every frame number
 MUST be positive and at most (2^63 - 1) / 8 (rounded down), so multiplying by eight cannot overflow
 the signed offset. A reader MUST refuse widths outside 1 to 8, nonminimal widths, zero or overflowing
 frame numbers, truncated fields and, when following a reference, a key outside the data file.
-With form 1 the eight bytes of the hash, most significant byte first, follow each frame number.
-A node-history page stores the same two bytes behind its overflow count, then the slots, frame
-numbers and hashes in separate lanes (FMT-241). A reader MUST refuse every other form and name the
-reservation for 2 (FMT-225). A page without overflow references has none of these bytes. A writer MUST
-NOT store a page of which only some overflow references have a hash.
+With form 4 the four bytes of the unsigned checksum, most significant byte first, follow each frame
+number. A node-history page stores the same two bytes behind its overflow count, then the slots,
+frame numbers and hashes in separate lanes (FMT-241). Zero is a present checksum. A reader MUST refuse every
+other form, including retired form 1, and name the reservation for 2 (FMT-225). A page without overflow
+references has none of these bytes. A writer MUST NOT store a page of which only some overflow references
+have a hash. The CRC covers exactly the stored representation (including any byte-handler processing),
+without the length prefix. The writer selects this checksum from the owning record or node-history page's
+reference, and the reader from that reference's hash form, before decoding any of the covered bytes.
+HOT side-map payload checksums in their descriptors and the XXH3-64 checksums of reference blocks and
+older fragments retain their forms. CRC32C detects every single-bit error and every burst of at most
+32 bits. Its residual undetected probability for random damage is approximately 2⁻³²; it is not
+cryptographic authentication.
 
-A copy of a reference MUST take the checksum along with the key, and a copy of a page that stands for the
-page in memory MUST take its checksum list along. Resetting a record page for reuse MUST discard its
+A copy of a reference MUST take the checksum and its form along with the key, and a copy of a page
+that stands for the page in memory MUST take its checksum list along. Resetting a record page for reuse MUST discard its
 previous logical page's checksum list. Where the list comes from when a chain is cut, starts
 again with a full page, is reverted, truncated or copied stands in the
 [table of the design](../docs/FRAGMENT_CHECKSUMS.md#where-the-checksums-come-from).
@@ -2181,8 +2189,11 @@ overflow page, in several revisions, under each versioning type. For every page 
 change one byte of its image, open the store with empty caches and read everything the newest revision
 holds: the answer is the one of the undamaged store or the read fails with a corruption error. Require
 that error for a leaf of the index, for an older fragment of a record page, of a node-history page and
-of an index leaf, for an overflow page, and for every byte of a checksum list. Replace each fragment of a
-chain by an older fragment of the same page and by a valid page of another place: no read gives an
+of an index leaf, for an overflow page, and for every byte of a checksum list. For overflow pages also
+test every changed byte at every image offset, bursts of every length from 1 to 32 bits at deterministic
+random positions, truncation, substitution with another valid image, and a present zero checksum.
+Replace each fragment of a chain by an older fragment of the same page and by a valid page of another
+place: no read gives an
 answer. Walk every reference of every revision of such stores: the list of each head has the checksums
 of exactly the fragments the reference names, in this order, and a page without older fragments has no
 list. Remove a checksum from a list, add one, clear the flag, set it on a page without older fragments,
@@ -2927,6 +2938,7 @@ The forms removed with this requirement:
 | change-log header and slab | format 4, entries as rows | refuses every format other than 5 |
 | group keys of temporal aggregates and of the change log | item codes 1, 2 and 3 with eight-byte integers and four-byte string lengths; change-log slab format 4 | refuses the codes (FMT-603) and the slab format |
 | leaf page of the record-to-revisions index | a record page (page kind 1) with index type 3 (replaced by FMT-241) | refuses the page |
+| overflow references of a record or node-history page | hash form 1: eight-byte XXH3-64 (replaced by form 4, FMT-249) | refuses the form and names the replacement |
 | reference block of a parent page | hash form 1: the checksum of every older fragment beside its key (replaced by form 3, FMT-228) | refuses the form and names the replacement |
 | page stored as a fragment with older ones | no checksums of the older fragments behind the envelope (FMT-249) | refuses the page where a reference with older fragments leads to it |
 | temporal aggregate slots | format 5: parts with the `TAP1` and `TAD1` magic, heads and part keys with eight-byte numbers | refuses the header slot, and each such part and head by itself (FMT-602, FMT-604) |

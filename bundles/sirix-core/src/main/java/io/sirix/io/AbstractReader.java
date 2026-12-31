@@ -148,7 +148,9 @@ public abstract class AbstractReader implements Reader {
     // All page types use hash computed on compressed data
     final long expectedHash = reference.getHashAsLong();
     final HashAlgorithm hashAlgorithm = resourceConfig.hashAlgorithm;
-    final long actualHash = PageHasher.computeLong(compressedData, hashAlgorithm);
+    final long actualHash = reference.usesOverflowChecksum()
+        ? PageHasher.computeOverflowChecksum(compressedData)
+        : PageHasher.computeLong(compressedData, hashAlgorithm);
     if (actualHash != expectedHash) {
       throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
           HashAlgorithm.longToBytes(actualHash));
@@ -181,7 +183,9 @@ public abstract class AbstractReader implements Reader {
     // checked-access API instead of escaping to an unpinned raw address.
     final long expectedHash = reference.getHashAsLong();
     final HashAlgorithm hashAlgorithm = resourceConfig.hashAlgorithm;
-    final long actualHash = PageHasher.computeLong(compressedSegment, hashAlgorithm);
+    final long actualHash = reference.usesOverflowChecksum()
+        ? PageHasher.computeOverflowChecksum(compressedSegment)
+        : PageHasher.computeLong(compressedSegment, hashAlgorithm);
     if (actualHash != expectedHash) {
       throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
           HashAlgorithm.longToBytes(actualHash));
@@ -199,7 +203,9 @@ public abstract class AbstractReader implements Reader {
       return;
     }
     final long expectedHash = reference.getHashAsLong();
-    final long actualHash = PageHasher.computeLong(compressedBuffer, resourceConfig.hashAlgorithm);
+    final long actualHash = reference.usesOverflowChecksum()
+        ? PageHasher.computeOverflowChecksum(compressedBuffer)
+        : PageHasher.computeLong(compressedBuffer, resourceConfig.hashAlgorithm);
     if (actualHash != expectedHash) {
       throw new SirixCorruptionException(reference.getKey(), "compressed", HashAlgorithm.longToBytes(expectedHash),
           HashAlgorithm.longToBytes(actualHash));

@@ -631,7 +631,7 @@ final class NodeHistoryEncoder {
           hasHash |= reference.hasHash();
         }
       }
-      final int form = hasHash ? SerializationType.HASH_FORM_XXH3_64 : SerializationType.HASH_FORM_NONE;
+      final int form = hasHash ? SerializationType.HASH_FORM_CRC32C : SerializationType.HASH_FORM_NONE;
       final int width = OverflowReferences.keyWidth(frameBits);
       sink.writeByte((byte) form);
       sink.writeByte((byte) width);

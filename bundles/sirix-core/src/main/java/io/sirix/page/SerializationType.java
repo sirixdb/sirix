@@ -162,7 +162,7 @@ public enum SerializationType {
   public static final int HASH_FORM_NONE = 0;
 
   /**
-   * Hash form of the overflow references of a page: an eight-byte XXH3-64 hash for each (FMT-249).
+   * Retired hash form of overflow references; strict readers refuse it (FMT-249).
    * Form 2 is {@link FormatReservations#RESERVED_HASH_FORM_DIGEST_256}; every form without a constant
    * is unknown.
    */
@@ -173,6 +173,9 @@ public enum SerializationType {
    * none for its older ones, which stand in the newest one (FMT-228, FMT-249).
    */
   public static final int HASH_FORM_XXH3_64_OF_HEAD = 3;
+
+  /** Hash form of record overflow references: four-byte CRC32C (FMT-249). */
+  public static final int HASH_FORM_CRC32C = 4;
 
   /**
    * Write the reference block (FMT-228) of the references of a bitmap or four-slot body. A body
