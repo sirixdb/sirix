@@ -1994,14 +1994,21 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     resourceSession.assertNotInCommitCallback();
     lockForLifecycle();
     try {
-      return rollbackInMemory();
+      rollbackInMemory(false);
+      return self();
     } finally {
       lock.unlock();
     }
   }
 
+  /**
+   * Discard the changes and go on, on the newest revision.
+   *
+   * @param closing whether the transaction ends with this call, so that nothing is made ready for a next
+   *        change ({@code TXN-506} clause 8)
+   */
   @SuppressWarnings("java:S1181")
-  private W rollbackInMemory() {
+  private void rollbackInMemory(final boolean closing) {
     nodeReadOnlyTrx.assertNotClosed();
     try {
       // Drain the async-commit pipeline: rolling back on top of an un-hardened (or failed)
@@ -2038,10 +2045,20 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
 
       resourceSession.closeNodePageWriteTransaction(getId());
-      nodeReadOnlyTrx.setPageReadTransaction(null);
+      if (!closing) {
+        nodeReadOnlyTrx.setPageReadTransaction(null);
+      }
 
+      // Also at a close: the new writer takes the discarded pages out of the file.
       storageEngineWriter =
           resourceSession.createPageTransaction(trxID, revNumber, revNumber, InternalResourceSession.Abort.YES, true);
+      if (closing) {
+        // The cursor stays on the closed writer: its owner may move it meanwhile, and a move takes no lock.
+        resourceSession.setNodePageWriteTransaction(getId(), storageEngineWriter);
+        removeCommitFile();
+        rollbackOnlyCause = null;
+        return;
+      }
       storageEngineWriter.setStorageEpochSpilling(
           storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
       nodeReadOnlyTrx.setPageReadTransaction(storageEngineWriter);
@@ -2079,8 +2096,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       mutationSequence++;
       markStructuralMutation();
       afterRollback();
-
-      return self();
     } catch (final RuntimeException | Error failure) {
       replacementFailed(failure);
       throw failure;
@@ -2436,7 +2451,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     final boolean outcomeUnknown = resourceSession.isCommitOutcomeUnknown();
     if (abort && !postDurableFailureTerminal && !outcomeUnknown) {
       try {
-        rollbackInMemory();
+        rollbackInMemory(true);
       } catch (final RuntimeException | Error e) {
         cleanupFailure = ShardedPageCache.retainCleanupFailure(cleanupFailure, e);
       }

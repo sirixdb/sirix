@@ -757,9 +757,9 @@ Session close MUST safely discard known uncommitted dirty work without committin
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TransactionExecutionLock.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/TransactionExecutionLock.java); [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`close`
-- **Verified by:** [TransactionExecutionLockTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TransactionExecutionLockTest.java); [SessionCloseDuringWriteTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringWriteTest.java); [SessionCloseDuringLongChangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringLongChangeTest.java); [CloseTruncateCommitInterlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CloseTruncateCommitInterlockTest.java)
+- **Verified by:** [TransactionExecutionLockTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/TransactionExecutionLockTest.java); [SessionCloseDuringWriteTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringWriteTest.java); [SessionCloseDuringLongChangeTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringLongChangeTest.java); [SessionCloseDuringMovesTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/SessionCloseDuringMovesTest.java); [CloseTruncateCommitInterlockTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CloseTruncateCommitInterlockTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Clause 7 was written when the lock of the transaction and the repairs of the commit in the background were joined, and awaits the maintainer's review; the model [GateOrder](../docs/model-checking/reader-page-safety/README.md) checks it. A caller that writes through the `StorageEngineWriter` of a transaction instead of its own methods has to do so inside `runLocked`. Nothing checks it.
+- **Gap/note:** Clauses 7 and 8 were written when the lock of the transaction and the repairs of the commit in the background were joined, and await the maintainer's review; the model [GateOrder](../docs/model-checking/reader-page-safety/README.md) checks clause 7. A caller that writes through the `StorageEngineWriter` of a transaction instead of its own methods has to do so inside `runLocked`. Nothing checks it.
 
 A change is a call that modifies the document, its indexes or the transaction: one insert, update or
 removal, the insertion of a subtree, a bulk load, the creation or removal of indexes, a commit, a
@@ -792,6 +792,9 @@ operation. A session, a transaction or a database can be closed by another threa
    indexes, the commit lock. The background part of a commit MUST need none of the first, third and
    fourth to end. So a close, a truncation and a commit in the background that meet each end: the call that comes first
    does its work, and a truncation that comes after the close fails as clause 4 says and removes nothing.
+8. The owner of a cursor MAY move it while another thread closes its transaction: a move takes no lock, and
+   MAY fail as on a closed transaction. The close MUST NOT fail because of such a move and MUST NOT report
+   a page as unreadable that is whole.
 
 ### TXN-601 — Marker identity
 
