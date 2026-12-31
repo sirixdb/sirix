@@ -489,7 +489,10 @@ class DamagedExportConformanceTest {
     return Long.parseLong(line.substring(line.indexOf(':') + 1, line.indexOf(',')));
   }
 
-  /** VER-207: also across the kept and the added part. The place ends at the entry, not at the revision's end. */
+  /**
+   * VER-207: also across the kept and the added part. The place ends at the entry, not at the
+   * revision's end.
+   */
   @Test
   void aHistoryThatListsARevisionTwiceIsRefusedAtItsEntry() throws IOException {
     int entry = line("{\"revision\":2");

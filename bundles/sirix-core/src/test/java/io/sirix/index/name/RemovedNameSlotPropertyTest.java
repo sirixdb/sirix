@@ -162,7 +162,9 @@ final class RemovedNameSlotPropertyTest {
     assertEquals(1, names.getCount(2112));
   }
 
-  /** A key has one stored entry, also when an import gives the key of a removed name to another name. */
+  /**
+   * A key has one stored entry, also when an import gives the key of a removed name to another name.
+   */
   @Example
   void anImportedNameReplacesTheUnusedEntryAtItsKey() {
     final Records records = new Records();
