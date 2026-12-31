@@ -1905,7 +1905,11 @@ public abstract class AbstractResourceSession<R extends NodeReadOnlyTrx & NodeCu
         }
         TransactionMetrics.onReadWriteTrxOpened();
 
+        // From here on the writer has the permit until it is closed, also if its timer cannot start.
         success = true;
+        if (wtx instanceof InternalNodeTrx<?> nodeTrx) {
+          nodeTrx.startTimedCommits();
+        }
         return wtx;
       }
     } finally {

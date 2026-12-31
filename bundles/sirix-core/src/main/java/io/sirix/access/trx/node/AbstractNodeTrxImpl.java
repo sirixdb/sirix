@@ -108,6 +108,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private final ScheduledExecutorService commitScheduler;
 
+  /** The milliseconds between two timed commits; zero if the transaction makes none. */
+  private final long timedCommitMillis;
+
   private final int transactionId;
 
   /**
@@ -301,8 +304,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     // Do not accept negative values.
     checkArgument(maxNodeCount >= 0, "Negative argument for maxNodeCount is not accepted.");
     checkArgument(!afterCommitDelay.isNegative(), "After commit delay cannot be negative");
+    checkArgument(afterCommitDelay.isZero() || afterCommitDelay.toMillis() > 0,
+        "After commit delay cannot be shorter than a millisecond");
     this.lock = requireNonNull(transactionLock);
     this.commitScheduler = lock.newScheduler(threadFactory);
+    this.timedCommitMillis = afterCommitDelay.toMillis();
     this.hashType = hashType;
     this.nodeReadOnlyTrx = requireNonNull(nodeReadOnlyTrx);
     this.transactionId = nodeReadOnlyTrx.getId();
@@ -341,15 +347,18 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     this.modificationCount = 0L;
 
     this.state = State.RUNNING;
+  }
 
-    if (!afterCommitDelay.isZero()) {
+  @Override
+  public final void startTimedCommits() {
+    if (timedCommitMillis > 0) {
       commitScheduler.scheduleWithFixedDelay(() -> {
         try {
           runLocked(this::commitForTimer);
         } catch (final RetirementInProgressException refused) {
           LOGGER.debug("Timed commit deferred while database notifications retire");
         }
-      }, afterCommitDelay.toMillis(), afterCommitDelay.toMillis(), TimeUnit.MILLISECONDS);
+      }, timedCommitMillis, timedCommitMillis, TimeUnit.MILLISECONDS);
     }
   }
 
@@ -2042,8 +2051,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   /**
    * Discard the changes and go on, on the newest revision.
    *
-   * @param closing whether the transaction ends with this call, so that nothing is made ready for a next
-   *        change ({@code TXN-506} clause 8)
+   * @param closing whether the transaction ends with this call, so that nothing is made ready for a
+   *        next change ({@code TXN-506} clause 8)
    */
   @SuppressWarnings("java:S1181")
   private void rollbackInMemory(final boolean closing) {

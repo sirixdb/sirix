@@ -16,6 +16,13 @@ public interface InternalNodeTrx<N extends NodeTrx> extends NodeTrx {
   /** Whether the transaction commits on its own, after a number of changes or a time. */
   boolean commitsByItself();
 
+  /**
+   * Starts the timer of a transaction that commits after a time, and does nothing for another one.
+   * The session calls it once, when it has registered the transaction: a commit replaces the storage
+   * writer of the transaction and what is registered for it. {@code spec: TXN-105} clause 6
+   */
+  void startTimedCommits();
+
   void runStorageMaintenance(Runnable maintenance);
 
   N setBulkInsertion(boolean bulkInsertion);

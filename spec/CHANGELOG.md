@@ -7,6 +7,8 @@
 - Amend [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress) with clause 7. A close,
   a commit and a truncation take their locks in one order, and the background part of a commit needs none of them.
   Clause 8: a move of the cursor beside a close may fail, the close may not.
+- Amend [TXN-105](TXN-transactions-durability.md#txn-105--waiting-for-the-writer-permit) with clause 6. The timer of a
+  writer that commits after a time starts when the writer is open and registered.
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum), FMT-241 and FMT-404. A reference to an
   overflow page has a CRC32C in four bytes, hash form 4, and no longer an XXH3-64 in eight, form 1. Its key is a frame
   number, the offset divided by eight, in the smallest width from 1 to 8 bytes that holds every one of the page.
