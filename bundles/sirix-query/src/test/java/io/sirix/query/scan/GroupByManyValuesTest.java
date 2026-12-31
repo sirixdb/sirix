@@ -104,8 +104,8 @@ final class GroupByManyValuesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1", "true", "null", "1.5", "\"1\"", "\"\"", "1,\"in\":{\"t\":\"1\"}", "\"1\",\"in\":{\"t\":1}",
-      "true,\"in\":{\"t\":\"true\"}"})
+  @ValueSource(strings = {"1", "true", "null", "1.5", "\"1\"", "\"\"", "1,\"in\":{\"t\":\"1\"}",
+      "\"1\",\"in\":{\"t\":1}", "true,\"in\":{\"t\":\"true\"}"})
   @Verifies("QRY-206")
   @DisplayName("a value of another type is no text, with a path summary and without one")
   void valuesOfOtherTypesAreNoTexts(final String value) throws Exception {
@@ -139,9 +139,10 @@ final class GroupByManyValuesTest {
   void countsOverAProjectionWithManyValues() throws Exception {
     fixture.store(RES, records(9_500, 9_000, "a common beginning "));
     final String src = fixture.src(RES);
-    QryRows.update(fixture, "let $d := " + src.substring(0, src.length() - "[]".length())
-        + " let $stats := jn:create-projection-index($d, '/[]', ('/[]/id', '/[]/t'), ('long', 'string'))"
-        + " return {\"revision\": sdb:commit($d)}");
+    QryRows.update(fixture,
+        "let $d := " + src.substring(0, src.length() - "[]".length())
+            + " let $stats := jn:create-projection-index($d, '/[]', ('/[]/id', '/[]/t'), ('long', 'string'))"
+            + " return {\"revision\": sdb:commit($d)}");
     for (final String query : List.of(countByText(), "count(distinct-values(for $r in " + src + " return $r.t))",
         "for $r in " + src + " where $r.id ge 100 let $t := $r.t group by $t return {\"t\": $t, \"count\": count($r)}",
         "for $r in " + src + " let $t := $r.t group by $t return {\"t\": $t, \"sum\": sum($r.id)}")) {

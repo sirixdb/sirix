@@ -71,11 +71,17 @@ final class JsonPathTextTest {
     // ends with a backslash.
     final Arbitrary<String> names =
         Arbitraries.of("", "", "", "a", "b.c", "\"\"", "\"", "a/b", "/", "//", " ", "x[]", "ä", "a\\b");
-    return Combinators.combine(Arbitraries.of(Kind.CHILD, Kind.DESCENDANT, Kind.ARRAY, Kind.DESCENDANT_ARRAY, Kind.WILDCARD),
-        names).as(PathStep::new).list().ofMaxSize(7);
+    return Combinators.combine(
+        Arbitraries.of(Kind.CHILD, Kind.DESCENDANT, Kind.ARRAY, Kind.DESCENDANT_ARRAY, Kind.WILDCARD), names)
+                      .as(PathStep::new)
+                      .list()
+                      .ofMaxSize(7);
   }
 
-  /** Paths with the steps {@code .} and {@code ..} too, whose text the parser of the query processor does not read back. */
+  /**
+   * Paths with the steps {@code .} and {@code ..} too, whose text the parser of the query processor
+   * does not read back.
+   */
   @Provide
   Arbitrary<List<PathStep>> pathsWithDots() {
     return Combinators.combine(Arbitraries.of(Kind.values()), Arbitraries.of("a", "b.c", "a/b", "ä"))

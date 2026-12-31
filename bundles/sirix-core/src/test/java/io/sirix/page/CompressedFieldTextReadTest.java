@@ -54,8 +54,12 @@ final class CompressedFieldTextReadTest {
         for (int i = 0; i < 400; i++) {
           records.append(i == 0
               ? ""
-              : ",").append("{\"t\":\"https://example.org/catalogue/products/\u00fc/item-").append(i).append(
-                  "\",\"s\":\"").append((char) ('a' + i % 26)).append("\"}");
+              : ",")
+                 .append("{\"t\":\"https://example.org/catalogue/products/\u00fc/item-")
+                 .append(i)
+                 .append("\",\"s\":\"")
+                 .append((char) ('a' + i % 26))
+                 .append("\"}");
         }
         try (JsonNodeTrx wtx = session.beginNodeTrx()) {
           wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(records.append(']').toString()),
@@ -82,9 +86,8 @@ final class CompressedFieldTextReadTest {
         if (!rtx.moveTo(key) || rtx.getKind() != NodeKind.OBJECT_NAMED_STRING) {
           continue;
         }
-        final var loaded = requirePresent(
-            reader.getRecordPage(new IndexLogKey(IndexType.DOCUMENT, key >> Constants.NDP_NODE_COUNT_EXPONENT, 0,
-                revision)));
+        final var loaded = requirePresent(reader.getRecordPage(
+            new IndexLogKey(IndexType.DOCUMENT, key >> Constants.NDP_NODE_COUNT_EXPONENT, 0, revision)));
         final KeyValueLeafPage page = (KeyValueLeafPage) loaded.page();
         reader.ensureFsstSymbolTable(page);
         final int slot = (int) (key & Constants.NDP_NODE_COUNT - 1);

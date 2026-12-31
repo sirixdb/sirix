@@ -34,7 +34,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** A projection is found and kept up by the paths it was declared with, empty member names included (CONF-116). */
+/**
+ * A projection is found and kept up by the paths it was declared with, empty member names included
+ * (CONF-116).
+ */
 @Verifies("CONF-116")
 final class ProjectionDefinitionTextTest {
 
@@ -83,9 +86,10 @@ final class ProjectionDefinitionTextTest {
               JsonShredder.createStringReader("[{\"" + name + "\":1,\"n\":2},{\"" + name + "\":3,\"n\":4}]"),
               JsonNodeTrx.Commit.NO);
           final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
-          controller.createIndexes(Set.of(IndexDefs.createProjectionIdxDef(ROOT,
-              List.of(JsonPathText.parse(field), JsonPathText.parse("/[]/n")), List.of(Type.LON, Type.LON), 0,
-              IndexDef.DbType.JSON)), writer);
+          controller.createIndexes(Set.of(
+              IndexDefs.createProjectionIdxDef(ROOT, List.of(JsonPathText.parse(field), JsonPathText.parse("/[]/n")),
+                  List.of(Type.LON, Type.LON), 0, IndexDef.DbType.JSON)),
+              writer);
           writer.commit();
         }
         changeFirstRecord(session, field, true);
@@ -95,7 +99,10 @@ final class ProjectionDefinitionTextTest {
     }
   }
 
-  /** Stores the metadata anew, with {@code field} as the path of the first column, and changes a record. A change is accepted for the declared columns only. */
+  /**
+   * Stores the metadata anew, with {@code field} as the path of the first column, and changes a
+   * record. A change is accepted for the declared columns only.
+   */
   private static void changeFirstRecord(final JsonResourceSession session, final String field, final boolean own) {
     try (JsonNodeTrx writer = session.beginNodeTrx()) {
       final ProjectionIndexHOTStorage storage = new ProjectionIndexHOTStorage(writer.getStorageEngineWriter(), 0);
@@ -129,16 +136,18 @@ final class ProjectionDefinitionTextTest {
       try (JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
         try (JsonNodeTrx writer = session.beginNodeTrx()) {
           writer.insertSubtreeAsFirstChild(
-              JsonShredder.createStringReader("[{\"" + name + "\":\"x\"},{\"" + name + "\":\"y\"},{\"" + name + "\":\"x\"}]"),
+              JsonShredder.createStringReader(
+                  "[{\"" + name + "\":\"x\"},{\"" + name + "\":\"y\"},{\"" + name + "\":\"x\"}]"),
               JsonNodeTrx.Commit.NO);
           session.getWtxIndexController(writer.getRevisionNumber())
-                 .createIndexes(Set.of(IndexDefs.createProjectionIdxDef(ROOT, List.of(JsonPathText.parse("/[]/" + name)),
-                     List.of(Type.STR), 0, IndexDef.DbType.JSON)), writer);
+                 .createIndexes(Set.of(IndexDefs.createProjectionIdxDef(ROOT,
+                     List.of(JsonPathText.parse("/[]/" + name)), List.of(Type.STR), 0, IndexDef.DbType.JSON)), writer);
           writer.commit();
         }
         assertEquals(Map.of("x", 2L, "y", 1L), counts(session, 1, name));
         try (JsonNodeTrx writer = session.beginNodeTrx()) {
-          final ProjectionIndexMetadata stored = ProjectionIndexMetadata.requireReady(writer.getStorageEngineWriter(), 0);
+          final ProjectionIndexMetadata stored =
+              ProjectionIndexMetadata.requireReady(writer.getStorageEngineWriter(), 0);
           new ProjectionIndexHOTStorage(writer.getStorageEngineWriter(), 0).putBlob(0,
               new ProjectionIndexMetadata("/other", stored.fieldPaths(), stored.fieldNames(), stored.columnKinds(),
                   stored.rowGroupCount(), stored.buildRevision(), stored.setValueRowCounts()).serialize());
@@ -150,7 +159,7 @@ final class ProjectionDefinitionTextTest {
   }
 
   private static Map<String, Long> counts(final JsonResourceSession session, final int revision, final String field) {
-    return ProjectionIndexCatalog.lookupScalarValueRowCounts(session, session.getResourceConfig().resourcePath.toString(), revision, new String[] {"[]"},
-        field);
+    return ProjectionIndexCatalog.lookupScalarValueRowCounts(session,
+        session.getResourceConfig().resourcePath.toString(), revision, new String[] {"[]"}, field);
   }
 }

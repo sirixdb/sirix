@@ -23,9 +23,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * A resource that compresses its texts answers with the texts, also where a route cannot take a whole
- * column of a page: a field whose name occurs at another place as well, and a resource without a path
- * summary.
+ * A resource that compresses its texts answers with the texts, also where a route cannot take a
+ * whole column of a page: a field whose name occurs at another place as well, and a resource
+ * without a path summary.
  */
 @Verifies("QRY-206")
 final class CompressedTextRoutesTest {

@@ -4197,10 +4197,10 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Decode the {@code length} bytes a slot stores for a compressed value, from {@code dataOff} of
-   * {@code sp} into {@code scratch}. The first of them is the header {@link FSSTCompressor} writes, as
-   * in {@link FSSTCompressor#decode(byte[], byte[][])}, but the value is read from a MemorySegment and
-   * written into a caller-provided buffer — no allocation. Returns the decoded byte count, or -1 if
-   * the output overflows or the bytes are damaged.
+   * {@code sp} into {@code scratch}. The first of them is the header {@link FSSTCompressor} writes,
+   * as in {@link FSSTCompressor#decode(byte[], byte[][])}, but the value is read from a MemorySegment
+   * and written into a caller-provided buffer — no allocation. Returns the decoded byte count, or -1
+   * if the output overflows or the bytes are damaged.
    *
    * <p>
    * Copies the compressed source into a thread-local byte[] via one {@link MemorySegment#copy} up

@@ -50,7 +50,8 @@ final class GetPathNodeStoreTest {
   void anElementNamesItsPath(final boolean pathSummary) throws Exception {
     try (BasicXmlDBStore store =
         BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).buildPathSummary(pathSummary).build()) {
-      final XmlDBNode root = store.create("data", new DocumentParser("<a><b><c/></b></a>")).getDocument(1).getFirstChild();
+      final XmlDBNode root =
+          store.create("data", new DocumentParser("<a><b><c/></b></a>")).getDocument(1).getFirstChild();
       final XmlDBNode inner = root.getFirstChild().getFirstChild();
       if (pathSummary) {
         assertEquals(new Str("/a"), path(root));

@@ -117,8 +117,7 @@ final class MembershipBehindAggregatesTest {
         + "{\"n\":3,\"city\":\"a\",\"tags\":[\"x\"]}]");
     final PredicateNode member = new PredicateNode.ArrayContains("tags", "x");
     try (BasicJsonDBStore store = fixture.newStore();
-        JsonResourceSession session =
-            store.lookup(fixture.db()).getDatabase().beginResourceSession("behind.jn")) {
+        JsonResourceSession session = store.lookup(fixture.db()).getDatabase().beginResourceSession("behind.jn")) {
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
       try {
