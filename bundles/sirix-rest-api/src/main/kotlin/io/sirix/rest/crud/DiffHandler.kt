@@ -39,13 +39,31 @@ import java.io.IOException
 import io.sirix.access.trx.node.InternalResourceSession
 import io.vertx.kotlin.coroutines.coAwait
 import java.util.concurrent.Callable
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * [LogWrapper] reference.
  */
 private val logger =
     LogWrapper(LoggerFactory.getLogger(DiffHandler::class.java))
+
+/**
+ * REST-208: `first-revision` and `second-revision`, both required, with
+ * `1 <= first-revision < second-revision`. A malformed or reversed pair is a client error; a reversed
+ * one must not produce a diff in the wrong direction.
+ */
+private fun requireRevisionPair(ctx: RoutingContext): Pair<Int, Int> {
+    val firstRevision = ctx.queryParam("first-revision").firstOrNull()
+    val secondRevision = ctx.queryParam("second-revision").firstOrNull()
+    require(firstRevision != null && secondRevision != null) {
+        "first-revision and second-revision must be specified."
+    }
+    val first = requireIntParam("first-revision", firstRevision)
+    val second = requireIntParam("second-revision", secondRevision)
+    // second-revision >= 2 follows from this bound and the ordering check below.
+    require(first >= 1) { "first-revision ($first) must be >= 1." }
+    require(first < second) { "first-revision ($first) must be less than second-revision ($second)." }
+    return first to second
+}
 
 class DiffHandler(private val location: Path, private val authz: AuthorizationProvider) {
 
@@ -66,12 +84,8 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
         logger.debug("Open databases before: ${DatabasesInternals.getOpenDatabases()}")
 
         val observer = DiffReadObservers.lookup(ctx)
-        val cancelled = AtomicBoolean()
+        val cancelled = DiffReadHandler.cancelledOnClose(ctx, observer)
         val work = DiffReadWork(cancelled::get, observer)
-        ctx.response().closeHandler {
-            cancelled.set(true)
-            observer?.httpClosed()
-        }
         try {
             var pendingCache: PendingCache? = null
             val diff = ctx.vertx().orCreateContext.executeBlocking(Callable {
@@ -109,27 +123,7 @@ class DiffHandler(private val location: Path, private val authz: AuthorizationPr
 
             resourceSession.use {
                 if (resourceSession is JsonResourceSession) {
-                    val firstRevision: String? = ctx.queryParam("first-revision").getOrNull(0)
-                    val secondRevision: String? = ctx.queryParam("second-revision").getOrNull(0)
-
-                    if (firstRevision == null || secondRevision == null) {
-                        throw IllegalArgumentException("First and second revision must be specified.")
-                    }
-
-                    // Validate revision numbers and ordering up front: non-numeric input would
-                    // 500 on toInt(), and a reversed pair silently produced a "backwards" diff
-                    // (old=second, new=first) instead of an error.
-                    val firstRevisionNumber = requireIntParam("first-revision", firstRevision)
-                    val secondRevisionNumber = requireIntParam("second-revision", secondRevision)
-                    // second-revision >= 2 follows from this bound and the ordering check below.
-                    if (firstRevisionNumber < 1) {
-                        throw IllegalArgumentException("Revisions must be >= 1.")
-                    }
-                    if (firstRevisionNumber >= secondRevisionNumber) {
-                        throw IllegalArgumentException(
-                            "first-revision ($firstRevisionNumber) must be less than second-revision ($secondRevisionNumber)."
-                        )
-                    }
+                    val (firstRevisionNumber, secondRevisionNumber) = requireRevisionPair(ctx)
 
                     val startNodeKey: String? = ctx.queryParam("startNodeKey").getOrNull(0)
                     val maxDepth: String? = ctx.queryParam("maxDepth").getOrNull(0)

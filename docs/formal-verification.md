@@ -326,8 +326,9 @@ session to an identity set of participants; and it does the `nodeTrxMap.put`.
 Neither of the two scope steps reads a page or opens storage. `enlist` is
 itself `synchronized`, so the block holds a second monitor, the scope's, inside
 the session's; the reverse order does not occur, because
-`ReadTransactionScope.release` copies its participants under its own monitor
-and leaves it before it calls `closeReadOnlyTrxs` on a session. Readers that
+`ReadTransactionScope` copies its participants under its own monitor and leaves
+it before it calls `closeReadOnlyTrxs` on a session, both in `release` and in
+the last task that ends after it. Readers that
 open at the same time thus build in parallel and pass the block one after the
 other, and readers of one query queue on the scope for the length of a set
 insertion as well. A reader can wait there for a writer: `beginNodeTrx` holds

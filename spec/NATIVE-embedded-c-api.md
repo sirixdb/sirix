@@ -498,10 +498,10 @@ release against an unrecorded moving SNAPSHOT.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [`native-image.properties`](../bundles/sirix-kotlin-cli/src/main/resources/META-INF/native-image/io.sirix/kotlin-cli/native-image.properties) of `sirix-cli`; [`NativeLogging.kt`](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/NativeLogging.kt)
-- **Verified by:** `NativeExecutableArtifact`: [`check_executable.py`](../tests/native/check_executable.py) `check_host_paths`, `check_logging`; [`test_check_executable.py`](../tests/native/test_check_executable.py); [`NativeLoggingTest`](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/NativeLoggingTest.kt)
-- **Evidence class:** code+test (local execution; the CI step arrives with the same change and has not reported for this baseline)
-- **Gap/note:** Only `sirix-cli` meets this and is checked. `sirix-rest-api` and the `sirix-query` image — `sirix-bench` by default, and the shipped `sirix-shell` CLI when built as [README.md](../README.md) describes — still initialize logback at build time and are not checked. Paths that a bundled third-party library or the Java runtime carries from its own build are not paths of this build's host.
+- **Code:** [`native-image.properties`](../bundles/sirix-kotlin-cli/src/main/resources/META-INF/native-image/io.sirix/kotlin-cli/native-image.properties) of `sirix-cli`; [`NativeLogging.kt`](../bundles/sirix-kotlin-cli/src/main/kotlin/io/sirix/cli/NativeLogging.kt); [`native-image.properties`](../bundles/sirix-rest-api/src/main/resources/META-INF/native-image/io.sirix/rest-api/native-image.properties) of `sirix-rest-api`; [`NativeLogging.kt`](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/NativeLogging.kt)
+- **Verified by:** `NativeExecutableArtifact`: [`check_executable.py`](../tests/native/check_executable.py) `check_host_paths`, `check_logging`, `check_server_logging`; [`test_check_executable.py`](../tests/native/test_check_executable.py); [`NativeLoggingTest`](../bundles/sirix-kotlin-cli/src/test/kotlin/io/sirix/cli/NativeLoggingTest.kt); [`NativeLoggingTest`](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/NativeLoggingTest.kt) of the server
+- **Evidence class:** code+test (local execution; the CI step of the server arrives with the same change and has not reported for this baseline)
+- **Gap/note:** `sirix-cli` and `sirix-rest-api` meet this and are checked. The `sirix-query` image — `sirix-bench` by default, and the shipped `sirix-shell` CLI when built as [README.md](../README.md) describes — still initializes logback at build time and is not checked. Paths that a bundled third-party library or the Java runtime carries from its own build are not paths of this build's host.
 
 A native executable that a release publishes, and every shared library the image build writes
 beside it, MUST NOT contain a path of the host that built it: neither the repository root, the
@@ -512,7 +512,7 @@ are, such as a configured logging context, MUST therefore be created when the ex
 Creating it then MUST NOT change what the user sees. Without a logging configuration of the
 user's own, the executable logs to standard error, in the format and at the levels of the embedded
 `logback.xml`, and the logging backend MUST NOT write notes about its own set-up to either stream:
-standard output carries command results only.
+standard output carries command results only, and the server writes nothing to it.
 
 
 ### 2.5 Shared-library build artifact
@@ -953,7 +953,7 @@ constructed nodes and typed XQuery atomics.
 | NATIVE-505 | NativeLibraryArtifact (delivered) | Host prefixes absent from binary and manifest as UTF-8, UTF-16 and gzip, searched as given and resolved with every occurrence reported, `DT_NEEDED` equality, no RPATH/RUNPATH/TEXTREL/executable stack; plant a prefix in the raw bytes, as UTF-16, inside a gzip member, twice, or behind a symbolic link, add a dependency or a run path |
 | NATIVE-506 | NativeLibraryArtifact (delivered) | Manifest schema and every derived value recomputed from the file; alter size, hash, SONAME, dependency or export, drop a field |
 | NATIVE-507 | NativeLibraryArtifact (delivered) | `dlopen`/`dlsym` and linked C11 client in an empty environment, no thread/exec/libjvm; probe link from the same object returns 42 twice with shutdown and teardown 0; link roots equal the probe's exports and no image section is smaller; missing symbol, resolvable Graal name, failed or absent probe observation, exec in the trace, a link without roots that publishes the facade alone |
-| NATIVE-508 | NativeExecutableArtifact (delivered for `sirix-cli`) | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; initialize logback at build time, drop the silent set-up, plant a path |
+| NATIVE-508 | NativeExecutableArtifact (delivered for `sirix-cli` and `sirix-rest-api`) | Host prefixes absent from the executable and its libraries as UTF-8, UTF-16 and gzip; a corrupt store logs exactly one ERROR event on standard error and no warning or set-up note, a healthy one only its result; the server logs its start, a refused request and its shutdown on standard error in the shipped format and nothing on standard output; initialize logback at build time, drop the silent set-up, plant a path |
 
 Use fixed logged seeds for release regressions and explore generated JSON/XML,
 UTF-8 chunk partitions, handle operation sequences and revision histories. Do not
