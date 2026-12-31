@@ -13,18 +13,16 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
 import io.sirix.io.fault.FaultedStore.Flavor;
+import io.sirix.io.fault.OpenFiles;
 import io.sirix.settings.VersioningType;
 
 import java.io.IOException;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -160,38 +158,9 @@ final class BackgroundCommitFixture implements AutoCloseable {
     wtx = session.beginNodeTrx(nodeLimit, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT);
   }
 
-  /** The open files of the resource; none where the system does not tell. */
-  private List<String> openFiles() throws IOException {
-    final List<String> open = new ArrayList<>();
-    final Path descriptors = Path.of("/proc/self/fd");
-    if (Files.isDirectory(descriptors)) {
-      try (DirectoryStream<Path> entries = Files.newDirectoryStream(descriptors)) {
-        for (final Path descriptor : entries) {
-          try {
-            final Path file = Files.readSymbolicLink(descriptor);
-            if (file.startsWith(database.resolve("resources"))) {
-              open.add(database.relativize(file).toString());
-            }
-          } catch (final NoSuchFileException _) {
-            // Closed in the meantime.
-          }
-        }
-      }
-    }
-    open.sort(null);
-    return open;
-  }
-
-  /**
-   * No storage writer of a transaction that was closed keeps a file open. A storage without readers
-   * and writers closes its files two seconds after the last of them has gone.
-   */
+  /** No storage writer of a transaction that was closed keeps a file open. */
   void assertNoWriterHoldsAFile() throws Exception {
-    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20L);
-    while (!openFiles().isEmpty() && System.nanoTime() < deadline) {
-      TimeUnit.MILLISECONDS.sleep(50L);
-    }
-    assertEquals(List.of(), openFiles());
+    OpenFiles.assertNoneOfTheResources(database);
   }
 
   void open() {
@@ -293,11 +262,18 @@ final class BackgroundCommitFixture implements AutoCloseable {
     }
   }
 
-  /** Waits until nothing holds the async slot, without an operation of the transaction. */
-  void awaitBackgroundEnd() throws ReflectiveOperationException, InterruptedException {
+  /**
+   * The slot that a pipelined commit holds from its page writes to the end of its background part.
+   */
+  Semaphore slot() throws ReflectiveOperationException {
     final var field = AbstractNodeTrxImpl.class.getDeclaredField("asyncCommitPermit");
     field.setAccessible(true);
-    final Semaphore slot = (Semaphore) field.get(wtx);
+    return (Semaphore) field.get(wtx);
+  }
+
+  /** Waits until nothing holds the async slot, without an operation of the transaction. */
+  void awaitBackgroundEnd() throws ReflectiveOperationException, InterruptedException {
+    final Semaphore slot = slot();
     slot.acquire();
     slot.release();
   }

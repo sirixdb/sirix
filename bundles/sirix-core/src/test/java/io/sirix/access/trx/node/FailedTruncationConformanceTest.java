@@ -23,6 +23,7 @@ import io.sirix.io.fault.ForceFaults.InjectedBarrierFailure;
 import io.sirix.io.fault.ForceFaults.Loss;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import io.sirix.utils.OS;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +43,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -396,6 +398,95 @@ final class FailedTruncationConformanceTest {
     }
     faults.arm(0, Loss.KEPT);
     Databases.clearGlobalCaches();
+  }
+
+  /**
+   * Clauses 2 and 3 for the files: a truncation that is in doubt, or that could not remove
+   * everything, leaves the recovery marker; the next writer that is admitted then removes what an
+   * undisturbed truncation does. An undisturbed one leaves nothing to do.
+   */
+  @TestFactory
+  List<DynamicTest> theNextAdmittedWriterFindsWhatATruncationLeft() throws IOException {
+    final long[] undisturbed = filesAfterTheNextAdmission(UNDISTURBED, null);
+    final FaultyFileSystem files = new FaultyFileSystem();
+    final Path store = committed(files);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      files.arm(0, Fault.REFUSED);
+      wtx.truncateTo(TARGET);
+    }
+    final List<String> operations = files.trace();
+    final List<DynamicTest> cases = new ArrayList<>();
+    for (int operation = 1; operation <= operations.size(); operation++) {
+      final Attempt attempt = new Attempt(operation, operations.get(operation - 1), Fault.REFUSED);
+      cases.add(DynamicTest.dynamicTest(attempt.name(), () -> filesAfterTheNextAdmission(attempt, undisturbed)));
+    }
+    return cases;
+  }
+
+  private Path committed(final FaultyFileSystem files) throws IOException {
+    final Path store = files.path(Files.createTempDirectory(workRoot, "db-").resolve("db"));
+    FaultedStore.create(store, Flavor.JSON, StorageType.FILE_CHANNEL);
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      for (int value = 1; value < COMMITTED; value++) {
+        FaultedStore.insert(wtx, value);
+        wtx.commit();
+      }
+    }
+    return store;
+  }
+
+  /** The lengths of the data file and the revisions file once a writer has been admitted. */
+  private long[] filesAfterTheNextAdmission(final Attempt attempt, final long @Nullable [] undisturbed)
+      throws IOException {
+    final FaultyFileSystem files = new FaultyFileSystem();
+    final Path store = committed(files);
+    final Path marker;
+    final boolean inDoubt;
+    final int kept;
+    try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+        final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+        final NodeTrx wtx = session.beginNodeTrx()) {
+      marker = ((InternalResourceSession<?, ?>) session).getCommitFile();
+      assertFalse(Files.exists(marker));
+      files.arm(attempt.operation(), attempt.fault());
+      boolean failed = false;
+      try {
+        wtx.truncateTo(TARGET);
+      } catch (final RuntimeException _) {
+        failed = true;
+      }
+      files.free();
+      kept = session.getMostRecentRevisionNumber();
+      inDoubt = ((InternalResourceSession<?, ?>) session).isHistoryInDoubt();
+      assertEquals(failed, kept == COMMITTED);
+      if (inDoubt) {
+        assertTrue(Files.exists(marker), "clause 2: the recovery marker");
+      }
+      if (attempt.operation() == 0) {
+        assertFalse(Files.exists(marker), "nothing is left to recover");
+      }
+    }
+    if (!inDoubt && kept == TARGET) {
+      try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(store, Flavor.JSON);
+          final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
+          final NodeTrx _ = session.beginNodeTrx()) {
+        final long[] lengths =
+            {Files.size(dataFile(store, "sirix.data")), Files.size(dataFile(store, "sirix.revisions"))};
+        if (undisturbed != null) {
+          assertArrayEquals(undisturbed, lengths, "clause 3: what is left is removed before a write");
+        }
+        return lengths;
+      }
+    }
+    return new long[0];
+  }
+
+  private static Path dataFile(final Path store, final String name) {
+    return store.resolve("resources").resolve(FaultedStore.RESOURCE).resolve("data").resolve(name);
   }
 
   private List<String> truncate(final StorageType storage, final Attempt attempt, final Next next) throws IOException {

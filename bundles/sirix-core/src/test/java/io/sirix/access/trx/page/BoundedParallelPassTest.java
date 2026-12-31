@@ -242,8 +242,9 @@ final class BoundedParallelPassTest {
    * An abandoned pass starts no further element, not even one of a helper that comes late, and its
    * end finds nobody inside.
    */
-  @Test
-  void anAbandonedPassWaitsForTheHelperInsideAndTakesNothingMore() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void anAbandonedPassWaitsForTheHelperInsideAndTakesNothingMore(final boolean fails) throws Exception {
     final AtomicInteger started = new AtomicInteger();
     final AtomicBoolean left = new AtomicBoolean();
     final CountDownLatch inside = new CountDownLatch(1);
@@ -258,7 +259,9 @@ final class BoundedParallelPassTest {
         throw new AssertionError(interrupted);
       }
       left.set(true);
-      throw new IllegalStateException("nobody asks for it");
+      if (fails) {
+        throw new IllegalStateException("nobody asks for it");
+      }
     });
     final List<Runnable> late = new ArrayList<>();
     pass.start(helper -> {
