@@ -349,7 +349,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * <p>
    * The commit after a time comes from another thread and puts the cursor back where it stood when
    * that commit began. Move the cursor and change what it stands on inside one
-   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
    *
    * @param maxTime time after which a commit is issued
    * @param timeUnit unit used for time
@@ -368,7 +369,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * <p>
    * The commit after a time comes from another thread and puts the cursor back where it stood when
    * that commit began. Move the cursor and change what it stands on inside one
-   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
    *
    * @param maxNodes count of node modifications after which a commit is issued
    * @param maxTime time after which a commit is issued
@@ -413,7 +415,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * <p>
    * The commit after a time comes from another thread and puts the cursor back where it stood when
    * that commit began. Move the cursor and change what it stands on inside one
-   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
    *
    * @param maxTime time after which a commit is issued
    * @param timeUnit unit used for time
@@ -431,7 +434,8 @@ public interface ResourceSession<R extends NodeReadOnlyTrx & NodeCursor, W exten
    * <p>
    * The commit after a time comes from another thread and puts the cursor back where it stood when
    * that commit began. Move the cursor and change what it stands on inside one
-   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may fail.
+   * {@link NodeTrx#runLocked(Runnable)}; otherwise the commit may undo the move, or the move may
+   * fail.
    *
    * @param maxNodeCount count of node modifications after which a commit is issued
    * @param timeUnit unit used for time

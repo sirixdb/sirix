@@ -9,6 +9,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.BytesOut;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.StructNode;
+import org.jspecify.annotations.Nullable;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
@@ -52,8 +53,7 @@ final class JsonHashingMutation {
    * Made by the first subtree: most transactions store none, and each commit makes a new one of
    * these.
    */
-  private LongArrayList open = NOTHING_OPEN;
-  private static final LongArrayList NOTHING_OPEN = LongArrayList.of();
+  private @Nullable LongArrayList open;
 
   JsonHashingMutation(final StorageEngineWriter writer, final InternalJsonNodeReadOnlyTrx cursor,
       final HashType hashType, final BytesOut<?> bytes, final JsonNodeHashing hashing) {
@@ -145,20 +145,22 @@ final class JsonHashingMutation {
       cursor.moveTo(key);
     }
     final long parent = cursor.getParentKey();
-    if (open == NOTHING_OPEN) {
-      open = new LongArrayList(16 * OPEN_WIDTH);
+    LongArrayList containers = open;
+    if (containers == null) {
+      containers = new LongArrayList(16 * OPEN_WIDTH);
+      open = containers;
     }
-    open.clear();
+    containers.clear();
     if (cursor.hasFirstChild()) {
       final var axis = new PostOrderAxis(cursor, IncludeSelf.YES);
       while (axis.hasNext()) {
-        addToParent(axis.nextLong(), containerStored);
+        addToParent(axis.nextLong(), containers, containerStored);
       }
     } else {
       // Primitive forests are common: do not allocate one axis/iterator per appended value.
-      addToParent(key, containerStored);
+      addToParent(key, containers, containerStored);
     }
-    contribute(parent, open.getLong(OPEN_HASHES), open.getLong(OPEN_COUNT));
+    contribute(parent, containers.getLong(OPEN_HASHES), containers.getLong(OPEN_COUNT));
     if (cursor.getNodeKey() != saved) {
       cursor.moveTo(saved);
     }
@@ -167,7 +169,7 @@ final class JsonHashingMutation {
   /**
    * Stores the record under the cursor if it is a container and adds it to its parent's open entry.
    */
-  private void addToParent(final long key, final Runnable containerStored) {
+  private void addToParent(final long key, final LongArrayList containers, final Runnable containerStored) {
     final long parent = cursor.getParentKey();
     final long hash;
     long count = 0;
@@ -175,11 +177,11 @@ final class JsonHashingMutation {
       hash = cursor.getHash();
     } else {
       long childHashes = 0;
-      final int last = open.size() - OPEN_WIDTH;
-      if (last >= 0 && open.getLong(last) == key) {
-        childHashes = open.getLong(last + OPEN_HASHES);
-        count = open.getLong(last + OPEN_COUNT);
-        open.size(last);
+      final int last = containers.size() - OPEN_WIDTH;
+      if (last >= 0 && containers.getLong(last) == key) {
+        childHashes = containers.getLong(last + OPEN_HASHES);
+        count = containers.getLong(last + OPEN_COUNT);
+        containers.size(last);
       }
       final StructNode node = writer.prepareRecordForModification(key, IndexType.DOCUMENT, -1);
       node.setDescendantCount(count);
@@ -190,14 +192,14 @@ final class JsonHashingMutation {
       // The record may have moved inside its page, or its page out of memory: bind the cursor anew.
       cursor.moveTo(key);
     }
-    final int top = open.size() - OPEN_WIDTH;
-    if (top >= 0 && open.getLong(top) == parent) {
-      open.set(top + OPEN_HASHES, open.getLong(top + OPEN_HASHES) + hash);
-      open.set(top + OPEN_COUNT, open.getLong(top + OPEN_COUNT) + count + 1);
+    final int top = containers.size() - OPEN_WIDTH;
+    if (top >= 0 && containers.getLong(top) == parent) {
+      containers.set(top + OPEN_HASHES, containers.getLong(top + OPEN_HASHES) + hash);
+      containers.set(top + OPEN_COUNT, containers.getLong(top + OPEN_COUNT) + count + 1);
     } else {
-      open.add(parent);
-      open.add(hash);
-      open.add(count + 1);
+      containers.add(parent);
+      containers.add(hash);
+      containers.add(count + 1);
     }
   }
 

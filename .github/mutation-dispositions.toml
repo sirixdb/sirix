@@ -1095,19 +1095,20 @@ rewrites the parent key of this kind beside every other field and reads all of t
 # and not removed as CONV-201's last sentence would otherwise ask.
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-method = "revertTo"
-descriptor = "(I)Lio/sirix/api/NodeTrx;"
+method = "revertInMemory"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [133]
+indexes = [104]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "cd059c26e15d69f36d65a0d1c57eec788792ba1f"
+checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
 justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
 bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
 Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
 closed and empty when the operation returns or throws. Only the two removals leave it open when
 they fail half-way, and both then mark the transaction rollback-only in the same catch block.
-revertTo does not end the rollback-only state (TXN-308: a rollback-only writer refuses mutation and
+revertTo, whose work is done in revertInMemory, does not end the
+rollback-only state (TXN-308: a rollback-only writer refuses mutation and
 commit until a successful rollback), so after such a failure every further mutation and commit is
 refused until rollback(), and rollback() discards the count state itself; that discard is killed by
 AbstractNodeTrxImplTest.aHalfDoneRemovalIsDiscarded. On a transaction that is not rollback-only the
@@ -1119,13 +1120,13 @@ A comment at the call site says so."""
 
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
-method = "revertTo"
-descriptor = "(I)Lio/sirix/api/NodeTrx;"
+method = "revertInMemory"
+descriptor = "(I)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [138]
+indexes = [109]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "cd059c26e15d69f36d65a0d1c57eec788792ba1f"
+checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
 justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
 the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
 own brackets end in finally blocks. The argument is that of the document counts: every operation
@@ -4313,12 +4314,12 @@ wait (TXN-707 clause 6), and it had not been exceeded."""
 [[mutant]]
 class = "io.sirix.access.trx.node.AbstractNodeTrxImpl"
 method = "acquireAsyncCommitSlot"
-descriptor = "()Z"
+descriptor = "()V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [173]
+indexes = [157]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "b986f589dee5c50d2cf0a15215c47c64039d23cd"
+checked_at = "dbf1dab07da9530b08aed35dad359ea595aba111"
 justification = """The comparison gives a background part up once the time since its last step has reached
 the stall time. The mutant differs for a single input, two clock readings that lie exactly the stall time apart, and
 there by one extra constant-time step: one more bounded look, after which it gives up with the same error. The stall
