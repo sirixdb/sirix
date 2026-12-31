@@ -336,6 +336,20 @@ cover both sides now.
 - Two pieces of code went because nothing depended on them: a second count of the lanes in `TemporalAggregateParts`, and a second store of
   a renumbered node in `XmlDeweyIDManager`, which the merge had brought back.
 
+### The lines of the shorter overflow references, 31 December
+
+The two commits that brought CRC32C and the frame numbers changed 362 lines in 16 files of the core. The lane makes 167 mutants of them; 165
+are killed, none left, and two have an entry: with exactly eight bytes left in a source, a number is read byte by byte instead of with one load.
+
+- The runs were small ones, as above: the changed classes against the tests of their requirement.
+- The first run left 19 alive. No wrong answer was among them, but cases without a test, which have one now: an offset without a frame number, a
+  checksum of another algorithm or one wider than four bytes, a page of another kind that asks for CRC32C (`OverflowReferenceRulesTest`,
+  `RAMStorageContractTest`, `FileChannelWriterEmptyPipelineTest`); a frame number read from an array with other bytes right behind it
+  (`BytesInReadUnsignedLongTest`); which pages the background writer marks for CRC32C (`AsyncFlushFailurePathTest`); and what the refusal of
+  a cut-off node-history page says.
+- A test of the store in memory had asked for the first page behind its array. Offsets in steps of eight had moved that page, so the test no longer
+  met it. It asks for the right one again.
+
 ## SonarQube
 
 The lines that this branch adds to the joined format `43d70d7c9` were analysed with the rules of the profile *Sonar way*, by the analysers

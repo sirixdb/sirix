@@ -4104,3 +4104,38 @@ monitor and does not look at the interrupt flag. The loop then subtracts the tim
 since the start, so it ends as soon as the clock has moved by one nanosecond. The set of running
 tasks cannot change meanwhile, because the monitor is held, so the returned names, the interrupt
 state and what is closed are the same. The path is only reached while a read outlasts its bound."""
+
+# FMT-249: the last number of a source that ends with it.
+[[mutant]]
+class = "io.sirix.node.MemorySegmentBytesIn"
+method = "readUnsignedLong"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "661230fe23f46ace438cfba9881617b98482ba22"
+justification = """The two differ at one input only: exactly eight bytes remain. The original then
+reads them with one load and masks what lies behind the number; the mutant takes the byte route that
+the method uses for fewer than eight bytes. Both return the same number for every width from 1 to 8,
+leave the position behind it and allocate nothing. Within CONV-201's boundary-step exception: a
+decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
+extra step there is a loop over at most eight bytes that are already in the same cache line or its
+neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.node.ByteArrayBytesIn"
+method = "readUnsignedLong"
+descriptor = "(I)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [10]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "661230fe23f46ace438cfba9881617b98482ba22"
+justification = """The two differ at one input only: exactly eight bytes remain. The original then
+reads them with one load and masks what lies behind the number; the mutant takes the byte route that
+the method uses for fewer than eight bytes. Both return the same number for every width from 1 to 8,
+leave the position behind it and allocate nothing. Within CONV-201's boundary-step exception: a
+decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
+extra step there is a loop over at most eight bytes that are already in the same cache line or its
+neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""

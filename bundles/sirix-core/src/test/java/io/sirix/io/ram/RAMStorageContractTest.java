@@ -270,6 +270,20 @@ final class RAMStorageContractTest {
     }
   }
 
+  /** Hash form 4 belongs to overflow pages: no reader looks for CRC32C behind another reference. */
+  @Test
+  void aPageOfAnotherKindIsNotWrittenWithAnOverflowChecksum() {
+    final ResourceConfiguration configuration = configuration("other-kind", UUID.randomUUID());
+    final RAMStorage storage = new RAMStorage(configuration);
+    try (Writer writer = storage.createWriter(); BytesOut<MemorySegment> bytes = Bytes.elasticHeapByteBuffer()) {
+      final PageReference reference = new PageReference();
+      reference.requestOverflowChecksum();
+      assertThrows(IllegalStateException.class,
+          () -> writer.write(configuration, reference, revisionRoot(123L), bytes));
+      assertFalse(reference.hasHash());
+    }
+  }
+
   @Test
   void pageKeysAreAlignedAndUnalignedAliasesAreRefused() {
     final ResourceConfiguration configuration = configuration("aligned", UUID.randomUUID());
@@ -292,8 +306,9 @@ final class RAMStorageContractTest {
   void unknownKeysFailInsteadOfReturningNothing() {
     final RAMStorage storage = new RAMStorage(configuration("unknown", UUID.randomUUID()));
     try (Reader reader = storage.createReader()) {
-      for (final long key : new long[] {0L, 1L, -15L, IOStorage.DATA_REGION_START, IOStorage.DATA_REGION_START + 63,
-          IOStorage.DATA_REGION_START + 64, IOStorage.DATA_REGION_START + 65, 1L << 20, Long.MAX_VALUE}) {
+      for (final long key : new long[] {0L, 1L, -15L, IOStorage.DATA_REGION_START, IOStorage.DATA_REGION_START + 63 * 8,
+          IOStorage.DATA_REGION_START + 64 * 8, IOStorage.DATA_REGION_START + 65 * 8, 1L << 20, Long.MAX_VALUE - 7,
+          Long.MAX_VALUE}) {
         final PageReference reference = new PageReference();
         reference.setKey(key);
         assertThrows(SirixIOException.class, () -> reader.read(reference, null), "key " + key);

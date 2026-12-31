@@ -447,6 +447,27 @@ final class NodeHistoryPageRefusalConformanceTest {
     assertRefused(Arrays.copyOf(sound, sound.length + 1), "one byte more");
   }
 
+  /** Whatever field the image ends in, the refusal names the damaged page and what it lacks. */
+  @Test
+  void theRefusalOfACutOffImageSaysHowManyBytesAreMissing() {
+    final NodeHistoryImage image =
+        NodeHistoryImage.of(PAGE_KEY, 50, 0, new Object[SLOTS], new TreeMap<>(Map.of(600, 112L, 601, 224L)));
+    final byte[] sound = image.bytes();
+    // The image ends with form, width, two slots and two frame numbers of one byte.
+    for (int missing = 1; missing <= 8; missing++) {
+      final byte[] cut = Arrays.copyOf(sound, sound.length - missing);
+      final String message = assertThrows(SirixIOException.class, () -> read(UNSALTED, cut)).getMessage();
+      final int needed = missing <= 6
+          ? 6
+          : 1;
+      final int left = missing <= 6
+          ? 6 - missing
+          : 0;
+      assertTrue(message.contains("page " + PAGE_KEY + ": it needs " + needed + " more bytes, " + left + " remain"),
+          message);
+    }
+  }
+
   /** Lists that rule 7 lets pass and that are no packed histories. */
   @Test
   void aLongListThatDoesNotDecodeToAHistoryIsRefusedByItsLookup() {

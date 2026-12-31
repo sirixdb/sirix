@@ -39,6 +39,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.Bytes;
 import io.sirix.node.BytesOut;
 import io.sirix.node.MemorySegmentBytesOut;
+import io.sirix.page.DeweyIDPage;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.OverflowPage;
 import io.sirix.page.PagePersister;
@@ -117,6 +118,21 @@ final class FileChannelWriterEmptyPipelineTest {
           }
         }
       }
+    } finally {
+      storage.close();
+    }
+  }
+
+  /** Hash form 4 belongs to overflow pages: no reader looks for CRC32C behind another reference. */
+  @Test
+  void aPageOfAnotherKindIsNotWrittenWithAnOverflowChecksum(@TempDir final Path tempDir) {
+    final ResourceConfiguration config = emptyPipelineConfig(tempDir);
+    final FileChannelStorage storage = createStorage(config);
+    try (Writer writer = storage.createWriter(); BytesOut<?> append = Bytes.elasticOffHeapByteBuffer()) {
+      final PageReference reference = new PageReference();
+      reference.requestOverflowChecksum();
+      assertThrows(IllegalStateException.class, () -> writer.write(config, reference, new DeweyIDPage(), append));
+      assertFalse(reference.hasHash());
     } finally {
       storage.close();
     }
