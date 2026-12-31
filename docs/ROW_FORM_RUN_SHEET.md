@@ -65,7 +65,7 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 
 | Stage | Expected against main, from counted instructions | Look closer if |
 |---|---|---|
-| `stores` | ClickBench a quarter to a third smaller, JSONBench about a third, Supply History 1 about 42 %, `records` smaller | any store is larger |
+| `stores` | ClickBench about 24 % smaller, JSONBench 31 %, Supply History 1 42 %, `records` about 70 % | any store is larger |
 | `answers` | the same answer to all 60 queries | the kit stops |
 | `read`, held page (`NEAR`) | move 0.50, links 0.46, name 0.36, text 0.73, time 0.95, number 0.54, fields 0.38, copy 0.70 | a time or a text is slower: they are the closest |
 | `read`, `RANDOM` | about 0.5 for a move, with a seventh of the cache misses | above 0.9 |
@@ -73,12 +73,12 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 | `walk` | 0.4 to 0.6 for each axis | above 0.9 |
 | `open` | 0.06 | above 0.3 |
 | `query`, `cached=true` | the sum equal, 1.00; single queries 0.9 to 1.04 | one is above 1.04 and stays there in a second run |
-| `query`, `cached=false` | the sum of ClickBench and JSONBench 0.92, of Supply History 1 0.64 | above 1.04 |
-| `commit`, `ONE` | 0.4 to 0.6 | above 1 |
-| `commit`, `PAGES` | 0.24 to 0.85 | above 1 |
-| `load`, `RECORDS` | 0.87 to 0.95 | above 1.02 |
-| `load`, `CONTRACTS` | 0.94 to 0.97 (before the repair of 31 December 1.07 to 1.12) | above 1.02 |
-| `load`, `OWN_FIELDS` | 0.97 to 1.01 | above 1.04 |
+| `query`, `cached=false` | the sum of ClickBench and JSONBench 0.92, of Supply History 1 0.64; Q8 of the latter reads more pages | above 1.04 |
+| `commit`, `ONE` | 0.55 | above 1 |
+| `commit`, `PAGES` | 0.31 | above 1 |
+| `load`, `RECORDS` | 0.94 to 0.97 | above 1.02 |
+| `load`, `CONTRACTS` | 0.91 to 0.97 (before the repair of 31 December 1.07 to 1.12) | above 1.02 |
+| `load`, `OWN_FIELDS` | 1.00 to 1.02 | above 1.04 |
 
 Against the joined format the ratios are the same to within 0.02, but for commits and queries of the aggregates of Supply History 1 (Q6, Q8), which are where the two formats differ.
 
@@ -99,7 +99,7 @@ for i in $(seq 20); do for arm in baseline candidate; do
 done; done
 ```
 
-Each file has 100 single runs in `rawData`. Expected: run 1 equal (0.99 in instructions), runs 10 to 20 about 0.9, run 100 equal or less.
+Each file has 100 single runs in `rawData`. Expected: run 1 equal (0.99 in instructions), runs 10 to 20 about 0.9, the last ones equal. Before the repair of 31 December runs 10 to 20 were at 1.09 to 1.12.
 
 ## What to send back
 

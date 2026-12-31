@@ -1,7 +1,8 @@
 # The row form: every read, axis, commit and load against main
 
 This is the table for the timing on a quiet machine ([Timing it](ROW_FORM_BUILD.md#timing-it)): what each operation costs in counts, so that a time which
-disagrees with its count can be looked at first. Counted with callgrind at `3e9c632fb`, with the final storage base.
+disagrees with its count can be looked at first. Counted with callgrind, with the final storage base: reads and axes at `3e9c632fb`, commits, loads and sizes at `c978608d0`. In between only the choice of the form, the checksum loop and
+the roots of two indexes changed.
 
 - **Main** is `6257a6bfa6`, the **joined format** `71826f2d8`. **Rows** is this branch with row pages, **slotted now** this branch with pages that keep their slots.
 - A cell is instructions / L1 data misses for one operation, in compiled code. The simulated cache has 32 KB. Below 1.00 is cheaper than main.
@@ -11,16 +12,17 @@ disagrees with its count can be looked at first. Counted with callgrind at `3e9c
 
 ## What is dearer than on main
 
-- A load of the generated contracts takes 6.6 % more instructions. Its texts are all different, so shapes and columns are made and little is saved; the store is smaller, and every later commit cheaper.
-  The loads of Supply History 1 and JSONBench are 12.9 % and 5.9 % cheaper.
-- The first query of a process on row pages takes up to 11 % more instructions, until the code is compiled. Warm, six queries of ClickBench take 2 to 4 % more and three of Supply History 1 2, 3 and 9 to 10 % (Q8, Q4, Q6), Q6 for the smaller leaves of
-  the aggregate tree. See [Scans](ROW_FORM_BUILD.md#scans).
+- **Loads:** no load of real data is above main by more than 1.2 % (GitHub events). Records that share no shape take 1.1 to 2.0 % more, for the look at the first 256 records of a page. The generated contracts, 6.6 % above before, are 3 to 9 % below: the choice
+  of the form was the cost, not shapes and columns as this document said ([why](ROW_FORM_BUILD.md#why-no-tenth-has-to-be-saved)). The first page of a load is made in both forms, which a load of seven pages shows as 5 %.
+- **First queries of a process:** the first one 1 % below main, those after 12 runs 6 to 12 % below; they were 9 to 12 % above until the checksum of a page was cut in two ([table](ROW_FORM_BUILD.md#the-first-query-of-a-process)).
+- **Warm queries:** Supply History 1 is at 0.97 in sum, and only Q4 is above, by 0.5 %. Q6 was at 1.10 and is at 0.99. Of ClickBench Q20 took 3 % more and five others 2 % in one run, which is what two runs differ by. See [Scans](ROW_FORM_BUILD.md#scans).
+- **Page reads:** Supply History 1 Q8 reads 262 pages cold, main 47, for the small leaves of the aggregates in the joined format; it takes 0.77 of the instructions, 1.11 of the first-level misses and 1.13 of the allocation.
 
 ## Sizes of whole stores
 
 | Store | Main | Joined format | This branch |
 |---|---:|---:|---:|
-| ClickBench, 20,000 rows | 10,922,896 | 10,922,896 | **8,344,916** |
+| ClickBench, 20,000 rows | 10,922,896 | 10,922,896 | **8,306,052** |
 | JSONBench, 60,000 events | 20,486,116 | 20,486,116 | **14,124,335** |
 | Supply History 1, all resources | 6,696,703 | 6,696,727 | **3,904,181** |
 
@@ -341,15 +343,15 @@ count. Code of the first compiler tier, so that it does not depend on when the s
 
 | Data | Work | Main | Joined format | This branch | Instructions |
 |---|---|---:|---:|---:|---:|
-| Supply History 1 | commit of a small change | 53.74 / 65.6 | 53.57 / 65.5 | 22.83 / 48.6 | -57.5 % |
-| Supply History 1 | commit of a change on every page | 68.79 / 49.4 | 68.66 / 49.7 | 16.24 / 24.8 | -76.4 % |
-| Supply History 1 | commit of a change of every tenth record | 69.66 / 57.5 | 69.51 / 57.9 | 21.11 / 31.1 | -69.7 % |
-| Supply History 1 | load | 58.54 / 139.8 | 58.42 / 122.0 | 51.00 / 113.2 | -12.9 % |
-| JSONBench | commit of a small change | 42.81 / 66.1 | 42.69 / 66.9 | 25.14 / 56.1 | -41.3 % |
-| JSONBench | commit of a change on every page | 69.37 / 67.3 | 69.04 / 67.4 | 23.66 / 45.0 | -65.9 % |
-| JSONBench | commit of a change of every tenth record | 65.34 / 68.0 | 65.01 / 68.3 | 23.78 / 44.9 | -63.6 % |
-| JSONBench | load | 65.26 / 159.9 | 65.23 / 159.0 | 61.39 / 170.5 | -5.9 % |
-| generated contracts | commit of a small change | 44.08 / 61.1 | 43.98 / 61.4 | 25.23 / 51.3 | -42.8 % |
-| generated contracts | commit of a change on every page | 69.03 / 54.0 | 68.86 / 53.7 | 59.00 / 41.3 | -14.5 % |
-| generated contracts | commit of a change of every tenth record | 68.49 / 63.0 | 68.30 / 63.2 | 56.94 / 45.7 | -16.9 % |
-| generated contracts | load | 60.63 / 153.7 | 60.56 / 154.9 | 64.66 / 148.4 | +6.6 % |
+| Supply History 1 | commit of a small change | 53.74 / 65.6 | 53.57 / 65.5 | 22.76 / 46.9 | -57.6 % |
+| Supply History 1 | commit of a change on every page | 68.79 / 49.4 | 68.66 / 49.7 | 16.25 / 24.2 | -76.4 % |
+| Supply History 1 | commit of a change of every tenth record | 69.66 / 57.5 | 69.51 / 57.9 | 18.72 / 28.0 | -73.1 % |
+| Supply History 1 | load | 58.54 / 139.8 | 58.42 / 122.0 | 51.03 / 112.2 | -12.8 % |
+| JSONBench | commit of a small change | 42.81 / 66.1 | 42.69 / 66.9 | 25.16 / 55.1 | -41.2 % |
+| JSONBench | commit of a change on every page | 69.37 / 67.3 | 69.04 / 67.4 | 23.67 / 44.1 | -65.9 % |
+| JSONBench | commit of a change of every tenth record | 65.34 / 68.0 | 65.01 / 68.3 | 23.79 / 44.7 | -63.6 % |
+| JSONBench | load | 65.26 / 159.9 | 65.23 / 159.0 | 61.45 / 150.9 | -5.8 % |
+| generated contracts | commit of a small change | 44.08 / 61.1 | 43.98 / 61.4 | 25.57 / 50.3 | -42.0 % |
+| generated contracts | commit of a change on every page | 69.03 / 54.0 | 68.86 / 53.7 | 18.94 / 30.0 | -72.6 % |
+| generated contracts | commit of a change of every tenth record | 68.49 / 63.0 | 68.30 / 63.2 | 49.95 / 43.6 | -27.1 % |
+| generated contracts | load | 60.63 / 153.7 | 60.56 / 154.9 | 55.33 / 146.6 | -8.7 % |

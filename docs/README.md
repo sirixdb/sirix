@@ -65,7 +65,7 @@ reports help readers understand and use those contracts.
 | [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) | Report | The seven parts of the 1.0 format joined: merges, decisions where parts met, how to take one out, counted bytes and work against `main`, and what costs more. |
 | [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md) | Report | The row form of document pages (FMT-260 to FMT-273, FMT-278, FMT-279): what is built and not yet used, the interfaces for its reader and writer, sizes, allocation, choices with the price of the other one. |
 | [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md) | Report | The row form against main and the joined format in counts: reads, axes, opening a page, commits, loads and sizes of whole stores. |
-| [ROW_FORM_PULL_REQUEST.md](ROW_FORM_PULL_REQUEST.md) | Note | The text of the pull request for the row form, to be copied when it is opened. |
+| [ROW_FORM_PULL_REQUEST.md](ROW_FORM_PULL_REQUEST.md) | Report | The text of the pull request for the row form, to be copied when it is opened. |
 | [ROW_FORM_RUN_SHEET.md](ROW_FORM_RUN_SHEET.md) | Guide | How to time the row form on the laptop: commits, commands, data, what each stage is expected to say. |
 | [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md) | Guide | The row form of document pages in plain words, for a reader who knows no database: rows and shapes, a worked example byte by byte, reading, writing, old versions, safety. FMT-260 to FMT-273 are the rules. |
 | [STORAGE_BASE.md](STORAGE_BASE.md) | Report | The second landing of the 1.0 format: value page, data integrity, path summary and fragment checksums joined with the format; decisions, counts against `main`, what costs more, proof that nothing is lost, and what is open. |

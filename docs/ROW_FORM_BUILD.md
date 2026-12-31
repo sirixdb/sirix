@@ -343,7 +343,7 @@ rest. Bytes for each page are those of the file:
 In brackets: with the tenth. Loads of 100 to 1,500 objects a commit, so that the counts end; ClickBench with the top compiler has 1,500 rows and GitHub 600 events. No store has grown. Of the
 generated pages 1 of 157 is made in both forms now, of ClickBench 39 of 415 (83 before). The page that is left twice comes first after a start, when no page has shown what fits.
 
-What is above main: GitHub events 1.2 % and fields of their own 1.1 %. There the writer looks at the first 256 records of a page, or makes the first page of the load twice, and then stores the slotted form. In a load of 120 GitHub
+What is above main: GitHub events 1.2 % and fields of their own 1.1 %, 2.0 % in a second set of such records. There the writer looks at the first 256 records of a page, or makes the first page of the load twice, and then stores the slotted form. In a load of 120 GitHub
 events, seven pages, two of them are made twice, and that is 5 % with the top compiler (21.98 and 20.91) and 0.9 % with the first; it does not come back in the pages after them.
 
 Where the instructions of the generated contracts went with the tenth, thousands for each page:
@@ -1077,26 +1077,28 @@ came in between concerns the first opening of a page only.
 
 | Query | Cold, `main` | joined | now | Warm, `main` | joined | now |
 |---|---:|---:|---:|---:|---:|---:|
-| Q1 | 66.5 M · 1065 k · 1,440 kB | 1.07 · 0.97 · 0.85 | 0.74 · 0.92 · 0.61 | 26.7 M · 599 k · 838 kB | 1.00 · 0.98 · 0.77 | 0.97 · 1.00 · 0.78 |
-| Q2 | 47.3 M · 717 k · 1,427 kB | 0.96 · 0.96 · 0.85 | 0.80 · 1.01 · 0.68 | 23.0 M · 480 k · 886 kB | 0.96 · 0.97 · 0.78 | 0.97 · 0.98 · 0.79 |
-| Q3 | 42.2 M · 568 k · 1,437 kB | 1.01 · 0.96 · 0.85 | 0.72 · 0.90 · 0.62 | 21.2 M · 401 k · 854 kB | 1.00 · 0.97 · 0.78 | 0.97 · 0.97 · 0.78 |
-| Q4 | 60.3 M · 677 k · 2,611 kB | 0.98 · 0.98 · 0.88 | 0.83 · 0.95 · 0.83 | 30.3 M · 414 k · 1,396 kB | 0.99 · 0.99 · 0.86 | 1.03 · 1.02 · 0.87 |
-| Q5 | 215.8 M · 1841 k · 9,805 kB | 1.00 · 0.98 · 0.92 | 0.38 · 0.69 · 0.46 | 34.5 M · 691 k · 2,748 kB | 0.98 · 0.97 · 0.92 | 0.97 · 0.99 · 0.91 |
-| Q6 | 120.0 M · 1146 k · 5,863 kB | 0.95 · 0.98 · 0.95 | 0.40 · 0.77 · 0.68 | 35.4 M · 773 k · 3,063 kB | 0.98 · 0.96 · 0.93 | 1.09 · 1.05 · 1.01 |
-| Q7 | 53.0 M · 862 k · 1,117 kB | 1.05 · 0.97 · 0.82 | 0.75 · 0.96 · 0.80 | 25.2 M · 554 k · 909 kB | 0.97 · 0.98 · 0.79 | 0.98 · 1.01 · 0.81 |
-| Q8 | 51.9 M · 672 k · 1,795 kB | 0.94 · 0.98 · 0.88 | 0.75 · 1.04 · 1.14 | 28.3 M · 480 k · 1,569 kB | 0.98 · 0.98 · 0.88 | 1.02 · 1.04 · 0.89 |
-| Q9 | 65.1 M · 803 k · 2,346 kB | 0.98 · 0.98 · 0.86 | 0.85 · 0.86 · 0.82 | 33.3 M · 517 k · 1,363 kB | 1.11 · 0.99 · 0.85 | 1.00 · 0.99 · 0.86 |
-| Q10 | 60.7 M · 758 k · 2,579 kB | 0.97 · 0.95 · 0.89 | 0.87 · 0.99 · 0.86 | 28.8 M · 481 k · 1,654 kB | 0.97 · 0.96 · 0.87 | 1.01 · 0.98 · 0.88 |
-| Q11 | 50.9 M · 795 k · 3,578 kB | 0.99 · 0.99 · 0.91 | 0.84 · 1.03 · 0.88 | 38.2 M · 798 k · 3,253 kB | 0.99 · 1.00 · 0.93 | 0.99 · 0.98 · 0.90 |
-| Q12 | 54.5 M · 521 k · 2,306 kB | 0.97 · 0.97 · 0.88 | 0.82 · 0.96 · 0.82 | 28.9 M · 325 k · 1,349 kB | 0.99 · 0.99 · 0.86 | 1.00 · 1.01 · 0.87 |
-| all | 888 M · 10426 k · 36,309 kB | 0.99 · 0.97 · 0.90 | **0.64 · 0.89 · 0.70** | 354 M · 6512 k · 19,888 kB | 0.99 · 0.98 · 0.88 | **1.00 · 1.00 · 0.89** |
+| Q1 | 66.5 M · 1065 k · 1,440 kB | 1.07 · 0.97 · 0.85 | 0.72 · 0.92 · 0.61 | 26.7 M · 599 k · 838 kB | 1.00 · 0.98 · 0.77 | 0.95 · 0.98 · 0.76 |
+| Q2 | 47.3 M · 717 k · 1,427 kB | 0.96 · 0.96 · 0.85 | 0.77 · 1.02 · 0.68 | 23.0 M · 480 k · 886 kB | 0.96 · 0.97 · 0.78 | 0.96 · 0.98 · 0.78 |
+| Q3 | 42.2 M · 568 k · 1,437 kB | 1.01 · 0.96 · 0.85 | 0.73 · 0.90 · 0.61 | 21.2 M · 401 k · 854 kB | 1.00 · 0.97 · 0.78 | 0.94 · 0.95 · 0.77 |
+| Q4 | 60.3 M · 677 k · 2,611 kB | 0.98 · 0.98 · 0.88 | 0.83 · 0.96 · 0.83 | 30.3 M · 414 k · 1,396 kB | 0.99 · 0.99 · 0.86 | 1.00 · 1.00 · 0.86 |
+| Q5 | 215.8 M · 1841 k · 9,805 kB | 1.00 · 0.98 · 0.92 | 0.38 · 0.70 · 0.46 | 34.5 M · 691 k · 2,748 kB | 0.98 · 0.97 · 0.92 | 0.96 · 0.98 · 0.90 |
+| Q6 | 120.0 M · 1146 k · 5,863 kB | 0.95 · 0.98 · 0.95 | 0.40 · 0.77 · 0.68 | 35.4 M · 773 k · 3,063 kB | 0.98 · 0.96 · 0.93 | 0.99 · 0.88 · 0.87 |
+| Q7 | 53.0 M · 862 k · 1,117 kB | 1.05 · 0.97 · 0.82 | 0.71 · 0.95 · 0.78 | 25.2 M · 554 k · 909 kB | 0.97 · 0.98 · 0.79 | 0.93 · 0.97 · 0.78 |
+| Q8 | 51.9 M · 672 k · 1,795 kB | 0.94 · 0.98 · 0.88 | 0.77 · 1.11 · 1.13 | 28.3 M · 480 k · 1,569 kB | 0.98 · 0.98 · 0.88 | 0.93 · 0.93 · 0.84 |
+| Q9 | 65.1 M · 803 k · 2,346 kB | 0.98 · 0.98 · 0.86 | 0.85 · 0.88 · 0.82 | 33.3 M · 517 k · 1,363 kB | 1.11 · 0.99 · 0.85 | 0.99 · 0.98 · 0.84 |
+| Q10 | 60.7 M · 758 k · 2,579 kB | 0.97 · 0.95 · 0.89 | 0.87 · 0.97 · 0.86 | 28.8 M · 481 k · 1,654 kB | 0.97 · 0.96 · 0.87 | 0.99 · 0.97 · 0.87 |
+| Q11 | 50.9 M · 795 k · 3,578 kB | 0.99 · 0.99 · 0.91 | 0.82 · 1.02 · 0.87 | 38.2 M · 798 k · 3,253 kB | 0.99 · 1.00 · 0.93 | 0.95 · 0.97 · 0.89 |
+| Q12 | 54.5 M · 521 k · 2,306 kB | 0.97 · 0.97 · 0.88 | 0.82 · 0.96 · 0.82 | 28.9 M · 325 k · 1,349 kB | 0.99 · 0.99 · 0.86 | 0.99 · 1.05 · 0.86 |
+| all | 888 M · 10426 k · 36,309 kB | 0.99 · 0.97 · 0.90 | **0.64 · 0.90 · 0.70** | 354 M · 6512 k · 19,888 kB | 0.99 · 0.98 · 0.88 | **0.97 · 0.97 · 0.86** |
+
+This table is of `c978608d0`, with the roots of old revisions in the page cache. Before, the sum was 1.00 warm and Q6 1.09.
 
 **What is above `main` in these stores.** In sum no workload is, neither cold nor warm, neither in instructions nor in allocated bytes; first-level misses are 2 % above for cold ClickBench and JSONBench. Of single queries:
 
 - *Cold, instructions, until the checksum was repaired:* ClickBench Q0 (1.03), Q4 (1.10), Q8 (1.08), Q12 (1.07), Q16 (1.08), Q32 (1.07) and Q40 (1.11), each after 12 runs. See [The first query of a process](#the-first-query-of-a-process).
 - *Cold, allocation:* ClickBench Q24, Q25, Q26 and Q36, 1.02 each, and Supply History 1 Q8, 1.14 (see below).
-- *Warm, instructions:* Supply History 1 Q6 (1.09, see below) and Q4 (1.03); ClickBench Q20 (1.04), Q31, Q36, Q38, Q39 and Q4 (1.02 each); Supply History 1 Q8 (1.02); five more by less than 1 %. Two runs of one query differ by up to 3 %.
-- *Warm, allocation:* Supply History 1 Q6, 1.01.
+- *Warm, instructions:* ClickBench Q20 (1.04), Q31, Q36, Q38, Q39 and Q4 (1.02 each); of Supply History 1 Q6 (1.09), Q4 (1.03) and Q8 (1.02) until the repair below, and Q4 (1.005) since; five more by less than 1 %. Two runs of one query differ by up to 3 %.
+- *Warm, allocation:* none. Supply History 1 Q6 had 1.01 before the repair below and has 0.87.
 
 **Counted again with the final storage base.** All 28 groups ran once more at `3e9c632fb`, on new stores. Every query has the same answer, and the sums over `main` are the same to 0.01: instructions
 0.92, 0.92 and 0.64 cold and 1.00 for all three warm (ClickBench, JSONBench, Supply History 1), first-level misses 1.02, 1.02 and 0.89 cold and 1.00, 0.99 and 1.00 warm, allocation 0.99, 0.97 and 0.70 cold and 0.96, 0.95
@@ -1110,10 +1112,31 @@ those in front of them (FMT-267). The counts above did not show it: they are of 
 
 #### The first query of a process
 
-Millions of instructions of the thread that runs the query, by what executed them; compilers and garbage collection run in threads of their own. Each count is a process with empty caches of the engine
-before each run. *Before* had the checksum of a page in one method, *now* has it in two:
+Millions of instructions of the thread that runs the query: interpreter + first compiler + top compiler + native code and stubs. Each count is a process of its own, and the caches of the engine are empty
+before each run. The compilers and the garbage collector run in threads of their own. *Before* has the checksum of a page in one method, *now* in two:
 
-(first query table)
+| Query and run | Main | Before | Now | Now / main |
+|---|---|---|---|---:|
+| Q4, first | 272 + 218 + 77 + 1869 = **2436** | 278 + 179 + 75 + 1873 = **2406** | 276 + 180 + 76 + 1874 = **2405** | 0.99 |
+| Q4, after 12 | 20.4 + 9.8 + 12.2 + 12.4 = **55.0** | 13.7 + 24.6 + 10.2 + 13.0 = **61.6** | 13.7 + 11.7 + 10.5 + 12.7 = **48.7** | 0.89 |
+| Q4, after 150 | 1.1 + 3.3 + 12.8 + 12.6 = **29.8** | 1.2 + 3.7 + 10.8 + 13.0 = **28.7** | 1.2 + 3.7 + 10.8 + 14.9 = **30.7** | 1.03 |
+| Q8, first | 319 + 252 + 89 + 2030 = **2689** | 324 + 212 + 87 + 2032 = **2655** | 322 + 214 + 88 + 2038 = **2662** | 0.99 |
+| Q8, after 12 | 22.6 + 13.2 + 21.9 + 14.9 = **72.6** | 15.9 + 28.1 + 19.6 + 15.5 = **79.1** | 16.0 + 15.2 + 19.9 + 15.3 = **66.3** | 0.91 |
+| Q8, after 150 | 1.1 + 3.6 + 22.1 + 13.9 = **40.7** | 1.2 + 4.0 + 19.9 + 16.0 = **41.2** | 1.3 + 4.1 + 19.9 + 16.4 = **41.7** | 1.02 |
+| Q16, first | 347 + 295 + 91 + 2034 = **2767** | 353 + 255 + 89 + 2042 = **2740** | 351 + 257 + 90 + 2044 = **2742** | 0.99 |
+| Q16, after 12 | 25.1 + 10.7 + 30.9 + 15.6 = **82.3** | 18.5 + 25.6 + 28.9 + 16.7 = **89.6** | 18.4 + 12.6 + 29.3 + 16.8 = **77.1** | 0.94 |
+| Q16, after 150 | 3.0 + 3.6 + 31.6 + 15.6 = **53.9** | 3.1 + 4.1 + 29.5 + 17.1 = **53.8** | - | |
+| Q40, first | 268 + 213 + 78 + 1986 = **2545** | 275 + 175 + 76 + 1990 = **2515** | 272 + 176 + 76 + 1993 = **2518** | 0.99 |
+| Q40, after 12 | 21.6 + 10.8 + 10.1 + 13.5 = **56.0** | 14.9 + 25.8 + 7.9 + 13.8 = **62.3** | 14.8 + 12.8 + 8.2 + 13.5 = **49.3** | 0.88 |
+| Q40, after 150 | 1.2 + 3.8 + 10.8 + 13.0 = **28.8** | 1.4 + 4.2 + 8.6 + 15.0 = **29.2** | 1.4 + 4.2 + 8.6 + 14.9 = **29.0** | 1.01 |
+
+- **The first query of a process costs 1 % less than on main.** 73 to 79 % of it is native code, nearly all of that the JVM loading and checking classes. 20 to 23 % are Java in the interpreter and the first compiler, 3 % in the top one. The
+  compilers add 7 to 10 billion in their threads on main, and 3 to 10 % less here.
+- **The 9 to 12 % that the queries after the first ones cost more were one method.** `SegmentXxh3.hash`, the checksum of a page, was entered once for a page and had its whole loop inside. The JVM hands a method to the top compiler after 5,000
+  calls or 40,000 rounds of a loop, which took some hundred pages. Until then its code came from the first compiler, 12 of the 28 million in Q8. The library that main uses calls a small method for each eight bytes, so that one is
+  ready after a few pages. The loop calls a method for each word now (`SegmentXxh3.lane`), and the top compiler puts it back into the loop. These queries cost 6 to 12 % less than on main.
+- **Nothing lasting is left.** After 150 runs the Java part is below main in each query: 16.6 and 18.1 million for Q4, 26.4 and 27.9 for Q8, 15.0 and 16.8 for Q40. The native part is 1 to 2 million higher. By function that is the JVM
+  arming its compiled methods again after the collection that the counting program asks for before each run (`nmethod::oops_do`, `RelocIterator`); what the engine calls in native code is the same. A process that does not collect between two queries does not have it.
 
 **Supply History 1 Q6 warm was 9 to 10 % above main, and it was not the rows.** Q6 asks 25 publications, each in a revision of its own. The page cache takes the root of an index only
 under a key that names its revision, and `getTemporalAggregateIndexPage` and `getChangeLogIndexPage` of `NodeStorageEngineReader` were the only two that asked without one. So each run read both roots of all 25
@@ -1824,6 +1847,17 @@ The joined state was asked again for the lines that the merges changed: the merg
 opening for one scan, and the list of checksums of a row page. Three gaps have a test now. A page opened for a scan, whose runs are asked for after another
 page was opened (the test asked for something else first); a value without its overflow page that a scan meets first; and a merge that leaves the shapes
 their numbers, which must not make a list of them. A condition in `RowPageImage.readFront` could be left out: with or without a list one more byte is needed.
+
+### The choice without the tenth, the checksum loop and the index roots
+
+The lines that changed on 31 December gave 179 mutants, in three runs: 105 of the choice of the form and its probe, 72 of the checksum loop and of what the first run left, two of the index roots. A test finds each of them. The first run left six, and each was
+something that no test had asked:
+
+- an account in the first of all places, and one for a hash that looks like an empty place (`ShapeCreditsTest.aShapeHasAnAccountFromItsFirstPaymentOn`; two);
+- a batch of shapes that an earlier page left behind (`ShapeAppenderTest.onlyTheShapesOfThePageAreRemembered`);
+- a page whose last record is a row of its own, with a mark of a change beside its records (`thePageEndsWithItsLastRecord`);
+- the reason for a record without a row form behind the first 256 (`aRecordThatHasNoRowFormIsTheReason`);
+- the bytes of the checksums of older fragments in the size without a body, which must not shrink from one count of fragments to the next (`RowFormWriterConformanceTest`).
 
 ### The joined state with the storage base
 

@@ -114,7 +114,10 @@ Strict build with Error Prone, both modules' suites, the lanes with a process of
 
 **What costs more than on main**, in instructions unless something else is said:
 
-(list of what is above main)
+- Loads of records that share no shape: 1.1 to 2.0 %. GitHub events 1.2 %. All other loads that were counted are at or below main.
+- Supply History 1 Q8 cold: 262 page reads where main has 47, 1.13 of its allocation, 0.77 of its instructions.
+- Supply History 1 Q4 warm 0.5 %; single warm queries of ClickBench up to 3 % in one run, with the sum of the workload at 1.00.
+- Memory: 64 kB for each resource with pages whose shapes did not pay, about 180 kB for each thread that encodes.
 
 **Decisions that a maintainer could take otherwise**, each with its price in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#choices-with-the-price-of-the-other-one):
 
