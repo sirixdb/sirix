@@ -108,27 +108,18 @@ public final class JsonFMSEImport {
   }
 
   private static int importStaged(final JsonResourceSession target, final Path staged) {
-    final var database = Databases.openJsonDatabase(staged);
-    try {
-      final var session = database.beginResourceSession(StagedDatabase.RESOURCE);
+    try (final var staging = new StagedDatabase<>(Databases.openJsonDatabase(staged))) {
+      final var reader = staging.session().beginNodeReadOnlyTrx();
+      final JsonNodeTrx writer = target.beginNodeTrx();
       try {
-        final var reader = session.beginNodeReadOnlyTrx();
-        final JsonNodeTrx writer = target.beginNodeTrx();
-        try {
-          try (final var diff = JsonFMSE.createInstance()) {
-            diff.diff(writer, reader); // committed when diff is closed
-          }
-          return CommittedWriter.close(writer);
-        } catch (final RuntimeException | Error failure) {
-          discard(writer, failure);
-          throw failure;
+        try (final var diff = JsonFMSE.createInstance()) {
+          diff.diff(writer, reader); // committed when diff is closed
         }
-      } finally {
-        // Finish session teardown independently: its close can report failure after ending it.
-        StagedDatabase.release(session::close);
+        return CommittedWriter.close(writer);
+      } catch (final RuntimeException | Error failure) {
+        discard(writer, failure);
+        throw failure;
       }
-    } finally {
-      StagedDatabase.release(database::close);
     }
   }
 
