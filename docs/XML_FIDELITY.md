@@ -62,7 +62,7 @@ that a space was there.
 An XML answer over REST used to be indented always. It is now exact, and `prettyPrint` asks for the
 indented form, as it does for JSON
 ([REST-226](../spec/REST-api.md#rest-226--the-content-of-an-xml-document-over-rest)).
-**This is a proposal and waits for the maintainer's decision.** It changes the look of an answer
+**The maintainer decided this too on 31 December 2026.** It changes the look of an answer
 for a client that did not ask for anything. The price of the other one: a client that reads a
 document and stores it again adds white space to it with every round, because a reader cannot tell
 the server's indentation from the document's own.

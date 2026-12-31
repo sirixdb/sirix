@@ -48,7 +48,8 @@
 - Add [REST-226](REST-api.md#rest-226--the-content-of-an-xml-document-over-rest). The REST routes store
   and answer the content of an XML document as JAPI-318 and JAPI-319 say, and take
   `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
-  That this is the default waits for the maintainer's decision.
+  The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
+  route that answers in XML.
 
 - Add [MEM-204](MEM-memory-pool.md#mem-204--stored-overflow-records-have-a-heap-budget).
   Stored document overflow payloads share a FIFO budget of one eighth of the Java heap. FSST preparation

@@ -556,9 +556,9 @@ REST-221 requires for name indexes. The OpenAPI description MUST stop calling th
 - **Status:** enforced
 - **Since:** 1.0
 - **Code:** [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt):`dropsWhitespaceOnlyText`; [XmlCreate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlCreate.kt); [XmlUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlUpdate.kt); [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`dropWhitespaceOnlyText`
-- **Verified by:** [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt)
+- **Verified by:** [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt); [OpenApiContractTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/OpenApiContractTest.kt):`everyRouteThatAnswersXmlNamesPrettyPrint`
 - **Evidence class:** code+test
-- **Gap/note:** Until 2026-12-30 every XML answer was indented. That the exact form is now the default is a proposal that waits for the maintainer; [XML_FIDELITY.md](../docs/XML_FIDELITY.md#the-default) names the price of the other one.
+- **Gap/note:** Decided by the maintainer on 2026-12-31: an XML answer is exact, and `prettyPrint` asks for the indented form. Until 2026-12-30 every XML answer was indented; [XML_FIDELITY.md](../docs/XML_FIDELITY.md#the-form-of-a-rest-answer) names the price of each form.
 
 Every route that takes an XML document (`POST /{database}`, `PUT /{database}/{resource}` and
 `POST /{database}/{resource}`) MUST store its content as JAPI-318 defines it, and
@@ -573,8 +573,9 @@ nothing. For a JSON body a supported value has no effect.
 
 An XML answer (a resource, the result of a query, the echo of a creation or an update) MUST NOT add
 white space to the content of an item. `rest:sequence`, `rest:item` and the `rest:` attributes on the
-elements are the envelope, not content. With the parameter `prettyPrint`, whatever its value, the
-answer is indented by JAPI-319's rule for pretty printing, as a JSON answer is.
+elements are the envelope, not content. With the query parameter `prettyPrint`, whatever its value,
+each of these answers is indented by JAPI-319's rule for pretty printing. The API description MUST
+name the parameter on every route that answers in XML.
 
 ### REST-301 — Diff-annotated read: request and envelope
 

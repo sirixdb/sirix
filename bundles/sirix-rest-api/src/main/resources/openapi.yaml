@@ -167,6 +167,7 @@ paths:
         - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
+        - $ref: '#/components/parameters/prettyPrintXml'
       responses:
         '200':
           description: |
@@ -240,6 +241,7 @@ paths:
       operationId: executeQuery
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/prettyPrintXml'
       requestBody:
         required: true
         content:
@@ -859,6 +861,7 @@ paths:
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -1015,6 +1018,7 @@ paths:
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
         - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1531,6 +1535,12 @@ components:
       name: prettyPrint
       in: query
       description: 'Indent the output (any value, including empty, enables it). In JSON each member and element is on its own line, indented by two spaces per nesting level; a record page (`nextTopLevelNodes`) is not indented. In XML nothing is added inside an element that has text among its children.'
+      schema: { type: string }
+      allowEmptyValue: true
+    prettyPrintXml:
+      name: prettyPrint
+      in: query
+      description: 'Indent an XML answer (any value, including empty, enables it): a query result, or the echo of a creation or an update. Without it the answer holds the content exactly as it is stored. Nothing is added inside an element that has text among its children. A JSON query result and a JSON echo are the same with and without it.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:

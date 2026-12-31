@@ -171,7 +171,62 @@ class XmlContentRestTest {
                     assertEquals(expected, withoutRevision(answer.bodyAsString()!!), route + parameter)
                 }
             }
+            for ((route, type, query) in listOf(
+                Triple("/?a=b", "application/json", "xn:doc('$DB','doc')"), Triple("/$DB/doc?a=b", "text/plain", "/r")
+            )) {
+                for ((parameter, expected) in listOf("" to plain, "&prettyPrint" to indented, "&prettyPrint=true" to indented)) {
+                    val answer = client.post(port, "localhost", route + parameter).putHeader("Content-Type", type)
+                        .putHeader("Accept", XML).sendBuffer(JsonObject().put("query", query).toBuffer()).coAwait()
+                    assertEquals(200, answer.statusCode(), answer.bodyAsString())
+                    assertEquals(expected, withoutRevision(answer.bodyAsString()!!), "POST $route$parameter")
+                }
+            }
             assertEquals(plain, created.bodyAsString())
+        }
+    }
+
+    /** The answer to a creation and to an update shows the document in the form the request asks for. */
+    @ParameterizedTest
+    @ValueSource(strings = ["", "prettyPrint", "prettyPrint=true"])
+    @Verifies("REST-226")
+    fun anEchoIsIndentedOnRequestOnly(parameter: String) = runBlocking {
+        OfflineRestServer.withHttp(directory) { client, port ->
+            val created = client.put(port, "localhost", "/$DB/doc?$parameter").putHeader("Content-Type", XML)
+                .putHeader("Accept", XML).sendBuffer(Buffer.buffer("<r><q><c/></q></r>")).coAwait()
+            assertEquals(201, created.statusCode(), created.bodyAsString())
+            val updated = client.post(port, "localhost", "/$DB/doc?nodeId=1&insert=asFirstChild&$parameter")
+                .putHeader("Content-Type", XML).putHeader("Accept", XML).putHeader("If-Match", "*")
+                .sendBuffer(Buffer.buffer("<p>see <b>x</b> of</p>")).coAwait()
+            assertEquals(200, updated.statusCode(), updated.bodyAsString())
+            if (parameter.isEmpty()) {
+                assertEquals(START + "<r rest:id=\"1\"><q rest:id=\"2\"><c rest:id=\"3\"/></q></r>" + END, created.bodyAsString())
+                assertEquals(START + "<r rest:id=\"1\"><p rest:id=\"4\">see <b rest:id=\"6\">x</b> of</p>" +
+                    "<q rest:id=\"2\"><c rest:id=\"3\"/></q></r>" + END, updated.bodyAsString())
+            } else {
+                assertEquals("""
+                    <rest:sequence xmlns:rest="https://sirix.io/rest">
+                      <rest:item>
+                        <r rest:id="1">
+                          <q rest:id="2">
+                            <c rest:id="3"/>
+                          </q>
+                        </r>
+                      </rest:item>
+                    </rest:sequence>
+                """.trimIndent(), created.bodyAsString())
+                assertEquals("""
+                    <rest:sequence xmlns:rest="https://sirix.io/rest">
+                      <rest:item>
+                        <r rest:id="1">
+                          <p rest:id="4">see <b rest:id="6">x</b> of</p>
+                          <q rest:id="2">
+                            <c rest:id="3"/>
+                          </q>
+                        </r>
+                      </rest:item>
+                    </rest:sequence>
+                """.trimIndent(), updated.bodyAsString())
+            }
         }
     }
 
