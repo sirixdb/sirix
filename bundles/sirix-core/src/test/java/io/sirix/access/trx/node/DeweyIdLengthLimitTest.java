@@ -28,12 +28,16 @@ import io.sirix.node.DeweyIDEncoder;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigInteger;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -48,11 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.AdditionalMatchers.aryEq;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.times;
 
 /**
  * The length limit of JAPI-305: a DeweyID within the limit commits and reads back on every kind of
@@ -85,11 +85,7 @@ final class DeweyIdLengthLimitTest {
             writer.insertArrayAsFirstChild();
             continue;
           }
-          try (final var encoder = mockStatic(DeweyIDEncoder.class, CALLS_REAL_METHODS)) {
-            writer.insertArrayAsFirstChild();
-            final int[] inserted = writer.getDeweyID().getDivisionValues();
-            encoder.verify(() -> DeweyIDEncoder.encodedLength(aryEq(inserted)), times(1));
-          }
+          assertEquals(1, encoderCalls("::encodedLength", writer::insertArrayAsFirstChild), "level " + level);
         }
       } finally {
         writer.rollback();
@@ -111,12 +107,41 @@ final class DeweyIdLengthLimitTest {
 
       final var manager = new AbstractDeweyIDManager<XmlNodeTrx>(mock(XmlNodeTrx.class), limit) {};
       final SirixDeweyID id = new SirixDeweyID(maximum);
-      try (final var encoder = mockStatic(DeweyIDEncoder.class, CALLS_REAL_METHODS)) {
-        assertSame(id, manager.requireInsertStorable(id));
-        encoder.verifyNoInteractions();
-      }
+      assertEquals(0, encoderCalls("", () -> assertSame(id, manager.requireInsertStorable(id))));
+      assertTrue(encoderCalls("", id::toBytes) > 0, "the trace sees an encoding");
       assertTrue(id.toBytes().length <= limit);
     }
+  }
+
+  /**
+   * The calls of the encoder that {@code action} makes on this thread. A trace of the JVM and not a
+   * static mock: a mocked class stays rewritten for the rest of the process, and every later DeweyID
+   * then allocates, which fails the allocation tests that share the process.
+   *
+   * @param method {@code ::} and the name of the one method to count, or nothing for all of them
+   */
+  private int encoderCalls(final String method, final Runnable action) {
+    final Path file = temporary.resolve("encoder.jfr");
+    int calls = 0;
+    try (final var recording = new Recording()) {
+      recording.enable("jdk.MethodTrace")
+               .with("filter", DeweyIDEncoder.class.getName() + method)
+               .withoutStackTrace()
+               .withoutThreshold();
+      recording.start();
+      action.run();
+      recording.stop();
+      recording.dump(file);
+      for (final var event : RecordingFile.readAllEvents(file)) {
+        if (event.getEventType().getName().equals("jdk.MethodTrace")
+            && event.getThread().getJavaThreadId() == Thread.currentThread().threadId()) {
+          calls++;
+        }
+      }
+    } catch (final IOException e) {
+      throw new UncheckedIOException(e);
+    }
+    return calls;
   }
 
   @Test
