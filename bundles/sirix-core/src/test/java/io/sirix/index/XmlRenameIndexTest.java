@@ -187,6 +187,70 @@ final class XmlRenameIndexTest {
     }
   }
 
+  @Test
+  @Verifies("TXN-913")
+  void restrictedPathIndexTracksNamespaceOnlyLeafInBothDirections() throws Exception {
+    checkSingleIndexRename(false, true);
+  }
+
+  @Test
+  void casIndexTracksAttributeOnlyLeafInBothDirections() throws Exception {
+    checkSingleIndexRename(true, false);
+  }
+
+  private static void checkSingleIndexRename(final boolean values, final boolean namespace) throws Exception {
+    final Path directory = Files.createTempDirectory("xml-rename-single-index");
+    final Path databasePath = directory.resolve("db");
+    Databases.createXmlDatabase(new DatabaseConfiguration(databasePath));
+    try (var database = Databases.openXmlDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("res").build());
+      try (var session = database.beginResourceSession("res"); var writer = session.beginNodeTrx()) {
+        final var controller = session.getWtxIndexController(writer.getRevisionNumber());
+        final var paths = Set.of(parse("/r/a//*", PathParser.Type.XML), parse("/r/a/@v", PathParser.Type.XML));
+        controller.createIndexes(Set.of(values
+            ? IndexDefs.createCASIdxDef(false, Type.STR, paths, 0, IndexDef.DbType.XML)
+            : IndexDefs.createPathIdxDef(paths, 0, IndexDef.DbType.XML)), writer);
+        shred(writer, namespace
+            ? "<r><b xmlns:p='urn:p'/></r>"
+            : "<r><a v='same'/><b v='same'/></r>");
+        writer.moveToDocumentRoot();
+        assertTrue(writer.moveToFirstChild());
+        assertTrue(writer.moveToFirstChild());
+        if (!namespace) {
+          assertTrue(writer.moveToRightSibling());
+        }
+        final long root = writer.getNodeKey();
+        for (int id = 1; id <= 2; id++) {
+          writer.setName(new QNm(id == 1
+              ? "a"
+              : "b"));
+          controller.createIndexes(Set.of(values
+              ? IndexDefs.createCASIdxDef(false, Type.STR, paths, id, IndexDef.DbType.XML)
+              : IndexDefs.createPathIdxDef(paths, id, IndexDef.DbType.XML)), writer);
+          final var view = writer.getStorageEngineReader().getTransactionView();
+          if (id == 1) {
+            assertTrue(values
+                ? !entries(
+                    HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, id).iterator()).isEmpty()
+                : !entries(HOTLongIndexReader.create(view, IndexType.PATH, id).iterator()).isEmpty());
+          }
+          if (values) {
+            assertEquals(entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, id).iterator()),
+                entries(HOTIndexReader.create(view, CASKeySerializer.INSTANCE, IndexType.CAS, 0).iterator()));
+          } else {
+            assertEquals(entries(HOTLongIndexReader.create(view, IndexType.PATH, id).iterator()),
+                entries(HOTLongIndexReader.create(view, IndexType.PATH, 0).iterator()));
+          }
+          assertTrue(writer.moveTo(root));
+        }
+        writer.commit();
+      }
+    } finally {
+      Databases.removeDatabase(databasePath);
+      Files.deleteIfExists(directory);
+    }
+  }
+
   private static void createRestrictedIndexes(final XmlResourceSession session, final XmlNodeTrx writer,
       final List<Set<String>> restrictions, final int offset) {
     final var controller = session.getWtxIndexController(writer.getRevisionNumber());

@@ -24,11 +24,6 @@ final class XmlPathIndexListener implements XmlPathDependentIndexListener {
   }
 
   @Override
-  public boolean indexesValues() {
-    return false;
-  }
-
-  @Override
   public boolean acceptsKind(final NodeKind kind) {
     return switch (kind) {
       case ELEMENT, ATTRIBUTE, NAMESPACE, PROCESSING_INSTRUCTION -> true;

@@ -12,8 +12,6 @@ public interface XmlPathDependentIndexListener extends PathNodeKeyChangeListener
   @Nullable
   LongSet matchedPathClasses();
 
-  boolean indexesValues();
-
   boolean acceptsKind(NodeKind kind);
 
   /** Apply a membership change already determined against the old and new path summary. */

@@ -1507,12 +1507,12 @@ state or cost differs on a regular file."""
 [[mutant]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
 method = "adaptPathForRenamedOrMovedNode"
-descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;)V"
+descriptor = "(Lio/sirix/node/interfaces/immutable/ImmutableNameNode;Lio/brackit/query/atomic/QNm;IIILio/sirix/index/path/summary/PathSummaryWriter$OPType;Lio/sirix/access/trx/node/IndexController;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
 indexes = [64]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "7bd034bb283e88983962348a34445181a3d3ae49"
+checked_at = "7acdc1b0ab3049bf64d6e278817e36a5c31b60fd"
 justification = """TXN-911: findChild(parent, name, kind) < 0 becomes <= 0. findChild returns
 -1 for no child or the key of a child path node from the child lookup, and only path nodes
 below the document root are children: the document root has key 0 and is nobody's child. The

@@ -28,11 +28,6 @@ public final class XmlCASIndexListener implements XmlPathDependentIndexListener 
   }
 
   @Override
-  public boolean indexesValues() {
-    return true;
-  }
-
-  @Override
   public boolean acceptsKind(final NodeKind kind) {
     return switch (kind) {
       case ATTRIBUTE, COMMENT, PROCESSING_INSTRUCTION, TEXT -> true;

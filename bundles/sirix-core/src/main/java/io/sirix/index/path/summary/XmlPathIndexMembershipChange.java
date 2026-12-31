@@ -59,7 +59,7 @@ final class XmlPathIndexMembershipChange {
       final LongSet added = new LongOpenHashSet(newClasses);
       added.removeAll(oldClasses);
       oldClasses.removeAll(newClasses);
-      final boolean indexesValues = match.listener().indexesValues();
+      final boolean indexesValues = match.listener().acceptsKind(NodeKind.TEXT);
       if (!indexesValues) {
         // The root's own PATH posting is maintained by setName's original notifications.
         added.remove(rootPath);
@@ -94,12 +94,12 @@ final class XmlPathIndexMembershipChange {
         }
       }
       if (kind == NodeKind.ELEMENT) {
-        for (int i = 0, count = trx.getNamespaceCount(); i < count; i++) {
+        for (int i = 0, count = trx.getNamespaceCount(); i != count; i++) {
           trx.moveToNamespace(i);
           updateNode(trx, deltas, trx.getPathNodeKey(), NodeKind.NAMESPACE);
           trx.moveTo(nodeKey);
         }
-        for (int i = 0, count = trx.getAttributeCount(); i < count; i++) {
+        for (int i = 0, count = trx.getAttributeCount(); i != count; i++) {
           trx.moveToAttribute(i);
           updateNode(trx, deltas, trx.getPathNodeKey(), NodeKind.ATTRIBUTE);
           trx.moveTo(nodeKey);
@@ -126,7 +126,7 @@ final class XmlPathIndexMembershipChange {
       } else {
         continue;
       }
-      if (delta.listener().indexesValues() && value == null) {
+      if (delta.listener().acceptsKind(NodeKind.TEXT) && value == null) {
         value = new Str(trx.getValue());
       }
       delta.listener().changeMembership(type, trx.getNodeKey(), path, value);

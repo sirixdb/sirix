@@ -23,9 +23,6 @@ final class XmlPathIndexRemap {
     oldElementPaths = controller.hasCASIndex()
         ? new Long2LongOpenHashMap()
         : null;
-    if (oldElementPaths != null) {
-      oldElementPaths.defaultReturnValue(-1);
-    }
   }
 
   void remapNamedNode(final NodeReadOnlyTrx trx, final long nodeKey, final NodeKind kind, final long oldPath,
@@ -52,7 +49,8 @@ final class XmlPathIndexRemap {
     final long newPath = trx.getPathNodeKey();
     trx.moveTo(nodeKey);
     final long oldPath = oldElementPaths.get(newPath);
-    if (oldPath >= 0 && oldPath != newPath) {
+    // The parent was remapped before this value in the parent-first subtree walk.
+    if (oldPath != newPath) {
       remap(nodeKey, kind, oldPath, newPath, new Str(trx.getValue()));
     }
   }
