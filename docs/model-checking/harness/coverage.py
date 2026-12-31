@@ -5,11 +5,6 @@ import pathlib
 import re
 import sys
 
-# Actions without a counterpart in the present code: proposed repairs.
-REPAIRS = {
-    "commit": {"RecoverRecords", "TruncAlign", "TruncAlignForce"},
-}
-
 root, work, models = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3:]
 
 
@@ -44,7 +39,7 @@ for model in models:
         if "Invariant Unexplained is violated" in text:
             seen.update(re.findall(r'act \|-> "([^"]+)"|act = "([^"]+)"', text) and
                         [a or b for a, b in re.findall(r'act \|-> "([^"]+)"|act = "([^"]+)"', text)])
-    names = [name for name in actions(spec.read_text()) if name not in REPAIRS.get(model, set())]
+    names = actions(spec.read_text())
     covered = [name for name in names if seen[name]]
     total, hit = total + len(names), hit + len(covered)
     print(f"{model}: {len(covered)}/{len(names)} actions; not taken: "

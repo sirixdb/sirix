@@ -1,4 +1,4 @@
-Real coverage: 103/105 (98%)
+Real coverage: 120/125 (96%)
 
 # Trace validation
 
@@ -9,19 +9,19 @@ that takes the same steps with the same states, and [coverage.py](coverage.py) c
 
 | Model | Written by | Traces | Actions taken | Read from the code after each event |
 |---|---|---|---|---|
-| `commit` | `CommitModelTraceTest` | 28 | 42 of 42 | both beacons, the ring in both slots, every record and every root page, once as a process sees the files and once as the device holds them; the marker; the head |
-| `pipeline` | `PipelineModelTraceTest` | 7 | 22 of 24 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
-| `truncate` | `TruncateModelTraceTest` | 5 | 13 of 13 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
+| `commit` | `CommitModelTraceTest` | 30 | 48 of 48 | both beacons, the ring in both slots, every record and every root page, once as a process sees the files and once as the device holds them; the marker; the head |
+| `pipeline` | `PipelineModelTraceTest` | 7 | 22 of 25 | the permit of the pipeline, the head of the session, the newest beacon, the fence |
+| `truncate` | `TruncateModelTraceTest` | 5 | 16 of 17 | the root of every revision past all caches, the same root in the cache, the head, the answers of the readers |
 | `publication` | `PublicationModelTraceTest` | 3 | 17 of 17 | the newest beacon, the head, the revision a reader got; a second real process |
 | `flush` | `FlushModelTraceTest` | 6 | 17 of 18 | the permit, the state of the task and whether a worker runs, from the fields of the storage writer |
 
 Not taken: `SecondSubmit` and `SecondWait` of the pipeline, a second writer that commits in the
 background over a pool with a lost thread. `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`
-runs that case on the real code. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
+runs that case on the real code. `WriteEarly`, a long value of an import that is written before the commit:
+`SuccessorOfHardeningCommitTest` runs it. Of `truncate`, `SessionCloses`: a session that closes under a reader. Of the flush, `GivePermitBack`: the writer learns the failure of the last flush at
 one of three places, and the recorded executions took the other two.
 
-Left out of the count: the steps of proposed repairs (`RecoverRecords`, `TruncAlign`,
-`TruncAlignForce`), which have no code, and `Finished`.
+Left out of the count: `Finished`, the end of a finite program.
 
 ## What the injected faults are
 
@@ -42,6 +42,8 @@ Left out of the count: the steps of proposed repairs (`RecoverRecords`, `TruncAl
 | `commit` | after an ordinary failure the same writer simply tries again | recovery stays due, and the retry runs it when it takes its next storage writer |
 | `commit` | a reopened store has a preallocated revisions file | a file that was cut stays short, and the next commit extends and forces it |
 | `commit` | a writer that closes writes nothing | its close forces both files |
+| `commit` | a recovery always forces the revisions file | it does not when the tail log is empty, which is so right after a truncation |
+| `flush` | a writer learns of a failed flush when it takes the permit | it asks at every insert, also while the flush still runs |
 | `truncate` | a commit leaves the caches alone | it reads its own difference and so fills them |
 
 ## How far the comparison reaches

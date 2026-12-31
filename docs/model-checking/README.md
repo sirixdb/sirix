@@ -14,19 +14,22 @@ counts only when a test of the product fails.
 
 ## Result
 
-Seven faults and the one that was known; all are on `main` (`266721b0`) too. Findings 2 and 6 and the known hang are
-repaired on this branch and their tests run by default ([below](#repaired)). The others are open.
+Nine faults and the one that was known. The first seven and the known one are on `main` (`266721b0`) too; findings 8
+and 9 were suspicions from reading, were confirmed later on this branch and not run on `main`. All are repaired on this branch, and every test that
+replays one runs in the default build.
 
 | | Finding | Harm | Requirement |
 |---|---|---|---|
 | 1 | A reader that is late for a truncation makes the next commit store removed records | acknowledged data lost, wrong answers, both silent | TXN-404, 302 |
-| 2, repaired | A second hardening takes an acknowledged revision back | acknowledged data lost, silent | TXN-703, 204 |
+| 2 | A second hardening takes an acknowledged revision back | acknowledged data lost, silent | TXN-703, 204 |
 | 3 | Process stop in a truncation, a commit, a power failure | resource cannot be opened | TXN-604 |
 | 4 | A failed force of the revisions file loses records | resource cannot be opened | TXN-705 |
 | 5 | A truncation with one whole beacon | resource cannot be opened, or a third history | TXN-604, 404 |
-| 6, repaired | A lost serializer thread keeps the writer for ever | no writer until the process ends | TXN-504 |
-| 7 | A parallel bulk import with automatic commits | always fails with an internal error | TXN-302 |
-| known, repaired | A background commit waits for ever for a lost thread | hang; the model finds it, and a second trigger | TXN-703 |
+| 6 | A lost serializer thread keeps the writer for ever | no writer until the process ends | TXN-504 |
+| 7 | A parallel bulk import with automatic commits | always failed with an internal error | TXN-302 |
+| 8 | Early overflow pages of the successor lie on a revision that is still hardened | the hardened revision cannot be read | TXN-703 |
+| 9 | A `revertTo` that fails half way leaves a writer that mixes two revisions | the next commit fails with an `AssertionError` | TXN-403 |
+| known | A background commit waits for ever for a lost thread | hang; the model finds it, and a second trigger | TXN-703 |
 
 ## Scenarios and states
 
@@ -37,7 +40,7 @@ repaired on this branch and their tests run by default ([below](#repaired)). The
 - `truncate`: Truncation and revert against readers and caches.
 
 `MC` is the code without the faults that break it, `MC_hunt_*` and `MC_live_*` look for one violation in the code before
-its repair, and `MC_repaired*` hold the repairs. For `pipeline` and `flush` those are the present code.
+its repair, and `MC_repaired*` are the present code, with every repair.
 
 | Configuration | Verdict | States generated | Distinct | Depth |
 |---|---|---|---|---|
@@ -89,48 +92,52 @@ for ever") is checked in `pipeline`, `flush`, `truncate` and `publication`.
 
 ## Repaired
 
-| | What the code does now | Tests | In the model |
+| | What the code does now | Tests | Taken out in |
 |---|---|---|---|
-| 2 | whoever hardens claims the background part first with a compare-and-set, once (`BackgroundCommit.claim`, [TXN-707](../../spec/TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time) clause 1) | `CommitThreadLossTest.aLateHardeningDoesNotTakeAnAcknowledgedRevisionBack` | `Claimed` |
-| known, both triggers | a call that waits claims a part that no thread has taken and runs it; it gives up on a thread that has ended or stands still (clauses 2 and 3) | `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`, `BackgroundCommitTest`, `BackgroundCommitFailureConformanceTest` | `Helped`, `CanStand`, `CanDieInside` |
-| 6 | the thread that writes the flush encodes every page that no serializer has taken, and gives up on one that stands still ([TXN-708](../../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)) | `CommitThreadLossTest.aDeadSerializerDoesNotKeepTheWriter`, `FlushSerializerLossTest` | `BoundedJoin`, `CanStand` |
+| 1 | a truncation refuses while a user reader is open above its target; no reader is admitted there until it ends; the resource gets a new cache identity, so that a page that is loaded late is stored where nobody looks ([TXN-404](../../spec/TXN-transactions-durability.md)) | `TruncationAgainstOpeningReaderTest`, `TruncateReaderFenceConformanceTest` | `truncate/MC_hunt_fence_off`, `truncate/MC_hunt_keys_off` |
+| 2 | whoever hardens claims the background part first with a compare-and-set, once (`BackgroundCommit.claim`, [TXN-707](../../spec/TXN-transactions-durability.md#txn-707--a-commit-in-the-background-ends-in-bounded-time) clause 1) | `CommitThreadLossTest.aLateHardeningDoesNotTakeAnAcknowledgedRevisionBack` | `pipeline/MC_hunt_start_fails*` |
+| 3, 5 | a truncation leaves the recovery marker before its first beacon and copies the one good beacon first (`writeTruncatedFrontier`) | `InterruptedTruncationFrontierTest` | `commit/MC_hunt_truncate_kill`, `commit/MC_hunt_truncate` |
+| 4 | a recovery writes every record that a tail log names again and forces them, before a beacon and before the resource accepts a commit (`rewriteUnprovenRecords`) | `RevisionRecordsAfterFailedForceTest`, `FailedRecoveryConformanceTest` | `commit/MC_hunt_failed_force` |
+| known, both triggers | a call that waits claims a part that no thread has taken and runs it; it gives up on a thread that has ended or stands still (clauses 2 and 3) | `CommitThreadLossTest.aCommitAfterAFailedSubmissionEnds`, `BackgroundCommitTest`, `BackgroundCommitFailureConformanceTest` | `pipeline/MC_live_*` |
+| 6 | the thread that writes the flush encodes every page that no serializer has taken, and gives up on one that stands still ([TXN-708](../../spec/TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread)) | `CommitThreadLossTest.aDeadSerializerDoesNotKeepTheWriter`, `FlushSerializerLossTest` | `flush/MC_live_serializer_dies` |
+| 7 | a bulk load holds the automatic commit back until its last record (`JsonNodeTrxImpl.runBulkLoad`, TXN-309) | `ParallelBulkImportAutoCommitTest` | `pipeline/MC_hunt_kept_handle` |
+| 8 | an early page stays in memory while the predecessor is hardened (`isPredecessorHardening`, asked once per revision) | `SuccessorOfHardeningCommitTest` | `pipeline/MC_hunt_early_pages` |
+| 9 | a `revertTo` that fails leaves a writer that can only be rolled back | `FailedRevertConformanceTest` | not modelled |
 
-The two models did not have a thread that is lost inside its work. That case was added, since the repairs give up
+A `revertTo` that copies removed content, the third suspicion, is the violation of `truncate/MC_hunt_revert`. Repair 1 closes
+it: `TruncationAgainstOpeningReaderTest.aRevertCopiesTheReissuedRevision`.
+
+What the repairs cost is counted in [cost](cost/README.md): reads and commits do no more than before.
+
+`pipeline` and `flush` did not have a thread that is lost inside its work. That case was added, since the repairs give up
 on such a thread: `MC_repaired_lost_inside*` and `MC_repaired_stands*` have no violation. Taking out the fence of a
 given-up hardening violates `GivenUpStaysAway`, and letting the close free the pages while a serializer is inside violates
-`FreedAfterWorkers`. The executions of the two models were recorded again on the repaired code, three of a thread that stands still among
-them; all 13 are explained.
+`FreedAfterWorkers`. The executions of all models were recorded again on the repaired code; all 51 are explained.
 
 ## What `truncateTo` does now
 
-For the repairs of findings 1, 3, 4 and 5. `NodeStorageEngineWriter.truncateTo(revision)`, with the commit lock held,
-after the pending flush has ended and the history was retired:
+`NodeStorageEngineWriter.truncateTo(revision)`, after the pending flush has ended and the history was retired:
 
-1. It refuses an unsupported backend and a target it cannot read. Nothing has changed.
+1. It refuses an unsupported backend, a target it cannot read, and a user reader that is open above the target. Nothing has
+   changed. From the last check on no reader opens a removed revision until the truncation ends.
 2. It publishes a fresh incarnation id, durably. The history is still the old one.
-3. It writes both beacons for the target with the ordinary protocol (`writeTruncatedFrontier`). If any part of that fails, the
-   history is in doubt: the resource is fenced until it is reopened, and the recovery marker is left. No marker exists
-   *before* the first beacon write, so a process that dies there leaves none (finding 3), and the two
-   beacon writes and what lies between them are unchanged (finding 5).
+3. It leaves the recovery marker, copies the one good beacon over the other if they differ, and writes both beacons for the
+   target with the ordinary protocol. If any part of that fails, the history is in doubt: the resource is fenced until it
+   is reopened, and the marker stays.
 4. When that write has returned, the truncation has happened. `endRemovedRevisions` then runs each of its steps whatever
-   became of the others: publish the head, forget the revision roots and index catalogues after the target, shorten the
-   files, clear the page caches of the resource, the record snapshot, spilled writes, durable read pages, path-class
-   records, decoded projections and page-skip marks, remove diff files, truncate the derived indexes.
-   `FileChannelWriter.truncateTo` forgets what it knows of removed revision records even if a file operation fails.
-5. A step that fails is logged and leaves the marker, so that the next admitted writer removes what is left; the call returns.
-   An `Error` still propagates, after all steps have run.
-
-Not changed: a reader that is open or being opened at a removed revision is neither refused nor waited for, so it can
-still fill the caches after step 4 (finding 1). The records of the revisions file are written as before (finding 4).
+   became of the others: publish the head, forget the index catalogues after the target, shorten the files, clear the page
+   caches, wait for a root that is still being loaded and remove it, start a new cache identity, clear the record snapshot, spilled writes,
+   durable read pages, path-class records, decoded projections and page-skip marks, remove diff files, truncate the derived indexes.
+5. If all steps ran, the marker is removed. A step that fails is logged and leaves it, so that the next admitted writer
+   removes what is left; the call returns. An `Error` still propagates, after all steps have run.
 
 ## Not covered
 
 - Two beacons torn by the same power failure, damaged bytes under an intact checksum, a device that ignores a force.
 - More than one failed operation in one history, and a tail log with more than two entries in the search. The
   recorded executions use the real 16.
-- Storage backends other than `FILE_CHANNEL` with the preallocated profile.
-- Overflow pages that the successor of an unhardened revision writes early (hypothesis H4), and a `revertTo` that fails
-  half way (H7).
+- Storage backends other than `FILE_CHANNEL` with the preallocated profile. Tests of the repairs run on `MEMORY_MAPPED` too.
+- A `revertTo` that fails half way (finding 9): tested, not modelled.
 - The index catalogue, difference files, post-commit hooks and the derived indexes; removal, rename and
   replacement of a resource; history pruning.
 - Traces of a thread that dies inside its work. The models have the case; on the code side it is tested by
@@ -138,18 +145,22 @@ still fill the caches after step 4 (finding 1). The records of the revisions fil
 
 ## Decisions
 
-- **The tests of the findings are off by default** (`SIRIX_OPEN_FAULTS=true` runs them, and they fail as plain
-  tests of the requirement). The price: no lane runs them, the specification trace shows them as not run, and a repair
-  has to remove the annotation. The other way is that of `FailedTruncationConformanceTest.OPEN_FAULT_TXN_404`:
-  a test in the default lane that asserts the wrong behaviour and turns red when it is repaired. Its price is a green test that
-  states the opposite of the specification.
 - **Two beacons torn at once are excluded.** The price: a device that tears two sectors in one power failure
   is not covered by any result here.
-- **Finding 1 is reported although TXN-404 names the missing fence of readers.** The gap says that readers are
-  not refused; it does not say that the store then keeps wrong content. The other way would be a line in the gap.
-- **No lesson, postmortem or changelog entry for an open finding.** They belong to each repair, which knows the cause it removed.
+- **A truncation refuses open readers above its target.** The other way is to wait for them; its price is that a reader
+  that is never closed blocks the truncation for ever.
+- **The marker's directory entry is not forced in a truncation.** A power failure may lose it. That is safe, because then the forced beacons
+  decide. Forcing it would cost a truncation one more sync.
+- **An early page waits in memory while the predecessor is hardened** (finding 8). The price is that memory, for as long as
+  the sync runs. The other way, to wait for the sync, would make the writer stand still.
+- **A bulk load does not commit in between** (finding 7), also with `KEEP_OPEN_ASYNC_COMMIT`. The price: a load is one revision, and
+  its uncommitted pages stay until the end. The other way is to refuse the combination.
+- **A failed bulk load or `revertTo` leaves a writer that can only be rolled back.** The other way, to undo the half step in
+  memory, needs a copy of the state before every such call.
+- **Recovery forces the records once more** (finding 4), only if the frontier is unsettled. The other way is to
+  remember on disk which records were forced; that would be a new byte.
 - **The faulty configurations stay** (`MC_hunt_start_fails*`, `MC_live_*`). They show that the models still find the
-  repaired faults. The price: they describe code that no longer exists.
+  repaired faults, each with its repair taken out. The price: they describe code that no longer exists.
 
 ## Run it again
 
@@ -157,11 +168,8 @@ The tools are `tla2tools.jar` and `CommunityModules-deps.jar`, for example from 
 Specular 1.7.1, in the directory `TLA2TOOLS`.
 
 ```bash
-docs/model-checking/harness/check-models.sh           # all models, a few minutes, at most 6 GB
+docs/model-checking/harness/check-models.sh           # all models, about ten minutes, at most 6 GB
 docs/model-checking/harness/check-traces.sh           # the recorded executions
 
 SIRIX_MODEL_TRACES="$(mktemp -d)" ./gradlew :sirix-core:test --tests '*ModelTraceTest'
-SIRIX_OPEN_FAULTS=true ./gradlew :sirix-core:test --tests '*TruncationAgainstOpeningReaderTest' \
-  --tests '*InterruptedTruncationFrontierTest' \
-  --tests '*RevisionRecordsAfterFailedForceTest' --tests '*ParallelBulkImportAutoCommitTest'
 ```

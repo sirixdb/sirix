@@ -93,6 +93,9 @@ final class TruncateModelTraceTest {
   /** Where the first reader stops: "root" or "page". */
   private volatile String pauseAt = "";
 
+  /** A truncation waits for a root that is being loaded, so the reader has to go on inside of it. */
+  private volatile boolean goOnAtTheBeacons;
+
   private Database<JsonResourceSession> database;
 
   private JsonResourceSession session;
@@ -197,13 +200,20 @@ final class TruncateModelTraceTest {
     commits(2);
     evict();
     pauseAt = at;
+    final CountDownLatch removed = new CountDownLatch(1);
+    goOnAtTheBeacons = at.equals("root");
     final CompletableFuture<Void> late = CompletableFuture.runAsync(() -> {
       openNow("r1", 2);
+      if (at.equals("root")) {
+        // Its answer must not fall between the cut of the files and the event that reports the cut.
+        await(removed);
+      }
       answerNow("r1");
       closeNow("r1");
     }, thread("r1"));
     assertTrue(paused.await(20, TimeUnit.SECONDS), "the reader stops");
     final boolean done = truncate(1);
+    removed.countDown();
     goOn.countDown();
     late.get(20, TimeUnit.SECONDS);
     if (!done) {
@@ -214,6 +224,14 @@ final class TruncateModelTraceTest {
     answer("r2");
     close("r2");
     ModelTrace.write("truncate", "paused-" + at, events);
+  }
+
+  private static void await(final CountDownLatch latch) {
+    try {
+      assertTrue(latch.await(20, TimeUnit.SECONDS), "the truncation ends");
+    } catch (final InterruptedException interrupted) {
+      throw new IllegalStateException(interrupted);
+    }
   }
 
   // ---- the program
@@ -357,6 +375,9 @@ final class TruncateModelTraceTest {
   private Object writer(final Method method, final Object[] arguments, final Object result) {
     if (truncating && method.getName().equals("writeUberPageReference")) {
       emit("TruncBeacons", "writer", 0);
+      if (goOnAtTheBeacons) {
+        goOn.countDown();
+      }
     } else if (truncating && method.getName().equals("truncateTo")) {
       emit("TruncCut", "writer", 0);
     }

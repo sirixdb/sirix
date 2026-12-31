@@ -137,7 +137,7 @@ tests = ["io.sirix.page.LastRevertRevisionEntryTest", "io.sirix.page.ReservedEnc
 
 [[association]]
 class = "io.sirix.io.AbstractReader"
-tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.io.ChunkedRegionReadTest"]
+tests = ["io.sirix.access.InterruptedFirstCommitRecoveryStoreFeaturesTest", "io.sirix.page.OlderFragmentChecksumsWireTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.io.ChunkedRegionReadTest", "io.sirix.access.trx.node.TruncationAgainstOpeningReaderTest"]
 
 [[association]]
 class = "io.sirix.access.InMemoryResources"
@@ -348,7 +348,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.Directory
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.HeldRecordReadTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.format.FragmentReplacementTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest"]
+tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.HeldRecordReadTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.format.FragmentReplacementTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.node.TruncationAgainstOpeningReaderTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
@@ -683,7 +683,7 @@ tests = ["io.sirix.access.DescendantCountSettingConformanceTest", "io.sirix.acce
 
 [[association]]
 class = "io.sirix.access.trx.node.json.BulkJsonTreeAssembler"
-tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.BulkAssemblyEquivalenceOracleTest"]
+tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.BulkAssemblyEquivalenceOracleTest", "io.sirix.access.trx.node.json.ParallelBulkImportAutoCommitTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.BulkRecordSink"
@@ -703,7 +703,7 @@ tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.access.trx.node.json.ParallelBulkJsonImporter"
-tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest"]
+tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.ParallelBulkImportAutoCommitTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.WorkerPageBuilder"
@@ -1638,3 +1638,8 @@ tests = ["io.sirix.access.trx.page.BoundedParallelPassTest"]
 [[association]]
 class = "io.sirix.query.node.XmlDBNode"
 tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNodeReplacementCopyTest"]
+
+# TXN-404: path classes are kept under the cache identity.
+[[association]]
+class = "io.sirix.index.path.json.JsonPCRCollector"
+tests = ["io.sirix.access.trx.node.TruncationAgainstOpeningReaderTest"]

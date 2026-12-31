@@ -114,8 +114,12 @@ RecoverRecord ==
         /\ mem' = [mem EXCEPT !.rw = r + 1]
   /\ UNCHANGED <<pc, disk, marker, op, head, hist, doubt, counters>>
 RecoverRecordsForce ==
-  /\ pc = "rRecords" /\ Unproven = {} /\ ForceRevs(cache, dirty.rc) /\ Go("rOther")
+  /\ pc = "rRecords" /\ Unproven = {} /\ mem.rw > 0 /\ ForceRevs(cache, dirty.rc) /\ Go("rOther")
   /\ UNCHANGED <<marker, mem, op, head, hist, doubt, counters>>
+\* A truncation leaves no tail log. It forced the records before its beacons, so nothing is forced here.
+RecoverNoRecords ==
+  /\ pc = "rRecords" /\ Unproven = {} /\ mem.rw = 0 /\ Go("rOther")
+  /\ UNCHANGED <<cache, disk, dirty, marker, mem, op, head, hist, doubt, counters>>
 
 Other(s) == IF s = "P" THEN "S" ELSE "P"
 CopySlot(c, from, to) ==
@@ -366,7 +370,7 @@ ForceFails ==
   /\ UNCHANGED <<cache, mem, op, head, hist, nAtt, nCrash, nTrunc>>
 Evicts == LET e == mem.ring[rev % RingCap][1] IN e >= 0 /\ e # rev /\ mem.hd < e
 RevForceFails ==
-  /\ pc \in RevForcePcs \/ (pc = "cStage" /\ Evicts) \/ (pc = "rRecords" /\ Unproven = {})
+  /\ pc \in RevForcePcs \/ (pc = "cStage" /\ Evicts) \/ (pc = "rRecords" /\ Unproven = {} /\ mem.rw > 0)
   /\ nFail < MaxFail /\ nFail' = nFail + 1
   /\ \/ UNCHANGED dirty
      \/ dirty' = [dirty EXCEPT !.rc = {}]
@@ -427,7 +431,7 @@ Open ==
 
 Next ==
   \/ RecoverStart \/ RecoverOther \/ RecoverOtherForce \/ RecoverSource \/ RecoverSourceForce
-  \/ RecoverRecord \/ RecoverRecordsForce \/ RecoverCutData \/ RecoverCutRevs \/ Admit
+  \/ RecoverRecord \/ RecoverRecordsForce \/ RecoverNoRecords \/ RecoverCutData \/ RecoverCutRevs \/ Admit
   \/ Begin \/ Frontier \/ Align \/ AlignForce \/ EarlyPages \/ Pages \/ Extend \/ WriteRecord \/ RingInit \/ Stage
   \/ RingToSlots \/ ShadowForce \/ Barrier \/ Secondary \/ Primary \/ Acknowledge \/ Cleanup
   \/ EndWithoutCommit \/ CloseForcesData \/ CloseForcesRevs

@@ -15,6 +15,11 @@ The [README](README.md) has the results. Verdicts are those of TLC on the versio
 | `pipeline` | a waiting call may run the part in a trace; a failed hardening may be visible before its event | executions of the repaired code | explained |
 | `pipeline` | in a trace the pool drops a task whose part the writer has taken over; no code reports that step | the execution `stands-before` | all 13 executions of `pipeline` and `flush` explained |
 | `flush` | the coordinator may claim the task although the submission failed | reading `cancelEnqueuedAsyncSnapshotWrite` | none |
+| `commit` | recovery writes the records of the ring again and forces them before a beacon; a truncation leaves the marker and copies the good beacon first | repairs of findings 3, 4 and 5 | no violation; taking one out brings its finding back |
+| `commit` | recovery with an empty ring forces no record | executions of the repaired code: a truncation leaves no ring | none; the model had been too kind |
+| `truncate` | admission, registration and refusal are separate steps; the cache identity is part of the keys; one truncation in `MC_repaired`, two in `MC_repaired_wide`, progress in a run of its own | repair of finding 1 | no violation; without the fence or without the identity, one |
+| `pipeline` | pages that a writer writes before its commit (`EarlyPages`, `EarlyWaits`) | hypothesis H4 | found finding 8 |
+| `flush` | a writer learns of a failed flush at its next insert, before the permit is back | the execution `write-fails`, recorded again | none |
 
-Configurations: `MC` is the present code without the faults that break it; `MC_hunt_*` and `MC_live_*`
-each look for one violation; `MC_repaired*` hold the proposed repairs and have to be free of violations.
+Configurations: `MC` is the code without the faults that break it; `MC_hunt_*` and `MC_live_*`
+each look for one violation, with the repair taken out; `MC_repaired*` are the present code and have to be free of violations.
