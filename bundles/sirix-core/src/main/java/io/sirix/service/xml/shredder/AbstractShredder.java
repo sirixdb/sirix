@@ -46,17 +46,29 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
   }
 
+  /**
+   * Where the next node goes, relative to the cursor. The first node of the import takes the position
+   * the import was asked for, whatever its kind; every other one follows its left sibling or opens
+   * its parent.
+   */
+  private InsertPosition nextPosition() {
+    if (parents.topLong() != Fixed.NULL_NODE_KEY.getStandardProperty()) {
+      return InsertPosition.AS_RIGHT_SIBLING;
+    }
+    final InsertPosition position = insertLocation;
+    insertLocation = InsertPosition.AS_FIRST_CHILD;
+    return position;
+  }
+
   @Override
   public void processComment(final String commentValue) throws SirixException {
     final String value = requireNonNull(commentValue);
     if (!value.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertCommentAsFirstChild(value).getNodeKey();
-      } else {
-        key = wtx.insertCommentAsRightSibling(value).getNodeKey();
-      }
+      final long key = switch (nextPosition()) {
+        case AS_RIGHT_SIBLING -> wtx.insertCommentAsRightSibling(value).getNodeKey();
+        case AS_LEFT_SIBLING -> wtx.insertCommentAsLeftSibling(value).getNodeKey();
+        default -> wtx.insertCommentAsFirstChild(value).getNodeKey();
+      };
 
       parents.popLong();
       parents.push(key);
@@ -69,13 +81,11 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
     final String target = requireNonNull(processingTarget);
 
     if (!target.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertPIAsFirstChild(target, content).getNodeKey();
-      } else {
-        key = wtx.insertPIAsRightSibling(target, content).getNodeKey();
-      }
+      final long key = switch (nextPosition()) {
+        case AS_RIGHT_SIBLING -> wtx.insertPIAsRightSibling(target, content).getNodeKey();
+        case AS_LEFT_SIBLING -> wtx.insertPIAsLeftSibling(target, content).getNodeKey();
+        default -> wtx.insertPIAsFirstChild(target, content).getNodeKey();
+      };
 
       parents.popLong();
       parents.push(key);
@@ -86,13 +96,11 @@ public abstract class AbstractShredder implements Shredder<String, QNm> {
   public void processText(final String textValue) throws SirixException {
     final String text = requireNonNull(textValue);
     if (!text.isEmpty()) {
-      final long key;
-
-      if (parents.topLong() == Fixed.NULL_NODE_KEY.getStandardProperty()) {
-        key = wtx.insertTextAsFirstChild(text).getNodeKey();
-      } else {
-        key = wtx.insertTextAsRightSibling(text).getNodeKey();
-      }
+      final long key = switch (nextPosition()) {
+        case AS_RIGHT_SIBLING -> wtx.insertTextAsRightSibling(text).getNodeKey();
+        case AS_LEFT_SIBLING -> wtx.insertTextAsLeftSibling(text).getNodeKey();
+        default -> wtx.insertTextAsFirstChild(text).getNodeKey();
+      };
 
       parents.popLong();
       parents.push(key);
