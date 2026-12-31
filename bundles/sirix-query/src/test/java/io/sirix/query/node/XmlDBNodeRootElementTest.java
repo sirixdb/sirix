@@ -8,7 +8,6 @@ import io.brackit.query.jdm.Kind;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
-import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -16,6 +15,7 @@ import io.sirix.exception.SirixUsageException;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.spec.Verifies;
+import io.sirix.service.xml.serialize.XmlSerializer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,8 +24,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.InOrder;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,13 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.inOrder;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 /**
  * JAPI-304 for the node API of the query module: no call makes a second root element, whether it
@@ -251,44 +247,59 @@ final class XmlDBNodeRootElementTest {
     assertEquals("<r><a><s/></a></r>", document());
   }
 
-  /** Clause 5 when the call fails before its first change. */
   @Test
   void aWriterThatCannotShowTheRevisionOfTheNodeIsReleased() {
-    final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class);
-    final XmlResourceSession resource = mock(XmlResourceSession.class);
-    final XmlNodeTrx writer = mock(XmlNodeTrx.class);
-    final SirixUsageException cause = new SirixUsageException("no such revision");
-    when(reader.getResourceSession()).thenReturn(resource);
-    when(resource.getResourceConfig()).thenReturn(ResourceConfiguration.newBuilder("r").build());
-    when(reader.getRevisionNumber()).thenReturn(1);
-    when(reader.moveTo(anyLong())).thenReturn(true);
-    when(resource.getMostRecentRevisionNumber()).thenReturn(2);
-    when(resource.beginNodeTrx()).thenReturn(writer);
-    when(writer.revertTo(1)).thenThrow(cause);
-    final XmlDBNode node = new XmlDBNode(reader, mock(XmlDBCollection.class));
-    assertSame(cause, assertThrows(SirixUsageException.class, () -> node.append(Kind.ELEMENT, NAME, null)));
-    final InOrder order = inOrder(writer);
-    order.verify(writer).rollback();
-    order.verify(writer).close();
+    storeWithNeighbours();
+    final XmlResourceSession resource = session();
+    try (final XmlNodeReadOnlyTrx reader = resource.beginNodeReadOnlyTrx()) {
+      final XmlNodeReadOnlyTrx unavailableRevision = spy(reader);
+      doReturn(-1).when(unavailableRevision).getRevisionNumber();
+      final XmlDBNode node = new XmlDBNode(unavailableRevision, store.lookup("db"));
+      assertThrows(IllegalArgumentException.class, () -> node.append(Kind.ELEMENT, NAME, null));
+      assertFalse(resource.hasRunningNodeWriteTrx(), "a refused acquisition leaves the resource writable");
+      try (final XmlNodeTrx writer = resource.beginNodeTrx()) {
+        assertTrue(writer.moveToFirstChild());
+        writer.insertCommentAsLeftSibling("after refusal");
+        writer.commit();
+      }
+    }
+    assertEquals("<!--after refusal--><!--c--><r><a/></r><?q y?>", serializedDocument());
+    reopenStore();
+    assertEquals("<!--after refusal--><!--c--><r><a/></r><?q y?>", serializedDocument());
   }
 
-  /** Only a node of an older revision takes the document back to it. */
   @Test
-  void aCallOnTheNewestRevisionRevertsNothing() {
-    final XmlNodeReadOnlyTrx reader = mock(XmlNodeReadOnlyTrx.class);
-    final XmlResourceSession resource = mock(XmlResourceSession.class);
-    final XmlNodeTrx writer = mock(XmlNodeTrx.class);
-    when(reader.getResourceSession()).thenReturn(resource);
-    when(resource.getResourceConfig()).thenReturn(ResourceConfiguration.newBuilder("r").build());
-    when(reader.getRevisionNumber()).thenReturn(2);
-    when(reader.moveTo(anyLong())).thenReturn(true);
-    when(resource.getMostRecentRevisionNumber()).thenReturn(2);
-    when(resource.beginNodeTrx()).thenReturn(writer);
-    when(writer.getResourceSession()).thenReturn(resource);
-    when(writer.moveTo(anyLong())).thenReturn(true);
-    new XmlDBNode(reader, mock(XmlDBCollection.class)).append(Kind.ELEMENT, NAME, null);
-    verify(writer).insertElementAsFirstChild(NAME);
-    verify(writer, never()).revertTo(anyInt());
+  void aCallOnTheNewestRevisionPreservesItsContents() {
+    storeWithNeighbours();
+    try (final XmlNodeTrx writer = session().beginNodeTrx()) {
+      assertTrue(writer.moveToFirstChild());
+      assertTrue(writer.moveToRightSibling());
+      assertTrue(writer.moveToFirstChild());
+      writer.insertElementAsRightSibling(new QNm("late"));
+      writer.commit();
+    }
+    final XmlDBNode root = rootElement(store.lookup("db").getDocument("r"));
+    final XmlDBNode inserted = root.getFirstChild().append(Kind.ELEMENT, NAME, null);
+    try (final XmlNodeTrx writer = (XmlNodeTrx) inserted.getTrx()) {
+      writer.commit();
+    }
+    assertEquals("<!--c--><r><a><s/></a><late/></r><?q y?>", serializedDocument());
+    reopenStore();
+    assertEquals("<!--c--><r><a><s/></a><late/></r><?q y?>", serializedDocument());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aCommittedRootlessDocumentSerializesItsContents(final boolean neighbours) {
+    if (neighbours) {
+      storeWithNeighbours();
+    } else {
+      update("xn:store('db','r',<r/>)");
+    }
+    update("delete node " + DOC + "/r");
+    assertEquals(neighbours ? "<!--c--><?q y?>" : "", serializedDocument());
+    reopenStore();
+    assertEquals(neighbours ? "<!--c--><?q y?>" : "", serializedDocument());
   }
 
   /** Clause 5 for a node that cannot be stored where the call puts it. */
@@ -454,6 +465,19 @@ final class XmlDBNodeRootElementTest {
     try (final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store)) {
       new Query(chain, query).execute(context);
     }
+  }
+
+  private void reopenStore() {
+    chain.close();
+    store.close();
+    store = BasicXmlDBStore.newBuilder().location(directory).build();
+    chain = SirixCompileChain.createWithNodeStore(store);
+  }
+
+  private String serializedDocument() {
+    final ByteArrayOutputStream output = new ByteArrayOutputStream();
+    XmlSerializer.newBuilder(session(), output, mostRecentRevision()).build().call();
+    return output.toString(StandardCharsets.UTF_8);
   }
 
   private String document() {

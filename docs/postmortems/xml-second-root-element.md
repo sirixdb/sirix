@@ -94,6 +94,25 @@ added a second document to an existing resource and expected success, and `Attri
 inserted a second root element by itself. The cursor after a removal was tested only for nodes that
 the transaction had not changed.
 
+The first revision-acquisition tests checked only mocked calls, so they could not detect lost
+contents or a writer retained by a real resource. `XmlDBNodeRootElementTest` now checks literal
+serialized documents before and after reopening the store, and commits an edit with a real writer
+after a refused acquisition. Only the reader's revision number is substituted to exercise an
+unavailable revision; acquisition, refusal, cleanup and the next writer use the real engine.
+Committed rootless documents are also serialized through `XmlSerializer`.
+
+Review counterfactual checks on 2026-12-31 used the two replacement tests independently.
+Reverting the newest reader's edit target to the preceding revision made
+`aCallOnTheNewestRevisionPreservesItsContents` fail: the expected document was
+`<!--c--><r><a><s/></a><late/></r><?q y?>`, but the committed document lacked `<late/>`.
+Skipping `release` in the acquisition failure handler made
+`aWriterThatCannotShowTheRevisionOfTheNodeIsReleased` fail because the real session still
+had a running writer. Each Gradle run exited 1. Both deliberate changes were restored;
+the complete `XmlDBNodeRootElementTest` class passed with unchanged product code.
+The focused command was `./gradlew :sirix-query:test --tests
+io.sirix.query.node.XmlDBNodeRootElementTest`; unrelated allocation, translator-threshold
+and generic temporal-reader dependency test tasks were excluded from the final runs.
+
 - **Regression test:** `XmlSingleRootElementTest`, `FMSERootElementTest`, `XmlRemoveCursorTest`,
   `XmlRootElementGuardBudgetTest` and `XmlDBNodeRootElementTest`, for example
   `./gradlew :sirix-core:test --tests 'io.sirix.access.node.xml.XmlSingleRootElementTest'`. On
