@@ -46,16 +46,16 @@ import java.util.function.Consumer;
 import java.util.function.LongFunction;
 
 /**
- * Walks a JSON resource's current revision and materialises one row per record (= node whose
- * pathNodeKey matches the projection's root path) into {@link ProjectionIndexRowGroupPage}s.
- * Completed leaves are delivered to the internal synchronous sink in append order so the caller can
- * stream them into the HOT backing tree without holding more than one leaf in memory. The public
- * {@code Consumer<byte[]>} surface is preserved by a serialising adapter; internal persistence
- * paths borrow the live page and encode detached column segments directly. Stable record keys need
- * not be monotone in document traversal order. The builder greedily keeps every key greater than
- * the last routing-backbone key on that backbone and marks every inversion as a sparse order
- * exception. Exception rows stay in document order and receive exact persistent locators when their
- * bounded row group is emitted.
+ * Walks a JSON resource's current revision and materialises records into
+ * {@link ProjectionIndexRowGroupPage}s. Row membership follows TXN-913 in
+ * {@code spec/TXN-transactions-durability.md}. Completed leaves are delivered to the internal
+ * synchronous sink in append order so the caller can stream them into the HOT backing tree without
+ * holding more than one leaf in memory. The public {@code Consumer<byte[]>} surface is preserved by
+ * a serialising adapter; internal persistence paths borrow the live page and encode detached column
+ * segments directly. Stable record keys need not be monotone in document traversal order. The
+ * builder greedily keeps every key greater than the last routing-backbone key on that backbone and
+ * marks every inversion as a sparse order exception. Exception rows stay in document order and
+ * receive exact persistent locators when their bounded row group is emitted.
  *
  * <h2>Traversal shape</h2> The builder is driven directly rather than via the node-visitor pattern
  * CAS/PATH/NAME indexes use — projection extraction needs to look at each matching record's
@@ -1345,8 +1345,8 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * Walk the resource from the document root, materialising one projection row per node whose
-   * pathNodeKey is a projection-root PCR. Flushes any partially-filled trailing leaf on completion.
+   * Walk the resource from the document root using the row membership contract documented on this
+   * class. Flushes any partially-filled trailing leaf on completion.
    */
   public void build(final JsonNodeReadOnlyTrx rtx) {
     if (streaming) {
@@ -1784,9 +1784,8 @@ public final class ProjectionIndexBuilder {
   }
 
   /**
-   * True when the current rtx position is a record root under this projection. Matches by pathNodeKey
-   * so the check is O(1) — no path walk — and correctly handles both OBJECT- and ARRAY-rooted records
-   * (any kind whose pathNodeKey matches the declared root counts).
+   * Tests for a root-path PCR match in O(1), without a path walk. The caller must still distinguish
+   * array containers from records and reject non-array matches for array-element roots.
    */
   private boolean isRecordRoot(final JsonNodeReadOnlyTrx rtx) {
     if (rtx.isDocumentRoot())

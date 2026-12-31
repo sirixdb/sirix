@@ -34,13 +34,10 @@ for exact row lookup and positional updates, and the storage-design notes in thi
 
 ## Array record membership
 
-For a JSON array-element root such as `/[]`, each direct element of a matching array
-contributes one row, in document order. Scalars, nulls and nested arrays contribute rows
-with no declared fields present. Descendants of a direct element never contribute additional
-rows. Array-valued fields within an object remain present fields subject to the column's
-representability rules. A root with no matching array can be created as an empty projection.
-The revision-by-revision maintenance requirement is
-[TXN-913](../spec/TXN-transactions-durability.md#txn-913--json-array-projection-membership-and-maintenance).
+JSON array-element roots such as `/[]` project arrays of records. The row membership,
+field presence for other element kinds, and revision maintenance contract is
+[TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance).
+A root with no matching array can be created as an empty projection.
 
 Queries whose semantics cannot be established from the maintained rows use the document.
 If maintenance marks a projection unavailable, rebuild it by calling

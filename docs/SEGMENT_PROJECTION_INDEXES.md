@@ -125,7 +125,7 @@ A projection index is an `IndexDef` of type `IndexType.PROJECTION` (id 10, `core
 with (`core/index/IndexDef.java#IndexDef`):
 
 - a **record-set root path**, with [array membership rules](PROJECTION_INDEXES.md#array-record-membership);
-- ordered **field paths** relative to that root, and index-aligned **field types**; the field order is
+- ordered **field paths** absolute from the document root, and index-aligned **field types**; the field order is
   the column order;
 - an optional **`ProjectionSortedSpec`**: an ordered, distinct, nonnegative list of **key columns** and
   nothing else — "in the manner of a table's `ORDER BY` key". **Every** projected record is kept in the
