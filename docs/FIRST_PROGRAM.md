@@ -119,6 +119,10 @@ Two things, and nothing else:
 
 ## Good to know
 
+- **White space between XML elements is content.** Versions after 1.0.0-beta7 keep it, so in an indented
+  document the first child of an element is often a line break. Look for the element you want, or load
+  without such texts: `XmlShredder.dropWhitespaceOnlyText(reader)`. [What is kept](XML_FIDELITY.md) has
+  the whole list.
 - **Version 1.0 cannot erase data from old revisions.** Deleting a value creates a new revision without
   it; the old revisions keep it. To remove it from disk you have to drop or replace the whole resource, and
   its history goes with it. If you store personal data, read
