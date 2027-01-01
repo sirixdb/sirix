@@ -167,7 +167,7 @@ final class HeldWriterUpdateTest {
       writer.insertCommentAsRightSibling("held");
       run("insert nodes <n/> as last into xn:doc('x','r',1)/r");
     }
-    assertEquals("<r><a/><!-- held --><b xmlns=\"\"/><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
+    assertEquals("<r><a/><!--held--><b xmlns=\"\"/><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
   }
 
   @ParameterizedTest
