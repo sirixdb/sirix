@@ -2644,10 +2644,10 @@ class = "io.sirix.index.hot.NodeReferencesSerializer$ChunkAccumulator"
 method = "addChunkFromSlot"
 descriptor = "(Lio/sirix/index/hot/page/HOTLeafPage;JJLio/sirix/index/hot/reader/HOTTrieReader;)Z"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
-indexes = [38]
+indexes = [63]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "d17c7f6026ff01ac208a253d649c283bd3cfa4ac"
+checked_at = "804270ab6a9196ed65046c826a2d728bddf3f255"
 justification = """The comparisons differ only when a payload is exactly as long as the whole slot region. A payload
 lies behind its key length, key and value length inside that region and its length is a u16
 (FMT-210), so no stored or written leaf has such a slot. On a torn read both programs raise a
@@ -4184,3 +4184,30 @@ justification = """The two differ only for field 0. The four callers ask for the
 and the path number of a kind; NodeFieldLayout puts the parent key at index 0 of every kind and names
 each of the four either at a higher index or as -1. So field 0 never comes here and both methods give
 the same place for every template. It runs once for each template of a page."""
+
+# Packed gaps (FMT-269) and the keys of live names (FMT-270).
+[[mutant]]
+class = "io.sirix.index.name.LiveNameKeys$Cursor"
+method = "next"
+descriptor = "()Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [126]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "804270ab6a9196ed65046c826a2d728bddf3f255"
+justification = """The two differ only where gap | key is 0, so where the gap is 0. A gap is the least gap of its
+block plus a number that is not negative, and block() refuses a least gap of 0 (FMT-270), so no gap is 0."""
+
+[[mutant]]
+class = "io.sirix.index.hot.PackedGaps"
+method = "join"
+descriptor = "([BIIIII)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [135]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "804270ab6a9196ed65046c826a2d728bddf3f255"
+justification = """Same result; differs only at a single boundary input by at most one extra constant-time step. The single input is a loop
+position that is exactly the end of the shortened block: the mutant shifts one more word, which lies behind
+that end. There the array has free bytes only (splice asks for sixteen of them), and the next block or the
+move of all blocks writes over them before anything reads them."""

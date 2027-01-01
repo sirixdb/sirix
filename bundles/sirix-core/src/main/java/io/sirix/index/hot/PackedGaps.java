@@ -56,8 +56,6 @@ public final class PackedGaps {
   private static final long[] EVEN_ONES = new long[Short.SIZE + 1];
   /** For each width the fields of a word, by their lowest bit. */
   private static final long[] FIELD_ONES = new long[Short.SIZE + 1];
-  /** Widths from here on have room for the sum of a word in two fields. */
-  private static final int WIDE = 4;
 
   static {
     for (int width = 1; width <= Short.SIZE; width++) {
@@ -668,22 +666,25 @@ public final class PackedGaps {
     final int mask = (1 << width) - 1;
     final int lastWord = end - Long.BYTES;
     final int inWord = WORD_BITS / width;
-    for (int index = 0, bit = 0; index < gaps; index += inWord, bit += inWord * width) {
+    for (int left = gaps, bit = 0; left != 0;) {
       final long word = word(list, bits, bit, lastWord);
-      final int here = Math.min(inWord, gaps - index);
+      final int here = Math.min(inWord, left);
       // All gaps of a word at once: only the word that goes past the key is looked at gap by gap.
       final int sum = least * here + sum(word & (1L << here * width) - 1, width);
       if (at + sum >= key) {
         return reaches(word, at, key, least, width, mask);
       }
       at += sum;
+      left -= here;
+      bit += here * width;
     }
     return false;
   }
 
   /** The sum of the fields of a word, which has nothing behind them. */
   private static int sum(final long word, final int width) {
-    if (width >= WIDE) {
+    // From a width of 4 on two fields have room for the sum of a word.
+    if (width >>> 2 != 0) {
       // Each field is added to its neighbour, and the product has the sum of all pairs in the place of the last one.
       final long pairs = (word & EVEN_FIELDS[width]) + (word >>> width & EVEN_FIELDS[width]);
       final long ones = EVEN_ONES[width];
@@ -992,10 +993,12 @@ public final class PackedGaps {
     final int bits = block + 2 + gapBytes(least);
     final int inWord = WORD_BITS / width;
     int last = first + least * gaps;
-    for (int index = 0; index < gaps; index += inWord) {
-      final int bit = index * width;
-      last += sum((long) LONG.get(target, bits + (bit >>> 3)) >>> (bit & 7)
-          & (1L << Math.min(inWord, gaps - index) * width) - 1, width);
+    int bit = 0;
+    for (int left = gaps; left != 0;) {
+      final int here = Math.min(inWord, left);
+      last += sum((long) LONG.get(target, bits + (bit >>> 3)) >>> (bit & 7) & (1L << here * width) - 1, width);
+      left -= here;
+      bit += here * width;
     }
     return last;
   }
