@@ -2947,7 +2947,14 @@ final class XmlNodeTrxImpl extends
   }
 
   private boolean conflictsWithCurrentBinding(final QNm name) {
-    return samePrefix(name.getPrefix()) && !name.getNamespaceURI().equals(getNamespaceURI());
+    if (!samePrefix(name.getPrefix())) {
+      return false;
+    }
+    // An element without a namespace has no URI, and the declaration xmlns="" on it an empty one.
+    final String boundTo = getNamespaceURI();
+    return boundTo == null
+        ? !name.getNamespaceURI().isEmpty()
+        : !name.getNamespaceURI().equals(boundTo);
   }
 
   /**
