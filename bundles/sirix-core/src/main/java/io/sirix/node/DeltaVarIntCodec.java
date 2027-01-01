@@ -755,8 +755,9 @@ public final class DeltaVarIntCodec {
       return 1;
     }
     // Pack the varint bytes little-endian into a long and emit with the MINIMAL number of exact-
-    // width little-endian unaligned stores ({8,4,2,1} decomposition) — never a byte more than the varint needs,
-    // so nothing beyond the encoding is touched and page-edge bounds behave exactly as before.
+    // width little-endian unaligned stores ({8,4,2,1} decomposition) — never a byte more than the
+    // varint needs, so nothing beyond the encoding is touched and page-edge bounds behave exactly as
+    // before.
     // The historical per-byte writes paid VarHandle offset computation and alignment checking per
     // byte, measured at ~11% of bulk-load fill time; the byte SEQUENCE on disk is unchanged.
     long packed = 0;

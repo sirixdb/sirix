@@ -34,11 +34,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * The image builder compiles {@code segment.get(layout, offset)} to a plain load only when the
- * layout is a constant while it parses the method. The layouts of the JDK are, and so are the static
- * finals of a class initialized at build time. A layout that a class derives for itself, and a copy
- * of a constant layout in a class that is initialized at run time, are not: each access then goes
- * through the generic method-handle path, at about 800 instructions instead of two. HotSpot compiles
- * every form to the same code, so no JVM test notices.
+ * layout is a constant while it parses the method. The layouts of the JDK are, and so are the
+ * static finals of a class initialized at build time. A layout that a class derives for itself, and
+ * a copy of a constant layout in a class that is initialized at run time, are not: each access then
+ * goes through the generic method-handle path, at about 800 instructions instead of two. HotSpot
+ * compiles every form to the same code, so no JVM test notices.
  */
 final class SegmentLayoutHoldersTest {
 
@@ -53,20 +53,25 @@ final class SegmentLayoutHoldersTest {
     final Set<String> configured = classesInitializedAtBuildTime();
     assertTrue(configured.contains(LE.class.getName()), LE.class.getName() + " is not listed: " + configured);
 
-    // Build-time initialization fixes the static state in the image, so only immutable values belong there.
+    // Build-time initialization fixes the static state in the image, so only immutable values belong
+    // there.
     int layouts = 0;
     for (final Field field : LE.class.getDeclaredFields()) {
       if (field.isSynthetic()) {
         continue;
       }
-      assertTrue(Modifier.isStatic(field.getModifiers()) && Modifier.isFinal(field.getModifiers())
-          && ValueLayout.class.isAssignableFrom(field.getType()), "LE." + field.getName() + " is not a constant layout");
+      assertTrue(
+          Modifier.isStatic(field.getModifiers()) && Modifier.isFinal(field.getModifiers())
+              && ValueLayout.class.isAssignableFrom(field.getType()),
+          "LE." + field.getName() + " is not a constant layout");
       layouts++;
     }
     assertTrue(layouts >= 10, "the field walk saw " + layouts + " layouts; the holder was not read");
   }
 
-  /** No access of a native image on a supported platform goes through the layouts of these classes. */
+  /**
+   * No access of a native image on a supported platform goes through the layouts of these classes.
+   */
   private static final Set<String> NOT_IN_AN_IMAGE = Set.of("io/sirix/node/NodeLayout", // used by nothing
       "io/sirix/io/Kernel32Calls$Native"); // Windows only; the layout of the error state belongs to the linker
 
@@ -108,7 +113,9 @@ final class SegmentLayoutHoldersTest {
     }
   }
 
-  /** The layouts a class keeps in a static field, and its calls that derive a layout or its handle. */
+  /**
+   * The layouts a class keeps in a static field, and its calls that derive a layout or its handle.
+   */
   private static List<String> ownLayouts(final ClassModel type) {
     final String name = type.thisClass().asInternalName();
     final List<String> findings = new ArrayList<>();
@@ -132,7 +139,8 @@ final class SegmentLayoutHoldersTest {
   private static boolean derivesLayout(final InvokeInstruction call) {
     final String owner = call.owner().asInternalName();
     final String name = call.name().stringValue();
-    return owner.startsWith(FOREIGN) && owner.contains("Layout") && (name.startsWith("with") || name.endsWith("arHandle"));
+    return owner.startsWith(FOREIGN) && owner.contains("Layout")
+        && (name.startsWith("with") || name.endsWith("arHandle"));
   }
 
   // String splitting follows the native-image property's whitespace and comma delimiters
