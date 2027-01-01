@@ -325,15 +325,6 @@ final class CommitMetadataConformanceTest {
     }
   }
 
-  /** Adds a text below the node that {@link #insert} just added. */
-  private static void insertText(final NodeTrx writer, final String text) {
-    if (writer instanceof JsonNodeTrx json) {
-      json.insertStringValueAsFirstChild(text);
-    } else {
-      ((XmlNodeTrx) writer).insertTextAsFirstChild(text);
-    }
-  }
-
   private void assertMessages(final DatabaseType type, final String... oldestFirst) throws Exception {
     Databases.clearGlobalCaches();
     try (final var database = open(type, BOB); final var session = database.beginResourceSession(RESOURCE)) {

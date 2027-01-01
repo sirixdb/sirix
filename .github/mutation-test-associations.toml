@@ -340,7 +340,7 @@ tests = ["io.sirix.index.hot.SubsetSearchPropertyTest"]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
-tests = ["io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranchSplitOverlapTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.access.trx.node.IndexCreationMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest", "io.sirix.index.hot.BulkBuildInPartsTest", "io.sirix.index.hot.HOTStraddlingLastChildTest"]
+tests = ["io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.index.hot.HOTInsertConservationTest", "io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranchSplitOverlapTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.access.trx.node.IndexCreationMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest", "io.sirix.index.hot.BulkBuildInPartsTest", "io.sirix.index.hot.HOTStraddlingLastChildTest"]
 
 [[association]]
 class = "io.sirix.index.hot.HOTIncrementalInsert"
@@ -1659,7 +1659,7 @@ tests = ["io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.pa
 
 [[association]]
 class = "io.sirix.page.PageReference"
-tests = ["io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.settings.FragmentChainRulesTest", "io.sirix.page.OverflowChecksumWireTest", "io.sirix.format.OverflowChecksumConformanceTest", "io.sirix.page.OverflowReferenceRulesTest"]
+tests = ["io.sirix.page.PageReferenceTransactionLogResolutionTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.settings.FragmentChainRulesTest", "io.sirix.page.OverflowChecksumWireTest", "io.sirix.format.OverflowChecksumConformanceTest", "io.sirix.page.OverflowReferenceRulesTest"]
 
 [[association]]
 class = "io.sirix.cache.PageGuard"
