@@ -6,6 +6,7 @@ import io.sirix.diff.algorithm.JsonImportDiff;
 import io.sirix.diff.algorithm.fmse.TreeMatcher;
 import io.sirix.diff.algorithm.fmse.TreeSnapshot;
 import io.sirix.exception.SirixUsageException;
+import io.sirix.service.FailedLoad;
 import org.jspecify.annotations.Nullable;
 
 import static java.util.Objects.requireNonNull;
@@ -45,7 +46,14 @@ public final class JsonFMSE implements JsonImportDiff, AutoCloseable {
     }
     final TreeSnapshot oldTree = TreeSnapshot.of(wtx, new JsonNodeContent(wtx));
     final TreeSnapshot newTree = TreeSnapshot.of(rtx, new JsonNodeContent(rtx));
-    new JsonEditScript(oldTree, newTree, TreeMatcher.match(oldTree, newTree), wtx, rtx).apply();
+    final var script = new JsonEditScript(oldTree, newTree, TreeMatcher.match(oldTree, newTree), wtx, rtx);
+    final long mutationSequence = wtx.getMutationSequence();
+    try {
+      script.apply();
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+      throw failure;
+    }
     diffSucceeded = true;
   }
 

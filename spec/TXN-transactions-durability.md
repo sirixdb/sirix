@@ -389,6 +389,41 @@ It follows that a page which changes between every two flushes of an import stan
 | Records take their place in the order of their slots | placing deleted and smaller records first would keep a few more records on a page that was full and lost many records in the same transaction; it needs a second pass over the records of every page |
 | One eighth of a frame may be garbage | no garbage at all would copy up to 256 KiB for every record of an almost full page |
 
+### TXN-315 — A load that fails commits no part
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [FailedLoad.java](../bundles/sirix-core/src/main/java/io/sirix/service/FailedLoad.java):`forbidCommit`; [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`endContentInsertion`, `copy`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`copy`; [AbstractShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/xml/shredder/AbstractShredder.java):`contentFailed`
+- **Verified by:** [FailedLoadTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/FailedLoadTest.java) (every loader and copy that takes the writer of its caller); [FailedContentOfAnOpenWriterTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/FailedContentOfAnOpenWriterTest.java) (the calls of `XmlDBNode`); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java) (random histories); [FailedStreamingLoadTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/FailedStreamingLoadTest.kt) (the loader of the REST server)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Partial only until the tests have passed in a default CI lane. Until this requirement a caller that caught the exception of a failed load could commit what the load had inserted before it failed ([write-up](../docs/postmortems/2027-01-half-a-load-could-be-committed.md)).
+
+A load is a call that inserts several nodes through a write transaction that its caller opened: the
+XML and JSON loaders (`XmlShredder`, `XMLUpdateShredder`, `JsonShredder`, `JacksonJsonShredder`,
+`JsonItemShredder`, `JsonResourceCopy`, the streaming loader of the REST server), a handler derived
+from `AbstractShredder`, the calls of `XmlDBNode` that take a node or a parser, the subtree copies of
+both formats, and the JSON difference import.
+
+1. When a load fails after it changed the document, for whatever reason, the transaction MUST be
+   rollback-only ([TXN-308](#txn-308--atomic-operation-guard)). The part that was inserted can then
+   not be committed, and a rollback makes the writer usable again. The caller gets the failure of
+   the load itself.
+2. When a load fails or is refused before it changed the document, the transaction MUST stay usable,
+   and the changes its caller made before the load can be committed. `insertSubtreeAs…` is the
+   exception: it leaves the transaction rollback-only after every failure once it has begun.
+3. A transaction that commits automatically may have published a part of the content before the load
+   failed, where [TXN-905](#txn-905--commit-boundaries-inside-an-import) allows it. Clause 1 then
+   holds for what was inserted since the last automatic commit.
+4. A load that succeeds does no work for this rule beyond one read of the transaction's mutation
+   count.
+
+**Choice.** The transaction becomes rollback-only and the load does not take back its own part. Taking
+it back would keep the caller's other changes, but it needs a second way to undo beside the rollback,
+for nodes, names, path classes and every index, on the path where something has just failed. The price
+of the choice is that a caller loses the changes it made in the same transaction before the load. A
+caller that wants to keep them commits before it loads.
+
 ### TXN-401 — Rollback state
 
 - **Level:** MUST
@@ -2274,6 +2309,7 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-310 | [CommitTimestampPrecisionConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampPrecisionConformanceTest.java):`aTieAndABackwardsClockStepAreAdjustedToOneMicrosecondAfterThePredecessor`, `revertUsesTheLatestCommittedTimestamp` (JSON/XML, both persistent backends, warm and cold), `wallClockCommitsStrictlyIncreaseAndKeepMicrosecondPrecision`, `retryUsesItsTimestampAfterSyncOrAsyncPhaseOneFailure`, `retryAfterAutomaticAsyncPhaseOneFailureUsesExplicitTimestamp`; [CommitTimestampLateFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/CommitTimestampLateFailureTest.java) (post-root final-flush failures, warm index, history and lookup before cold reopen, both persistent backends and synchronous/asynchronous phase one); [RevisionIndexIntegrationTest.java](../bundles/sirix-core/src/test/java/io/sirix/io/RevisionIndexIntegrationTest.java); [AsyncCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/AsyncCommitTest.java) **Planned:** StrictCommitTimestampConformance: controlled repeating/regressing live clocks and max(previous+1us,clock) oracle; import equal/decreasing/increasing source sequences with conditional adjustment oracle; original metadata queryability, preserved order, first and unchanged timestamps, live commit after import, sync/async and JSON/XML reopen/recovery without wall-clock timing assertions. | designed |
 | TXN-311 | [JsonConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonConditionalWriteConformanceTest.java); [XmlConditionalWriteConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/xml/XmlConditionalWriteConformanceTest.java); [ConditionalWritePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/ConditionalWritePropertyTest.java); [ConditionalWritePreconditionBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ConditionalWritePreconditionBudgetTest.java) **Planned:** ConditionalWritePreconditionConformance remainder, see the requirement. | partial |
 | TXN-313 | [HOTUnchangedPageCommitTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUnchangedPageCommitTest.java); [HOTCarryForwardAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTCarryForwardAllocationBudgetTest.java); [HOTAscendingSearchPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTAscendingSearchPropertyTest.java); [HOTUnchangedPageEdgeCaseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUnchangedPageEdgeCaseTest.java); [HOTUnchangedPagePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTUnchangedPagePropertyTest.java); [HOTStoredLeafReuseTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredLeafReuseTest.java); [HOTStoredNodeSpliceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredNodeSpliceTest.java); [HOTLeafPostingUnionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafPostingUnionTest.java); [HOTTraversalResolutionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTTraversalResolutionTest.java); [HOTLeafUnchangedImageTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafUnchangedImageTest.java); [HOTLeafUnchangedImageWithoutAssertionsTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafUnchangedImageWithoutAssertionsTest.java); [HOTLeafValueEqualsTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafValueEqualsTest.java); [HOTStoredRouteWorkTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStoredRouteWorkTest.java); [HOTLeafKnownPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/page/HOTLeafKnownPositionTest.java) | partial |
+| TXN-315 | See [TXN-315 verification](#txn-315--a-load-that-fails-commits-no-part). | partial |
 | TXN-401 | [RollbackStateTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RollbackStateTest.java); [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMatrixConformance: JSON/XML, all versioning types, sync/async failure, compare serialization, indexes and diff after retry. | partial |
 | TXN-402 | See [requirement mapping](#txn-402--rollback-failure). | designed |
 | TXN-403 | [XmlRevertTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRevertTest.java); [JsonIdentityHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonIdentityHistoryTest.java); [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`optionalHeadAndMessageAndRevertToHeadAppendARevision`; [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt):`prunedTargetFailsWithoutAppendingOrReplacingTheTarget` **Planned:** RevertParityConformance: Java/REST/MCP, JSON/XML, current head/old head/pruned target, unchanged history after cold reopen. | partial |

@@ -2,6 +2,13 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [TXN-315](TXN-transactions-durability.md#txn-315--a-load-that-fails-commits-no-part): a load, a content
+  handler or a subtree copy that fails after it changed the document leaves the transaction rollback-only; one
+  that changed nothing leaves it usable.
+  [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place) now says so
+  with and without a following text, and
+  [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element) that a query applies its
+  inserts before its deletes.
 - Amend [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an XML update without `nodeId` acts on
   the root element whatever stands before it, and on the first node of a document without one.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is

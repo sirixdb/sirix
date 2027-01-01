@@ -4,6 +4,7 @@ import io.sirix.access.trx.node.json.objectvalue.*
 import io.sirix.access.trx.node.json.InternalJsonNodeTrx
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.node.NodeKind
+import io.sirix.service.FailedLoad
 import io.sirix.service.InsertPosition
 import io.sirix.settings.Fixed
 import io.vertx.core.Vertx
@@ -136,7 +137,8 @@ class KotlinJsonStreamingShredder(
         // This is what JsonShredder does internally and is critical for performance
         val internalTrx = wtx as InternalJsonNodeTrx
         internalTrx.setBulkInsertion(true)
-                
+        val mutationSequence = wtx.mutationSequence
+
         // Setup producer FIRST - synchronously on current thread (must be event loop)
         // This attaches parser handlers BEFORE request is resumed
         setupProducer(channel, paused, producerError)
@@ -168,6 +170,7 @@ class KotlinJsonStreamingShredder(
             } catch (e: Throwable) {
                 // Ensure bulk insert is disabled even on error
                 try { internalTrx.setBulkInsertion(false) } catch (_: Exception) {}
+                FailedLoad.forbidCommit(wtx, mutationSequence, e)
                 throw e
             }
         }.onSuccess {
@@ -210,11 +213,18 @@ class KotlinJsonStreamingShredder(
 
         fun firstParentKind(): JsonEventType? = parentKind.firstOrNull()
 
-        parser.exceptionHandler { t ->
-            throw t
+        val mutationSequence = wtx.mutationSequence
+
+        // spec: TXN-315 -- what a failed load inserted must not be committed
+        fun failed(failure: Throwable): Nothing {
+            internalTrx.setBulkInsertion(false)
+            FailedLoad.forbidCommit(wtx, mutationSequence, failure)
+            throw failure
         }
 
-                parser.handler { event ->
+        parser.exceptionHandler(::failed)
+
+        fun process(event: JsonBodyParser.Event) {
             // Process pending end event FIRST before handling current event
                     when (event.type()) {
                         JsonEventType.START_OBJECT -> {
@@ -304,6 +314,14 @@ class KotlinJsonStreamingShredder(
                 }
 
                 else -> { /* Ignore */ }
+            }
+        }
+
+        parser.handler { event ->
+            try {
+                process(event)
+            } catch (failure: Throwable) {
+                failed(failure)
             }
         }
 

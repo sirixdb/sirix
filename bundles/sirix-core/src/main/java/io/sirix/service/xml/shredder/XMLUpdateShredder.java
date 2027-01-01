@@ -52,6 +52,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.settings.Fixed;
@@ -234,7 +235,13 @@ public final class XMLUpdateShredder implements Callable<Long> {
   @Override
   public Long call() throws SirixException {
     final long revision = mWtx.getRevisionNumber();
-    updateOnly();
+    final long mutationSequence = mWtx.getMutationSequence();
+    try {
+      updateOnly();
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(mWtx, mutationSequence, failure);
+      throw failure;
+    }
     if (mCommit == ShredderCommit.COMMIT) {
       mWtx.commit();
     }

@@ -403,7 +403,7 @@ A copy keeps what is stored, and [JAPI-318](#japi-318--a-load-keeps-the-content-
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`refuseSecondRootElement`, `moveSubtreeToRightSibling`, `replaceCurrentNode`, `applyEditScript`; [FMSE.java](../bundles/sirix-core/src/main/java/io/sirix/diff/algorithm/fmse/FMSE.java):`diff`; [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java)
-- **Verified by:** [XmlSingleRootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSingleRootElementTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java); [FMSERootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/algorithm/FMSERootElementTest.java); [XmlRootElementOfAnImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRootElementOfAnImportTest.java); [XmlRootElementGuardBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlRootElementGuardBudgetTest.java); [XmlDBNodeRootElementTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeRootElementTest.java)
+- **Verified by:** [XmlSingleRootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlSingleRootElementTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java); [FMSERootElementTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/algorithm/FMSERootElementTest.java); [XmlRootElementOfAnImportTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlRootElementOfAnImportTest.java); [XmlRootElementGuardBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/XmlRootElementGuardBudgetTest.java); [XmlDBNodeRootElementTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/XmlDBNodeRootElementTest.java); [FailedContentOfAnOpenWriterTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/FailedContentOfAnOpenWriterTest.java) (updating queries); [XmlRootElementUpdateTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlRootElementUpdateTest.kt) (the update request)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
@@ -651,9 +651,11 @@ Both forms of `replaceNode` and all forms of `XmlDBNode.replaceWith` MUST exchan
 **Publication.** Only when a text follows the insertion point does the content insertion open
 an atomic publication scope. It keeps that text separate until all items are placed, then joins
 adjacent boundary texts before releasing the scope. Count-based and timed commits cannot publish
-partial content in that scope. A failure restores the boundary; a failure after mutation leaves the writer rollback-only.
-A refusal that changes nothing leaves the writer usable.
-Without a following text this scope changes neither automatic commit cadence nor failure behavior:
+partial content in that scope. A failure restores the boundary.
+With and without a following text, a failure after mutation leaves the writer rollback-only and a
+refusal that changes nothing leaves it usable
+([TXN-315](TXN-transactions-durability.md#txn-315--a-load-that-fails-commits-no-part)).
+Without a following text this scope does not change the automatic commit cadence:
 loads into empty resources, before elements, and at the end can publish intermediate revisions.
 Query update lists that defer normalization retain their enclosing scope and deferred normalization.
 
