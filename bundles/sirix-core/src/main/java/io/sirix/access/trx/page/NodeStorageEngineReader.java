@@ -2384,10 +2384,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final PageReference cacheKey = reference.revisionCacheKey(cacheRevision);
     if (resourceBufferManager.getPageCache().get(cacheKey) == null) {
-      final Page page = readWithNeighbours(revisionRoot, reference);
-      if (page != null) {
-        return page;
-      }
+      readWithNeighbours(revisionRoot, reference);
     }
     final Page page = resourceBufferManager.getPageCache().get(cacheKey, (_, _) -> readPage(reference));
     reference.setPage(page);
@@ -2397,20 +2394,22 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /** FMT-277: pages under one revision root that lie at most so far from each other come with one read. */
   private static final long NEIGHBOUR_BYTES = 4096;
 
+  static boolean areNeighbours(final PageReference one, final PageReference other) {
+    return Math.abs(one.getKey() - other.getKey()) <= NEIGHBOUR_BYTES;
+  }
+
   /**
-   * Read a page under a revision root together with those of its group that its commit wrote next to it
-   * (FMT-277): path summary and names, or values and shapes, each with the uppermost inner page of the
-   * document tree.
-   *
-   * @return the page, or {@code null} if it has to be read alone
+   * Put a page under a revision root into memory together with those of its group that its commit wrote
+   * next to it (FMT-277): path summary and names, or values and shapes, each with the uppermost inner
+   * page of the document tree. Nothing happens if there is no such page, or if one cannot be read.
    */
-  private @Nullable Page readWithNeighbours(final RevisionRootPage root, final PageReference wanted) {
+  private void readWithNeighbours(final RevisionRootPage root, final PageReference wanted) {
     final PageReference summary = root.getPathSummaryPageReference();
     final PageReference names = root.getNamePageReference();
     final PageReference values = root.getValuePageReference();
     if (trxIntentLog != null || databaseId == 0 || pageReader.returnsSharedPages()
         || wanted != summary && wanted != names && wanted != values) {
-      return null;
+      return;
     }
     final boolean ofValues = wanted == values;
     final PageReference shapes = ofValues
@@ -2427,8 +2426,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
             : names};
     int size = 0;
     for (final PageReference candidate : group) {
-      if (candidate == wanted || candidate != null && candidate.getKey() >= 0 && candidate.getPage() == null
-          && Math.abs(candidate.getKey() - wanted.getKey()) <= NEIGHBOUR_BYTES
+      if (candidate == wanted || candidate != null && candidate.getKey() != Constants.NULL_ID_LONG
+          && candidate.getPage() == null && areNeighbours(candidate, wanted)
           && (candidate == shapes
               ? !resourceShapes().has(candidate)
               : resourceBufferManager.getPageCache().get(cacheKeyUnder(root, candidate)) == null)) {
@@ -2436,28 +2435,36 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       }
     }
     if (size < 2) {
-      return null;
+      return;
     }
     final PageReference[] batch = Arrays.copyOf(group, size);
+    final Page[] pages;
     try {
-      final Page[] pages = pageReader.read(batch, resourceConfig);
-      if (pages == null) {
-        return null; // a partial implementation of the storage
-      }
-      for (int i = 0; i < size; i++) {
-        final Page page = pages[i];
-        if (batch[i] == shapes) {
-          if (page instanceof final ShapeTablePage newest) {
-            resourceShapes().read(shapes, newest, pageReader, resourceConfig);
-          }
-        } else {
-          batch[i].setPage(resourceBufferManager.getPageCache().get(cacheKeyUnder(root, batch[i]), (_, _) -> page));
-        }
-      }
+      pages = pageReader.read(batch, resourceConfig);
     } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
-      return wanted.getPage();
+      return;
     }
-    return wanted.getPage();
+    if (pages == null) {
+      return; // a partial implementation of the storage
+    }
+    for (int i = 0; i < size; i++) {
+      final Page page = pages[i];
+      if (batch[i] == shapes) {
+        keepShapes(shapes, page);
+      } else {
+        resourceBufferManager.getPageCache().get(cacheKeyUnder(root, batch[i]), (_, _) -> page);
+      }
+    }
+  }
+
+  private void keepShapes(final PageReference head, final Page page) {
+    try {
+      if (page instanceof final ShapeTablePage newest) {
+        resourceShapes().read(head, newest, pageReader, resourceConfig);
+      }
+    } catch (final RuntimeException reportedByTheReadThatNeedsTheTable) {
+      // An older page of the table is damaged. Names and texts do not need it.
+    }
   }
 
   /** One more than the last name dictionary that a {@link NamePage} has for the names of paths. */
@@ -2482,8 +2489,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         final PageReference leaf = names.hasNames(dictionary)
             ? getLeafPageReference(0, dictionary, IndexType.NAME)
             : null;
-        if (leaf != null && Math.abs(leaf.getKey() - summary.getKey()) <= NEIGHBOUR_BYTES
-            && isRecordPageMissing(leaf)) {
+        if (leaf != null && areNeighbours(leaf, summary) && isRecordPageMissing(leaf)) {
           leaves.add(leaf);
         }
       }
@@ -2496,7 +2502,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   private boolean isRecordPageMissing(final PageReference reference) {
-    if (reference.getKey() < 0 || reference.getPage() != null) {
+    if (reference.getKey() == Constants.NULL_ID_LONG || reference.getPage() != null) {
       return false;
     }
     final PageReference lookup =
@@ -2580,15 +2586,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         owned++;
         try {
           if (cached != page) {
-            page.close();
+            page.close(); // another reader was faster
           }
-          if (cached != null) {
-            each.accept(reference, cached);
-          }
+          each.accept(reference, cached);
         } finally {
-          if (cached != null) {
-            cached.releaseGuard();
-          }
+          cached.releaseGuard();
         }
       }
     } catch (final RuntimeException | Error failure) {
@@ -5637,7 +5639,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     int missing = 0;
     for (int i = 0; i < count; i++) {
       final PageReference reference = references[i];
-      if (reference != null && reference.getKey() >= 0 && isHOTPageMissing(reference)) {
+      if (reference != null && reference.getKey() != Constants.NULL_ID_LONG && isHOTPageMissing(reference)) {
         candidates[missing++] = reference;
       }
     }

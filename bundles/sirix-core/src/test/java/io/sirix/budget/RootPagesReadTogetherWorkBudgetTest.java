@@ -79,6 +79,9 @@ final class RootPagesReadTogetherWorkBudgetTest {
       assertAccesses(1, () -> assertNotNull(reader.getValuePage(root)));
       assertEquals(Map.of("ShapeTablePage", 1, "ValuePage", 1), counts.take());
       assertAccesses(0, () -> assertNotNull(reader.getValuePage(root)));
+      // The first row needs the inner page and the shapes, and both are there: its page and the symbol table are read.
+      assertNotNull(reader.getRecord(1, IndexType.DOCUMENT, -1));
+      assertEquals(Map.of("KeyValueLeafPage", 2), counts.take());
     }));
   }
 

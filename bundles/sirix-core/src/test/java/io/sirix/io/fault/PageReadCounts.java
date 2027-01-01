@@ -17,9 +17,12 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Counts the pages that the engine reads from the storage, by the class of the page. It stands
@@ -31,6 +34,7 @@ public final class PageReadCounts implements AutoCloseable {
   private static final String PROVIDER = "FILE_CHANNEL";
 
   private final Map<String, Integer> pages = new TreeMap<>();
+  private final Deque<Consumer<Page[]>> batches = new ArrayDeque<>();
   private int readers;
   private final StorageProvider provider = new StorageProvider() {
     @Override
@@ -68,6 +72,19 @@ public final class PageReadCounts implements AutoCloseable {
     return counts;
   }
 
+  /**
+   * Hands the pages of the next read of several pages to {@code between} before the engine gets them, for
+   * what another thread does in between or for a page that is not the right one. A second call stands for
+   * the read after that one.
+   */
+  public synchronized void interceptNextBatch(final Consumer<Page[]> between) {
+    batches.add(between);
+  }
+
+  private synchronized @Nullable Consumer<Page[]> nextInterceptor() {
+    return batches.poll();
+  }
+
   /** How many readers of the storage were opened since the last call. */
   public synchronized int takeReaders() {
     final int opened = readers;
@@ -99,6 +116,10 @@ public final class PageReadCounts implements AutoCloseable {
           if (page != null) {
             add(page);
           }
+        }
+        final Consumer<Page[]> between = nextInterceptor();
+        if (between != null) {
+          between.accept(batch);
         }
       }
       case final CompletableFuture<?> future -> {
