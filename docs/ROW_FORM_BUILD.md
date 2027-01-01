@@ -1881,6 +1881,8 @@ something that no test had asked:
 - the reason for a record without a row form behind the first 256 (`aRecordThatHasNoRowFormIsTheReason`);
 - the bytes of the checksums of older fragments in the size without a body, which must not shrink from one count of fragments to the next (`RowFormWriterConformanceTest`).
 
+The lines of `29f3ed63d` (one pass over the references) have 21 mutants. 20 were killed at once, and the last one, which took the regions off the known part, by a test of that rule: `theRegionsCountWhereTheImageIsSmaller`.
+
 ### The joined state with the storage base
 
 With the storage base, the joined format and the scans merged, the lines that this branch changes against its parts gave 944 mutants, asked again in the state of `cb653997f`. 640 were found

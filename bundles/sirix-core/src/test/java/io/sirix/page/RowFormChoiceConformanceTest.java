@@ -490,6 +490,28 @@ final class RowFormChoiceConformanceTest {
     }
   }
 
+  /** FMT-265: the slotted form counts for no less than what it has without its body, regions included, however small its image is. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theRegionsCountWhereTheImageIsSmaller(final boolean enough) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    try (final KeyValueLeafPage page = pageOf(text(RowRecordFixture.text("a longer text".repeat(40))))) {
+      final long image = RowPageRoundTrip.encode(RowPageFixture.CONFIG, page, shapes).length;
+      page.setDocumentPageForms(new DocumentPageForms(() -> shapes, new Guess()));
+      final long regions = image - RowFormChoice.bytesWithoutBody(page, 0);
+      assertTrue(regions > 0, "regions of " + regions + " bytes");
+      final RowFormChoice choice = RowFormChoice.begin(page, RowPageFixture.CONFIG, false);
+      assertNotNull(choice);
+      try {
+        assertEquals(enough, choice.takesRows(1, enough
+            ? regions
+            : regions - 1));
+      } finally {
+        choice.release();
+      }
+    }
+  }
+
   /** A page has to pay for the shapes that the table does not have, but not one that is spilled (FMT-265). */
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
