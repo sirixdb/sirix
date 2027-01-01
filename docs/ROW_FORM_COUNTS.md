@@ -3,7 +3,7 @@
 This is the table for the timing on a quiet machine ([Timing it](ROW_FORM_BUILD.md#timing-it)): what each operation costs in counts, so that a time which
 disagrees with its count can be looked at first. Counted on 1 January for the joined state: page kinds 22 and 23 on top of the joined format, the storage base and the joined repairs.
 
-- **Main** is `aa29328a9`. This branch was counted at `085304aa6`; the merges behind it changed caches after a truncation, the flush of a writer, XML, the check of a commit that is tried again and the refusal of updates that came too late, and none of the code that is counted here. The cold reads of all 60 queries were counted again at `f71ee4032`.
+- **Main** is `aa29328a9`. This branch was counted at `085304aa6`; the merges behind it changed caches after a truncation, the flush of a writer, XML, the check of a commit that is tried again and the refusal of updates that came too late, and none of the code that is counted here. The cold reads of all 60 queries were counted again at `f71ee4032`, and those of Supply History 1 once more at `465ed3888`, with the leaf limit of pull request 1740, five chunks; there each query ran in a process of its own too, with the same pages.
 - **Rows** is this branch with row pages, **slotted** this branch with pages that keep their slots.
 - A cell is instructions / L1 data misses for one operation, in compiled code (callgrind; the first cache for data has 48 KB in 12 ways). Below 1.00 is cheaper than main.
 - 441 of the 442 ratios of reads and axes are below 1.00. The one above is `time` on the page that the cursor holds.
@@ -46,8 +46,8 @@ Counted at `29f3ed63d`, the row form on the joined format of 31 December without
 |---|---:|---:|---:|---:|
 | ClickBench, 20,000 rows | 11,244,667 | 8,389,947 | **8,391,283** | 0.75 |
 | JSONBench, 60,000 events | 21,159,209 | 14,130,196 | **14,130,196** | 0.67 |
-| Supply History 1, the small store | 11,532,699 | 3,904,061 | **3,862,477** | 0.33 |
-| Supply History 1, 100,000 contracts | 453,782,009 | 144,382,309 | **144,070,717** | 0.32 |
+| Supply History 1, the small store | 11,532,699 | 3,904,061 | **3,876,533** | 0.34 |
+| Supply History 1, 100,000 contracts | 453,782,009 | 144,382,309 | **144,030,725** | 0.32 |
 
 Bytes of all files up to the last one written, without the room that a file has in reserve. The writer chooses the form. *Before* is the row form on the joined format of 31 December.
 The main of 31 December (`6257a6bfa6`, 15 merges earlier) had 6,696,703 for the small store, and the joined format on today's main has 5,977,447. Why main grew was not looked into; most of it is in the resource of the contracts.
@@ -60,7 +60,7 @@ What a query reads from the files with every cache empty. A cell is page reads /
 - **Main** is `aa29328a9`, **before** the row form on the joined format of 31 December (`518fe3314` and `dfeadfd5b`, aggregate leaves of two chunks), **now** this branch.
 - **No query reads as many pages as on main.** ClickBench and JSONBench are two below main each, Supply History 1 Q8 is at a quarter.
 - **Bytes are above main in ClickBench and JSONBench**, by 70 to 100 kB for each query: the newest page of the shape table, 108 kB for ClickBench, is read with the first row page (FMT-268). The large store of Supply History 1 reads
-  fewer bytes in every query, the small one in all but Q8 (+19 %).
+  fewer bytes in every query, the small one in all but Q8 (+23 %).
 - Read calls are above main in ClickBench Q0 (32, 30), and in four queries of the small Supply History 1 and three of the large one, by 1 to 7.
 - The document had 262 page reads for Q8 and 47 for main before. That count could not be repeated here: the same commits give 327 on the small store of this table, and 155 for main.
 
@@ -69,36 +69,36 @@ What a query reads from the files with every cache empty. A cell is page reads /
 | Query | Main | Before | Now | Page reads / main |
 |---|---:|---:|---:|---:|
 | Q1 | 108 / 269 / 346 | 106 / 271 / 213 | **102** / 271 / 207 | 0.94 |
-| Q2 | 97 / 240 / 297 | 95 / 243 / 189 | **87** / 243 / 179 | 0.90 |
+| Q2 | 97 / 240 / 297 | 95 / 243 / 189 | **87** / 242 / 179 | 0.90 |
 | Q3 | 108 / 269 / 346 | 106 / 271 / 213 | **102** / 270 / 207 | 0.94 |
 | Q4 | 1,220 / 2,257 / 32,784 | 1,208 / 2,134 / 26,734 | **1,192** / 2,118 / 26,718 | 0.98 |
 | Q5 | 1,147 / 2,015 / 3,737 | 1,149 / 1,967 / 2,304 | **1,095** / 1,967 / 2,228 | 0.95 |
-| Q6 | 633 / 941 / 4,074 | 567 / 893 / 1,705 | **533** / 835 / 1,742 | 0.84 |
+| Q6 | 633 / 941 / 4,074 | 567 / 893 / 1,705 | **532** / 832 / 1,741 | 0.84 |
 | Q7 | 47 / 156 / 263 | 38 / 156 / 117 | **37** / 154 / 124 | 0.79 |
-| Q8 | 1,733 / 3,351 / 43,499 | 4,183 / 7,593 / 9,240 | **433** / 850 / 10,523 | 0.25 |
+| Q8 | 1,733 / 3,351 / 43,499 | 4,183 / 7,593 / 9,240 | **473** / 901 / 10,752 | 0.27 |
 | Q9 | 894 / 1,695 / 20,795 | 879 / 1,576 / 16,984 | **865** / 1,560 / 16,899 | 0.97 |
 | Q10 | 1,376 / 2,285 / 28,271 | 1,348 / 2,192 / 22,241 | **1,340** / 2,192 / 22,231 | 0.97 |
 | Q11 | 61 / 183 / 282 | 53 / 185 / 134 | **48** / 181 / 135 | 0.79 |
 | Q12 | 942 / 1,760 / 22,302 | 952 / 1,743 / 17,945 | **940** / 1,735 / 17,932 | 1.00 |
-| all | 8,366 / 15,421 / 156,996 | 10,684 / 19,224 / 98,019 | **6,774** / 12,376 / 99,124 | 0.81 |
+| all | 8,366 / 15,421 / 156,996 | 10,684 / 19,224 / 98,019 | **6,813** / 12,423 / 99,352 | 0.81 |
 
 ### Supply History 1, the small store
 
 | Query | Main | Before | Now | Page reads / main |
 |---|---:|---:|---:|---:|
-| Q1 | 59 / 175 / 151 | 54 / 177 / 97 | **50** / 177 / 91 | 0.85 |
+| Q1 | 59 / 175 / 151 | 54 / 177 / 97 | **50** / 176 / 91 | 0.85 |
 | Q2 | 65 / 181 / 142 | 61 / 182 / 110 | **53** / 182 / 98 | 0.82 |
-| Q3 | 59 / 175 / 151 | 54 / 177 / 97 | **50** / 176 / 90 | 0.85 |
-| Q4 | 141 / 315 / 610 | 151 / 328 / 429 | **135** / 312 / 411 | 0.96 |
+| Q3 | 59 / 175 / 151 | 54 / 177 / 97 | **50** / 176 / 91 | 0.85 |
+| Q4 | 141 / 315 / 610 | 151 / 328 / 429 | **135** / 311 / 411 | 0.96 |
 | Q5 | 435 / 693 / 913 | 440 / 653 / 548 | **386** / 653 / 471 | 0.89 |
-| Q6 | 540 / 829 / 1,871 | 473 / 761 / 964 | **433** / 730 / 956 | 0.80 |
-| Q7 | 48 / 159 / 241 | 41 / 162 / 104 | **33** / 153 / 155 | 0.69 |
-| Q8 | 155 / 326 / 1,333 | 327 / 561 / 1,287 | **56** / 195 / 1,556 | 0.36 |
-| Q9 | 112 / 308 / 431 | 121 / 319 / 314 | **107** / 302 / 286 | 0.96 |
-| Q10 | 137 / 341 / 605 | 134 / 337 / 404 | **126** / 335 / 388 | 0.92 |
-| Q11 | 62 / 187 / 260 | 56 / 190 / 120 | **44** / 181 / 166 | 0.71 |
-| Q12 | 123 / 284 / 498 | 133 / 299 / 343 | **121** / 291 / 328 | 0.98 |
-| all | 1,936 / 3,973 / 7,206 | 2,045 / 4,146 / 4,819 | **1,594** / 3,687 / 4,995 | 0.82 |
+| Q6 | 540 / 829 / 1,871 | 473 / 761 / 964 | **429** / 730 / 1,057 | 0.79 |
+| Q7 | 48 / 159 / 241 | 41 / 162 / 104 | **34** / 155 / 181 | 0.71 |
+| Q8 | 155 / 326 / 1,333 | 327 / 561 / 1,287 | **69** / 217 / 1,643 | 0.45 |
+| Q9 | 112 / 308 / 431 | 121 / 319 / 314 | **107** / 302 / 287 | 0.96 |
+| Q10 | 137 / 341 / 605 | 134 / 337 / 404 | **126** / 334 / 388 | 0.92 |
+| Q11 | 62 / 187 / 260 | 56 / 190 / 120 | **45** / 182 / 192 | 0.73 |
+| Q12 | 123 / 284 / 498 | 133 / 299 / 343 | **121** / 291 / 329 | 0.98 |
+| all | 1,936 / 3,973 / 7,206 | 2,045 / 4,146 / 4,819 | **1,605** / 3,709 / 5,238 | 0.83 |
 
 ### JSONBench, 60,000 events
 

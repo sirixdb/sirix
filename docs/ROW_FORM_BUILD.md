@@ -1181,7 +1181,7 @@ of at most 4,128 bytes, two chunks of a part. The same store, loaded with other 
 
 Three changes took the difference away, none of them in a stored byte's meaning:
 
-- the limit is four chunks, 8,256 bytes (FMT-604). [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md#small-aggregate-trees) has the price that a publication pays;
+- the limit is five chunks, 10,320 bytes, the rule of pull request 1740 (FMT-604). [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md#small-aggregate-trees) says what it does to a publication;
 - a query that needs all groups goes over the leaves in the order of their places and fetches neighbours with one request (FMT-605), where it took a descent for each group;
 - the small pages under a revision root, and the pages that a path summary needs with its names, come with one read each when they lie together (FMT-277). This takes two to ten reads off every query, and is why ClickBench and JSONBench are below main too.
 
@@ -1969,7 +1969,7 @@ What it showed about the tools:
 
 ### The lines written for the joined state
 
-The common reads of pages, the leaf limit of four chunks and the question for arrays were written on 1 January, on top of the joined state. Their lines had 302 mutants in the first run, and 241 were found.
+The common reads of pages, the room of a leaf up to its limit and the question for arrays were written on 1 January, on top of the joined state. Their lines had 302 mutants in the first run, and 241 were found.
 The other 61 were looked at one by one and asked again in two more runs, each with the tests that the lane of a pull request would take. Now each is found, is in code that is gone, or has an entry. New entries are for:
 
 - `HOTTrieReader.loadPathsTogether`, `NodeStorageEngineReader.readPathSummaryWithNames`, `ArrayPaths.isUnder`: a boundary that one number reaches, for which both programs do the same.
@@ -1993,7 +1993,7 @@ SIRIX_BENCH_LEDGER=<ledger> CLICKBENCH=<hits.json> JSONBENCH=<bluesky.json> task
 
 It builds both commits with the same benchmark and times reads of a node, the nine axes, the opening of pages, every query of ClickBench,
 JSONBench and Supply History 1, commits and a load, in pairs. Run it twice, with two directories: against main (`aa29328a9`) and against
-the joined format before the row form (`4284b979b`). The stages can be started one by one; the header of the script lists them. `answers`
+the joined format before the row form (`1853261e4`). The stages can be started one by one; the header of the script lists them. `answers`
 compares what both commits answer to every query and stops the kit if one differs. What a query reads first from the disk is not timed
 here, for the page cache of the platform is left as it is; the campaigns of ClickBench and JSONBench do that.
 

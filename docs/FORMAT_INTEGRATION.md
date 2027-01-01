@@ -441,10 +441,10 @@ index writer reads for it. That check guards every index against a malformed tre
 with older leaves filled up afterwards, would need a step of the writer that joins a closed leaf with its neighbour;
 the writer has none, and the stored form would allow one later.
 
-**Why four chunks.** A query that needs every group reads every leaf: Supply History 1 Q8 read 262 pages cold with two chunks
-and 47 on main. The price of four is in the table: at 1,500 rows 3 % more instructions and 211 bytes more than with two, at
-20,000 rows 25 % and 1,132 bytes. Against main a publication takes 12 % and 23 % more instructions then, and stores 41 % and
-35 % of the bytes. The reader fetches neighbouring leaves with one request since ([ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md#cold-reads)).
+**What a small limit costs a query of all groups.** Such a query reads every leaf: with two chunks Supply History 1 Q8 read
+262 pages cold where main read 47 on that day. The reader of the row form goes over the leaves in the order of their places and
+fetches neighbours with one request (FMT-605). With that and with five chunks no query reads more pages cold than on main
+([ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md#cold-reads)).
 
 With two chunks the tree has 3.7 times as many leaves as without a limit, and is deeper. Instructions per read, the same
 store without a limit and with 4,128 bytes, against main:

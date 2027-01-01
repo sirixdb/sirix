@@ -7,7 +7,7 @@ For whoever takes the times. Nothing else has to be read first. The times confir
 | Arm | Commit | What it is |
 |---|---|---|
 | main | `aa29328a9348532e503ce97469673af6049f1687` | the state before the new format |
-| joined format | `4284b979b5bc90921e417d124bc6359fb680760e` | landing 1, without row pages: the head of pull request 1740 on 1 January. Its aggregate leaves have two chunks, those of the row form four |
+| joined format | `1853261e43aee7143a0d3fcbe1e8dbe7819843ba` | landing 1, without row pages: the head of pull request 1740 on 1 January, with aggregate leaves of five chunks like the row form |
 | row form | the head of `claude/row-form-writer-integration-610pm1` | landing 3, with the storage base of landing 2 and the joined repairs in it |
 
 Two campaigns, each with the row form as the new arm: **A** against main, **B** against the joined format. A is the one that decides. If B is dropped for lack of time, nothing is lost for the decision.
@@ -26,7 +26,7 @@ Two campaigns, each with the row form as the new arm: **A** against main, **B** 
 cd <checkout of sirix>
 git fetch origin main claude/row-form-writer-integration-610pm1
 export NEW=$(git rev-parse origin/claude/row-form-writer-integration-610pm1)
-export MAIN=aa29328a9348532e503ce97469673af6049f1687 JOINED=4284b979b5bc90921e417d124bc6359fb680760e
+export MAIN=aa29328a9348532e503ce97469673af6049f1687 JOINED=1853261e43aee7143a0d3fcbe1e8dbe7819843ba
 export SIRIX_BENCH_LEDGER="$HOME/.local/state/sirix-bench/ledger.jsonl"
 export CLICKBENCH=<path>/hits-1m.json JSONBENCH=<path>/bluesky-1m-clean.ndjson
 export GRADLE_USER_HOME="$HOME/.gradle"
