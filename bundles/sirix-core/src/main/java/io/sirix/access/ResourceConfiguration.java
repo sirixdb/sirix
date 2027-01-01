@@ -1233,14 +1233,12 @@ public final class ResourceConfiguration {
       // Hashing type.
       expectField(jsonReader, JSONNAMES[6], configFile);
       final HashType hashing = parseHashKind(jsonReader.nextString(), configFile);
-      // Hashing function identity — validated so a future function change is detectable. Legacy
-      // configs stored LongHashFunction.xx3().toString(); both spellings mean XXH3.
+      // Hashing function identity — one exact spelling, so that another function is detected.
       expectField(jsonReader, JSONNAMES[7], configFile);
       final String hashFunctionId = jsonReader.nextString();
-      if (!NODE_HASH_FUNCTION_ID.equals(hashFunctionId) && !hashFunctionId.toLowerCase(Locale.ROOT).contains("xx3")) {
-        throw new SirixIOException(configFile + ": resource was written with node-hash function '" + hashFunctionId
-            + "' but this build only supports '" + NODE_HASH_FUNCTION_ID
-            + "' (XXH3-64) — node hashes would not verify");
+      if (!NODE_HASH_FUNCTION_ID.equals(hashFunctionId)) {
+        throw new SirixIOException(configFile + ": unknown " + JSONNAMES[7] + " '" + hashFunctionId
+            + "' in the resource settings; the only one is '" + NODE_HASH_FUNCTION_ID + "'");
       }
       // Text compression.
       expectField(jsonReader, JSONNAMES[8], configFile);

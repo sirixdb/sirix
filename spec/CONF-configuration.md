@@ -29,7 +29,7 @@ Resource creation MUST persist the selected configuration in ressetting.obj, con
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`JSONNAMES`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`expectField`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`serialize`; [ResourceConfiguration.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceConfiguration.java):`deserialize`
-- **Verified by:** [ResourceSettingsExtensionsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceSettingsExtensionsTest.java); [IncarnationIdConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/IncarnationIdConformanceTest.java)
+- **Verified by:** [ResourceSettingsExtensionsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceSettingsExtensionsTest.java); [IncarnationIdConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/IncarnationIdConformanceTest.java); [HashFunctionSettingConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/HashFunctionSettingConformanceTest.java)
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** extensions is an optional metadata escape hatch and is not retained by this reader. It cannot carry required decoding semantics; use FMT feature negotiation. Partial valid-time pairs currently become disabled; stricter valid-time schema policy is deferred with the broader P1 valid-time contract. The required `incarnationId` member is written and validated on read: absent, duplicated, non-string, wrong-length or non-lowercase-hex values are refused without rewriting the document (FMT-209).
 
@@ -367,7 +367,7 @@ Prefix fields appear in this order. Names are exact, including legacy spelling.
 | byteHandlers | ordered array of format names: deflate, lz4 or encryptor; an encryptor whose key lies in another resource is an object with that directory (CONF-113) |
 | storageKind | StorageType enum name |
 | hashKind | NONE or ROLLING only; every other value is refused without rewriting (CONF-111) |
-| hashFunction | `XX3`, the only name a writer emits. The 1.0 reader also takes any text that contains `xx3` in upper or lower case. That is a tolerance of the code and no second name; no store needs it ([S5](../docs/FORMAT_LAST_LOOK.md#s5-statements-that-contradict-each-other-or-the-bytes)) |
+| hashFunction | the text `XX3`, for XXH3 with 64 bits. It is compared exactly: every other text, also another spelling of the same function, MUST be refused by an error that names the member and the text, and the file MUST NOT be rewritten |
 | compression | boolean (text compression) |
 | pathSummary | boolean |
 | resourceID | integer |
