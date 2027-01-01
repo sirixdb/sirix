@@ -30,6 +30,7 @@ import io.sirix.index.path.xml.XmlPCRCollector;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
+import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.settings.VersioningType;
 import org.roaringbitmap.longlong.LongIterator;
@@ -55,11 +56,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>
  * The tree decides from the requirements alone which edit is refused: JAPI-304 (one root element),
- * JAPI-312 (a refused move changes nothing), JAPI-314 (a replacement is one change) and JAPI-315
- * (an import stands at its place). The path summary and the indexes have to equal those of a
- * resource that is built anew from the tree, node by node, and indexed afterwards. With automatic
- * commits, a step may store revisions; each of them has to hold the tree before the step or the one
- * after it. Only an import may also store a part of its content (TXN-905): the nodes it read first.
+ * JAPI-312 (a refused move changes nothing), JAPI-314 (a replacement is one change), JAPI-315 (an
+ * import stands at its place) and TXN-315 (a load that fails commits no part). The path summary and
+ * the indexes have to equal those of a resource that is built anew from the tree, node by node, and
+ * indexed afterwards. With automatic commits, a step may store revisions; each of them has to hold
+ * the tree before the step or the one after it. Only an import may also store a part of its content
+ * (TXN-905): the nodes it read first.
  *
  * <p>
  * Texts are kept below elements: the document node takes them, but no parser would read them back.
@@ -68,7 +70,7 @@ public final class XmlTopLevelHistory {
 
   /** What a step does. */
   public enum Edit {
-    INSERT_ELEMENT, INSERT_TEXT, INSERT_COMMENT, INSERT_INSTRUCTION, SET_ATTRIBUTE, REMOVE_ATTRIBUTE, MOVE, COPY, IMPORT, IMPORT_BROKEN, REPLACE_BY_COPY, REPLACE_BY_READER, REPLACE_BROKEN, SET_VALUE, RENAME, REMOVE, COMMIT, ROLLBACK, REVERT
+    INSERT_ELEMENT, INSERT_TEXT, INSERT_COMMENT, INSERT_INSTRUCTION, SET_ATTRIBUTE, REMOVE_ATTRIBUTE, MOVE, COPY, IMPORT, IMPORT_BROKEN, SHRED, SHRED_BROKEN, REPLACE_BY_COPY, REPLACE_BY_READER, REPLACE_BROKEN, SET_VALUE, RENAME, REMOVE, COMMIT, ROLLBACK, REVERT, TRUNCATE
   }
 
   /** Where an edit puts a node relative to its anchor. */
@@ -94,8 +96,9 @@ public final class XmlTopLevelHistory {
    * @param versioning the versioning strategy
    * @param hashes the hash kind
    * @param autoCommit the number of modifications before an automatic commit, or 0 for none
+   * @param window the number of revisions a page is restored from
    */
-  public record Storage(VersioningType versioning, HashType hashes, int autoCommit) {
+  public record Storage(VersioningType versioning, HashType hashes, int autoCommit, int window) {
   }
 
   private static final String[] NAMES = {"a", "b", "c"};
@@ -284,6 +287,7 @@ public final class XmlTopLevelHistory {
                                                  .buildPathSummary(true)
                                                  .descendantCounts(true)
                                                  .versioningApproach(storage.versioning())
+                                                 .maxNumberOfRevisionsToRestore(storage.window())
                                                  .hashType(storage.hashes())
                                                  .build());
   }
@@ -311,6 +315,14 @@ public final class XmlTopLevelHistory {
         wtx.revertTo(revision);
         document = revisions.get(revision).document().copy();
       }
+      case TRUNCATE -> {
+        final List<Integer> numbers = List.copyOf(revisions.keySet());
+        final int revision = numbers.get(numbers.size() - 1 - step.choice() % Math.min(3, numbers.size()));
+        wtx.truncateTo(revision);
+        revisions.tailMap(revision, false).clear();
+        assertEquals(revision, session.getMostRecentRevisionNumber(), when);
+        rolledBack = true;
+      }
       default -> {
         final long cursor = wtx.getNodeKey();
         assertTrue(cursor >= 0);
@@ -324,7 +336,8 @@ public final class XmlTopLevelHistory {
         }
       }
     }
-    if (rolledBack) {
+    // A truncation rolls the writer back itself (TXN-705).
+    if (rolledBack && step.edit() != Edit.TRUNCATE) {
       wtx.rollback();
     }
     final List<Integer> automatic = new ArrayList<>();
@@ -405,6 +418,7 @@ public final class XmlTopLevelHistory {
       }
       case COPY -> copy(step, anchor, when);
       case IMPORT, IMPORT_BROKEN -> importContent(step, anchor, when);
+      case SHRED, SHRED_BROKEN -> shred(step, anchor, when);
       case REPLACE_BY_COPY -> replaceByCopy(step, anchor, when);
       case REPLACE_BY_READER, REPLACE_BROKEN -> replaceByReader(step, anchor, when);
       case SET_VALUE -> {
@@ -664,6 +678,37 @@ public final class XmlTopLevelHistory {
     }
     assertTrue(wtx.moveTo(anchor.key));
     if (broken || isRefused(parentOf(step.place(), anchor), NodeKind.ELEMENT, null)) {
+      breakOff(call, when);
+    }
+    call.run();
+    put(step.place(), anchor, nodes);
+  }
+
+  /**
+   * An import without the frame of {@code insertSubtreeAs…}: its first node may be refused (TXN-315).
+   */
+  private void shred(final Step step, final Tree anchor, final String when) {
+    if (!applies(step.place(), anchor, NodeKind.ELEMENT)) {
+      return;
+    }
+    final boolean broken = step.edit() == Edit.SHRED_BROKEN;
+    final List<Tree> nodes = content(step.choice(), false);
+    final InsertPosition position = switch (step.place()) {
+      case FIRST_CHILD -> InsertPosition.AS_FIRST_CHILD;
+      case LEFT_SIBLING -> InsertPosition.AS_LEFT_SIBLING;
+      case RIGHT_SIBLING -> InsertPosition.AS_RIGHT_SIBLING;
+    };
+    prefixes = prefixes(step.place(), anchor, step.choice());
+    final Runnable call =
+        () -> new XmlShredder.Builder(wtx, XmlShredder.createStringReader(text(nodes, broken)), position).build()
+                                                                                                         .call();
+    final Tree parent = parentOf(step.place(), anchor);
+    final boolean refused = isRefused(parent, NodeKind.ELEMENT, null);
+    if (parent == null || refused && nodes.getFirst().kind == NodeKind.ELEMENT) {
+      refuse(anchor, call, when);
+    }
+    assertTrue(wtx.moveTo(anchor.key));
+    if (broken || refused) {
       breakOff(call, when);
     }
     call.run();
