@@ -988,6 +988,15 @@ class PlatformTest(unittest.TestCase):
                     self.assertTrue(any('${{ matrix.lane.tasks }} -PexcludeHeavyTests=true'
                                         in step.get('run', '') for step in job['steps']))
 
+    def test_cross_platform_index_lane_includes_the_rebalanced_package_trees(self):
+        build = (ROOT / 'bundles/sirix-core/build.gradle').read_text(encoding='utf-8')
+        packages = re.search(r'def platformIndexClasses = \[([^\]]+)\]\.collect', build)
+        self.assertIsNotNone(packages)
+        self.assertCountEqual(re.findall(r"'([^']+)'", packages[1]),
+                              ['index', 'axis', 'diff', 'settings'])
+        self.assertIn("'index': new PatternSet().include(platformIndexClasses)", build)
+        self.assertIn("'non-index': new PatternSet().exclude(platformIndexClasses)", build)
+
     def test_the_lanes_of_each_platform_on_a_pull_request_and_on_main(self):
         def lanes(event):
             plan = ci_scope.decide(event, [], {})

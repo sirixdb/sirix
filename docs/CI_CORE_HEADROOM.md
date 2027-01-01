@@ -187,7 +187,7 @@ same `coreTestLane` property:
 ./gradlew :sirix-core:test -PcoreTestLane=non-index -PexcludeHeavyTests=true
 ```
 
-`index` includes `io/sirix/index/**/*.class`, `non-index` excludes it, so their intersection
+In this initial cut, `index` includes `io/sirix/index/**/*.class`, `non-index` excludes it, so their intersection
 is empty and their union is the unpartitioned set. Summing the
 interval between successive test classes' first output lines in run 45062256488 (the same
 imprecise measure as above) gives 714 s for `index` and 689 s for `non-index`.
@@ -259,3 +259,44 @@ release branches and nightly. The measurement is the last 300 runs of the workfl
 | `core-non-index` | 31.4 | 49 | 33 | all of macOS's |
 | `core-index` | 20.2 | 47 | 39 | none |
 | `query` | 18.9 | 55 | 40 | none |
+
+## Cross-platform core rebalance (2027-01-01)
+
+The macOS non-index lane reached the 50-minute core test-task limit while its last class,
+`io.sirix.settings.VersioningTest`, was still progressing. The preceding
+[main run](https://github.com/sirixdb/sirix/actions/runs/53095571363) had already spent
+50m39s in the test step, including setup and isolated tasks. The
+[interrupted run](https://github.com/sirixdb/sirix/actions/runs/53168474478) spent 54m12s
+in that step. Small additions to a nearly full lane can exhaust its budget even when every
+completed test passes. Balance the workload across lanes and retain each test's full workload.
+
+The cross-platform `index` filter now includes the `io.sirix.index`, `io.sirix.axis`,
+`io.sirix.diff` and `io.sirix.settings` trees; `non-index` excludes the same trees.
+The compiled class inventory used for the cut contains 3,021 classes, including nested and
+helper classes. The move transfers 208 classes (57 axis, 123 diff, 28 settings) and changes
+the lane counts from 1,128 / 1,893 to 1,336 / 1,685. Their union still contains all 3,021
+classes, with an empty intersection. The Linux x86 partition and isolated task ownership
+are unaffected.
+
+The compiled class timing records from the interrupted run account for 15m09s in the three
+moved trees, including the interrupted portion of `VersioningTest`. Applying that transfer to
+the main run's test-step durations gives the following estimates. Windows and arm64 use the
+same transfer scaled by their respective main-run non-index step durations relative to macOS.
+The estimates include step overhead and are subject to runner variability; actual CI runs must
+confirm the headroom against the 50-minute core test-task and 60-minute job limits.
+
+| Platform | Previous index | Previous non-index | Projected index | Projected non-index |
+| --- | ---: | ---: | ---: | ---: |
+| macOS | 25m41s | 50m39s | 40m50s | 35m30s |
+| Windows | 22m02s | 28m37s | 30m35s | 20m04s |
+| Linux arm64 | 19m14s | 38m01s | 30m36s | 26m39s |
+
+The coverage schedule follows CONV-504. The moved classes run on every eligible pull request
+on Linux x86, Linux arm64 and Windows, and on macOS for `main`, release branches and nightly.
+The macOS pull-request lane remains `core-non-index`, including the isolated tasks. The 2026-12-25
+measurement found that 39 of the last 100 macOS index jobs never got a runner. A read-only audit
+of 400 runs through that date (covering the earlier 300-run measurement) and subsequent failed or
+cancelled runs through 2027-01-01 found no recorded failure assertion in the three moved trees.
+The audit checked available failed-job test reports and prior recorded failure diagnoses where
+reports had expired. The retained macOS pull-request lane includes all classes with recorded
+macOS-only test failures. Test-task interruptions in `VersioningTest` motivated the rebalance.
