@@ -15,6 +15,6 @@
 - **Fix:** A move and a rename take the values of the subtree off before the path classes change and add them afterwards,
   as for JSON. Removals, changes, moves and renames ask one method which kinds are counted. Without path statistics
   this costs one check per edit.
-- **Regression test:** `XmlPathStatisticsTest` (11 of 20 cases failed before); the random histories compare the counts of
+- **Regression test:** `XmlPathStatisticsTest` (12 of 20 cases failed before); the random histories compare the counts of
   every stored revision with the document.
 - **Lesson:** A repair of one document kind is not finished before the other one has been tested for the same fault.

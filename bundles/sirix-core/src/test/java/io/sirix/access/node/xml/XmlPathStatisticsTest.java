@@ -41,10 +41,10 @@ final class XmlPathStatisticsTest {
 
   /**
    * Keys: r 1, t 2, its attribute 3, moved 4, p 5, left 6, e 7, its text 8, right 9, comment 10,
-   * instruction 11, a second t 12 with other 13.
+   * instruction 11, a second t 12 with the attribute 13 and other 14.
    */
   private static final String DOCUMENT =
-      "<r><t k=\"v\">moved</t><p>left<e>inner</e>right<!--comment--><?target content?></p><t>other</t></r>";
+      "<r><t k=\"v\">moved</t><p>left<e>inner</e>right<!--comment--><?target content?></p><t k=\"w\">other</t></r>";
 
   private enum Edit {
     NOTHING(0) {
@@ -149,7 +149,7 @@ final class XmlPathStatisticsTest {
         writer.setName(new QNm("new"));
       }
     },
-    RENAME_ATTRIBUTE(3) {
+    RENAME_ONE_OF_TWO_ATTRIBUTES(3) {
       @Override
       void apply(final XmlNodeTrx writer) {
         writer.setName(new QNm("new"));
