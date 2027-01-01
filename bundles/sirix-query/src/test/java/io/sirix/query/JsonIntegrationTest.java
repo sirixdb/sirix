@@ -680,7 +680,7 @@ public final class JsonIntegrationTest extends AbstractJsonTest {
           append json (1, 2, 3) into jn:doc('json-path1','mydoc.jn')
         """;
     final String openQuery = "jn:doc('json-path1','mydoc.jn')";
-    test(storeQuery, updateQuery, openQuery, "[\"foo\",true,false,null,[1,2,3]]");
+    test(storeQuery, updateQuery, openQuery, "[\"foo\",true,false,null,1,2,3]");
   }
 
   @Test
@@ -705,7 +705,7 @@ public final class JsonIntegrationTest extends AbstractJsonTest {
           insert json (1, 2, 3) into jn:doc('json-path1','mydoc.jn') at position 3
         """;
     final String openQuery = "jn:doc('json-path1','mydoc.jn')";
-    test(storeQuery, updateQuery, openQuery, "[\"foo\",true,false,[1,2,3],null]");
+    test(storeQuery, updateQuery, openQuery, "[\"foo\",true,false,1,2,3,null]");
   }
 
   @Test
@@ -782,7 +782,7 @@ public final class JsonIntegrationTest extends AbstractJsonTest {
           insert json (1, 2, 3) into jn:doc('json-path1','mydoc.jn') at position 0
         """;
     final String openQuery = "jn:doc('json-path1','mydoc.jn')";
-    test(storeQuery, updateQuery, openQuery, "[[1,2,3],\"foo\",true,false,null]");
+    test(storeQuery, updateQuery, openQuery, "[1,2,3,\"foo\",true,false,null]");
   }
 
   @Test

@@ -545,21 +545,29 @@ final class ValidTimeLazySliceTest {
       for (final String resource : List.of("indexed", "plain")) {
         final String direct = source(resource).replace(POINT, point);
         for (final String operator : List.of("lt", "le")) {
+          // The point is the bound in UTC, the implicit timezone (QRY-943).
+          final boolean strict = operator.equals("lt");
+          final List<Long> atBound = strict
+              ? List.of()
+              : List.of(2L);
           final String end = point + " " + operator + " xs:dateTime($x.vt)";
           final String start = "xs:dateTime($x.vf) " + operator + " " + point;
           assertEquals(List.of(2L),
               values(new Query(chain, "for $x in " + direct + " where " + end + " return $x.id").execute(context)));
-          assertEquals(List.of(2L),
+          assertEquals(atBound,
               values(new Query(chain, "for $x in " + direct + " where " + start + " return $x.id").execute(context)));
-          assertEquals(List.of(1L, 2L), values(new Query(chain, "for $x in jn:doc('slice','" + resource + "')[] where "
-              + start + " and " + end + " return $x.id").execute(context)));
-          final String mirror = operator.equals("lt")
+          assertEquals(strict
+              ? List.of()
+              : List.of(1L, 2L),
+              values(new Query(chain, "for $x in jn:doc('slice','" + resource + "')[] where " + start + " and " + end
+                  + " return $x.id").execute(context)));
+          final String mirror = strict
               ? "gt"
               : "ge";
           assertEquals(List.of(2L), values(new Query(chain,
               "for $x in " + direct + " where xs:dateTime($x.vt) " + mirror + " " + point + " return $x.id").execute(
                   context)));
-          assertEquals(List.of(), values(new Query(chain,
+          assertEquals(atBound, values(new Query(chain,
               "for $x in " + direct + " where " + point + " " + mirror + " xs:dateTime($x.vf) return $x.id").execute(
                   context)));
         }

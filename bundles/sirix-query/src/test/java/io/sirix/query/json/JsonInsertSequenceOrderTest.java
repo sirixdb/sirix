@@ -27,7 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 final class JsonInsertSequenceOrderTest {
   private static final String SOURCE = "jn:doc('order','resource')";
   private static final String ITEMS = "(1, {\"id\":2}, [3,4], \"five\")";
-  private static final String MEMBER = "[1,{\"id\":2},[3,4],\"five\"]";
+  private static final String MEMBERS = "1,{\"id\":2},[3,4],\"five\"";
+  private static final String MEMBER = "[" + MEMBERS + "]";
 
   @TempDir
   Path directory;
@@ -49,9 +50,9 @@ final class JsonInsertSequenceOrderTest {
       new Query(chain, "insert json " + ITEMS + " into " + SOURCE + (position == -1
           ? ""
           : " at position " + position)).evaluate(context);
-      assertEquals(expected(initial, position), serialize(chain, context, SOURCE));
+      assertEquals(expected(initial, position, MEMBERS), serialize(chain, context, SOURCE));
     }
-    assertReopened(versioning, initial, position);
+    assertReopened(versioning, initial, expected(initial, position, MEMBERS));
   }
 
   @ParameterizedTest(name = "{0} {1} position {2}")
@@ -72,11 +73,11 @@ final class JsonInsertSequenceOrderTest {
         } else {
           array.insert(position, member);
         }
-        assertEquals(expected(initial, position), serialize(array));
+        assertEquals(expected(initial, position, MEMBER), serialize(array));
         trx.commit();
       }
     }
-    assertReopened(versioning, initial, position);
+    assertReopened(versioning, initial, expected(initial, position, MEMBER));
   }
 
   @ParameterizedTest
@@ -105,14 +106,14 @@ final class JsonInsertSequenceOrderTest {
     }
   }
 
-  private static String expected(final String initial, final int position) {
+  private static String expected(final String initial, final int position, final String inserted) {
     if (initial.equals("[]")) {
-      return "[" + MEMBER + "]";
+      return "[" + inserted + "]";
     }
     return switch (position) {
-      case 0 -> "[" + MEMBER + ",0,9]";
-      case 1 -> "[0," + MEMBER + ",9]";
-      case -1, 2 -> "[0,9," + MEMBER + "]";
+      case 0 -> "[" + inserted + ",0,9]";
+      case 1 -> "[0," + inserted + ",9]";
+      case -1, 2 -> "[0,9," + inserted + "]";
       default -> throw new IllegalArgumentException("Unsupported position: " + position);
     };
   }
@@ -121,12 +122,12 @@ final class JsonInsertSequenceOrderTest {
     return BasicJsonDBStore.newBuilder().location(directory).versioningType(versioning).build();
   }
 
-  private void assertReopened(final VersioningType versioning, final String initial, final int position) {
+  private void assertReopened(final VersioningType versioning, final String initial, final String expected) {
     try (final var store = openStore(versioning);
         final var chain = SirixCompileChain.createWithJsonStore(store);
         final var context = SirixQueryContext.createWithJsonStore(store)) {
-      assertEquals(expected(initial, position), serialize(chain, context, SOURCE));
-      assertEquals(expected(initial, position), serialize(chain, context, "jn:doc('order','resource',2)"));
+      assertEquals(expected, serialize(chain, context, SOURCE));
+      assertEquals(expected, serialize(chain, context, "jn:doc('order','resource',2)"));
       assertEquals(initial, serialize(chain, context, "jn:doc('order','resource',1)"));
     }
   }

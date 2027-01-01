@@ -73,7 +73,7 @@ final class XmlInsertSequenceOrderTest {
                 "<p:parent xmlns:p=\"urn:a\"><p:child xmlns:p=\"urn:b\"/><leaf xmlns=\"urn:c\"><plain xmlns=\"\"/></leaf></p:parent>",
                 ""), COMMENT_PI_TEXT(
                     "(comment {'first'}, processing-instruction marker {'second'}, text {'third'}, <last/>)",
-                    "<!-- first --><?marker second?>third<last/>",
+                    "<!--first--><?marker second?>third<last/>",
                     ""), PI("processing-instruction marker {'second with spaces'}", "<?marker second with spaces?>",
                         ""), ATTRIBUTES("(attribute a {'one'}, attribute b {'two'}, <c/>, text {'three'}, <d/>)",
                             "<c/>three<d/>", " a=\"one\" b=\"two\"");

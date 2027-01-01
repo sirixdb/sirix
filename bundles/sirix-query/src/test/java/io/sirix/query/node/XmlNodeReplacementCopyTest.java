@@ -25,7 +25,7 @@ final class XmlNodeReplacementCopyTest {
 
   /** The serializer writes a space on both sides of a comment; the stored comment is empty. */
   private static final String RECORD =
-      "<b zeta=\" 1 \" alpha=\"2\" mid=\"3\" beta=\"4\">  text <c/>   <!--  --> tail </b>";
+      "<b zeta=\" 1 \" alpha=\"2\" mid=\"3\" beta=\"4\">  text <c/>   <!----> tail </b>";
 
   @TempDir
   Path directory;

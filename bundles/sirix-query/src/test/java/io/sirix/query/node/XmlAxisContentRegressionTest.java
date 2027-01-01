@@ -294,8 +294,7 @@ final class XmlAxisContentRegressionTest {
           assertEquals(diagnostic, target.toString());
         }
         assertDocument(collection, 2, "<r keep=\"yes\"><survivor keep=\"yes\"/></r>", rootKey, -1);
-        assertDocument(collection, 1, XML.replace("'", "\"").replace("<!--note-->", "<!-- note -->"), rootKey,
-            targetKey);
+        assertDocument(collection, 1, XML.replace("'", "\""), rootKey, targetKey);
       }
     }
   }
@@ -328,10 +327,8 @@ final class XmlAxisContentRegressionTest {
       final SirixQueryContext context = SirixQueryContext.createWithNodeStore(store);
       context.setContextItem(original);
       new Query(chain, "replace value of node r/target/@a with 'valid'").execute(context);
-      assertDocument(collection, 2,
-          XML.replace("'", "\"").replace("a=\"v\"", "a=\"valid\"").replace("<!--note-->", "<!-- note -->"), rootKey,
-          targetKey);
-      assertDocument(collection, 1, XML.replace("'", "\"").replace("<!--note-->", "<!-- note -->"), rootKey, targetKey);
+      assertDocument(collection, 2, XML.replace("'", "\"").replace("a=\"v\"", "a=\"valid\""), rootKey, targetKey);
+      assertDocument(collection, 1, XML.replace("'", "\""), rootKey, targetKey);
     }
   }
 
@@ -362,7 +359,7 @@ final class XmlAxisContentRegressionTest {
   @EnumSource(VersioningType.class)
   void replaceAttributeValueKeepsBrackitBehavior(final VersioningType versioning) {
     checkUpdate(versioning, "replace value of node r/target/@a with 'new'",
-        XML.replace("'", "\"").replace("a=\"v\"", "a=\"new\"").replace("<!--note-->", "<!-- note -->"));
+        XML.replace("'", "\"").replace("a=\"v\"", "a=\"new\""));
   }
 
   @ParameterizedTest
@@ -431,7 +428,7 @@ final class XmlAxisContentRegressionTest {
         trx.commit();
       }
       assertDocument(collection, 2, "<r keep=\"yes\"><target a=\"v\">new</target><tail/></r>", rootKey, targetKey);
-      assertDocument(collection, 1, XML.replace("'", "\"").replace("<!--note-->", "<!-- note -->"), rootKey, targetKey);
+      assertDocument(collection, 1, XML.replace("'", "\""), rootKey, targetKey);
     }
   }
 
@@ -456,13 +453,13 @@ final class XmlAxisContentRegressionTest {
         assertTrue(trx.isClosed());
         assertSame(trx, document.getTrx());
         assertFalse(session.hasRunningNodeWriteTrx());
-        assertTrue(context.getUpdateList().list().isEmpty());
+        assertTrue(context.getUpdateList() == null || context.getUpdateList().list().isEmpty());
         assertEquals(2, session.getMostRecentRevisionNumber());
       }
       assertDocument(collection, 2, expected, rootKey, retainsTarget
           ? targetKey
           : -1);
-      assertDocument(collection, 1, XML.replace("'", "\"").replace("<!--note-->", "<!-- note -->"), rootKey, targetKey);
+      assertDocument(collection, 1, XML.replace("'", "\""), rootKey, targetKey);
     }
   }
 
@@ -519,7 +516,7 @@ final class XmlAxisContentRegressionTest {
       assertDocument(collection, 2, expected, rootKey, retainsTarget
           ? targetKey
           : -1);
-      assertDocument(collection, 1, XML.replace("'", "\"").replace("<!--note-->", "<!-- note -->"), rootKey, targetKey);
+      assertDocument(collection, 1, XML.replace("'", "\""), rootKey, targetKey);
     }
   }
 

@@ -144,7 +144,7 @@ final class XmlDocumentTypeQueryTest {
   }
 
   private static String literal(final String document) {
-    return "\"" + document.replace("\"", "\"\"") + "\"";
+    return "'" + document.replace("&", "&amp;").replace("'", "''") + "'";
   }
 
   private static void run(final XmlDBStore store, final String query) {

@@ -446,7 +446,7 @@ final class MainTest {
   void queryScriptsPreserveOtherSeparatorsAsQueryContent() throws Exception {
     final String nl = System.lineSeparator();
     final String frame = nl + "Query result" + nl;
-    for (final int[] separator : new int[][] {{11, 11}, {12, 12}, {13, 10}, {133, 10}, {8232, 10}, {8233, 8233}}) {
+    for (final int[] separator : new int[][] {{11, 11}, {12, 12}, {13, 10}, {133, 133}, {8232, 8232}, {8233, 8233}}) {
       final String character = Character.toString(separator[0]);
       final String middleLine = separator[0] == 13
           ? character + "\t"

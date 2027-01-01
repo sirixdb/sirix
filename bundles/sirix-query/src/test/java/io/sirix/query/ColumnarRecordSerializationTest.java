@@ -19,6 +19,8 @@ import io.brackit.query.sequence.ItemSequence;
 import io.brackit.query.util.serialize.StringSerializer;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -100,11 +102,11 @@ final class ColumnarRecordSerializationTest {
 
   @Test
   void everyOtherJdmValueFallsBackWithoutChangingItsSpelling() {
-    final String[] expressions = {"()", "null", "true()", "false()", "1", "-1", "(1,2)",
-        "xs:integer('123456789012345678901234567890')", "xs:decimal('123.4500')", "xs:double('-0')", "xs:double('NaN')",
-        "xs:double('INF')", "xs:float('-INF')", "'quote\" slash\\'", "xs:dateTime('2024-01-02T03:04:05Z')",
-        "xs:date('2024-01-02')", "xs:time('03:04:05')", "xs:dayTimeDuration('P1DT2H')", "xs:yearMonthDuration('P1Y2M')",
-        "[1,null,{'x':'y'}]", "{'a':(1,2),'b':[],'c':{}}", "<x a='v'>text</x>"};
+    final String[] expressions =
+        {"()", "null", "true()", "false()", "1", "-1", "(1,2)", "xs:integer('123456789012345678901234567890')",
+            "xs:decimal('123.4500')", "xs:double('-0')", "'quote\" slash\\'", "xs:dateTime('2024-01-02T03:04:05Z')",
+            "xs:date('2024-01-02')", "xs:time('03:04:05')", "xs:dayTimeDuration('P1DT2H')",
+            "xs:yearMonthDuration('P1Y2M')", "[1,null,{'x':'y'}]", "{'a':(1,2),'b':[],'c':{}}", "<x a='v'>text</x>"};
     final QNm[] names = {new QNm("value")};
     final BrackitQueryContext context = new BrackitQueryContext();
     for (final String expression : expressions) {
@@ -120,6 +122,20 @@ final class ColumnarRecordSerializationTest {
       final ItemSequence ordinaryRows = new ItemSequence(reference, reference);
       assertEquals(serialize(ordinaryRows, false, false), serialize(ordinaryRows, true, false), expression);
     }
+  }
+
+  /** SERE0020 (XSLT and XQuery Serialization 3.1, §9.1.2): JSON has no number for these values. */
+  @ParameterizedTest
+  @ValueSource(strings = {"xs:double('NaN')", "xs:double('INF')", "xs:float('-INF')", "[xs:double('NaN')]"})
+  void aNumberThatJsonDoesNotHaveIsRefused(final String expression) {
+    final Sequence value = new Query(expression).execute(new BrackitQueryContext());
+    final ArrayObject reference = new ArrayObject(new QNm[] {new QNm("value")}, new Sequence[] {value});
+    for (final boolean fast : new boolean[] {false, true}) {
+      final QueryException refused = assertThrows(QueryException.class, () -> serialize(reference, fast, false));
+      assertEquals("SERE0020", refused.getCode().getLocalName());
+    }
+    final QueryException refused = assertThrows(QueryException.class, () -> restReference(reference));
+    assertEquals("SERE0020", refused.getCode().getLocalName());
   }
 
   @Test

@@ -87,7 +87,7 @@ final class XmlPendingUpdateRegressionTest {
     checkUpdate(versioning, "empty-attribute", "<r keep='yes'><a/></r>", "replace value of node r/@keep with ''",
         "<r keep=\"\"><a/></r>");
     checkUpdate(versioning, "empty-comment", "<r><!--old--><a/></r>", "replace value of node r/comment() with ''",
-        "<r><!--  --><a/></r>");
+        "<r><!----><a/></r>");
   }
 
   @ParameterizedTest
