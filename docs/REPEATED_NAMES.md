@@ -95,6 +95,17 @@ left is the first insert of a transaction into an object that was stored before,
 It reads the names of the members once, straight from the page that the insert has changed, without a cursor and without an
 object for each. A second insert into the same object reads them once more and keeps the classes; after that none is read.
 
+### An object that spreads over more pages than the insert changes
+
+An insert changes the page of its object and the pages of its neighbours. If other members of the object lie on a third page,
+the names on it are out of reach. No page is read for them: the flag is set, although the name may be there only once. The
+answers stay right. The price is paid by the queries: from then on those that use the name are left to the scan, for good,
+because nobody clears a flag. It takes an object of more than about 1,000 nodes, or one that was filled in many revisions. An
+insert by a query is not affected, because the query has looked the name up before.
+
+The other answer is to read those pages, once for each object and transaction. This is a choice that a maintainer can take
+differently. A cheaper sound answer does not exist, because nothing that is stored says which names an object has.
+
 ## Alternatives that were compared
 
 | | For | Against |
