@@ -58,9 +58,6 @@ final class ParkedIndexLeavesPropertyTest {
   /** Members of the first revision; their texts fill several leaves of the CAS index. */
   private static final int MEMBERS = 700;
 
-  /** The ids and the times of a store are its own, and their compressed length varies. A leaf has thousands. */
-  private static final int OWN_BYTES_PER_REVISION = 64;
-
   enum Action {
     PARK, INSERT, REMOVE, SET, RENAME, READ, COMMIT, ROLLBACK, REVERT, REOPEN
   }
@@ -96,8 +93,8 @@ final class ParkedIndexLeavesPropertyTest {
       parked.commit();
       resident.commit();
       assertEquals(resident.revisions(), parked.revisions(), () -> "revisions after " + steps);
-      assertEquals(resident.bytes(), parked.bytes(), OWN_BYTES_PER_REVISION * (double) parked.revisions().size(),
-          () -> "bytes in the store after " + steps);
+      // Exact only where the encoder asks every codec for each page: storageEpochStoreIdentityTest.
+      assertEquals(resident.bytes(), parked.bytes(), () -> "bytes in the store after " + steps);
       assertTrue(parked.leavesParked > 0, "no leaf was ever written out");
     } finally {
       SirixFiles.recursiveRemove(directory);
