@@ -1421,7 +1421,7 @@ public final class HOTTrieReader implements AutoCloseable {
         references[missing++] = reference;
       }
     }
-    if (missing > 1) {
+    if (missing > 0) {
       try {
         storageEngineReader.loadHOTPagesTogether(references, missing);
       } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {

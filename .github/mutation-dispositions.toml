@@ -6102,3 +6102,28 @@ justification = """The line returns what the slow way gives for a slot that hold
 only its answer is replaced. It reads the same slot of the same revision: a descriptor with its companion gives
 true, and one without it is refused with an exception (KeyValueLeafPage.isFusedOverflowDescriptor). It never
 gives false there."""
+
+[[mutant]]
+class = "io.sirix.index.hot.reader.HOTTrieReader"
+method = "loadPathsTogether"
+descriptor = "(Lio/sirix/page/PageReference;[[BI)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [41]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "db5f309be105df4dd08f3ebbd98321199a2ebefe"
+justification = """The two differ only if a key is still on an inner page after 64 levels. Each level of a stored tree has at least
+two children, so 64 levels need 2^63 leaves. Only a damaged tree whose pages name each other goes that deep; its
+pages are in memory by then, so the one level more reads nothing, and the read of the key reports the damage."""
+
+[[mutant]]
+class = "io.sirix.io.filechannel.FileChannelReader"
+method = "readRegionsFromChunk"
+descriptor = "(Lio/sirix/page/PageReference;Lio/sirix/access/ResourceConfiguration;II)Lio/sirix/page/RegionsOnlyPage;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [115]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "db5f309be105df4dd08f3ebbd98321199a2ebefe"
+justification = """The two differ for an offset of 0 only. probeRegionTableOffset returns -1 for a page without the table, or the
+position behind the kind, the flags, the page key, the revision and the bitmap it has read, which is above 0."""
