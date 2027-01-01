@@ -407,7 +407,7 @@ abstract class AbstractCreateHandler<T : ResourceSession<*, *>>(
         insertResource(dbFile, resPathName, ctx)
     }
 
-    /** Creating a database waits for every request that holds it (REST-226), and finds it created or not. */
+    /** Creating a database waits for every request that holds it (REST-228), and finds it created or not. */
     private suspend fun createDatabaseIfNotExists(dbFile: Path) {
         withContext(RequestDispatchers.writes) {
             if (!Databases.existsDatabase(dbFile)) {

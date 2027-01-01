@@ -262,6 +262,7 @@ class Checkout:
         self.mutants, self.commands, self.failing_parts = [], [], ()
         self.target_files = []
         self.empty_log = '>> Generated 0 mutations Killed 0 (100%)\n'
+        self.record_of = {}
         self.evidence = root / 'evidence'
 
     def commit(self):
@@ -293,6 +294,8 @@ class Checkout:
         report.write_text('<mutations>' + ''.join(reported) + '</mutations>')
         if self.empty_log and not reported:
             log.write_text(self.empty_log)
+        (report.parent / mutation.UNINSTRUMENTED_FILE).write_text(''.join(
+            text for name, text in self.record_of.items() if name in self.target_files[-1]))
         (path.parent / mutation.CENSUS_FILE).write_text(''.join(line + '\n' for line in removed))
         return int(len(self.commands) in self.failing_parts)
 

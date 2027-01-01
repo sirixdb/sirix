@@ -5057,7 +5057,7 @@ request's coroutine was cancelled before the block was dispatched, which happens
 stops. The block then reads and closes what it opened, and `withContext` still ends with the
 cancellation, so the result is discarded and no response differs."""
 
-# REST-226: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
+# REST-228: the scopes of the node delete and the turns of one resource, from the changed-line PIT report.
 
 [[mutant]]
 class = "io.sirix.rest.crud.AbstractDeleteHandler"

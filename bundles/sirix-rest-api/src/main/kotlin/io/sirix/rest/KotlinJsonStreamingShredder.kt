@@ -145,7 +145,7 @@ class KotlinJsonStreamingShredder(
         debugLog("F", "producer_setup_complete") { mapOf("handlersAttached" to true) }
         // #endregion
 
-        // Start the consumer on a thread that no request waiting for a writer occupies (REST-226):
+        // Start the consumer on a thread that no request waiting for a writer occupies (REST-228):
         // the import may hold what such a request waits for, and needs this thread to finish.
         // #region agent log
         debugLog("G", "consumer_dispatched") { mapOf("setup" to true) }

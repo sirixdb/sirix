@@ -195,6 +195,9 @@ class Repository:
         self.interim = []  # what results.json and summary.md held as each later module started
 
         def execute(command, root, log, timeout):
+            instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+            instrumentation.parent.mkdir(parents=True, exist_ok=True)
+            instrumentation.write_text('')
             if commands:
                 self.interim.append((json.loads((output / 'results.json').read_text()),
                                      (output / 'summary.md').read_text()))
@@ -561,6 +564,9 @@ class LaneScopeTest(unittest.TestCase):
             output.mkdir()
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 module = command[1].strip(':').removesuffix(':pitest')
                 targets = (output / module / 'targets.txt').read_text().split()
                 commands[module] = {'targets': targets, 'tests': next(

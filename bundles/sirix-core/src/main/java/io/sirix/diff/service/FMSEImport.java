@@ -25,7 +25,6 @@ import javax.xml.stream.XMLStreamException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.function.Consumer;
@@ -33,6 +32,8 @@ import java.util.function.Consumer;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.MutationGate;
+import io.sirix.access.PrivateStagingDatabase;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.CommittedWriter;
 import io.sirix.access.trx.node.InternalNodeTrx;
@@ -43,7 +44,6 @@ import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlLoadOptions;
 import io.sirix.service.xml.shredder.XmlShredder;
-import io.sirix.utils.SirixFiles;
 import io.brackit.query.atomic.QNm;
 import org.jspecify.annotations.Nullable;
 
@@ -183,20 +183,23 @@ public final class FMSEImport {
     return importNewVersion(target, staged -> shredder(document, staged, options), idName);
   }
 
-  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> staging,
+  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> stage,
       final @Nullable QNm idName) throws IOException {
     final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
     final Path databasePath = resource.getResource().getParent().getParent();
     // The database must not be replaced or removed while its directory holds the staged document.
     try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
-      // Keep the private parent intact while the shredder replaces its database directory.
-      final Path temporary = Files.createTempDirectory(databasePath, ".sirix-xml-import-");
+      ResourceAccessScope.checkWrite(target);
+      // Within the scope the staged database needs no right of its own; the target and every other one does.
+      final var staging = new PrivateStagingDatabase(databasePath);
       try {
-        final Path staged = temporary.resolve("database");
-        staging.accept(staged);
-        return importStaged(target, staged, idName);
+        return staging.scope().call(() -> {
+          final Path staged = staging.database();
+          stage.accept(staged);
+          return importStaged(target, staged, idName);
+        });
       } finally {
-        StagedDatabase.release(() -> SirixFiles.recursiveRemove(temporary));
+        StagedDatabase.release(staging::close);
       }
     }
   }

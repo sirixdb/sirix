@@ -37,7 +37,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 
 /**
- * REST-226: requests that wait for a writer, against the requests that need not wait. Each case first
+ * REST-228: requests that wait for a writer, against the requests that need not wait. Each case first
  * sees its requests waiting, then requires the others to be answered, and only then ends the wait.
  */
 @Tag("offline")
@@ -67,7 +67,7 @@ class WaitingWriteRequestTest {
 
     @ParameterizedTest
     @EnumSource(Format::class)
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun aDeleteOfTheDatabaseWaitsForARunningImportThatStillFinishes(format: Format) = serving { client, port ->
         importing(port, format, "db") { finish ->
             val delete = async { client.delete(port, HOST, "/db").send().coAwait() }
@@ -82,7 +82,7 @@ class WaitingWriteRequestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun aDeleteOfTheResourceWaitsForARunningXmlImportThatStillFinishes() = serving { client, port ->
         // An XML import opens its session after the upload, so the delete finds none and waits.
         importing(port, Format.XML, "db") { finish ->
@@ -97,7 +97,7 @@ class WaitingWriteRequestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun aDeleteOfTheResourceDoesNotStopARunningJsonImport() = serving { client, port ->
         // A JSON import reads its body with the session open, and an open session refuses a removal at once.
         importing(port, Format.JSON, "db") { finish ->
@@ -116,7 +116,7 @@ class WaitingWriteRequestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun othersAreAnsweredWhileManyDeletesOfOneResourceWait() = serving { client, port ->
         val deletes = MutationGate.acquireResource(directory.resolve("sirix-data/store"), HELD).use {
             val deletes = List(MORE_THAN_ANY_POOL) { async { client.delete(port, HOST, "/store/$HELD").send().coAwait() } }
@@ -132,7 +132,7 @@ class WaitingWriteRequestTest {
 
     @ParameterizedTest
     @EnumSource(Format::class)
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun anImportFinishesHoweverManyCreatesOfItsNameWait(format: Format) = serving { client, port ->
         importing(port, format, "db") { finish ->
             val waiting = List(MORE_THAN_ANY_POOL) {
@@ -150,7 +150,7 @@ class WaitingWriteRequestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun othersAreAnsweredWhileManyUpdatesOfOneResourceWait() = serving { client, port ->
         val updates = holding(HELD) {
             val updates = List(MORE_THAN_ANY_POOL) { async { update(client, port, HELD, """{"n":$it}""") } }
@@ -165,7 +165,7 @@ class WaitingWriteRequestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun othersAreAnsweredWhileManyUpdatingQueriesWait() = serving { client, port ->
         val queries = holding(HELD) {
             val queries = List(20) {
@@ -183,7 +183,7 @@ class WaitingWriteRequestTest {
     }
 
     @Test
-    @Verifies("REST-226")
+    @Verifies("REST-228")
     fun othersAreAnsweredWhileARevertWaits() = serving { client, port ->
         val reverts = holding(HELD) {
             val reverts = List(MORE_THAN_ANY_POOL) {

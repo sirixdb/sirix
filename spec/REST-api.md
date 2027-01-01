@@ -57,7 +57,7 @@ After freeze, endpoints, required inputs, response types and documented status s
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Deployment authentication mode remains configurable; NoneAuth is not a production identity provider. This requirement does not claim auth is enabled in every configuration.
 
-Protected requests MUST require authenticated authorization for the target database. VIEW MUST NOT permit node updates, create/drop, commit, index mutation or revert through either REST CRUD or an updating query. Authorization MUST be checked at mutation boundaries, including indirect collection/store/session operations, before effects. Explicitly public endpoints follow the schema security declarations.
+Protected requests MUST require authenticated authorization for the target database. VIEW MUST NOT permit node updates, create/drop, commit, index mutation or revert through either REST CRUD or an updating query. Authorization MUST be checked at mutation boundaries, including indirect collection/store/session operations, before effects; REST-226 says where and with which rights for a query. Explicitly public endpoints follow the schema security declarations.
 
 ### REST-202 — Path confinement
 
@@ -396,10 +396,10 @@ the current token when the request identifies one surviving resource head.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`requireResultWindowPair`; [QuerySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySerializer.kt):`serializePaginated`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [HandlerPreconditions.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/HandlerPreconditions.kt):`requireResultWindowPair`; [QuerySerializer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QuerySerializer.kt):`serializePaginated`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`; [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt):`requireRight`
 - **Verified by:** [UpdatingQueryResultWindowTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryResultWindowTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Before this requirement every page of a windowed updating query evaluated the whole query, applied its updates and committed a new revision, so each page a client fetched repeated the update. The refusal has two sites, because a query mutates in two ways: the compiler classifies XQuery Update and JSONiq update expressions (and the functions that declare themselves updating) as updating, which the query-level check sees, while the remaining mutating functions (`sdb:commit`, `sdb:rollback`, the store, load, import and replace functions and the index DDL that declares no updating flag) are ordinary calls that the same check cannot see. The request-scoped window marker therefore also reaches the mutation-authorization boundary of REST-201, which every mutating function consults before any effect. Both query routes read the window parameters in the one function both of them pass through: from the query string first, then from the JSON body, which only the `POST` routes have because no `GET` route installs a body handler. Before this requirement the resource-scoped route read the query string only, so a body window sent to `POST /{database}/{resource}` was silently discarded. Status stays `partial` until the mapped test passes in a default CI lane (CONV-102).
+- **Gap/note:** Before this requirement every page of a windowed updating query evaluated the whole query, applied its updates and committed a new revision, so each page a client fetched repeated the update. The refusal has two layers, because a query mutates in two ways: the compiler classifies XQuery Update and JSONiq update expressions (and the functions that declare themselves updating) as updating, which the query-level check sees, while the remaining mutating functions (`sdb:commit`, `sdb:rollback`, the store, load, import and replace functions and the index DDL that declares no updating flag) are ordinary calls that the same check cannot see. The request-scoped window marker therefore also reaches the function/store authorizer and the engine's write policy; REST-226 defines the engine boundary that covers changes regardless of which function requests them. Both query routes read the window parameters in the one function both of them pass through: from the query string first, then from the JSON body, which only the `POST` routes have because no `GET` route installs a body handler. Before this requirement the resource-scoped route read the query string only, so a body window sent to `POST /{database}/{resource}` was silently discarded. Status stays `partial` until the mapped test passes in a default CI lane (CONV-102).
 
 A query request that carries `startResultSeqIndex` asks for a window of the result sequence, and the server serves each window by evaluating the query again. Such a request MUST NOT mutate anything: it MUST fail with status 400 and the REST-209 error object, whose message names `startResultSeqIndex` and says that the query changes data or commits. It MUST NOT name `endResultSeqIndex` as part of the refused request, because the refusal is about the window `startResultSeqIndex` opens, nor call the query updating, because that is false for a mutating function call. This holds both when the query is updating and when it mutates through a function call that the updating classification does not cover (`jn:store`, `jn:load`, `jn:replace-resource`, `jn:import`, `sdb:commit`, `sdb:rollback`, the index DDL that does not declare itself updating, and the `xn:` counterparts of all of them). This applies on every query route (`GET /` and `POST /` with `query`, and the resource-scoped query read on `GET`/`POST /{database}/{resource}`) and for JSON and XML output. The query string carries the parameter on every one of them; the JSON body carries it on the `POST` routes, the only ones that read a request body. The refusal MUST happen before any effect: before the query is evaluated for an updating query, and before a write transaction is begun, reverted or committed, a resource or database is created, dropped or replaced, or input is read for a mutating call. It MUST NOT apply an update, commit a revision, or change a resource, the resource list or the index catalogue. It follows the role check the mutation passes first (REST-201), so a caller without the required role still receives 403. The same query without either parameter MUST still be evaluated once and take effect, and a window on a query that does not mutate MUST be served as before. The two parameters are one pair: `endResultSeqIndex` bounds the window `startResultSeqIndex` opens, so a request carrying `endResultSeqIndex` without `startResultSeqIndex` MUST fail with 400 and the REST-209 error object whose message names both parameters, for any query, on every route and carrier above, and before the query is evaluated — it describes no window, and serving it would return the whole result sequence unbounded and, for an updating query, commit it once per request. That refusal is its own message, not the mutation refusal above. The experimental `plan`/`planStage` parameters are ignored on a windowed request: a paged response is always the plain result envelope.
 
@@ -550,24 +550,74 @@ CONF-112 refuses, or one path without the other, MUST be answered with 400 befor
 before anything is created or replaced. The document and its index MUST be in one revision, as
 REST-221 requires for name indexes. The OpenAPI description MUST stop calling the parameters JSON only.
 
-### REST-226 — A request that waits for a writer blocks nobody else
+### REST-226 — A query's rights are decided where the engine writes
 
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [RequestDispatchers.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/RequestDispatchers.kt); [WriteTurns.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/WriteTurns.kt); [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt), [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt), JsonCreate, XmlCreate, JsonUpdate, XmlUpdate, RevertHandler, [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt) `xquery`; [KotlinJsonStreamingShredder.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/KotlinJsonStreamingShredder.kt)
-- **Verified by:** [WaitingWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WaitingWriteRequestTest.kt) (clauses 1 to 4); [WriteTurnsTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriteTurnsTest.kt) (clause 5); [CancelledWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CancelledWriteRequestTest.kt) (clause 6).
-- **Evidence class:** code+test (local execution)
-- **Gap/note:** Whether a query writes is known only while it runs, so queries share one pool: as many waiting updating queries as that pool has threads delay the next query, but no other request. HEAD and the path summary still run on the server's ordered queue; no request that waits for a writer uses that queue any more.
+- **Code:** [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt); [QueryRights.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryRights.kt); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt); [ResourceAccessScope.java](../bundles/sirix-core/src/main/java/io/sirix/access/ResourceAccessScope.java):`Policy`; [ServerFileAccess.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileAccess.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [ServerFileModuleResolver.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/ServerFileModuleResolver.java); [StoreDatabasePaths.java](../bundles/sirix-query/src/main/java/io/sirix/query/StoreDatabasePaths.java):`directoryOf`
+- **Verified by:** [QueryRightsHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRightsHttpTest.kt); [QueryRightsAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsAllocationBudgetTest.kt); [QueryRightsZeroAllocationBudgetTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/budget/QueryRightsZeroAllocationBudgetTest.kt); [ResourceAccessScopeWriteBoundaryTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceAccessScopeWriteBoundaryTest.java); [ServerFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/ServerFileAccessTest.java); [QueryLibraryFileAccessTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/QueryLibraryFileAccessTest.java)
+- **Evidence class:** code+test (partial: two recorded residuals, see the note)
+- **Gap/note:** Before this requirement a query's rights were checked by the functions and store calls that knew they write, each by a call of its own, and an updating query needed the server-wide `modify` role whatever it wrote. **Residual, shared with REST-212:** what a function of the same query committed before a later step is refused stays committed. If a function of the query opens a writer on a resource and leaves it open, for example by creating an index, the same query then changes that resource, and a later change of the same query is refused, the earlier change is saved when the request ends, with and without `bit:eval`, and no caller gains a right by it. **Choices a maintainer could take differently.** (1) A caller with a right on one database only may run an updating query, and is refused where it writes elsewhere; asking for the server-wide role instead would refuse a query that `POST /{database}/{resource}` accepts from the same caller. (2) No role permits a server file, so an administrator is refused too: roles name databases, and `jn:load` and `xn:load` already refuse a path. A role for server files would restore the file functions for administrators at the price of a right that covers the data files of every database. (3) Reading a server file is refused with writing one, because a data file of a database the caller may not view is a server file; permitting reads would need a rule about which paths are harmless.
 
-A request *waits for a writer* while it waits for a resource's writer permit (TXN-105) or for a hold on a resource or database that a create, replace or delete keeps until it has finished.
+Pending JSON and XML updates from `bit:eval`, including nested calls, MUST join the enclosing REST request and apply only after successful evaluation, with its commit strategy, message and timestamp; a refusal MUST leave those updates uncommitted, except for the residual recorded above. Embedded callers apply evaluated updates through their calling context immediately, retaining that context’s commit strategy and metadata.
 
-1. A request that waits for a writer MUST NOT do so on an event loop, on the server's ordered queue of blocking tasks, or on a thread that reads are served from.
-2. While requests wait for a writer, however many they are, a read of any resource, a write to a resource nobody holds, and the request that holds what they wait for MUST proceed. Neither may need a thread that waiting requests can use up; a write to another resource is bounded by the number of write requests served at once.
-3. A delete of a database or resource that waits for a running create or replace MUST take effect after it, and both MUST be answered.
-4. The answers of the operations do not change: a refused wait is answered as before.
-5. Updates and deletes that name the same resource MUST run one after the other, in the order in which the server began to serve them, and those of different resources MUST NOT wait for each other. A request that waits for such a turn MUST NOT occupy a thread. A request that fails or is cancelled MUST pass its turn on.
-6. A create, replace, update, revert, delete or query that is cancelled before its thread begins with it MUST change nothing.
+The REST server MUST decide what a query may change where the engine takes the change: before a
+write transaction, an index writer or a storage writer is admitted, and before a database or a
+resource is created, replaced or removed. The decision MUST NOT depend on which function or
+expression caused the change, so that a function added later is covered without being named.
+
+The right a change needs, server-wide or for the database it touches:
+
+| Change | Right |
+|---|---|
+| a writer on a resource that existed before the request, and access to an open one | MODIFY |
+| the creation of a database or of a resource | CREATE |
+| a writer on, or the removal of, a database or resource this same request created | CREATE |
+| the replacement of a resource | CREATE, MODIFY and DELETE |
+| the removal of a resource or a database | DELETE |
+
+"Created by this request" is decided by the persisted id of the resource or database, not by its
+name: a resource that somebody else put under the same name in between is not the request's own.
+A database that a symbolic link in the data directory leads to has no name of its own for a role and
+needs the server-wide right.
+The engine's own maintenance of derived index resources (CONF-109) is not judged; the write to the
+source resource that causes it is. An import needs only MODIFY on its existing target. Private
+staging databases created by the engine carry that authorization only for their exact directory
+and only during staging; the target writer, other targets and server files remain checked.
+Conditional imports still check the addressed target token before changing it.
+
+A refused change MUST answer 403, and MUST leave every database, resource, revision, index
+definition and open transaction as it was. The check of the right comes before the refusals of
+REST-212, REST-219 and REST-404. A query that contains an updating expression MUST be refused with
+403 before it is evaluated when the caller holds none of CREATE, MODIFY and DELETE, neither
+server-wide nor for any database.
+
+A query MUST NOT open a file, a directory or a URL of the server, whatever the caller's roles: no
+role is a right to one, and the data files of the databases are such files. The answer MUST be 403
+before anything is opened, created or connected to. That covers
+
+- the functions of the namespace `io`, `bit:mkdir`, `bit:load`, the query library's own two-argument
+  `jn:load`, and `xn:serialize` with a file argument, by any prefix or none;
+- a module import that names a location, which is opened while the query is compiled;
+- `bit:parse` of a document with a document type declaration, because the parser opens what such a
+  declaration names;
+- a database name that leads outside the data directory, or contains a `..` path component,
+  for reading as for writing. A database an operator put into the data directory by a
+  symbolic link has a name like any other;
+- all of these inside `bit:eval` and `sdb:explain`. `bit:eval` MUST read the stores of the query that
+  calls it and no others.
+
+These are named one by one, because a file that is opened never reaches the engine. Tests MUST
+therefore execute the registered function surface against disposable file, directory and connection
+fixtures, asserting that protected calls expose no fixture content, leave fixtures unchanged and
+make no connection. Unbound calls MUST provide positive controls for reads, writes and connections.
+Embedded callers and the command line are not affected.
+
+A query that only reads MUST NOT pay for this: opening its databases, resources and read
+transactions performs no role check and no file access for the decision, and allocates nothing for it
+beyond comparing the name of a database with the data directory.
+
 ### REST-227 — The content of an XML document over REST
 
 - **Level:** MUST
@@ -597,6 +647,25 @@ white space to the content of an item. `rest:sequence`, `rest:item` and the `res
 elements are the envelope, not content. With the query parameter `prettyPrint`, whatever its value,
 each of these answers is indented by JAPI-319's rule for pretty printing. The API description MUST
 name the parameter on every route that answers in XML.
+
+### REST-228 — A request that waits for a writer blocks nobody else
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RequestDispatchers.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/RequestDispatchers.kt); [WriteTurns.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/WriteTurns.kt); [AbstractDeleteHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractDeleteHandler.kt), [AbstractCreateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractCreateHandler.kt), JsonCreate, XmlCreate, JsonUpdate, XmlUpdate, RevertHandler, [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt) `xquery`; [KotlinJsonStreamingShredder.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/KotlinJsonStreamingShredder.kt)
+- **Verified by:** [WaitingWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WaitingWriteRequestTest.kt) (clauses 1 to 4); [WriteTurnsTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriteTurnsTest.kt) (clause 5); [CancelledWriteRequestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/CancelledWriteRequestTest.kt) (clause 6).
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Whether a query writes is known only while it runs, so queries share one pool: as many waiting updating queries as that pool has threads delay the next query, but no other request. HEAD and the path summary still run on the server's ordered queue; no request that waits for a writer uses that queue any more.
+
+A request *waits for a writer* while it waits for a resource's writer permit (TXN-105) or for a hold on a resource or database that a create, replace or delete keeps until it has finished.
+
+1. A request that waits for a writer MUST NOT do so on an event loop, on the server's ordered queue of blocking tasks, or on a thread that reads are served from.
+2. While requests wait for a writer, however many they are, a read of any resource, a write to a resource nobody holds, and the request that holds what they wait for MUST proceed. Neither may need a thread that waiting requests can use up; a write to another resource is bounded by the number of write requests served at once.
+3. A delete of a database or resource that waits for a running create or replace MUST take effect after it, and both MUST be answered.
+4. The answers of the operations do not change: a refused wait is answered as before.
+5. Updates and deletes that name the same resource MUST run one after the other, in the order in which the server began to serve them, and those of different resources MUST NOT wait for each other. A request that waits for such a turn MUST NOT occupy a thread. A request that fails or is cancelled MUST pass its turn on.
+6. A create, replace, update, revert, delete or query that is cancelled before its thread begins with it MUST change nothing.
 
 ### REST-301 — Diff-annotated read: request and envelope
 
@@ -1397,10 +1466,10 @@ new-snapshot guidance to a pinned one.
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`
+- **Code:** [AbstractGetHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractGetHandler.kt):`xquery`; [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt):`run`, `inResultWindow`; [JsonGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonGet.kt):`executeQueryAndSerialize`; [XmlGet.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlGet.kt):`executeQueryAndSerialize`; [SessionMutationAuthorizer.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/SessionMutationAuthorizer.kt):`authorize`; [QueryWritePolicy.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryWritePolicy.kt):`requireRight`
 - **Verified by:** [QueryRevisionPagingTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/QueryRevisionPagingTest.kt)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Follows from REST-219 and REST-403's pair rule rather than adding a second refusal: a change made "at" pinned old revisions has no meaning, and a request carrying `snapshot` is a page of a paged read, which REST-219 already refuses. The refusal uses REST-219's two sites, the query-level check for an updating query and the request's marker at the mutation-authorization boundary for a mutating function call.
+- **Gap/note:** Follows from REST-219 and REST-403's pair rule rather than adding a second refusal: a change made "at" pinned old revisions has no meaning, and a request carrying `snapshot` is a page of a paged read, which REST-219 already refuses. The refusal follows REST-219, including the engine-boundary enforcement defined by REST-226.
 
 A query request that carries `snapshot` MUST NOT mutate anything. REST-403 accepts `snapshot` only
 together with `startResultSeqIndex`, so such a request is one REST-219 refuses, whether the query
@@ -1741,8 +1810,9 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-223 | See [REST-223 verification](#rest-223--commit-metadata-of-an-update). | partial |
 | REST-224 | See [REST-224 verification](#rest-224--value-and-extent-of-a-json-resource-read). | partial |
 | REST-225 | See [REST-225 verification](#rest-225--valid-time-parameters-when-creating-an-xml-resource). | proposed |
-| REST-226 | See [REST-226 verification](#rest-226--a-request-that-waits-for-a-writer-blocks-nobody-else). | partial |
+| REST-226 | See [REST-226 verification](#rest-226--a-querys-rights-are-decided-where-the-engine-writes). | partial |
 | REST-227 | [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt) | enforced |
+| REST-228 | See [REST-228 verification](#rest-228--a-request-that-waits-for-a-writer-blocks-nobody-else). | partial |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |
 | REST-208 | [BasicJsonDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffTest.java); [BasicJsonDiffSubtreeSelectionTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/BasicJsonDiffSubtreeSelectionTest.java); [JsonDiffSerializerArrayPositionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerArrayPositionTest.java); [JsonDiffSerializerStaleTupleRegressionTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/JsonDiffSerializerStaleTupleRegressionTest.java); [XmlDiffRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlDiffRefusalTest.kt) **Planned:** RestDiffConformance: invalid revision order, sidecar present/absent, type-change replacement and include-data parity. | partial |
