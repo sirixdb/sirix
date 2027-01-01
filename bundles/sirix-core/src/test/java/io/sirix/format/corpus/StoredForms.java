@@ -256,14 +256,19 @@ final class StoredForms {
         // These kinds hold no child references.
       }
       default -> {
-        final List<PageReference> references = decode(image).getReferences();
-        if (kind == PageKind.HOT_LEAF_PAGE) {
-          if (!references.isEmpty()) {
-            // A bare key: the entry that owns the side page holds its checksum.
-            add("reference:side-page");
+        final Page page = decode(image);
+        try {
+          final List<PageReference> references = page.getReferences();
+          if (kind == PageKind.HOT_LEAF_PAGE) {
+            if (!references.isEmpty()) {
+              // A bare key: the entry that owns the side page holds its checksum.
+              add("reference:side-page");
+            }
+          } else {
+            referenceBlock(references);
           }
-        } else {
-          referenceBlock(references);
+        } finally {
+          page.close(); // a leaf holds a frame
         }
       }
     }

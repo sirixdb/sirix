@@ -22,6 +22,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -40,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Verifies("TXN-404")
 @Isolated("looks at the process-wide caches")
+@ExtendWith(PoolReliefRestored.class)
 final class ReissuedRevisionCacheTest {
   @TempDir
   Path directory;
