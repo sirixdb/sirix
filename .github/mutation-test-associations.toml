@@ -1975,7 +1975,7 @@ tests = ["io.sirix.query.scan.GroupByManyValuesTest", "io.sirix.query.scan.Group
 
 [[association]]
 class = "io.sirix.query.compiler.translator.SirixTranslator"
-tests = ["io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.TextComparisonExprTest", "io.sirix.query.node.ConstructedNodeStepsTest", "io.sirix.query.node.StoredXmlPathPropertyTest"]
+tests = ["io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.TextComparisonExprTest", "io.sirix.query.node.ConstructedNodeStepsTest", "io.sirix.query.node.PositionOnAReverseAxisTest", "io.sirix.query.node.StoredXmlPathPropertyTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.JsonSteps"
@@ -2585,3 +2585,7 @@ tests = ["io.sirix.query.json.JsonUpdatesTest", "io.sirix.query.json.StoredItemI
 [[association]]
 class = "io.sirix.query.json.StoredItems"
 tests = ["io.sirix.query.json.JsonUpdatesTest", "io.sirix.query.json.StoredItemIdentityTest"]
+
+[[association]]
+class = "io.sirix.query.stream.node.ReversedNodeStream"
+tests = ["io.sirix.query.node.PositionOnAReverseAxisTest"]

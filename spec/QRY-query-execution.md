@@ -1507,6 +1507,22 @@ A query can take a step on each axis from a node that it has constructed, as fro
 over both (XPath 3.1 §3.3.2). The answer MUST be the same as without a store: each node once and in document order, with
 and without stored Dewey IDs.
 
+### QRY-954 — The axes that go back give their nodes in document order
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [SirixTranslator.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/translator/SirixTranslator.java):`AncestorOrSelf`, `Preceding`; [ReversedNodeStream.java](../bundles/sirix-query/src/main/java/io/sirix/query/stream/node/ReversedNodeStream.java)
+- **Verified by:** [PositionOnAReverseAxisTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/PositionOnAReverseAxisTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+`ancestor`, `ancestor-or-self`, `preceding` and `preceding-sibling` are reverse axes (XPath 3.1 §3.3.2.1).
+
+1. In a predicate the position of a node on such an axis counts back from the context node (XPath 3.1 §3.3.3):
+   `ancestor::*[1]` MUST be the parent, `preceding::p[1]` the nearest `p` before the context node and `ancestor::*[last()]`
+   the root element.
+2. The result of the step MUST be in document order, each node once. The stream that SirixDB gives the query engine for one
+   context node MUST therefore be in document order already; the engine turns it round to count, and need not sort it.
+
 ## Decisions (maintainer, 2026-11-28)
 
 | # | Question | Decided | Why |
@@ -1580,6 +1596,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-942 | `CASMomentDifferentialTest`; `CASKeySerializerEdgeCaseTest.keysAgreeWithTheValues` | partial |
 | QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `ObjectMemberPositionWorkBudgetTest`; `SirixQueryContextFailedApplyTest` | partial |
 | QRY-951 | `StoredItemIdentityTest`; `StoredItemComparisonAllocationBudgetTest`; `JsonUpdatesTest` | partial |
+| QRY-953 | `ConstructedNodeStepsTest` | partial |
+| QRY-954 | `PositionOnAReverseAxisTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

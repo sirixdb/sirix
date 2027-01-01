@@ -49,6 +49,7 @@ import io.sirix.query.function.jn.index.scan.ScanValidTimeIndex;
 import io.sirix.query.function.jn.temporal.OpenBitemporal;
 import io.brackit.query.function.FunctionExpr;
 import io.sirix.query.node.XmlDBNode;
+import io.sirix.query.stream.node.ReversedNodeStream;
 import io.sirix.query.stream.node.SirixNodeStream;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -486,7 +487,7 @@ public class SirixTranslator extends TopDownTranslator {
         return super.performStep(node, test);
       }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
-      return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new PrecedingAxis(rtx)), dbNode.getCollection());
+      return new ReversedNodeStream(SirixTranslator.getAxis(test, rtx, new PrecedingAxis(rtx)), dbNode.getCollection());
     }
 
     @Override
@@ -495,7 +496,7 @@ public class SirixTranslator extends TopDownTranslator {
         return Accessor.PRECEDING.performStep(node);
       }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
-      return new SirixNodeStream(new PrecedingAxis(rtx), dbNode.getCollection());
+      return new ReversedNodeStream(new PrecedingAxis(rtx), dbNode.getCollection());
     }
   }
 
@@ -646,7 +647,7 @@ public class SirixTranslator extends TopDownTranslator {
         return super.performStep(node, test);
       }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
-      return new SirixNodeStream(SirixTranslator.getAxis(test, rtx, new AncestorAxis(rtx, includeSelf)),
+      return new ReversedNodeStream(SirixTranslator.getAxis(test, rtx, new AncestorAxis(rtx, includeSelf)),
           dbNode.getCollection());
     }
 
@@ -658,7 +659,7 @@ public class SirixTranslator extends TopDownTranslator {
             : Accessor.ANCESTOR).performStep(node);
       }
       final XmlNodeReadOnlyTrx rtx = dbNode.getTrx();
-      return new SirixNodeStream(new AncestorAxis(rtx, includeSelf), dbNode.getCollection());
+      return new ReversedNodeStream(new AncestorAxis(rtx, includeSelf), dbNode.getCollection());
     }
   }
 

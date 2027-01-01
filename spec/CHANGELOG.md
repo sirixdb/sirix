@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-954](QRY-query-execution.md#qry-954--the-axes-that-go-back-give-their-nodes-in-document-order). A position on
+  `ancestor`, `ancestor-or-self` and `preceding` counts back from the context node.
 - Add [QRY-953](QRY-query-execution.md#qry-953--a-step-does-not-ask-where-a-node-comes-from). A query context with an XML
   store refused steps from constructed elements on all axes but one.
 - Extend [QRY-950](QRY-query-execution.md#qry-950--the-updates-of-a-query-make-one-change) by clause 7: the work of an
