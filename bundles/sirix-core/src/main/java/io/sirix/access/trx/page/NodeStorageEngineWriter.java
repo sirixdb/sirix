@@ -6427,7 +6427,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       }
       pages = resolvePageForRead(recordPageKey, -1, IndexType.DOCUMENT, revision).pageContainer;
     }
-    return pages == null || pages.getModified() instanceof final KeyValueLeafPage page && page.isClosed()
+    return pages == null || ((KeyValueLeafPage) pages.getModified()).isClosed()
         ? null
         : pages;
   }

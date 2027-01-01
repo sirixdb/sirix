@@ -1,5 +1,6 @@
 package io.sirix.index.path.summary;
 
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -15,8 +16,11 @@ import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.index.path.PCRValue;
+import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.node.NodeKind;
 import io.sirix.service.json.shredder.JsonShredder;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -30,11 +34,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** TXN-914: which changes set the flag of a path class, and which do not. */
@@ -232,6 +239,43 @@ final class RepeatedNameFlagTest {
       assertEquals(expected, flags(wtx));
       assertTrue(RepeatedNames.readsInLongWay() > before, "fixture: a member at the end of a page");
     }
+  }
+
+  /**
+   * QRY-940: a node is hidden from a query if its name repeats, or the name of an object above it.
+   */
+  @Test
+  void aReaderSaysWhichPathsLeadOverARepeatedName() {
+    try (final JsonNodeTrx wtx =
+        stored("{\"a\":{\"b\":{\"x\":1}},\"a\":2,\"c\":[{\"d\":1,\"d\":2,\"e\":1}],\"x\":{\"b\":1}}")) {
+      assertEquals(Set.of("/a", "/c/[]/d"), flags(wtx));
+    }
+    try (final PathSummaryReader summary = session.openPathSummary()) {
+      assertEquals(Set.of("a", "d"), summary.repeatedNames());
+      final Map<String, Boolean> hidden = Map.of("/a", true, "/a/b", true, "/a/b/x", true, "/c", false, "/c/[]", false,
+          "/c/[]/d", true, "/c/[]/e", false, "/x", false, "/x/b", false);
+      for (final Map.Entry<String, Boolean> path : hidden.entrySet()) {
+        final LongSet classes = summary.getPCRsForPaths(Set.of(parse(path.getKey(), PathParser.Type.JSON)));
+        assertEquals(1, classes.size(), path.getKey());
+        assertEquals(path.getValue(), summary.isNameRepeatedAlong(classes.iterator().nextLong()), path.getKey());
+      }
+      for (final Map.Entry<String, Boolean> path : hidden.entrySet()) {
+        final PCRValue value;
+        try (final var rtx = session.beginNodeReadOnlyTrx()) {
+          value = new JsonPCRCollector(rtx).getPCRsForPaths(Set.of(parse(path.getKey(), PathParser.Type.JSON)));
+        }
+        assertEquals(path.getValue(), value.isNameRepeated(), path.getKey());
+      }
+    }
+  }
+
+  @Test
+  void aDocumentWithoutARepetitionHasNoRepeatedName() {
+    stored("{\"a\":{\"b\":1},\"b\":[{\"a\":1}]}").close();
+    final PathSummaryReader summary = session.openPathSummary();
+    assertEquals(Set.of(), summary.repeatedNames());
+    summary.close();
+    assertThrows(AssertionError.class, summary::repeatedNames);
   }
 
   private static void moveToElement(final JsonNodeTrx wtx, final int index) {
