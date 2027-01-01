@@ -462,6 +462,7 @@ type io.sirix.api.NodeTrx stable
   internal getStorageEngineWriter()
   internal getStructuralMutationSequence()
   stable getUserOfRevisionToRepresent()
+  internal hasUncommittedChanges()
   internal markRollbackOnly(Throwable)
   stable remove()
   stable revertTo(int)

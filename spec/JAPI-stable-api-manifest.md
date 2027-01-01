@@ -845,6 +845,7 @@ import org.jspecify.annotations.Nullable;
 [internal] StorageEngineWriter getStorageEngineWriter();
 [internal] default long getStructuralMutationSequence();
 [stable] Optional<User> getUserOfRevisionToRepresent();
+[internal] boolean hasUncommittedChanges();
 [internal] void markRollbackOnly(Throwable);
 [stable] NodeTrx remove();
 [stable] NodeTrx revertTo(int);

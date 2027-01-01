@@ -198,6 +198,9 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private long mutationSequence;
 
+  /** The {@link #mutationSequence} at the last commit or rollback, or zero. */
+  private long publishedMutationSequence;
+
   /**
    * Monotonic sequence of changes to document order and transaction lineage.
    */
@@ -206,6 +209,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public final long getMutationSequence() {
     return mutationSequence;
+  }
+
+  @Override
+  public final boolean hasUncommittedChanges() {
+    return mutationSequence != publishedMutationSequence;
   }
 
   @Override
@@ -1199,6 +1207,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         resourceSession.putPendingRevisionRoot(pendingUberPage.getRevisionNumber(),
             committingWriter.getActualRevisionRootPage());
         modificationCount = 0L;
+        publishedMutationSequence = mutationSequence;
         clearUpdateDiffsAfterAsyncCommit();
         reInstantiate(getId(), pendingUberPage.getRevisionNumber(), pendingUberPage);
         pendingIndexCatalogue = committingCatalogue;
@@ -1263,6 +1272,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
     }
     modificationCount = 0L;
+    publishedMutationSequence = mutationSequence;
     completeCommitAfterPostDurableCleanupFailure(commit.revision(), failure);
   }
 
@@ -1471,6 +1481,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // it before the storage commit let a failed commit followed by close() silently discard
       // uncommitted work (close() only refuses when modificationCount > 0).
       modificationCount = 0L;
+      publishedMutationSequence = mutationSequence;
 
       // A cleanup step AFTER the commit point may have failed. Revision N exists, so the caller is
       // told the truth — the commit succeeded — and this writer goes terminal instead of back to
@@ -2161,6 +2172,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // Re-read the current node from the new page transaction (FlyweightNode binding is stale).
       nodeReadOnlyTrx.moveTo(rollbackNodeKey);
       mutationSequence++;
+      publishedMutationSequence = mutationSequence;
       markStructuralMutation();
       afterRollback();
     } catch (final RuntimeException | Error failure) {

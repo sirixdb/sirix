@@ -1159,14 +1159,21 @@ give it.
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`writerOn`; [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`
 - **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Clause 3 awaits the maintainer's review. The other way would be to let one of the two revisions win, which is what happened before and lost the updates of the other one without a word.
 
 A query that updates a resource adds one revision to it. That revision is the one the updated items were read from,
 changed by every update of the query, each applied once.
 
-1. If an update of the query removes or replaces an object or array, another update of the same query of what was in it
+1. If the items come from an older revision, the new revision builds on the older one. All updates of the query MUST be
+   in it, not only the last. The older revision itself and those after it stay as they are.
+2. With the commit strategy `EXPLICIT`, several queries MAY add to the revision that is not committed yet, if all of
+   them update items of the revision it builds on, or items of the writer itself.
+3. Updates that would have to build on two revisions of one resource MUST be refused with `jn:SIRIXDBF0008`. So MUST an
+   update of an item of another revision than the one that the writer holds uncommitted changes of. A writer without
+   changes is taken to the revision of the item instead.
+4. If an update of the query removes or replaces an object or array, another update of the same query of what was in it
    MUST have no effect. It MUST NOT change anything else.
-2. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
+5. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
 
 ## Decisions (maintainer, 2026-11-28)
 

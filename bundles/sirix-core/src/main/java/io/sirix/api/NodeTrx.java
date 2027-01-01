@@ -206,6 +206,15 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   long getMutationSequence();
 
   /**
+   * Whether this transaction holds changes that no commit has published: a mutation or a
+   * {@link #revertTo(int)} since the transaction began, since its last commit or since its last
+   * rollback.
+   *
+   * @return {@code true} if a rollback would discard something
+   */
+  boolean hasUncommittedChanges();
+
+  /**
    * Get the transaction-local sequence of document-order changes and lineage resets.
    *
    * @return the monotonic structural-state sequence
