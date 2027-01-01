@@ -41,8 +41,10 @@ After the first join was accepted:
 | Merge | Branch and head | What it adds |
 |---|---|---|
 | `51b992dd2` | #1740, `9a5a1a7d03` | The joined page format. It is not in `main` yet |
-| the merge of it | `claude/sirixdb-rest-rollback-zl4b3p`, `8f472a48de` | A store or load that fails leaves nothing behind (TXN-407); the writers of several resources are taken in one order (QRY-815); a failed automatic commit leaves no writer (QRY-816) |
-| the merge of it | `claude/sirixdb-1-0-faults-ssyveq`, `a7d0957ff6` | The flag of a repeated member name (FMT-506, TXN-914), which lets the vectorized routes answer from the first member or step aside |
+| `4aabae713` | `claude/sirixdb-rest-rollback-zl4b3p`, `8f472a48de` | A store or load that fails leaves nothing behind (TXN-407); the writers of several resources are taken in one order (QRY-815); a failed automatic commit leaves no writer (QRY-816) |
+| `1ad85a60b` | `claude/sirixdb-1-0-faults-ssyveq`, `a7d0957ff6` | The flag of a repeated member name (FMT-506, TXN-914), which lets the vectorized routes answer from the first member or step aside |
+| `6ea91ce19` | `claude/sirixdb-rest-rollback-zl4b3p`, `12246fbebe` | Two tests |
+| `1b350f548` | `claude/sirixdb-1-0-faults-ssyveq`, `c8a29d7f26` | A shorter look at the members of an object, a slot copied into a page without two volatile writes, and tests |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506.
 
