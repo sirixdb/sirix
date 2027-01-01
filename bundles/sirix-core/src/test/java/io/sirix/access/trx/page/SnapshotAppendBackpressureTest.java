@@ -251,7 +251,9 @@ final class SnapshotAppendBackpressureTest {
       executor.execute(task(() -> executionThread.set(Thread.currentThread())));
       assertSame(Thread.currentThread(), executionThread.get());
       assertEquals(2, executor.availableAdmissions());
-      assertEquals(0, executor.getTaskCount(), "the pool never saw it");
+      executor.shutdown();
+      assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+      assertEquals(0L, executor.getCompletedTaskCount(), "the pool never saw it");
     } finally {
       executor.shutdownNow();
       assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
