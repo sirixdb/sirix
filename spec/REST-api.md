@@ -664,7 +664,7 @@ read everything they decide on through it.
 When a query request fails with `sdb:SIRIXDBF0008` (QRY-811) and has committed nothing itself, the server
 MUST roll back what it holds and evaluate the request again from the start on the newest revision. The
 client is not told. The third attempt is the last. It MUST take the writers of the resources the earlier
-attempts wrote to, in one order for all requests, before it evaluates, so that no other request can
+attempts wrote to, in the order every query keeps (QRY-815), before it evaluates, so that no other request can
 commit to them in between and the request cannot starve. An attempt whose updates were refused wrote to
 every resource these updates name, not only to the one the conflict was raised for.
 

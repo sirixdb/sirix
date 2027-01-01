@@ -926,6 +926,25 @@ nothing.
 The updates of the failed query MUST NOT be applied again when the same context applies updates later: what
 was committed would be changed twice.
 
+### QRY-815 — The updates of one query take their writers in one order
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `takeInOrder` and `applyWith` of [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [ResourceId.java](../bundles/sirix-query/src/main/java/io/sirix/query/ResourceId.java); `takeWriters` of [QueryAttempts.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/QueryAttempts.kt)
+- **Verified by:** [WriterOrderTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/WriterOrderTest.java); the last attempt of a request [WriterOrderOfAttemptTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/WriterOrderOfAttemptTest.kt)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-01. Before, each update took its writer when it was applied, in the order of the query text. Two queries that named the same resources in opposite orders each held what the other one waited for, until the bounded wait of five seconds ended and one of them failed. Two cases keep no order, because what they need is not known before: functions that change several resources while the query is evaluated take the writers one by one, and a caller that holds a writer already takes the others after it.
+
+When the pending updates of a query change several resources of which the query holds no writer, the engine
+MUST take all these writers before it applies the first update, in ascending order of the id of the database
+and then the id of the resource, for JSON and XML alike. The last attempt of a request takes its writers in
+the same order (REST-228). Queries whose resources are known before then never wait for each other in a
+circle: who waits for a writer holds only writers that come before it.
+
+If one of the writers cannot be taken, the query MUST give back those it has taken, and nothing is changed.
+An update that finds nothing to change MUST save for its resource what it saves when it is the only one: its
+writer is given back if no update asked for it. An updating query that changes one resource takes its writer
+when it applies the update, and does nothing for an order.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second

@@ -11,16 +11,23 @@ import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.query.function.sdb.SDBFun;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.XmlDBNode;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.function.Supplier;
 
 /**
  * The one way in which a query takes the writer of a resource ({@code spec: QRY-811}).
@@ -37,8 +44,71 @@ public final class WriterAdmission {
   /** In the place of a revision: the change continues what the writer holds. */
   private static final int WRITER_CONTENT = -1;
 
+  /** The writers taken before the updates are applied that none of them has asked for yet. */
+  private static final ScopedValue<Set<NodeTrx>> UNUSED = ScopedValue.newInstance();
+
   private WriterAdmission() {
     throw new AssertionError();
+  }
+
+  /**
+   * Takes the writers of pending updates that change several resources nobody holds a writer of, in the
+   * order of their ids ({@code spec: QRY-815}). Two queries that change the same resources then never
+   * wait for each other in a circle. For one resource there is no order to keep, and nothing is done.
+   *
+   * @param operations the pending updates
+   * @param withoutWriter the sessions of their targets that hold no writer
+   * @return the writers by resource; they belong to their sessions
+   */
+  static Map<ResourceId, NodeTrx> takeInOrder(final List<UpdateOp> operations,
+      final Set<ResourceSession<?, ?>> withoutWriter) {
+    if (withoutWriter.size() < 2) {
+      return Map.of();
+    }
+    final NavigableMap<ResourceId, ResourceSession<?, ?>> sessions = new TreeMap<>();
+    final Set<ResourceId> held = new HashSet<>();
+    for (final UpdateOp operation : operations) {
+      final NodeReadOnlyTrx source = readerOf(operation);
+      if (source != null) {
+        final ResourceSession<?, ?> session = source.getResourceSession();
+        if (withoutWriter.contains(session)) {
+          sessions.putIfAbsent(ResourceId.of(session), session);
+        } else {
+          held.add(ResourceId.of(session));
+        }
+      }
+    }
+    // Another session of the caller has that writer: it cannot be taken a second time.
+    sessions.keySet().removeAll(held);
+    final Map<ResourceId, NodeTrx> taken = LinkedHashMap.newLinkedHashMap(sessions.size());
+    for (final Map.Entry<ResourceId, ResourceSession<?, ?>> entry : sessions.entrySet()) {
+      taken.put(entry.getKey(), entry.getValue().beginNodeTrx());
+    }
+    return taken;
+  }
+
+  /**
+   * Applies updates whose writers are taken already. A JSON update that finds nothing to change does not
+   * ask for its writer; a writer that none has asked for is given back, so that its resource gets no
+   * revision, as if it had not been taken.
+   *
+   * @param taken what {@link #takeInOrder} has returned
+   * @param updates applies the updates
+   * @param <V> the type of the result
+   * @return the result of {@code updates}
+   */
+  static <V> V applyWith(final Map<ResourceId, NodeTrx> taken, final Supplier<V> updates) {
+    final Set<NodeTrx> unused = Collections.newSetFromMap(new IdentityHashMap<>(taken.size()));
+    for (final NodeTrx writer : taken.values()) {
+      if (writer instanceof JsonNodeTrx) {
+        unused.add(writer);
+      }
+    }
+    final V result = ScopedValue.where(UNUSED, unused).call(updates::get);
+    for (final NodeTrx writer : unused) {
+      writer.close();
+    }
+    return result;
   }
 
   /**
@@ -83,6 +153,9 @@ public final class WriterAdmission {
       final NodeReadOnlyTrx source, final boolean changedByQuery) {
     final Optional<W> held = session.getNodeTrx();
     if (held.isPresent()) {
+      if (UNUSED.isBound()) {
+        UNUSED.get().remove(held.get());
+      }
       align(held.get(), source, changedByQuery);
       return held.get();
     }

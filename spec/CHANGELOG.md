@@ -51,6 +51,11 @@
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
 
+- Add [QRY-815](QRY-query-execution.md#qry-815--the-updates-of-one-query-take-their-writers-in-one-order).
+  A query that changes several resources takes their writers before the first update, in the order of the ids
+  of database and resource; the last attempt of a request keeps the same order. No stored byte changes its
+  form.
+
 - Add [QRY-814](QRY-query-execution.md#qry-814--a-failed-automatic-commit-leaves-no-writer-and-says-what-it-saved).
   When the automatic commit of a query over several resources fails, the writers that are left are rolled back
   and closed, and the error names the resources that are saved. No stored byte changes its form.
