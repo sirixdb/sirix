@@ -17,13 +17,18 @@ disagrees with its count can be looked at first. Counted on 1 January for the jo
 |---|---:|---:|---|
 | Load of records that share no shape, a page, top compiler | 15.94 M | 16.22 M | +1.8 %. Whether a record shares its shape can only be known from its fields; the writer looks at the first 64 of a page (it was 256, and +4.4 % counted the same way) |
 | Load of GitHub events, a page, top compiler | 18.69 M | 18.91 M | +1.2 %, counted on 31 December with the look at 256 |
-| ClickBench Q36 warm, 300 runs before | 10.42 to 11.00 M | 10.90 to 11.18 M | about +4 %. 59,000 instructions ask the path summary whether a field lies below an array (QRY-208, rule 10), which main does not ask; 30,000 read the records of rows that no lane decides |
+| ClickBench Q36 warm, 300 runs before | 4.01, 4.14 and 4.19 M | 4.14 to 4.35 M | 0 to +4 %, four processes of this branch and three of main. 59,000 instructions ask the path summary whether a field lies below an array (QRY-208, rule 10), which main does not ask; 30,000 read the records of rows that no lane decides |
 | `time` of the record that the cursor holds | 719 | 789 | +70 instructions: a time is stored as a number, and its 20 characters are made when it is read; main copies them. In the order of the keys it is at 0.94, at a random key at 0.6 |
 | Bytes of a cold query, ClickBench and JSONBench | | | +70 to 100 kB for each query, for the newest page of the shape table |
-| Publication of the temporal aggregates, 1,500 and 20,000 rows | 3.93 and 6.87 M | 4.41 and 8.44 M | +12 and +23 %, at 41 and 35 % of the bytes: the price of the small leaves of the joined format |
 | L1 data misses of a load, one count | 115 to 167 k | 141 to 174 k | 1 to 22 % more. Single counts do not repeat; see [What a commit costs](ROW_FORM_BUILD.md#what-a-commit-costs) |
 
-Not dearer any more: Supply History 1 Q4 warm (+0.5 % on 31 December) is 7 % below main, with 10 page reads and 19, and no cold query reads more pages than main.
+Not dearer any more:
+
+- Supply History 1 Q4 warm (+0.5 % on 31 December) is level with main: 10.44 to 11.20 million instructions in four processes, main 10.42 to 10.92, with 10 page reads and 19. A count of 1 January that said 7 % below was made after too few runs.
+- The publication of one changed record of the temporal aggregates, which had +12 and +23 % with leaves of four chunks, is 7 % below main with five chunks: 3.20 and 3.45 million instructions with 1,500 rows, 10.72 and 11.57 million with 20,000, the mean of 100
+  publications after 800 others, at 24 and 32 % of the bytes.
+- Opening a reader allocated 3,184 bytes, and 2,776 of an XML resource; both keep to the 2,728 of `ReaderStateAllocationBudgetTest` now.
+- No cold query reads more pages than main.
 
 The [first queries of a process](ROW_FORM_BUILD.md#the-first-query-of-a-process) were not counted again; on 31 December the first was 1 % below main and those after 12 runs 6 to 12 % below.
 

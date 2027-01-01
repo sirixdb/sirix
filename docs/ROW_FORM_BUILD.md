@@ -1123,10 +1123,11 @@ those in front of them (FMT-267). The counts above did not show it: they are of 
 
 One attempt at each, on the joined state, against main `aa29328a9`:
 
-- **Supply History 1 Q4, warm** was 0.5 % above main. It is level now (10.65 against 10.77 million instructions by the least of six runs), without work of its own, and reads 10 pages where main reads 19. A text here of the same day said 7 % below: that was
-  counted after 40 runs, when much was not compiled yet.
-- **ClickBench Q36, warm** is about 4 % above main after 300 runs (10.42 to 11.00 million instructions against 10.90 to 11.18 million); the 1 to 2 % of 31 December were counted after fewer runs. 59,000 instructions of it ask the path summary whether a field lies
+- **Supply History 1 Q4, warm** was 0.5 % above main. It is level now, without work of its own, and reads 10 pages where main reads 19: 10.44, 10.65 and 11.20 million instructions in three processes after 300 runs, main 10.42, 10.77 and 10.92. A text here of the same day said 7 % below:
+  that was counted after 40 runs, when much was not compiled yet.
+- **ClickBench Q36, warm** is 0 to 4 % above main after 300 runs: 4.14, 4.17, 4.27 and 4.35 million instructions, main 4.01, 4.14 and 4.19. 59,000 instructions of it ask the path summary whether a field lies
   below an array. Rule 10 of QRY-208 wants the question, and without it an answer could be wrong, so it stays; 30,000 more read the records of rows that no lane decides.
+- These are counts without a collection before each run. With it both sides take 6 million more, in which the JVM walks each compiled method when it is called for the first time after the collection, and the same query is 6 % above main.
 - **Loads of records that share no shape** were 4.4 % above main in the top compiler (16.64 against 15.94 million instructions a page) and are 1.8 % above it (16.22 million). The writer looks at the first 64 records now and goes on to 256 only if one of them had a known shape
   (FMT-265). The rest cannot go: that a record shares its shape with no other is known only once its fields were looked up.
 

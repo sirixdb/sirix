@@ -124,9 +124,8 @@ The last change of product code is `29f3ed63d`; only tests and documents have ch
 
 - Loads of records that share no shape: 1.8 %, for the look at the first 64 records of a page. GitHub events 1.2 %. All other loads that were counted are at or below main.
 - `time` of the record that the cursor holds: 70 instructions, 10 %, to make the 20 characters of a stored number. At other places it is below main.
-- ClickBench Q36 warm: about 4 % in a count of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
+- ClickBench Q36 warm: 0 to 4 % in counts of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
 - Bytes read by a cold query: 70 to 100 kB more in ClickBench and JSONBench, for the newest page of the shape table. No query reads more pages than main.
-- Publication of the temporal aggregates of Supply History 1: 12 % with 1,500 rows and 23 % with 20,000, at 41 % and 35 % of the bytes. That is the price of the joined format and its leaf limit of four chunks (FMT-604).
 - Memory: 64 kB for each resource with pages whose shapes did not pay, about 180 kB for each thread that encodes.
 
 **Decisions that a maintainer could take otherwise**, each with its price in [ROW_FORM_BUILD.md](ROW_FORM_BUILD.md#choices-with-the-price-of-the-other-one):
@@ -136,7 +135,7 @@ The last change of product code is `29f3ed63d`; only tests and documents have ch
 3. The row form is given up after 64 records if no row there has a known shape, and after 256 if fewer than one row in eight has one. The first page after a start has no known shape, so it is made in both forms.
 4. A shape is stored once the pages that declined it would have saved its size. It costs 64 kB of memory for each resource that has such pages.
 5. No shapes with varying types.
-6. Leaves of the temporal aggregates of four chunks, 8,256 bytes, and neighbouring leaves read together (FMT-604, FMT-605). Supply History 1 Q8 reads 56 pages cold on the small store where main reads 155 and the joined format 327. Two chunks make a publication of 20,000 rows 20 % cheaper and the reads more.
+6. Leaves of the temporal aggregates of five chunks, 10,320 bytes, as in pull request 1740, and neighbouring leaves read together (FMT-604, FMT-605). Supply History 1 Q8 reads 69 pages cold on the small store, where main reads 155 and the row form before this change 327. A publication takes 7 % fewer instructions than on main, at a quarter to a third of the bytes.
 
 **Where to start reading:** [ROW_FORM_EXPLAINED.md](ROW_FORM_EXPLAINED.md), then FMT-260 to FMT-265, `RowPage`, `RowPageEncoder`, `RowFormChoice`.
 

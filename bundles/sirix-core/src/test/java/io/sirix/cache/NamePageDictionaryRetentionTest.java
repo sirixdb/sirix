@@ -188,8 +188,12 @@ final class NamePageDictionaryRetentionTest {
   private static int retainedReaderDictionaries(final NodeStorageEngineReader reader) throws Exception {
     final Field field = NodeStorageEngineReader.class.getDeclaredField("namesByOffset");
     field.setAccessible(true);
+    final Names[] memos = (Names[]) field.get(reader);
+    if (memos == null) {
+      return 0; // made with the first name, and let go by the close
+    }
     int retained = 0;
-    for (final Names names : (Names[]) field.get(reader)) {
+    for (final Names names : memos) {
       if (names != null) {
         retained++;
       }
