@@ -55,6 +55,8 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- Amend [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a moved
+  text is in the value indexes at its new place only, also when it joins a text there.
 - Add [TXN-315](TXN-transactions-durability.md#txn-315--a-load-that-fails-commits-no-part): a load, a content
   handler or a subtree copy that fails after it changed the document leaves the transaction rollback-only; one
   that changed nothing leaves it usable.
