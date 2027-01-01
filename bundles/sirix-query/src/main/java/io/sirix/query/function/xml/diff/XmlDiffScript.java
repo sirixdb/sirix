@@ -493,11 +493,11 @@ final class XmlDiffScript implements DiffObserver {
 
   /**
    * A string literal. Between double quotes a backslash starts a JSON escape, whose spelling the
-   * parser keeps; between single quotes it is an ordinary character and an ampersand starts a
-   * reference.
+   * parser keeps, and only between single quotes does each ampersand need to be a reference (XQuery
+   * 3.1 §3.1.1), so a value with one of the two stands between single quotes.
    */
   private static String plainLiteral(final String value) {
-    return value.indexOf('\\') < 0
+    return value.indexOf('\\') < 0 && value.indexOf('&') < 0
         ? '"' + value.replace("\"", "\"\"") + '"'
         : singleQuoted(value);
   }
