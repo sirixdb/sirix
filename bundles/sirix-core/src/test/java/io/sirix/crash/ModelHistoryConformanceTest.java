@@ -314,6 +314,10 @@ final class ModelHistoryConformanceTest {
           }
           if (step == STEPS - 1 && seed % 2 == 0) {
             history.truncate(writer);
+            if (history.newest() == newest) {
+              // Nothing was removed, so the history goes on, and after a truncation only a rollback lets it (TXN-404).
+              writer.rollback();
+            }
           } else {
             history.step(writer);
           }
