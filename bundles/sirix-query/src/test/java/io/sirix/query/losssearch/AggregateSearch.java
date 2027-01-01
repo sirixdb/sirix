@@ -11,7 +11,9 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.JsonIndexController;
+import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue;
 import io.sirix.access.trx.node.json.objectvalue.NullValue;
 import io.sirix.access.trx.node.json.objectvalue.NumberValue;
@@ -38,6 +40,7 @@ import io.sirix.settings.VersioningType;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.StringReader;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -75,6 +78,7 @@ public final class AggregateSearch {
   private final StorageType storage;
   private final int odd;
   private final boolean lag;
+  private final boolean bulk;
   private final List<Long> committed = new ArrayList<>();
   private final List<Long> records = new ArrayList<>();
   private final JsonResourceSession[] sessions = new JsonResourceSession[2];
@@ -95,6 +99,7 @@ public final class AggregateSearch {
         : StorageType.FILE_CHANNEL;
     odd = Integer.getInteger("loss.odd", new int[] {0, 0, 3, 20}[random.nextInt(4)]);
     lag = random.nextBoolean();
+    bulk = Boolean.parseBoolean(System.getProperty("loss.bulk", String.valueOf(random.nextInt(3) == 0)));
   }
 
   public static void main(final String[] args) throws IOException {
@@ -106,7 +111,7 @@ public final class AggregateSearch {
       Files.createDirectories(directory);
       final AggregateSearch search = new AggregateSearch(directory, seed);
       final String plan = "seed " + seed + ' ' + search.versioning + '/' + search.window + ' ' + search.storage
-          + " odd " + search.odd + " lag " + search.lag;
+          + " odd " + search.odd + " lag " + search.lag + " bulk " + search.bulk;
       final long served = TemporalAggregateRoute.servedCount();
       try {
         search.run();
@@ -154,6 +159,9 @@ public final class AggregateSearch {
                                                   .storageType(storage)
                                                   .customCommitTimestamps(true)
                                                   .buildPathSummary(true)
+                                                  .hashType(bulk
+                                                      ? HashType.NONE
+                                                      : HashType.ROLLING)
                                                   .versioningApproach(versioning)
                                                   .maxNumberOfRevisionsToRestore(window)
                                                   .storeDiffs(false)
@@ -173,7 +181,21 @@ public final class AggregateSearch {
           : ",").append(record());
     }
     final String text = first.append(']').toString();
-    both((writer, _) -> writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO));
+    if (bulk) {
+      // The projection is filled by the threads of the bulk import.
+      steps.add("bulk load");
+      final JsonNodeTrx writer = writers[0];
+      final JsonIndexController controller = sessions[0].getWtxIndexController(writer.getRevisionNumber());
+      controller.createProjectionIndexAtLoadStart(projection(FIELDS), writer, random.nextBoolean()
+          ? size
+          : -1);
+      ParallelBulkJsonImporter.assemble(writer, new StringReader(text), 50 + random.nextInt(5_000),
+          1 + random.nextInt(4));
+      writers[1].insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO);
+    } else {
+      both(
+          (writer, _) -> writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(text), JsonNodeTrx.Commit.NO));
+    }
     collect();
     commit("load " + size);
     declare();
@@ -273,20 +295,14 @@ public final class AggregateSearch {
     if (controller.getIndexes().getNrOfIndexDefsWithType(IndexType.VALIDTIME) == 0) {
       ValidTimeIndexes.createValidTimeIndexesIfConfigured(sessions[0], writer, DATABASE);
     }
-    final List<String> fields = new ArrayList<>(FIELDS);
-    if (random.nextInt(3) == 0) {
-      fields.add("other");
+    if (controller.getIndexes().getNrOfIndexDefsWithType(IndexType.PROJECTION) == 0) {
+      final List<String> fields = new ArrayList<>(FIELDS);
+      if (random.nextInt(3) == 0) {
+        fields.add("other");
+      }
+      controller.createIndexes(Set.of(projection(fields)), writer);
+      commit("projection " + fields.size());
     }
-    final List<Path<QNm>> paths = fields.stream().map(field -> path("/[]/" + field)).toList();
-    final List<Type> types = fields.stream()
-                                   .map(field -> List.of("tier", "price", "units").contains(field)
-                                       ? Type.LON
-                                       : Type.STR)
-                                   .toList();
-    controller.createIndexes(
-        Set.of(IndexDefs.createProjectionIdxDef(path("/[]"), paths, types, projections++, IndexDef.DbType.JSON)),
-        writer);
-    commit("projection " + fields.size());
     final JsonIndexController next = sessions[0].getWtxIndexController(writer.getRevisionNumber());
     final List<String> all =
         List.of("count(*)", "sum(units)", "sum(price)", "sum(price*units)", "min(price)", "max(price)", "min(units)");
@@ -299,6 +315,16 @@ public final class AggregateSearch {
     if (random.nextBoolean()) {
       commit("aggregates");
     }
+  }
+
+  private IndexDef projection(final List<String> fields) {
+    final List<Path<QNm>> paths = fields.stream().map(field -> path("/[]/" + field)).toList();
+    final List<Type> types = fields.stream()
+                                   .map(field -> List.of("tier", "price", "units").contains(field)
+                                       ? Type.LON
+                                       : Type.STR)
+                                   .toList();
+    return IndexDefs.createProjectionIdxDef(path("/[]"), paths, types, projections++, IndexDef.DbType.JSON);
   }
 
   private void drop() {
