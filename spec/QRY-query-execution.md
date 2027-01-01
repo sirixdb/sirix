@@ -368,6 +368,7 @@ vectorized route or the interpreter runs it. The value `v` of a compared field, 
    holds an array under its field. The route MUST NOT answer from such a column for a selection of records if one of
    them holds an array there. A selected record that has a value in the column holds none, so a selection in which
    each record has one MUST be answered without reading the path summary for this question.
+   One reader of the path summary answers it for all columns of a route, and no cursor is opened for it.
 
 ### QRY-209 — The pages a scan leaves out belong to one revision
 

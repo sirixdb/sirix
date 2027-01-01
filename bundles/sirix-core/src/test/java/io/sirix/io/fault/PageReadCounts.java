@@ -31,6 +31,7 @@ public final class PageReadCounts implements AutoCloseable {
   private static final String PROVIDER = "FILE_CHANNEL";
 
   private final Map<String, Integer> pages = new TreeMap<>();
+  private int readers;
   private final StorageProvider provider = new StorageProvider() {
     @Override
     public String getName() {
@@ -47,7 +48,10 @@ public final class PageReadCounts implements AutoCloseable {
       final IOStorage storage = StorageType.FILE_CHANNEL.getInstance(configuration);
       return proxy(IOStorage.class, storage, (method, result) -> switch (result) {
         case final Writer writer -> proxy(Writer.class, writer, PageReadCounts.this::count);
-        case final Reader reader -> proxy(Reader.class, reader, PageReadCounts.this::count);
+        case final Reader reader -> {
+          addReader();
+          yield proxy(Reader.class, reader, PageReadCounts.this::count);
+        }
         case null, default -> result;
       });
     }
@@ -62,6 +66,17 @@ public final class PageReadCounts implements AutoCloseable {
       throw new IllegalStateException("Another test has replaced the file channel storage");
     }
     return counts;
+  }
+
+  /** How many readers of the storage were opened since the last call. */
+  public synchronized int takeReaders() {
+    final int opened = readers;
+    readers = 0;
+    return opened;
+  }
+
+  private synchronized void addReader() {
+    readers++;
   }
 
   /** The pages read since the last call, by the simple name of their class. */

@@ -6415,8 +6415,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   private CountPathScope computeCountPathScope(final String[] sourcePath, final String field) {
-    try (var rtx = session.beginNodeReadOnlyTrx(revision);
-        var summary = rtx.getResourceSession().openPathSummary(revision)) {
+    try (var summary = session.openPathSummary(revision)) {
       return countPathScopeIn(summary, sourcePath, field);
     }
   }
@@ -9787,9 +9786,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private boolean selectionMissesArrays(final MaskedColumns selection, final String[] sourcePath,
       final String[] fields) {
-    for (int i = 0; i < fields.length; i++) {
-      if (!selection.allSelectedPresent(i) && holdsArrays(sourcePath, fields[i])) {
-        return true;
+    try (ArrayPaths arrays = new ArrayPaths()) {
+      for (int i = 0; i < fields.length; i++) {
+        if (!selection.allSelectedPresent(i) && arrays.isUnder(sourcePath, fields[i])) {
+          return true;
+        }
       }
     }
     return false;
@@ -9803,37 +9804,72 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private boolean anyColumnMissesArrays(final ProjectionIndexRegistry.Handle handle, final String[] sourcePath,
       final String[] fields) {
-    for (final String field : fields) {
-      final int column = handle.columnOf(field);
-      if (column >= 0 && holdsArrays(sourcePath, field) && (handle.rowGroupCount() == 0
-          || handle.columnKindOf(column) != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET)) {
-        return true;
+    try (ArrayPaths arrays = new ArrayPaths()) {
+      for (final String field : fields) {
+        final int column = handle.columnOf(field);
+        if (column >= 0 && arrays.isUnder(sourcePath, field) && (handle.rowGroupCount() == 0
+            || handle.columnKindOf(column) != ProjectionIndexRowGroupPage.COLUMN_KIND_STRING_SET)) {
+          return true;
+        }
       }
     }
     return false;
   }
 
-  /** Whether the path summary knows an array under {@code field}, which may be a chain of names. */
+  /** As {@link ArrayPaths#isUnder}, for a single field. */
   private boolean holdsArrays(final String[] sourcePath, final String field) {
-    final String chain = JsonPathText.chain(field);
-    final int last = chain.lastIndexOf('/');
-    final String[] path;
-    if (last < 0) {
-      path = sourcePath;
-    } else {
-      final String[] parents = chain.substring(0, last).split("/");
-      path = Arrays.copyOf(sourcePath, sourcePath.length + parents.length);
-      System.arraycopy(parents, 0, path, sourcePath.length, parents.length);
+    try (ArrayPaths arrays = new ArrayPaths()) {
+      return arrays.isUnder(sourcePath, field);
     }
-    final String name = chain.substring(last + 1);
-    if (!hasPathSummary) {
-      return false; // a projection index needs the summary, so there is none to ask about
+  }
+
+  /** Under which fields the path summary knows an array. All fields of a question share one reader of it. */
+  private final class ArrayPaths implements AutoCloseable {
+    private @Nullable PathSummaryReader committed;
+
+    /** Whether there is an array under {@code field}, which may be a chain of names. */
+    private boolean isUnder(final String[] sourcePath, final String field) {
+      final String chain = JsonPathText.chain(field);
+      final int last = chain.lastIndexOf('/');
+      final String[] path;
+      if (last < 0) {
+        path = sourcePath;
+      } else {
+        final String[] parents = chain.substring(0, last).split("/");
+        path = Arrays.copyOf(sourcePath, sourcePath.length + parents.length);
+        System.arraycopy(parents, 0, path, sourcePath.length, parents.length);
+      }
+      final String name = chain.substring(last + 1);
+      if (!hasPathSummary) {
+        return false; // a projection index needs the summary, so there is none to ask about
+      }
+      // An open write transaction has arrays that no revision knows; the caller holds its lock.
+      final CountPathScope scope = wtx == null
+          ? committedScope(path, name)
+          : countPathScopeIn(wtx.getPathSummary(), path, name);
+      return scope.anonymousArrayPathNodeKey() >= 0L;
     }
-    // An open write transaction has arrays that no revision knows; the caller holds its lock.
-    final CountPathScope scope = wtx == null
-        ? resolveCountPathScope(path, name)
-        : countPathScopeIn(wtx.getPathSummary(), path, name);
-    return scope.anonymousArrayPathNodeKey() >= 0L;
+
+    private CountPathScope committedScope(final String[] path, final String name) {
+      final String cacheKey = pathCacheKey(path, name);
+      final CountPathScope known = countPathScopeCache.get(cacheKey);
+      if (known != null) {
+        return known;
+      }
+      if (committed == null) {
+        committed = session.openPathSummary(revision);
+      }
+      final CountPathScope resolved = countPathScopeIn(committed, path, name);
+      countPathScopeCache.putIfAbsent(cacheKey, resolved);
+      return resolved;
+    }
+
+    @Override
+    public void close() {
+      if (committed != null) {
+        committed.close();
+      }
+    }
   }
 
   private static @Nullable MaskedColumns maskedColumnsDecline(final String why) {
@@ -24629,8 +24665,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // The sourcePath does not matter here; we only need proof that a catalogued projection names
       // the field.
       if (ProjectionIndexCatalog.anyDefCoversField(session, resourceKey, revision, field)) {
-        try (JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revision)) {
-          return keyOfStoredField(rtx, field);
+        try (StorageEngineReader reader = session.beginStorageEngineReader(revision)) {
+          return keyOfStoredField(reader, field);
         }
       }
     }
@@ -24648,7 +24684,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           var summary = rtx.getResourceSession().openPathSummary(revision)) {
         if (summary != null) {
           return summary.containsLocalName(field)
-              ? keyOfStoredField(rtx, field)
+              ? keyOfStoredField(rtx.getStorageEngineReader(), field)
               : -1;
         }
       } catch (final Exception ignored) {
@@ -24658,8 +24694,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     return Integer.MIN_VALUE;
   }
 
-  private static int keyOfStoredField(final JsonNodeReadOnlyTrx rtx, final String field) {
-    return rtx.getStorageEngineReader().keyForName(field, NodeKind.OBJECT_NAMED_OBJECT);
+  private static int keyOfStoredField(final StorageEngineReader reader, final String field) {
+    return reader.keyForName(field, NodeKind.OBJECT_NAMED_OBJECT);
   }
 
   /** Legacy full-document walk used when the fast path can't prove existence. */

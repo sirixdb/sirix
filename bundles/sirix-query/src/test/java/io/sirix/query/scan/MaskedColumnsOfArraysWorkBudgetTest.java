@@ -86,8 +86,20 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
     assertTrue(missing.read().getOrDefault("PathSummaryPage", 0) > 0, () -> missing.read().toString());
   }
 
-  /** How many rows the index answered, or nothing if it declined, and the pages read for it. */
-  private record Answer(@Nullable Long rows, Map<String, Integer> read) {
+  /** Two columns lack a value, and each needs the answer of the summary. */
+  @Test
+  void allColumnsShareOneReaderOfThePathSummary() throws Exception {
+    store("[{\"n\":1,\"v\":5},{\"n\":3,\"v\":9},{\"w\":4}]");
+
+    final Answer values = ask(0, 1);
+    final Answer missing = ask(0, 2);
+
+    assertEquals(2, missing.rows());
+    assertEquals(values.readers() + 1, missing.readers());
+  }
+
+  /** How many rows the index answered, or nothing if it declined, the pages read for it, and the readers opened. */
+  private record Answer(@Nullable Long rows, Map<String, Integer> read, int readers) {
   }
 
   private void store(final String json) throws Exception {
@@ -123,10 +135,11 @@ final class MaskedColumnsOfArraysWorkBudgetTest {
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 1);
       try {
         counts.take();
+        counts.takeReaders();
         try (MaskedColumns columns = executor.maskedColumns(SOURCE, keys, FIELDS)) {
           return new Answer(columns == null
               ? null
-              : columns.rows(), counts.take());
+              : columns.rows(), counts.take(), counts.takeReaders());
         }
       } finally {
         executor.close();

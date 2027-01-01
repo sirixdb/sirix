@@ -785,7 +785,7 @@ final class RowCursorConformanceTest {
       final String before = answers(cursor);
       for (int i = 0; i < 2; i++) {
         final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(1_100));
-        assertTrue(refused.getMessage().startsWith("Damaged row page 1: "), refused.getMessage());
+        assertTrue(refused.getMessage().contains(" cannot be read: Damaged row page 1: "), refused.getMessage());
         assertTrue(refused.getMessage().contains("names shape 1000, the shape table has "), refused.getMessage());
         assertEquals(before, answers(cursor));
         assertThrows(SirixIOException.class,
@@ -835,7 +835,7 @@ final class RowCursorConformanceTest {
             assertEquals(key, ((InternalNodeReadOnlyTrx<?>) cursor).getCurrentNode().getNodeKey());
           }
           final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(damaged));
-          assertTrue(refused.getMessage().startsWith("Damaged row page 1: a link leads to node key -"),
+          assertTrue(refused.getMessage().contains(" cannot be read: Damaged row page 1: a link leads to node key -"),
               refused.getMessage());
           assertEquals(key, cursor.getNodeKey());
           assertEquals(before, answers(cursor), "node " + key);
