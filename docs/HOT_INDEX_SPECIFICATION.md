@@ -1868,7 +1868,8 @@ about. No per-entry estimate can see that, and the shape is not exotic: the guar
 when `K` parts from the leaf's range at a high bit, which is precisely when that bit tends to fall
 inside the leaf's prefix. The free bytes count from the full 64 KiB page. A stored leaf is in memory of
 its exact size and gets a full page when it is written to, so its memory has no room, however small the
-leaf is (`HOTStraddlingLastChildTest.theLeafTakesAKeyInPlace`). A leaf with a packed body (its ordinary
+leaf is (`HOTStraddlingLastChildTest.theLeafTakesAKeyInPlace`). In an index that limits
+its leaves (FMT-237, FMT-604) the free bytes count from the limit, because the insert splits the leaf there. A leaf with a packed body (its ordinary
 size is not known before it is expanded) is not certain to have room.
 
 `HOTOrderingGuardTest` pins both overflows from an assembled state — a full root over bits 1–7 of

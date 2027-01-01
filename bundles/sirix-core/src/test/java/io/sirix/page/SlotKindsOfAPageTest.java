@@ -66,6 +66,7 @@ final class SlotKindsOfAPageTest {
 
   @ParameterizedTest(name = "chunked={0}")
   @ValueSource(booleans = {false, true})
+  @SlottedPages("a page of rows has no slot directory")
   @DisplayName("an image that ends anywhere gives the kinds of its own page or none")
   void anImageThatEndsAnywhereGivesItsOwnKindsOrNone(final boolean chunked) throws IOException {
     final byte[][] images = images(chunked);

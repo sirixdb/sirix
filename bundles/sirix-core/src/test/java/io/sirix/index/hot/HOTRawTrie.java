@@ -54,6 +54,8 @@ final class HOTRawTrie implements AutoCloseable {
   private static final String RESOURCE = "raw-hot-trie";
 
   private final IndexType kind;
+  /** How many bytes the slots of a leaf may take, or 0 if the page is the limit. */
+  private final int leafLimit;
   private final Path databasePath;
   private final NavigableMap<byte[], byte[]> model = new TreeMap<>(Arrays::compareUnsigned);
   private final Map<Integer, NavigableMap<byte[], byte[]>> published = new TreeMap<>();
@@ -63,6 +65,11 @@ final class HOTRawTrie implements AutoCloseable {
   private RawWriter writer;
 
   HOTRawTrie(final Path databasePath, final IndexType kind, final VersioningType versioning) {
+    this(databasePath, kind, versioning, 0);
+  }
+
+  HOTRawTrie(final Path databasePath, final IndexType kind, final VersioningType versioning, final int leafLimit) {
+    this.leafLimit = leafLimit;
     this.databasePath = databasePath;
     this.kind = kind;
     assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(databasePath)));
@@ -75,7 +82,7 @@ final class HOTRawTrie implements AutoCloseable {
   private void open() {
     session = database.beginResourceSession(RESOURCE);
     transaction = session.beginNodeTrx();
-    writer = new RawWriter(transaction.getStorageEngineWriter(), kind);
+    writer = new RawWriter(transaction.getStorageEngineWriter(), kind, leafLimit);
   }
 
   /** The smallest key of {@code length} bytes which holds the bits of {@code hex}. */
@@ -169,7 +176,7 @@ final class HOTRawTrie implements AutoCloseable {
   void commit() {
     transaction.commit();
     published.put(session.getMostRecentRevisionNumber(), new TreeMap<>(model));
-    writer = new RawWriter(transaction.getStorageEngineWriter(), kind);
+    writer = new RawWriter(transaction.getStorageEngineWriter(), kind, leafLimit);
     check();
   }
 
@@ -353,10 +360,13 @@ final class HOTRawTrie implements AutoCloseable {
   private static final class RawWriter extends AbstractHOTIndexWriter<byte[]> {
     private byte[] keyBuffer = new byte[64];
 
-    RawWriter(final StorageEngineWriter engine, final IndexType kind) {
+    RawWriter(final StorageEngineWriter engine, final IndexType kind, final int leafLimit) {
       super(engine, kind, kind == IndexType.NAME
           ? PageConstants.JSON_NAME_INDEX_OFFSET
           : 0);
+      if (leafLimit > 0) {
+        limitLeaves((key, shared) -> leafLimit);
+      }
       switch (kind) {
         case PATH -> initializePathIndex();
         case NAME -> initializeNameIndex();

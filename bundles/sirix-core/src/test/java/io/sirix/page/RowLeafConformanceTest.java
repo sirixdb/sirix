@@ -94,7 +94,8 @@ final class RowLeafConformanceTest {
   private static final Set<String> WITH_ARGUMENTS = Set.of("addRowSlotsTo", "bulkDecodeObjectKeyColumns",
       "bulkDecodeObjectKeyParentAndChildKeys", "collectFsstStringSamples", "copySideSlotBitmapTo", "decodeRawIfCompressed",
       "deepCopy", "forEachPopulatedSlot", "getFusedObjectNamedNumberValueDecimalFromSlot",
-      "getObjectKeySlotsForNameKey", "readNodeHistory", "refuseUnresolvedGlobalTags", "regionPayload");
+      "getObjectKeySlotsForNameKey", "readNodeHistory", "readValueKinds", "refuseUnresolvedGlobalTags",
+      "regionPayload");
 
   /** Overloads that get an address in the slotted form. Only who has asked for that form knows one. */
   private static final Set<String> WITH_AN_ADDRESS = Set.of(

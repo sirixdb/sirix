@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| Two branches were green, and git joined them without a conflict. One had brought a rule for conditions that every route obeys and that reads something new from a page; the other had brought a second form of pages and a route of its own. After the join a scan of rows obeyed the old rule, and a read asked a page of rows for what it does not have. | When one side of a join brings a rule for all routes or all pages, list the routes and page forms the other side brings and run the rule's tests over each of them. A test of a rule takes the form of the page as a parameter. | [Row scan and the where rule](postmortems/row-scan-and-the-where-rule.md), [Row page asked for slot kinds](postmortems/row-page-asked-for-slot-kinds.md), `WhereConditionPropertyTest`, `ValueKindsOnReadTest` |

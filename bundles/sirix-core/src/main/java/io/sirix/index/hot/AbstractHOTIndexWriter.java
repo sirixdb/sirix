@@ -6838,17 +6838,23 @@ public abstract class AbstractHOTIndexWriter<K> {
    * taken in place here.
    *
    * <p>
-   * The room counts from the full page, not from the leaf's memory: a stored leaf is in memory of its
-   * exact size and gets a full page when it is written to. A packed one answers with the bytes its
-   * entries take at most once they are in ordinary slots.
+   * The room counts from the full page, or from the limit of the index ({@link #limitLeaves}), not
+   * from the leaf's memory: a stored leaf is in memory of its exact size and gets a full page when it
+   * is written to. A packed one answers with the bytes its entries take at most once they are in
+   * ordinary slots. Garbage counts as taken, for the leaf may not be this writer's to pack yet.
    * </p>
    */
-  private static boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
+  private boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
     final int prefixLength = leaf.getCommonPrefixLen();
-    return leaf.getEntryCount() < HOTLeafPage.MAX_ENTRIES && keySlice.length >= prefixLength
-        && Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) < 0
-        && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength
-            + valueSlice.length;
+    if (leaf.getEntryCount() >= HOTLeafPage.MAX_ENTRIES || keySlice.length < prefixLength
+        || Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) >= 0) {
+      return false;
+    }
+    final LeafLimit limit = leafLimit;
+    final int room = limit == null
+        ? HOTLeafPage.DEFAULT_SIZE
+        : Math.min(HOTLeafPage.DEFAULT_SIZE, limit.bytes(keySlice, prefixLength));
+    return room - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength + valueSlice.length;
   }
 
   /**
