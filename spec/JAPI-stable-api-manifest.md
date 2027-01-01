@@ -49,10 +49,15 @@ required for 1.0**; module visibility is not the compatibility classification.
 
 - `io.sirix.access.ResourceConfiguration#getCacheIdentity()`
 - `io.sirix.access.ResourceConfiguration#startCacheIdentity()`
+- `io.sirix.api.NodeReadOnlyTrx#isRevisionRequested()`
+- `io.sirix.api.NodeReadOnlyTrx#markRevisionRequested()`
+- `io.sirix.api.NodeTrx#basisFor(int, boolean)`
 - `io.sirix.query.SirixQueryContext#areEvaluationUpdatesDeferred()`
 - `io.sirix.query.SirixQueryContext#deferEvaluationUpdates()`
 - `io.sirix.query.SirixQueryContext#jsonItemPaths()`
 - `io.sirix.query.StructuredDBItem#getTrxUnpositioned()`
+- `io.sirix.query.json.BasicJsonDBStore#rollbackWriters(Throwable)`
+- `io.sirix.query.json.JsonDBStore#rollbackWriters(Throwable)`
 - `io.sirix.query.node.XmlStoreOptions#loadOptions()`
 - `io.sirix.query.node.XmlStoreOptions#ofImport(Object, String)`
 - `io.sirix.query.node.XmlStoreOptions#ofLoad(Object, String)`
@@ -818,7 +823,9 @@ import java.util.Optional;
 [stable] boolean hasChildren();
 [stable] boolean isClosed();
 [stable] boolean isDocumentRoot();
+[undecided] boolean isRevisionRequested();
 [internal] int keyForName(String);
+[undecided] void markRevisionRequested();
 [stable] boolean moveTo(long);
 [internal] String nameForKey(int);
 [internal] boolean storeDeweyIDs();
@@ -829,6 +836,7 @@ import java.util.Optional;
 
 ```text
 import io.sirix.access.User;
+import io.sirix.api.ChangeBasis;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.PostCommitHook;
 import io.sirix.api.PreCommitHook;
@@ -842,6 +850,7 @@ import org.jspecify.annotations.Nullable;
 [expert] NodeTrx addPostCommitHook(PostCommitHook);
 [expert] NodeTrx addPreCommitHook(PreCommitHook);
 [expert] void awaitPendingAsyncCommit();
+[undecided] ChangeBasis basisFor(int, boolean);
 [stable] void checkPrecondition(WritePrecondition);
 [stable] void close();
 [stable] default NodeTrx commit();
@@ -852,7 +861,6 @@ import org.jspecify.annotations.Nullable;
 [internal] StorageEngineWriter getStorageEngineWriter();
 [internal] default long getStructuralMutationSequence();
 [stable] Optional<User> getUserOfRevisionToRepresent();
-[internal] boolean hasUncommittedChanges();
 [internal] void markRollbackOnly(Throwable);
 [stable] NodeTrx remove();
 [stable] NodeTrx revertTo(int);
@@ -2453,6 +2461,7 @@ import org.jspecify.annotations.Nullable;
 [internal] public Options options();
 [internal] public void registerWriteSession(JsonResourceSession);
 [internal] public JsonDBStore removeDatabase(Database<JsonResourceSession>);
+[undecided] public void rollbackWriters(Throwable);
 ```
 
 ### io.sirix.query.json.BasicJsonDBStore.Builder
@@ -2575,6 +2584,7 @@ import java.util.Set;
 [internal] Options options();
 [internal] void registerWriteSession(JsonResourceSession);
 [internal] JsonDBStore removeDatabase(Database<JsonResourceSession>);
+[undecided] void rollbackWriters(Throwable);
 ```
 
 ### io.sirix.query.json.ProjectionSpec
@@ -3070,6 +3080,7 @@ import java.util.List;
 
 | Type | Its tier | Strongest exposing tier | Exposed by |
 |---|---|---|---|
+| `io.sirix.api.ChangeBasis` | none | undecided | `io.sirix.api.NodeTrx#basisFor(int, boolean)` |
 | `io.sirix.api.json.JsonNodeTrx.CheckParentNode` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)` |
 | `io.sirix.api.json.JsonNodeTrx.Commit` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsFirstChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsLastChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsFirstChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLastChild(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsLeftSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(Item, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonParser, Commit, CheckParentNode, SkipRootToken)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode)`, `io.sirix.api.json.JsonNodeTrx#insertSubtreeAsRightSibling(JsonReader, Commit, CheckParentNode, SkipRootToken)` |
 | `io.sirix.api.json.JsonNodeTrx.LdjsonResult` | internal | stable | `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsFirstChild(JsonParser, Commit)`, `io.sirix.api.json.JsonNodeTrx#insertLdjsonAsLastChild(JsonParser, Commit)` |
@@ -3252,6 +3263,12 @@ Import package: holds a listed type.
 - `io.sirix.access.trx.node.SharedTrxKey`
 - `io.sirix.access.trx.node.TransactionExecutionLock`
 
+### Package io.sirix.api
+
+Import package: holds a listed type.
+
+- `io.sirix.api.ChangeBasis`
+
 ### Package io.sirix.axis
 
 Import package: QueryXmlResourceWithConcurrentAxis in sirix-examples.
@@ -3331,6 +3348,7 @@ Import package: CreateVersionedXmlResourceAndQuery in sirix-examples.
 - `io.sirix.axis.temporal.AllTimeAxis`
 - `io.sirix.axis.temporal.FirstAxis`
 - `io.sirix.axis.temporal.FutureAxis`
+- `io.sirix.axis.temporal.HistoryWalk`
 - `io.sirix.axis.temporal.LastAxis`
 - `io.sirix.axis.temporal.NextAxis`
 - `io.sirix.axis.temporal.PastAxis`
@@ -3520,10 +3538,15 @@ Import package: holds a listed type.
 - `io.sirix.query.Main`
 - `io.sirix.query.MutationAuthorization`
 - `io.sirix.query.MutationAuthorizer`
+- `io.sirix.query.NestedQueryContext`
 - `io.sirix.query.NewDatabase`
+- `io.sirix.query.RevisionConflictException`
+- `io.sirix.query.RevisionOrigin`
 - `io.sirix.query.SirixStringSerializer`
 - `io.sirix.query.StoreDatabasePaths`
 - `io.sirix.query.TakenDatabasePath`
+- `io.sirix.query.WriterAdmission`
+- `io.sirix.query.WriterRelease`
 - `io.sirix.query.XmlDBSerializer`
 
 ### Package io.sirix.query.json
@@ -3581,6 +3604,7 @@ Import package: holds a listed type.
 Import package: XmlDocumentCreator in sirix-examples.
 
 - `io.sirix.service.AbstractSerializer`
+- `io.sirix.service.FailedLoad`
 - `io.sirix.service.ShredderCommit`
 - `io.sirix.service.ShredderTarget`
 - `io.sirix.service.ShredderTarget.Load`

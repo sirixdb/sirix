@@ -152,6 +152,20 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   void markRollbackOnly(Throwable cause);
 
   /**
+   * Decides how a change that was evaluated on a revision of this resource can be applied by this
+   * writer ({@code spec: QRY-814}). Nothing is changed. This transaction is the resource's single
+   * writer, so the answer holds until it commits, reverts or rolls back.
+   *
+   * @param revision the revision the change was evaluated on
+   * @param requested whether that revision was asked for
+   *        ({@link NodeReadOnlyTrx#isRevisionRequested()})
+   * @return what has to happen before the change
+   * @throws CommitOutcomeUnknownException if the outcome of the last commit of this transaction is
+   *         unknown
+   */
+  ChangeBasis basisFor(int revision, boolean requested);
+
+  /**
    * Reverting all changes to the revision defined. This command has to be finalized with a commit.
    * Afterwards the cursor stands on the document node, wherever it stood before.
    *
@@ -210,17 +224,6 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * @return the monotonic visible-state sequence
    */
   long getMutationSequence();
-
-  /**
-   * Whether this transaction holds changes that no commit has published: a mutation or a
-   * {@link #revertTo(int)} since the transaction began, since its last commit or since its last
-   * rollback.
-   *
-   * @return {@code true} if a rollback would discard something
-   * @throws CommitOutcomeUnknownException if the outcome of the last commit of this transaction is
-   *         unknown
-   */
-  boolean hasUncommittedChanges();
 
   /**
    * Get the transaction-local sequence of document-order changes and lineage resets.

@@ -34,7 +34,6 @@ import net.jqwik.api.ShrinkingMode;
 import net.jqwik.api.Tuple;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -48,9 +47,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-710: the same random history in two stores. One of them writes its changed index leaves out
- * at random moments, the other one never does. Both read the same at every step, and store the
- * same. What the indexes of the first one must give is computed from its nodes.
+ * TXN-710: the same random history in two stores. Both flush at the same random moments; one of
+ * them writes its changed index leaves out too, the other one never does. Both read the same at
+ * every step, and store the same. What the indexes of the first one must give is computed from its
+ * nodes.
  */
 final class ParkedIndexLeavesPropertyTest {
 
@@ -72,27 +72,29 @@ final class ParkedIndexLeavesPropertyTest {
   void anIndexLeafComesBackAsItWas(@ForAll final VersioningType versioning, @ForAll("steps") final List<Step> steps)
       throws IOException {
     final Path directory = Files.createTempDirectory("sirix-parked");
-    try (final Store parked = new Store(directory.resolve("parked"), versioning);
-        final Store resident = new Store(directory.resolve("resident"), versioning)) {
+    try (final Store parked = new Store(directory.resolve("parked"), versioning, true);
+        final Store resident = new Store(directory.resolve("resident"), versioning, false)) {
       // Every history has a leaf that was written out, whatever the random steps are.
       final Step change = new Step(Action.SET, 40, steps.getFirst().pick);
+      final Step park = new Step(Action.PARK, 0, 0);
       parked.apply(change);
       resident.apply(change);
-      parked.apply(new Step(Action.PARK, 0, 0));
+      parked.apply(park);
+      resident.apply(park);
       for (final Step step : steps) {
         parked.apply(step);
-        if (step.action != Action.PARK) {
-          resident.apply(step);
-        }
+        resident.apply(step);
         if (step.action == Action.READ || step.action == Action.COMMIT) {
           assertEquals(resident.content(), parked.content(), () -> "after " + step + " of " + steps);
           parked.checkIndexes();
         }
       }
-      parked.apply(new Step(Action.PARK, 0, 0));
+      parked.apply(park);
+      resident.apply(park);
       parked.commit();
       resident.commit();
       assertEquals(resident.revisions(), parked.revisions(), () -> "revisions after " + steps);
+      // Exact only where the encoder asks every codec for each page: storageEpochStoreIdentityTest.
       assertEquals(resident.bytes(), parked.bytes(), () -> "bytes in the store after " + steps);
       assertTrue(parked.leavesParked > 0, "no leaf was ever written out");
     } finally {
@@ -115,6 +117,7 @@ final class ParkedIndexLeavesPropertyTest {
 
   private static final class Store implements AutoCloseable {
     private final Path path;
+    private final boolean parks;
     private Database<JsonResourceSession> database;
     private JsonResourceSession session;
     private JsonNodeTrx wtx;
@@ -122,8 +125,9 @@ final class ParkedIndexLeavesPropertyTest {
     private List<Long> committed = new ArrayList<>();
     private int leavesParked;
 
-    Store(final Path path, final VersioningType versioning) {
+    Store(final Path path, final VersioningType versioning, final boolean parks) {
       this.path = path;
+      this.parks = parks;
       Databases.createJsonDatabase(new DatabaseConfiguration(path));
       try (final var created = Databases.openJsonDatabase(path)) {
         created.createResource(ResourceConfiguration.newBuilder(RESOURCE)
@@ -155,8 +159,12 @@ final class ParkedIndexLeavesPropertyTest {
       final Random random = new Random(step.pick);
       switch (step.action) {
         case PARK -> {
-          StorageEpochTestSupport.parkIndexLeaves(wtx);
-          leavesParked += StorageEpochTestSupport.parkedIndexLeaves(wtx);
+          if (parks) {
+            StorageEpochTestSupport.parkIndexLeaves(wtx);
+            leavesParked += StorageEpochTestSupport.parkedIndexLeaves(wtx);
+          } else {
+            StorageEpochTestSupport.flush(wtx);
+          }
         }
         case INSERT -> {
           for (int i = 0; i < step.amount; i++) {
@@ -298,14 +306,20 @@ final class ParkedIndexLeavesPropertyTest {
       }
     }
 
-    long bytes() {
+    /**
+     * Up to the last byte that is not zero: the file itself grows ahead of what is written, in steps.
+     */
+    long bytes() throws IOException {
+      final Path data;
       try (final var files = Files.walk(path)) {
-        return files.filter(file -> file.getFileName().toString().equals("sirix.data"))
-                    .mapToLong(file -> file.toFile().length())
-                    .sum();
-      } catch (final IOException e) {
-        throw new UncheckedIOException(e);
+        data = files.filter(file -> file.getFileName().toString().equals("sirix.data")).findFirst().orElseThrow();
       }
+      final byte[] bytes = Files.readAllBytes(data);
+      int end = bytes.length;
+      while (end > 0 && bytes[end - 1] == 0) {
+        end--;
+      }
+      return end;
     }
 
     @Override

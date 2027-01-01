@@ -3,6 +3,7 @@ package io.sirix.access.trx.page;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AfterCommitState;
+import io.sirix.access.trx.page.NodeStorageEngineWriter.SnapshotAppendExecutor;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.io.StorageType;
 import io.sirix.io.fault.FaultedStore;
@@ -42,7 +43,7 @@ final class FlushModelTraceTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"ordinary", "coordinator-fails", "write-fails", "serializer-dies", "serializer-dies-helped",
-      "serializer-stands"})
+      "serializer-stands", "coordinator-dies", "no-place"})
   void trace(final String name, @TempDir final Path root) throws Exception {
     OwnJvm.run(root, 60,
         OwnJvm.command(Child.class, List.of("-Dsirix.asyncFlush.stallTimeoutMillis=" + (name.equals("serializer-stands")
@@ -95,6 +96,10 @@ final class FlushModelTraceTest {
         firstSerializerDies();
       } else if (name.equals("coordinator-fails")) {
         firstCoordinatorFails();
+      } else if (name.equals("coordinator-dies")) {
+        firstCoordinatorDies();
+      } else if (name.equals("no-place")) {
+        takeEveryPlace();
       }
       final int[] prepared = new int[1];
       NodeStorageEngineWriter.asyncFlushFaultHook = (flushing, site) -> {
@@ -218,15 +223,38 @@ final class FlushModelTraceTest {
       }
     }
 
-    private static void firstCoordinatorFails() throws ReflectiveOperationException, InterruptedException {
-      final ThreadPoolExecutor executor = (ThreadPoolExecutor) pool("SNAPSHOT_APPEND_EXECUTOR");
+    private static void firstCoordinatorDies() throws ReflectiveOperationException, InterruptedException {
+      final ThreadPoolExecutor executor = poolWithoutThreads();
       final var healthy = executor.getThreadFactory();
-      // The pool keeps its threads for ever; one has to be started when the first flush is submitted.
+      executor.setThreadFactory(_ -> {
+        executor.setThreadFactory(healthy);
+        // As after an OutOfMemoryError in the first allocation of the thread.
+        return new Thread(() -> emit("CoordinatorDies"));
+      });
+    }
+
+    /** As if other writers had lost their flushes and stood idle. */
+    private static void takeEveryPlace() throws ReflectiveOperationException, InterruptedException {
+      final var executor = (SnapshotAppendExecutor) pool("SNAPSHOT_APPEND_EXECUTOR");
+      while (executor.availableAdmissions() > 0) {
+        executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5));
+      }
+    }
+
+    /** The pool keeps its threads for ever; one has to be started when the first flush is submitted. */
+    private static ThreadPoolExecutor poolWithoutThreads() throws ReflectiveOperationException, InterruptedException {
+      final ThreadPoolExecutor executor = (ThreadPoolExecutor) pool("SNAPSHOT_APPEND_EXECUTOR");
       executor.setKeepAliveTime(1, TimeUnit.MILLISECONDS);
       executor.allowCoreThreadTimeOut(true);
       while (executor.getPoolSize() > 0) {
         TimeUnit.MILLISECONDS.sleep(1);
       }
+      return executor;
+    }
+
+    private static void firstCoordinatorFails() throws ReflectiveOperationException, InterruptedException {
+      final ThreadPoolExecutor executor = poolWithoutThreads();
+      final var healthy = executor.getThreadFactory();
       executor.setThreadFactory(task -> {
         executor.setThreadFactory(healthy);
         emit("CoordinatorFails");

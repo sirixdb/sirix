@@ -22,6 +22,7 @@ import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
+import io.sirix.query.WriterAdmission;
 import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.ValidTimeIndexes;
@@ -48,6 +49,10 @@ import java.util.Set;
  * always indexes those two fields. {@code $paths}, when omitted, defaults to
  * {@code /[]/<validFrom>} and {@code /[]/<validTo>} built from the resource's valid-time field
  * names. The index uses the canonical HOT trie and its order-preserving range scans.
+ * </p>
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A
+ * query that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
  * </p>
  *
  * @author Johannes Lichtenberger
@@ -94,12 +99,7 @@ public final class CreateValidTimeIndex extends AbstractFunction {
       return alreadyExisting.materialize();
     }
 
-    final var optionalWriteTrx = resourceSession.getNodeTrx();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(resourceSession::beginNodeTrx);
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
     if (controller == null) {

@@ -227,11 +227,20 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
 
   AbstractJsonDBArray(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
       final JsonItemFactory jsonItemFactory) {
-    if (rtx.isDocumentRoot()) {
-      rtx.moveToFirstChild();
+    this(rtx, rtx, collection, jsonItemFactory);
+  }
+
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
+  AbstractJsonDBArray(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx,
+      final JsonDBCollection collection, final JsonItemFactory jsonItemFactory) {
+    if (cursor.isDocumentRoot()) {
+      cursor.moveToFirstChild();
     }
     this.rtx = rtx;
-    this.nodeKey = rtx.getNodeKey();
+    this.nodeKey = cursor.getNodeKey();
     this.collection = collection;
     this.jsonItemFactory = jsonItemFactory;
     jsonItemSequence = new JsonItemSequence();
@@ -244,9 +253,9 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     observedStructuralMutationSequence = cursorMayMutate
         ? ((JsonNodeTrx) rtx).getStructuralMutationSequence()
         : 0L;
-    childCount = cursorMayMutate || !rtx.getResourceSession().getResourceConfig().storeChildCount()
+    childCount = cursorMayMutate || !cursor.getResourceSession().getResourceConfig().storeChildCount()
         ? CHILD_COUNT_UNKNOWN
-        : rtx.getChildCount();
+        : cursor.getChildCount();
   }
 
   @Override
@@ -673,8 +682,8 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     final long to = Math.min(from + pagesPerSplit, pages);
     // Each piece opens its own transaction; nothing of this array's cursor state is shared, which
     // is what makes concurrent iteration of the pieces safe.
-    return new ArrayPageRangeSequence(rtx.getResourceSession(), rtx.getRevisionNumber(), nodeKey, collection,
-        jsonItemFactory, from, Math.max(from, to));
+    return new ArrayPageRangeSequence(rtx.getResourceSession(), rtx.getRevisionNumber(), rtx.isRevisionRequested(),
+        nodeKey, collection, jsonItemFactory, from, Math.max(from, to));
   }
 
   @Override

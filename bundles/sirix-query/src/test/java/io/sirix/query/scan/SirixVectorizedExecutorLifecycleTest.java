@@ -803,6 +803,7 @@ final class SirixVectorizedExecutorLifecycleTest {
     private final JsonResourceSession session =
         (JsonResourceSession) Proxy.newProxyInstance(JsonResourceSession.class.getClassLoader(),
             new Class<?>[] {JsonResourceSession.class}, this::invokeSession);
+    private final ResourceConfiguration configuration = ResourceConfiguration.newBuilder("tracking").build();
 
     private Object invokeSession(final Object proxy, final Method method, final Object[] args) {
       return switch (method.getName()) {
@@ -812,6 +813,7 @@ final class SirixVectorizedExecutorLifecycleTest {
           throw new AssertionError("SirixVectorizedExecutor must not use sharedTrxMap");
         }
         case "isClosed" -> false;
+        case "getResourceConfig" -> configuration;
         case "toString" -> "tracking-json-resource-session";
         default -> defaultValue(method.getReturnType());
       };

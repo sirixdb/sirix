@@ -2622,21 +2622,21 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           ? System.nanoTime()
           : 0L;
       try {
-        if (!SNAPSHOT_APPEND_EXECUTOR.acquireAdmissionUntilProgressStalls(asyncFlushStallNanos())) {
-          throw new SirixIOException("Snapshot append admission made no progress for "
-              + TimeUnit.NANOSECONDS.toMillis(asyncFlushStallNanos()) + " ms");
+        // Without a place in the queue, execute() below writes the flush on this thread (TXN-708, clause
+        // 4).
+        if (SNAPSHOT_APPEND_EXECUTOR.acquireAdmissionUntilProgressStalls(asyncFlushStallNanos())) {
+          try {
+            asyncSnapshotWriteTask.armAdmission();
+          } catch (final Throwable failure) {
+            SNAPSHOT_APPEND_EXECUTOR.releaseUnassignedAdmission();
+            throw failure;
+          }
+          admissionArmed = true;
         }
       } catch (final InterruptedException interrupted) {
         Thread.currentThread().interrupt();
         throw new SirixIOException("Interrupted while waiting for snapshot append admission", interrupted);
       }
-      try {
-        asyncSnapshotWriteTask.armAdmission();
-      } catch (final Throwable failure) {
-        SNAPSHOT_APPEND_EXECUTOR.releaseUnassignedAdmission();
-        throw failure;
-      }
-      admissionArmed = true;
       final long admissionWaitNanos = HFT_TELEMETRY_ENABLED
           ? Math.max(0L, System.nanoTime() - admissionWaitStart)
           : 0L;
@@ -3908,36 +3908,69 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
       admissions = new Semaphore(parallelism + queueCapacity, true);
     }
 
+    /**
+     * Waits for a place in the queue as long as a thread of the pool may give one back.
+     * {@code spec: TXN-708} clause 4
+     *
+     * @param stallTimeoutNanos how long to wait without any progress while threads are at work
+     * @return whether the caller has a place; without one it writes its flush itself
+     */
     boolean acquireAdmissionUntilProgressStalls(final long stallTimeoutNanos) throws InterruptedException {
       if (stallTimeoutNanos <= 0L) {
         throw new IllegalArgumentException("stallTimeoutNanos must be positive");
       }
-      long observedProgress = progress.get();
-      long stallStart = System.nanoTime();
+      final long observedProgress = progress.get();
+      final long stallStart = System.nanoTime();
+      return admissions.tryAcquire(Math.min(stallTimeoutNanos, ASYNC_FLUSH_LOOK_NANOS), TimeUnit.NANOSECONDS)
+          || acquireOccupiedAdmission(stallTimeoutNanos, observedProgress, stallStart);
+    }
+
+    /**
+     * The places are taken. If at two looks in a row no thread of the pool is at work and none has
+     * finished in between, writers hold them that lost their flushes, and nobody has to give one back.
+     */
+    private boolean acquireOccupiedAdmission(final long stallTimeoutNanos, final long progressBefore,
+        final long waitStart) throws InterruptedException {
+      long observedProgress = progressBefore;
+      long stallStart = waitStart;
+      boolean idle = false;
+      long finished = 0L;
       for (;;) {
-        final long elapsed = System.nanoTime() - stallStart;
-        final long remaining = stallTimeoutNanos - elapsed;
-        if (remaining <= 0L) {
+        final boolean idleBefore = idle;
+        final long finishedBefore = finished;
+        finished = getCompletedTaskCount();
+        idle = !isAtWork();
+        if (idle && idleBefore && finished == finishedBefore) {
           return false;
-        }
-        if (admissions.tryAcquire(Math.min(remaining, ASYNC_FLUSH_PROGRESS_POLL_NANOS), TimeUnit.NANOSECONDS)) {
-          return true;
         }
         final long currentProgress = progress.get();
         if (currentProgress != observedProgress) {
           observedProgress = currentProgress;
           stallStart = System.nanoTime();
         }
+        final long remaining = stallTimeoutNanos - (System.nanoTime() - stallStart);
+        if (remaining <= 0L) {
+          return false;
+        }
+        // Each look gives up the turn among the waiting writers, so a pool at work is looked at less often.
+        final long untilNextLook = idle
+            ? ASYNC_FLUSH_LOOK_NANOS
+            : ASYNC_FLUSH_PROGRESS_POLL_NANOS;
+        if (admissions.tryAcquire(Math.min(remaining, untilNextLook), TimeUnit.NANOSECONDS)) {
+          return true;
+        }
       }
     }
 
+    /** Hands the task to the pool, or runs it on the calling thread if it has no place in the queue. */
     @Override
     public void execute(final Runnable command) {
       if (!(command instanceof final AdmittedSnapshotAppendTask task)) {
-        throw new IllegalArgumentException("snapshot append executor accepts admitted tasks only");
+        throw new IllegalArgumentException("snapshot append executor accepts snapshot append tasks only");
       }
       if (!task.ownsAdmission()) {
-        throw new IllegalStateException("snapshot append task has no admission");
+        task.run();
+        return;
       }
       super.execute(command);
     }

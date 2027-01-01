@@ -1,5 +1,6 @@
 package io.sirix.query.function.jn.index.create;
 
+import io.sirix.query.WriterAdmission;
 import java.util.Set;
 import io.sirix.index.path.JsonPathText;
 import io.sirix.query.MutationAuthorization;
@@ -27,7 +28,6 @@ import io.sirix.query.compiler.optimizer.PlanCache;
 import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 
 import java.util.HashSet;
-import java.util.Optional;
 
 /**
  * Function for creating path indexes on stored documents, optionally restricted to a set of paths.
@@ -37,6 +37,11 @@ import java.util.Optional;
  * <li><code>jn:create-path-index($doc as json-item(), $paths as xs:string*) as json-item()</code></li>
  * <li><code>jn:create-path-index($doc as json-item()) as json-item()</code></li>
  * </ul>
+ *
+ * <p>
+ * The index becomes part of the write transaction of the resource and is saved by its commit. A
+ * query that changes nothing else has to call {@code sdb:commit($doc)} afterwards to keep it.
+ * </p>
  *
  * @author Max Bechtold
  * @author Johannes Lichtenberger
@@ -64,12 +69,7 @@ public final class CreatePathIndex extends AbstractFunction {
     final JsonResourceSession resourceSession = rtx.getResourceSession();
     MutationAuthorization.requireWritable(ctx, document);
 
-    final Optional<JsonNodeTrx> optionalWriteTrx = resourceSession.getNodeTrx();
-    final JsonNodeTrx wtx = optionalWriteTrx.orElseGet(() -> resourceSession.beginNodeTrx());
-
-    if (rtx.getRevisionNumber() < resourceSession.getMostRecentRevisionNumber()) {
-      wtx.revertTo(rtx.getRevisionNumber());
-    }
+    final JsonNodeTrx wtx = WriterAdmission.admit(ctx, resourceSession, rtx);
 
     // Use wtx.getRevisionNumber() to get the same index controller that the node transaction
     // and storage engine use internally. This ensures indexes are correctly shared and serialized.

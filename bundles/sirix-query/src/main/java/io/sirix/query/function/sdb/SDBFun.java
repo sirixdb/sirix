@@ -79,6 +79,12 @@ public final class SDBFun {
 
   public static final QNm ERR_FILE_NOT_FOUND = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF0003");
 
+  /** Another writer committed after the query had read what it wants to change (QRY-814). */
+  public static final QNm ERR_REVISION_CONFLICT = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF0008");
+
+  /** One writer would have to hold changes that start from different revisions (QRY-814). */
+  public static final QNm ERR_MIXED_REVISIONS = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF0009");
+
   public static final QNm ERR_INVALID_INDEX_TYPE = new QNm(SDB_NSURI, SDB_PREFIX, "SIRIXDBF004");
 
   /**

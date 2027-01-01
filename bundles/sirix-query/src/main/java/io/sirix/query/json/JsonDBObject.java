@@ -135,18 +135,26 @@ public final class JsonDBObject extends AbstractItem
    * @param collection {@link JsonDBCollection} reference
    */
   public JsonDBObject(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
+    this(rtx, rtx, collection);
+  }
+
+  /**
+   * As
+   * {@link JsonItemFactory#getSequence(JsonNodeReadOnlyTrx, JsonNodeReadOnlyTrx, JsonDBCollection)}.
+   */
+  JsonDBObject(final JsonNodeReadOnlyTrx cursor, final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection) {
     this.collection = requireNonNull(collection);
     this.rtx = requireNonNull(rtx);
 
-    if (this.rtx.isDocumentRoot()) {
-      this.rtx.moveToFirstChild();
+    if (cursor.isDocumentRoot()) {
+      cursor.moveToFirstChild();
     }
 
-    nodeKey = this.rtx.getNodeKey();
+    nodeKey = cursor.getNodeKey();
     // Read-only transactions only -- see the field's javadoc for why a writer must not cache this.
-    firstChildKey = this.rtx instanceof JsonNodeTrx
+    firstChildKey = rtx instanceof JsonNodeTrx
         ? MUTABLE_FIRST_CHILD
-        : this.rtx.getFirstChildKey();
+        : cursor.getFirstChildKey();
   }
 
   @Override

@@ -5,6 +5,7 @@ package io.sirix.index.projection;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.function.Supplier;
 
@@ -26,6 +27,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </p>
  */
 final class GroupTableDenseIndexGateTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
 
   private static final int PARTITIONS = 32;
   private static final int SHIFT = 59;
@@ -113,7 +117,7 @@ final class GroupTableDenseIndexGateTest {
   private static NumericGroupAggTable workerTable(final int aggColumns, final boolean withAux, final int idWidth) {
     final Supplier<NumericGroupAggTable> factory =
         () -> new NumericGroupAggTable(aggColumns, HINT, withAux, -1L, idWidth);
-    return new GroupTableSpill(PARTITIONS, SHIFT, factory).freshLocal();
+    return MEMORY.keep(new GroupTableSpill(PARTITIONS, SHIFT, factory)).freshLocal();
   }
 
   private static <T> T withDenseIndexDisabled(final Supplier<T> body) {

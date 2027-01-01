@@ -1,6 +1,5 @@
 package io.sirix.query.function;
 
-import io.brackit.query.BrackitQueryContext;
 import io.brackit.query.Query;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
@@ -9,9 +8,10 @@ import io.brackit.query.compiler.CompileChain;
 import io.brackit.query.function.bit.BitFun;
 import io.brackit.query.function.bit.Eval;
 import io.brackit.query.jdm.Sequence;
+import io.brackit.query.module.Module;
 import io.brackit.query.module.StaticContext;
-import io.brackit.query.update.op.UpdateOp;
-import io.sirix.query.SirixQueryContext;
+import io.sirix.query.NestedQueryContext;
+import io.sirix.query.compiler.EvaluatedOnceModule;
 
 /**
  * {@code bit:eval} over both stores of the query that calls it. Brackit's own function compiles
@@ -26,20 +26,9 @@ final class EvalQuery extends Eval {
       final String text = arguments[0] == null
           ? ""
           : ((Atomic) arguments[0]).stringValue();
-      return new Query(new CompileChain(new ServerFileModuleResolver()), text).execute(
-          new BrackitQueryContext(query.getNodeStore(), query.getJsonItemStore()) {
-            @Override
-            public void addPendingUpdate(final UpdateOp operation) {
-              query.addPendingUpdate(operation);
-            }
-
-            @Override
-            public void applyUpdates() {
-              if (!(query instanceof SirixQueryContext sirix) || !sirix.areEvaluationUpdatesDeferred()) {
-                query.applyUpdates();
-              }
-            }
-          });
+      // QRY-813: reading the result of an updating query again would add its updates again.
+      final Module module = EvaluatedOnceModule.of(new CompileChain(new ServerFileModuleResolver()).compile(text));
+      return new Query(module).execute(new NestedQueryContext(query));
     } catch (final Exception failure) {
       throw new QueryException(failure, BitFun.BIT_EVAL_INT_ERROR, failure.getMessage());
     }

@@ -136,6 +136,11 @@ work, and this is still so 50 milliseconds later, the call writes the flush itse
 stays with the pool, whose size bounds the appends at one time. Its stall time starts again with each step of the pool; if no thread there advances for that
 long, the call writes the flush.
 
+A flush needs one of the few places of the pool's queue, and a lost flush keeps its place until its own writer waits for it. A writer that finds
+none free within 50 milliseconds looks twice at the pool. If no thread is at work and none has ended a flush in between, or if none
+advances for the stall time, it writes its flush without a place on its own thread. Its inserts then wait for each flush, about 100
+milliseconds longer than the flush itself takes, until the idle writers go on or end.
+
 A commit that builds a projection or another index in bulk sorts the entries with `BoundedParallelSort`, a sequence of such passes:
 each splits the ranges of the one before in two, and the last one sorts them. The parts together cost the comparisons of one
 quicksort, and on average the largest is no more than the share of one thread (`BoundedParallelSortTest`). `IntArrays.parallelQuickSort` joins the parts it

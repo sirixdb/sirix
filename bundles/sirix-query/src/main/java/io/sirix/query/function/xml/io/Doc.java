@@ -8,6 +8,7 @@ import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.module.StaticContext;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.function.FunUtil;
 import io.sirix.query.function.xml.XMLFun;
 import io.sirix.query.node.XmlDBCollection;
@@ -55,6 +56,6 @@ public final class Doc extends AbstractFunction {
     final String expResName = ((Str) args[1]).stringValue();
     final int revision = FunUtil.getInt(args, 2, "revision", -1, null, false);
 
-    return col.getDocument(expResName, revision);
+    return RevisionOrigin.read(ctx, col.getDocument(expResName, revision));
   }
 }

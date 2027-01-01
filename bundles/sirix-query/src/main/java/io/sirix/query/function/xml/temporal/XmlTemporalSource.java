@@ -7,6 +7,7 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.jdm.Sequence;
 import io.sirix.access.ValidTimeConfig;
 import io.sirix.access.XmlValidTimePaths;
+import io.sirix.query.RevisionOrigin;
 import io.sirix.query.function.ValidTimeSupport;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlDBNode;
@@ -41,7 +42,7 @@ final class XmlTemporalSource {
     final XmlValidTimePaths paths = paths(ValidTimeSupport.requireConfig(
         collection.getDatabase().beginResourceSession(resourceName).getResourceConfig()));
     final XmlDBNode document = transactionTime == null
-        ? collection.getDocument(resourceName)
+        ? RevisionOrigin.read(ctx, collection.getDocument(resourceName))
         : collection.getDocument(resourceName, transactionTime);
     if (document == null) {
       throw new QueryException(new QNm("Resource not found: " + resourceName));

@@ -59,8 +59,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * release. A shape is therefore attempted only when the arena is provably large enough to hold its
  * whole live set (see {@link #arenaFits}); a shape that does not fit is reported as skipped rather
  * than exhausting the arena. The 10 M scales need several GiB and run only on a development-sized
- * arena; the 1 M scales fit the constrained arena a container or CI runner clamps to. At least one
- * shape must execute, otherwise the gate would pass vacuously and the test fails instead.
+ * arena; the 1 M scales fit the constrained arena a container or CI runner clamps to. Where not
+ * even they fit, both shapes run with {@link #SMALL_ENTRIES}: enough for the witnesses, too few to
+ * compare times. At least one shape must execute, otherwise the gate would pass vacuously and the
+ * test fails instead.
  */
 final class ProjectionBulkVsPerEntryBench {
 
@@ -72,6 +74,8 @@ final class ProjectionBulkVsPerEntryBench {
   private static final int PAYLOAD_BYTES = 30;
   private static final int WARMUP_ENTRIES = 100_000;
   private static final int READBACK_SAMPLES = 1_000;
+  /** Fits an arena of 512 MiB, which the heap of the build leaves on a machine with 16 GB. */
+  private static final int SMALL_ENTRIES = 300_000;
 
   /**
    * Arena bytes one live entry costs, keys and trie overhead included. Calibrated against a run that
@@ -88,6 +92,12 @@ final class ProjectionBulkVsPerEntryBench {
   private static final long ARENA_SAFETY_NUMERATOR = 3L;
 
   private static final long ARENA_SAFETY_DENOMINATOR = 2L;
+
+  /**
+   * An entry, its key and its value, with what the collector needs besides; 1 M entries run in 512
+   * MB.
+   */
+  private static final long HEAP_BYTES_PER_ENTRY = 400L;
 
   private static final LongUnaryOperator LABEL_KEYS = k -> LABEL_BASE + k;
   private static final LongUnaryOperator SEGSLOT_KEYS =
@@ -118,6 +128,10 @@ final class ProjectionBulkVsPerEntryBench {
     executed += runShape("label", LABEL_KEYS, 10_000_000, 1);
     executed += runShape("segslot", SEGSLOT_KEYS, 1_000_000, 2);
     executed += runShape("segslot", SEGSLOT_KEYS, 10_000_000, 1);
+    if (executed == 0) {
+      executed += runShape("label", LABEL_KEYS, SMALL_ENTRIES, 2);
+      executed += runShape("segslot", SEGSLOT_KEYS, SMALL_ENTRIES, 2);
+    }
     assertTrue(executed > 0,
         "every shape was skipped for arena size — the gate asserted nothing; arena budget is " + budget + " bytes");
   }
@@ -144,14 +158,21 @@ final class ProjectionBulkVsPerEntryBench {
   }
 
   /**
-   * Runs one shape at one scale, unless the arena is too small to hold it.
+   * Whether the heap holds the keys and values that the bulk arm collects before it builds the tree.
+   */
+  private static boolean heapFits(final int entries) {
+    return Runtime.getRuntime().maxMemory() >= entries * HEAP_BYTES_PER_ENTRY;
+  }
+
+  /**
+   * Runs one shape at one scale, unless the arena or the heap is too small to hold it.
    *
    * @return {@code 1} when the shape ran, {@code 0} when it was skipped
    */
   private int runShape(final String shape, final LongUnaryOperator keyOf, final int entries, final int reps) {
-    if (!arenaFits(entries, reps)) {
-      System.out.printf("%-8s %-9d %-10s %13s %10s   arena too small for %d live entries%n", shape, entries, "SKIPPED",
-          "-", "-", (long) reps * 2L * entries + 2L * WARMUP_ENTRIES);
+    if (!heapFits(entries) || !arenaFits(entries, reps)) {
+      System.out.printf("%-8s %-9d %-10s %13s %10s   arena or heap too small for %d live entries%n", shape, entries,
+          "SKIPPED", "-", "-", (long) reps * 2L * entries + 2L * WARMUP_ENTRIES);
       return 0;
     }
     try (Database<JsonResourceSession> db = Databases.openJsonDatabase(DATABASE_PATH);

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Objects;
 
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.query.compiler.EvaluatedOnceModule;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
 import io.sirix.query.function.RetiredStoreFlag;
 import io.sirix.query.function.ServerFileAccess;
@@ -74,7 +75,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     XMLFun.register();
     JNFun.register();
     // Brackit registers these on first use of the class, which may have been before this one
-    // (JAPI-321).
+    // (JAPI-322).
     JSONFun.register();
     final Map<QNm, Function[]> functions = new Functions().getPredefinedFunctions();
     for (final Function[] overloads : functions.values()) {
@@ -469,7 +470,7 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
       SequentialPipelineStrategy.setThreadVectorizedExecutor(
           new RevisionTrackingExecutor(this::ensureAutoExecutor, executorLifecycle));
       try {
-        return super.compile(query);
+        return EvaluatedOnceModule.of(super.compile(query));
       } finally {
         SequentialPipelineStrategy.clearThreadVectorizedExecutor();
       }
@@ -477,12 +478,12 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     if (storeBoundExecutors == null || SequentialPipelineStrategy.getVectorizedExecutor() != null) {
       // Auto-wiring off, or the caller registered an executor of their own — theirs wins, and
       // clearing the thread-local afterwards would throw away a registration we did not make.
-      return super.compile(query);
+      return EvaluatedOnceModule.of(super.compile(query));
     }
     // Nothing was registered, so whatever is on the thread-local when we return is ours to remove.
     // The executor itself is installed by parse(), which is where the query first exists as a tree.
     try {
-      return super.compile(query);
+      return EvaluatedOnceModule.of(super.compile(query));
     } finally {
       SequentialPipelineStrategy.clearThreadVectorizedExecutor();
     }

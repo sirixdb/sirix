@@ -87,7 +87,7 @@ public enum StorageType {
     @Override
     public IOStorage getInstance(final ResourceConfiguration resourceConf, final @Nullable Proof compatibility) {
       final Path dataFile = dataFile(resourceConf);
-      final AsyncCache<Integer, RevisionFileData> cache = revisionFileDataCache(dataFile);
+      final AsyncCache<Integer, RevisionFileData> cache = revisionFileDataCache(resourceConf, dataFile);
       final RevisionIndexHolder revisionIndexHolder = revisionIndexHolder(dataFile);
       final var storage = new FileChannelStorage(resourceConf, cache, revisionIndexHolder, compatibility);
       try {
@@ -117,7 +117,7 @@ public enum StorageType {
     @Override
     public IOStorage getInstance(final ResourceConfiguration resourceConf, final @Nullable Proof compatibility) {
       final Path dataFile = dataFile(resourceConf);
-      final AsyncCache<Integer, RevisionFileData> cache = revisionFileDataCache(dataFile);
+      final AsyncCache<Integer, RevisionFileData> cache = revisionFileDataCache(resourceConf, dataFile);
       final RevisionIndexHolder revisionIndexHolder = revisionIndexHolder(dataFile);
       final var storage = new MMStorage(resourceConf, cache, revisionIndexHolder, compatibility);
       try {
@@ -221,7 +221,7 @@ public enum StorageType {
 
   /**
    * One global {@link AsyncCache} backs every per-resource {@link RevisionFileData} lookup in this
-   * JVM. Keyed by {@link RevisionFileDataCacheKey} {@code (resourcePath,
+   * JVM. Keyed by {@link RevisionFileDataCacheKey} {@code (view,
    * revision)} so a single Caffeine instance is responsible for total memory; each resource's
    * {@link AsyncCache} surface is provided by {@link PerResourceRevisionFileDataCache}, a thin
    * per-resource view that translates Integer keys to the composite at the boundary. The
@@ -390,9 +390,27 @@ public enum StorageType {
                                     .resolve(IOStorage.FILENAME);
   }
 
-  private static AsyncCache<Integer, RevisionFileData> revisionFileDataCache(final Path dataFile) {
-    return StorageType.CACHE_REPOSITORY.computeIfAbsent(dataFile,
-        path -> new PerResourceRevisionFileDataCache(path, GLOBAL_REVISION_FILE_DATA_CACHE));
+  /**
+   * The metadata this process keeps of the resource's revisions. They stay when the store closes, and
+   * another process may truncate it before it opens here again. Then nothing read from the old
+   * history may answer (TXN-404): neither where a revision lies, nor when it was committed, nor that
+   * its record is durable.
+   */
+  private static AsyncCache<Integer, RevisionFileData> revisionFileDataCache(final ResourceConfiguration resourceConf,
+      final Path dataFile) {
+    final long identity = resourceConf.getCacheIdentity();
+    return StorageType.CACHE_REPOSITORY.compute(dataFile, (path, kept) -> {
+      if (kept != null && !(kept instanceof PerResourceRevisionFileDataCache view && !view.isOfHistory(identity))) {
+        return kept;
+      }
+      if (kept != null) {
+        kept.synchronous().invalidateAll();
+        // Removed, not emptied: a storage that is open keeps the one it has.
+        StorageType.REVISION_INDEX_REPOSITORY.remove(path);
+        RevisionRecordDurability.invalidateFor(path.resolveSibling(IOStorage.REVISIONS_FILENAME));
+      }
+      return new PerResourceRevisionFileDataCache(identity, GLOBAL_REVISION_FILE_DATA_CACHE);
+    });
   }
 
   /**

@@ -3162,6 +3162,31 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
         || kindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID && isFusedObjectNamedNumberOverflowDescriptor(slotNumber);
   }
 
+  /**
+   * Whether a record is an overflow descriptor, for a caller that has read the slot's directory entry
+   * and opened its chunk: one flag byte, where {@link #isFusedOverflowDescriptor(int)} looks the slot
+   * up again. That a descriptor has its companion is left to the lookup that follows it.
+   *
+   * @param page the slotted page
+   * @param recordBase where the record starts in it
+   * @param kindId the kind in the directory entry
+   */
+  public static boolean isFusedOverflowDescriptorAt(final MemorySegment page, final long recordBase, final int kindId) {
+    if (kindId == FUSED_OBJECT_NAMED_NUMBER_KIND_ID) {
+      final int fieldOffset =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDNUM_PAYLOAD) & 0xFF;
+      return page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_NUMBER_FIELD_COUNT
+          + fieldOffset) == ObjectNamedNumberNode.PAYLOAD_TYPE_OVERFLOW;
+    }
+    if (kindId == FUSED_OBJECT_NAMED_STRING_KIND_ID) {
+      final int fieldOffset =
+          page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJNAMEDSTR_PAYLOAD) & 0xFF;
+      return page.get(ValueLayout.JAVA_BYTE, recordBase + 1 + NodeFieldLayout.OBJECT_NAMED_STRING_FIELD_COUNT
+          + fieldOffset) == ObjectNamedStringNode.PAYLOAD_FLAG_OVERFLOW;
+    }
+    return false;
+  }
+
   private static boolean isFusedObjectNamedStringOverflowDescriptor(final MemorySegment record, final long recordBase,
       final long recordLength, final int nodeKindId) {
     if (nodeKindId != FUSED_OBJECT_NAMED_STRING_KIND_ID

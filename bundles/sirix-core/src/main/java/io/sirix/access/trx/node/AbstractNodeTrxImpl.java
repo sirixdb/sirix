@@ -12,6 +12,8 @@ import io.sirix.access.DatabaseNotifications.RetirementInProgressException;
 import io.sirix.access.User;
 import io.sirix.access.trx.page.CommitStallTime;
 import io.sirix.access.trx.node.json.InternalJsonNodeReadOnlyTrx;
+import io.sirix.access.ResourceAccessScope;
+import io.sirix.api.ChangeBasis;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -198,8 +200,19 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
    */
   private long mutationSequence;
 
-  /** The {@link #mutationSequence} at the last commit or rollback, or zero. */
-  private long publishedMutationSequence;
+  /** The value of {@link #mutationSequence} at the last commit or rollback (QRY-814). */
+  private long committedMutationSequence;
+
+  /**
+   * The newest revision when this writer was taken: only this writer has committed since (QRY-814).
+   */
+  private int headWhenTaken;
+
+  /**
+   * The revision the changes of this writer start from (QRY-814). An intermediate commit does not end
+   * a change, so it stays; an explicit commit ends it.
+   */
+  private int baseRevision;
 
   /**
    * Monotonic sequence of changes to document order and transaction lineage.
@@ -209,13 +222,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   @Override
   public final long getMutationSequence() {
     return mutationSequence;
-  }
-
-  @Override
-  public final boolean hasUncommittedChanges() {
-    // spec: TXN-705 clause 2 -- whether the changes are in the store is what nobody knows.
-    reportUnknownCommitOutcome();
-    return mutationSequence != publishedMutationSequence;
   }
 
   @Override
@@ -347,6 +353,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         : new Long2ObjectOpenHashMap<>();
 
     this.storageEngineWriter = (StorageEngineWriter) nodeReadOnlyTrx.getStorageEngineReader();
+    this.headWhenTaken = storageEngineWriter.getRevisionToRepresent();
+    this.baseRevision = headWhenTaken;
     storageEngineWriter.setStorageEpochSpilling(
         storageEpochRotationSupported && afterCommitState != AfterCommitState.KEEP_OPEN_ASYNC_FLUSH);
 
@@ -386,8 +394,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       return;
     }
     final boolean reported = commitOutcomeUnknownReported;
+    final int base = baseRevision;
     try {
       commit(AUTO_COMMIT, null);
+      baseRevision = base;
     } catch (final RetirementInProgressException refused) {
       throw refused;
     } catch (final RuntimeException | Error failure) {
@@ -1149,6 +1159,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
       final var preCommitRevision = getRevisionNumber();
 
+      ResourceAccessScope.commitBegins();
       state = State.COMMITTING;
 
       final Runnable publishUpdateDiffs;
@@ -1209,7 +1220,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         resourceSession.putPendingRevisionRoot(pendingUberPage.getRevisionNumber(),
             committingWriter.getActualRevisionRootPage());
         modificationCount = 0L;
-        publishedMutationSequence = mutationSequence;
+        committedMutationSequence = mutationSequence;
         clearUpdateDiffsAfterAsyncCommit();
         reInstantiate(getId(), pendingUberPage.getRevisionNumber(), pendingUberPage);
         pendingIndexCatalogue = committingCatalogue;
@@ -1274,7 +1285,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       }
     }
     modificationCount = 0L;
-    publishedMutationSequence = mutationSequence;
     completeCommitAfterPostDurableCleanupFailure(commit.revision(), failure);
   }
 
@@ -1428,6 +1438,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       awaitPendingAsyncCommit();
       assertNotTerminal();
 
+      ResourceAccessScope.commitBegins();
       state = State.COMMITTING;
 
       final UberPage uberPage;
@@ -1483,7 +1494,11 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       // it before the storage commit let a failed commit followed by close() silently discard
       // uncommitted work (close() only refuses when modificationCount > 0).
       modificationCount = 0L;
-      publishedMutationSequence = mutationSequence;
+      committedMutationSequence = mutationSequence;
+      if (!isIntermediateCommit) {
+        baseRevision = uberPage.getRevisionNumber();
+      }
+      ResourceAccessScope.saved(this);
 
       // A cleanup step AFTER the commit point may have failed. Revision N exists, so the caller is
       // told the truth — the commit succeeded — and this writer goes terminal instead of back to
@@ -2177,7 +2192,8 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
         moveToDocumentRoot();
       }
       mutationSequence++;
-      publishedMutationSequence = mutationSequence;
+      committedMutationSequence = mutationSequence;
+      baseRevision = revNumber;
       markStructuralMutation();
       afterRollback();
     } catch (final RuntimeException | Error failure) {
@@ -2296,11 +2312,36 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
     // Move to document root.
     moveToDocumentRoot();
     mutationSequence++;
+    baseRevision = revision;
     markStructuralMutation();
     afterRevert();
   }
 
   protected void afterRevert() {}
+
+  @Override
+  public ChangeBasis basisFor(final int revision, final boolean requested) {
+    // A timed commit must not run in between.
+    lock.lock();
+    try {
+      // spec: TXN-705 clause 2 -- whether the changes are in the store is what nobody knows.
+      reportUnknownCommitOutcome();
+      if (revision == baseRevision || revision == getRevisionNumber()) {
+        return ChangeBasis.CONTINUES;
+      }
+      if (!requested && revision < headWhenTaken) {
+        return ChangeBasis.OVERTAKEN;
+      }
+      if (!requested && baseRevision >= headWhenTaken) {
+        return ChangeBasis.CONTINUES;
+      }
+      return mutationSequence == committedMutationSequence && !indexController.getIndexes().differsFromPersisted()
+          ? ChangeBasis.REVERTS
+          : ChangeBasis.MIXED;
+    } finally {
+      lock.unlock();
+    }
+  }
 
   @Override
   public W addPreCommitHook(final PreCommitHook hook) {
@@ -2339,6 +2380,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       checkArgument(revision >= 0 && revision < currentRevision, "revision %s must be in [0, current revision %s).",
           revision, currentRevision);
       storageEngineWriter.truncateTo(revision);
+      headWhenTaken = Math.min(headWhenTaken, revision);
     });
     return self();
   }

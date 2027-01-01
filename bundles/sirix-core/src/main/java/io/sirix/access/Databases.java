@@ -518,6 +518,7 @@ public final class Databases {
     // database removed between its check and its write.
     try (var gate = MutationGate.acquireDatabase(dbFile)) {
       removeDatabaseUnderGate(dbFile);
+      ResourceAccessScope.removed(dbFile, null);
     }
   }
 
@@ -738,7 +739,7 @@ public final class Databases {
     if (GLOBAL_BUFFER_MANAGER != null) {
       GLOBAL_BUFFER_MANAGER.clearCachesForResource(databaseId, resourceId);
     }
-    AbstractResourceSession.invalidateRevisionInfoCache(databaseId);
+    AbstractResourceSession.invalidateRevisionInfoCache(databaseId, resourceId);
   }
 
   private static void removeResources(Database<?> database) {

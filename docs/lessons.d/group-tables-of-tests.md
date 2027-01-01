@@ -1,0 +1,4 @@
+---
+kind: row
+---
+| The core suite ended with refused grants of the aggregation region under the heap of the build, and passed with a small one. Tests built group tables outside of a scan and dropped them; their memory is not on the heap and comes back when the collector finds the table, which with 5 GB of heap is long after a later test needs it. | Close what a test takes from a pool, in the extension that hands it out, and let the extension fail a test that leaves something open. A suite that passes only with a small heap has a leak that the collector hides. Pages are worse: no collector returns their frames, and one race test over 4,000 pages could hold half of the pool for the rest of the suite. | `GroupMemory`, used by 17 test classes of `io.sirix.index.projection`; `LeafPages` for the pages of `io.sirix.index.hot`, `KeyValueLeafPageGuardStateTest` |

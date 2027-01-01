@@ -24,9 +24,9 @@ public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNode
 
   /**
    * Completes the scope opened for a content insertion. On success adjacent boundary texts join
-   * unless query normalization is deferred. On failure after a mutation a protected insertion becomes
-   * rollback-only. The previous boundary and publication scope are restored even if completion fails.
-   * A token for an unprotected insertion is a no-op, including on failure.
+   * unless query normalization is deferred. On failure after a mutation the transaction becomes
+   * rollback-only, whether the insertion was protected or not ({@code spec: TXN-315}). The previous
+   * boundary and publication scope are restored even if completion fails.
    *
    * @param previousBoundary the token returned by {@link #beginContentInsertion(InsertPosition)}
    * @param mutationSequence the transaction mutation sequence before inserting the content

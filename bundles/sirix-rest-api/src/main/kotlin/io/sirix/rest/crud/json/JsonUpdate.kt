@@ -12,6 +12,7 @@ import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
 import io.sirix.rest.crud.openDatabaseOrNotFound
 import io.sirix.rest.crud.WriteTurns
+import io.sirix.rest.crud.stageAt
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.rest.crud.json.JsonInsertionMode.Companion.getInsertionModeByName
 import io.sirix.service.json.JsonNumber
@@ -20,14 +21,19 @@ import io.sirix.service.json.shredder.JsonShredder
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Path
-import java.time.Instant
 import java.util.Locale
 import io.sirix.rest.crud.moveToOrNotFound
 
 
+/**
+ * The insertion modes of a JSON update. A mode only stages its change; [JsonUpdate] commits it, with the
+ * commit metadata of the request (REST-223).
+ *
+ * @property parameter the value of the parameter `insert`, as the description of the API writes it
+ */
 @Suppress("unused")
-enum class JsonInsertionMode {
-    ASFIRSTCHILD {
+enum class JsonInsertionMode(val parameter: String) {
+    ASFIRSTCHILD("asFirstChild") {
         override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertSubtreeAsFirstChild(jsonReader, JsonNodeTrx.Commit.NO)
         }
@@ -49,7 +55,7 @@ enum class JsonInsertionMode {
             wtx.insertBooleanValueAsFirstChild(jsonReader.nextBoolean())
         }
     },
-    ASRIGHTSIBLING {
+    ASRIGHTSIBLING("asRightSibling") {
         override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertSubtreeAsRightSibling(jsonReader, JsonNodeTrx.Commit.NO)
         }
@@ -71,7 +77,7 @@ enum class JsonInsertionMode {
             wtx.insertBooleanValueAsRightSibling(jsonReader.nextBoolean())
         }
     },
-    ASLEFTSIBLING {
+    ASLEFTSIBLING("asLeftSibling") {
         override fun insertSubtree(wtx: JsonNodeTrx, jsonReader: JsonReader) {
             wtx.insertSubtreeAsLeftSibling(jsonReader, JsonNodeTrx.Commit.NO)
         }
@@ -153,7 +159,7 @@ class JsonUpdate(location: Path) :
                             wtx.moveToFirstChild()
                         }
 
-                        insert(insertionModeByName, wtx, json)
+                        stageAt(wtx, insertionModeByName.parameter) { insert(insertionModeByName, wtx, json) }
                         wtx.commit(commitMessage, commitTimestamp)
 
                         val maxNodeKey = wtx.maxNodeKey

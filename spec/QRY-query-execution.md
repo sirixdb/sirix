@@ -12,6 +12,7 @@ QRY-806, which is `partial` since that release is bounded,
 QRY-807, which is `partial` since the shell loads JSON,
 QRY-808, which is `partial` since the one-argument forms work,
 QRY-809, which is `partial` since a document node answers every step,
+QRY-810, which is `partial` since both axes start at the element of an attribute,
 and QRY-910, which is `partial` on the
 exact scan.
 The named sirix tests now have sources in
@@ -369,11 +370,13 @@ vectorized route or the interpreter runs it. The value `v` of a compared field, 
 
 ### QRY-209 — The pages a scan leaves out belong to one revision
 
-- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
 - **Code:** sirix `PageSkipRegistry`; `SirixVectorizedExecutor` `planPageScan`, `PageScanSchedule`
-- **Verified by:** `PageSkipRegistryTest`; `WhereConditionTest.theNextRevisionIsScannedByItsOwnPages`; `WhereConditionPropertyTest`; `PageSkipRevisionPropertyTest`; `VectorizedAnswersAfterTruncateTest`.
+- **Verified by:** `PageSkipRegistryTest`; `WhereConditionTest.theNextRevisionIsScannedByItsOwnPages`; `WhereConditionTest.aPageWithoutAMatchIsNotLeftOutLater`; `WhereConditionPropertyTest`; `PageSkipRevisionPropertyTest`; `VectorizedAnswersAfterTruncateTest` and `ReissuedRevisionAnswersTest` (a revision number that a truncation freed).
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** The incarnation took the place of the commit time in clause 1 when two repairs of this fault were joined; it awaits the maintainer's review. Clause 3 is checked through whole queries only.
+- **Gap/note:** Clause 3 is checked through whole queries only.
 
 A scan that goes by one field visits every page the first time and remembers which pages hold the field, so
 that the next scan by the same field leaves out the others.
@@ -989,13 +992,142 @@ sibling, and nothing precedes or follows it. This holds
 In the programming interface of a node "nothing" is `null` for a single node. `isAttributeOf` is true for
 an attribute and its element, and false for every other pair.
 
+### QRY-810 — `following` and `preceding` from an attribute
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [FollowingAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/FollowingAxis.java); [PrecedingAxis.java](../bundles/sirix-core/src/main/java/io/sirix/axis/PrecedingAxis.java)
+- **Verified by:** [StepsFromAnAttributeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/StepsFromAnAttributeTest.java); [XPathAxisTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/xml/xpath/XPathAxisTest.java); [XmlDocumentOrderAxesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlDocumentOrderAxesPropertyTest.java) (every node of random documents against the definition)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-axes-from-an-attribute.md). Partial until the tests have passed in a default CI lane. Not covered, because the cause lies in the query library: when a program compiles with the library's own `CompileChain`, `following::` from an attribute leaves out the content of its element, and `preceding::` from an attribute is wrong as well. Index scans and vectorized scans replace steps over JSON only.
+
+`following` holds the nodes that come after the context node in document order and are none of its
+descendants, `preceding` the nodes that come before it and are none of its ancestors; neither holds an
+attribute or a namespace (XPath 3.1, 3.3.2.1). An attribute stands after its element and before the
+children of that element, and has no descendants. From an attribute, and in the programming interface from
+a namespace as well,
+
+- `following` MUST therefore give the descendants of its element and then what follows the element;
+- `preceding` MUST give what precedes its element. The element is an ancestor and not on the axis.
+
+This MUST hold for every node test and predicate, for a step from several attributes, which gives each node
+once and in document order, for an attribute that an index function returned, with and without Dewey IDs,
+and for the XPath engine of the library.
+
+### QRY-811 — A JSON document node is printed as its value
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonDBDocument.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBDocument.java):`rootValue`; [DocumentValues.java](../bundles/sirix-query/src/main/java/io/sirix/query/DocumentValues.java); [SirixStringSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixStringSerializer.java); [JsonDBSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/JsonDBSerializer.java); [XmlDBSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/XmlDBSerializer.java)
+- **Verified by:** [JsonDocumentNodeOutputTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/JsonDocumentNodeOutputTest.java) (every serializer, every kind of value, alone, in sequences and inside constructed values); [ShellCommandLineTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ShellCommandLineTest.java) (the shell); [JsonDocumentNodeQueryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/JsonDocumentNodeQueryTest.kt) (both query routes)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-json-document-node-output.md). Partial until the tests have passed in a default CI lane. The rule is about writing a result: in an expression a document node stays a node, and atomizing it is an error.
+
+A query result that holds a JSON document node, such as the one `sdb:select-item($doc, 0)` returns, MUST
+be written exactly as if the value of the document stood in its place: the object, the array or the single
+string, number, boolean or `null` the document holds, in the revision of the node. A document that holds
+nothing is written as `null`, as REST-203 says for a read.
+
+This MUST hold for every serializer of SirixDB, that is for the shell, `xn:serialize`, the CLI, MCP and
+both query routes of the server, with and without pretty printing; for a node that is the whole result, one
+item of several, or a member at any depth of an object, array or sequence that the query constructed.
+
+## Requirements — updates and revisions
+
+### QRY-812 — The automatic commit saves every resource a query changed
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `commitJsonTrx`, `commitXmlTrx` of [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java)
+- **Verified by:** [AutomaticCommitTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/AutomaticCommitTest.java); over the server by the property of REST-231
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The commit told the writers of two JSON resources apart by a number that is unique within one resource only. When the numbers were equal it left the second writer open: an embedded caller's change was lost when its session was closed, and a store that was closed published it without the message and the timestamp of the query ([write-up](../docs/postmortems/2027-01-lost-update.md)).
+
+When an updating query has ended without an error under the automatic commit strategy, every resource it
+changed MUST have exactly one new revision with its changes, and each of these revisions MUST carry the
+commit message and timestamp of the query context. No writer the updates used stays open.
+
+The resources are committed one after the other. There is no transaction over several resources.
+
+### QRY-813 — An updating query is evaluated once
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [EvaluatedOnceModule.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/EvaluatedOnceModule.java); `compile` of [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt)
+- **Verified by:** [UpdatingQueryEvaluationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UpdatingQueryEvaluationTest.java); [HeldWriterUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HeldWriterUpdateTest.java) (the explicit commit strategy); over the server [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The query library reads the lazy result of an updating query once to collect its updates and returns the same lazy result, so whoever wrote it out evaluated the query again, after the commit. That repeated every side effect, could raise an error for a change that was already saved, and created an index a second time: the server saved it in a revision of its own, and an embedded caller was left with an open writer it had not asked for. Under the explicit commit strategy the applied updates stayed in the list of the context, so the next query of the context, or the end of a query that had evaluated one with `bit:eval`, applied them again ([write-up](../docs/postmortems/2027-01-updating-query-evaluated-twice.md)). A query compiled with the chain of the library itself is not covered.
+
+Running a query that a `SirixCompileChain` compiled and whose body is an updating expression, or evaluating
+such a query with `bit:eval`, MUST evaluate the body exactly once, whether its result is executed,
+serialized or read several times. Every side effect of a function happens once, and the updates are
+applied after the evaluation has ended. An index created in such a query together with an update of the
+same resource is part of the one revision the query saves. A variable the query declares has one value in
+one run.
+
+Updates are applied once under either commit strategy. What the writers hold after a query, or after a
+nested evaluation, MUST NOT be applied to them again when the same context applies updates later.
+
+A query that is not updating stays lazy, and MUST NOT pay for this.
+
+### QRY-814 — An update never drops a revision it has not seen
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [RevisionConflictException.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionConflictException.java); `isRevisionRequested` of [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java); `basisFor` of [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [ChangeBasis.java](../bundles/sirix-core/src/main/java/io/sirix/api/ChangeBasis.java); [RevisionOrigin.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionOrigin.java); [HistoryWalk.java](../bundles/sirix-core/src/main/java/io/sirix/axis/temporal/HistoryWalk.java)
+- **Verified by:** [StaleUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StaleUpdateTest.java); [HeldWriterUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/HeldWriterUpdateTest.java) (a writer that stays open); [RevisionOriginTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/RevisionOriginTest.java) (the origin of an item); [ChangeBasisTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ChangeBasisTest.java) (what a writer answers); [HistoryWalkOriginTest.java](../bundles/sirix-core/src/test/java/io/sirix/axis/temporal/HistoryWalkOriginTest.java) (the origin of the readers of a walk)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Before this requirement an update whose item came from a revision that was no longer the newest returned the resource to that revision first, so a change committed in between was missing from the newest revision although its writer had been told that it was saved ([write-up](../docs/postmortems/2027-01-lost-update.md)). The fault was in the query engine and reached embedded callers and the command line as well as the server.
+
+An item a query updates, or a document whose indexes or revision it changes, was read from one revision.
+What the query asked for decides what that revision means:
+
+- The query *named* it: a revision number, a point in time, a range of revisions, or a navigation through
+  the history to a revision that was not the newest. A caller that binds an item to a query names its
+  revision by marking the reader (`markRevisionRequested`). The change then starts from that revision,
+  and the commit publishes its content with the change as the newest revision (TXN-403).
+- The query named none. The change then belongs to the newest revision.
+
+The decision MUST follow what was asked for and MUST NOT be derived afterwards from revision numbers. A
+reader whose origin is not known counts as one for which no revision was named. An item reached from
+another item, and a reader opened to compute one, have the origin of the item they started from.
+
+A change for which no revision was named MUST be applied only if the revision it was evaluated on is
+still the newest one when the writer is taken. Commits of that same writer, while it is held, do not
+count as foreign. Otherwise nothing of it is written, a writer opened for it is released, and the engine
+MUST raise `sdb:SIRIXDBF0008` (`RevisionConflictException`) with the database, the resource, the revision
+the change was evaluated on and the newest revision. The engine MUST NOT return the resource to an older
+revision that the query did not name.
+
+What a change is computed from counts like what it is applied to. When an evaluation has read the changed
+resource at an older revision without naming one, by a second selection, through the context item or
+through a bound variable, and another writer has committed in between, a change for which no revision was
+named MUST be refused with the same error, with the older revision as the one it was evaluated on. A
+commit of the query itself does not count as foreign. What the query reads from *other* resources is not
+protected, because the engine has no transaction over two resources.
+
+All changes one writer carries start from one revision. Several changes of a query that name the same
+revision are all applied to it. A change that would need another starting point than the uncommitted
+changes its writer already holds MUST be refused with `sdb:SIRIXDBF0009`, because either answer would
+drop one of them.
+
+Uncommitted changes that a caller's own writer held before the query are treated as the caller's. A
+pending XML update is applied to what such a writer holds. A JSON update, a function that creates or
+drops an index and `sdb:commit` return the writer to a revision the query *names* and discard them, as
+`revertTo` does. They are never discarded for a change that names no revision.
+
+The rule holds for every updating expression on JSON and XML, for the functions that create or drop an
+index, and for `sdb:commit`, which raises the same error instead of publishing an older revision again.
+Operations of the Java API that open a writer and change nodes through it always work on the newest
+revision and are not affected.
+
+A query that only reads waits for nobody: it keeps the revision of each resource it opens, in its own
+context. A change pays for a comparison of revision numbers.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [XmlDiffScript.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/XmlDiffScript.java); [Diff.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/diff/Diff.java); `checkNodeNamesOrValues` of [XmlFullDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/XmlFullDiff.java); [AbstractDiff.java](../bundles/sirix-core/src/main/java/io/sirix/diff/AbstractDiff.java):`compareMovement`
-- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java); [XmlTopLevelNodeDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlTopLevelNodeDiffTest.java)
+- **Verified by:** [XmlDiffScriptPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptPropertyTest.java), random edits against a node-by-node oracle; [XmlDiffScriptTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/XmlDiffScriptTest.java), the text of each kind of operation; [DiffNamespaceReplayTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/xml/diff/DiffNamespaceReplayTest.java); [XmlProcessingInstructionDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlProcessingInstructionDiffTest.java); [XmlTopLevelNodeDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlTopLevelNodeDiffTest.java); [XmlMovedNeighbourDiffTest.java](../bundles/sirix-core/src/test/java/io/sirix/diff/XmlMovedNeighbourDiffTest.java) (the full and the structural diff for a neighbour that moved)
 - **Evidence class:** code+test
 - **Gap/note:** Partial, because one case lies in how an update is applied, not in the script: an empty comment inside an inserted element is dropped (#1686).
 
@@ -1162,10 +1294,10 @@ linear in the number of elements.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [JsonSteps.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonSteps.java), [AbstractJsonPathWalker.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/AbstractJsonPathWalker.java), [JsonCASStep.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/optimizer/walker/json/JsonCASStep.java), [IndexExpr.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/expression/IndexExpr.java)
-- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java); [MinimumDocumentSizeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/walker/json/MinimumDocumentSizeTest.java)
+- **Verified by:** [IndexAnswersPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersPropertyTest.java); [IndexAnswersTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexAnswersTest.java); [RepeatedNamesPropertyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesPropertyTest.java); [RepeatedNamesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/RepeatedNamesTest.java); [IndexFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/scan/IndexFormsTest.java); [IndexKeysTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/expression/IndexKeysTest.java); [IndexRouteWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/IndexRouteWorkBudgetTest.java); [MinimumDocumentSizeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/compiler/optimizer/walker/json/MinimumDocumentSizeTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and *Repeated names* below. Both could be closed by leaving more queries to the scan: the
-  first for every resource without DeweyIDs, the second for every path route.
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. See *Order* and the known gap under *Repeated names* below. The first could be closed by leaving every resource without DeweyIDs to
+  the scan; the second needs a stored fact ([REPEATED_NAMES.md](../docs/REPEATED_NAMES.md)).
 
 The optimizer MAY answer a path expression over a stored document, or a filter over one, from a CAS, PATH
 or NAME index. The answer MUST hold the items that the same query gives without the index, each as often,
@@ -1202,9 +1334,19 @@ the path class as the path summary counts nodes.
 MUST come by ascending node key. This is document order unless a node was inserted in front of an older
 one. A query that needs the order in such a document asks for it.
 
-**Repeated names.** If an object has a name twice, the first member counts. A CAS route MUST find this and
-leave the query to the scan. PATH and NAME routes give both members: to find it they would have to walk
-the members in front of each result, which is the work of the scan. JSONiq has no such objects.
+**Repeated names.** If an object has a name twice, the first member in the order of the document counts, on every
+route. An item, a count, a sum, a filter and a group MUST NOT see a later one.
+
+- A CAS route MUST look for an earlier member of the same name at each step and leave the query to the scan if it
+  finds one.
+- A PATH or NAME route MUST give the member of the last name once, the first one. It sees a repetition without a
+  walk: the lookup holds all members of the name and path, so two of them have one parent if and only if an object
+  repeats the name. Only then it MAY walk the members in front of its results.
+- Known gap: three answers still have a hidden member. A PATH or NAME route does not see a repeated name in front of
+  the last one (`D.d[].a` over `{"d":[…],"d":[…]}`), nor a member that is no array and hides an array whose elements
+  are asked for (`D.a[]` over `{"a":5,"a":[1]}`). The vectorized executor and projection indexes count, sum, filter and
+  group by every member. Nothing that is stored says whether a name is repeated, and the walk that finds it costs more
+  than the lookup. [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md) has the measurements and the proposal.
 
 **Small documents.** Every lookup, of a path and of a filter, MUST be left to the scan if the document has fewer
 nodes below its document node than `org.sirix.xquery.optimize.min.node.number`. The default is 0, so that every
@@ -1291,19 +1433,18 @@ Which one of 0 and `-0.0` is the minimum or maximum is open, as the specificatio
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`writerOn`; [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`
 - **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java); [JsonUpdatesModelTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesModelTest.java) (random updates against a model); [ObjectMemberPositionWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/ObjectMemberPositionWorkBudgetTest.java) (clause 7); [SirixQueryContextFailedApplyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextFailedApplyTest.java)
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Clause 3 awaits the maintainer's review. The other way would be to let one of the two revisions win, which is what happened before and lost the updates of the other one without a word.
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Before, one of two revisions won and the updates of the other one were lost without a word.
 
 A query that updates a resource adds one revision to it. That revision is the one the updated items were read from,
 changed by every update of the query, each applied once. An object is inserted into an object member by member, so an
 object without members is no update, and a query without an update adds no revision.
 
-1. If the items come from an older revision, the new revision builds on the older one. All updates of the query MUST be
-   in it, not only the last. The older revision itself and those after it stay as they are.
+1. If the query names an older revision for the items (QRY-814), the new revision builds on the older one. All updates
+   of the query MUST be in it, not only the last. The older revision itself and those after it stay as they are.
 2. With the commit strategy `EXPLICIT`, several queries MAY add to the revision that is not committed yet, if all of
    them update items of the revision it builds on, or items of the writer itself.
-3. Updates that would have to build on two revisions of one resource MUST be refused with `jn:SIRIXDBF0008`. So MUST an
-   update of an item of another revision than the one that the writer holds uncommitted changes of. A writer without
-   changes is taken to the revision of the item instead.
+3. Updates that would have to build on two revisions of one resource MUST be refused. Which ones these are, and with
+   which error, is stated in QRY-814.
 4. If an update of the query removes or replaces an object or array, another update of the same query of what was in it
    MUST have no effect. It MUST NOT change anything else.
 5. An inserted member whose value is the empty sequence is stored as null, which is what the same object prints.
@@ -1423,12 +1564,17 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-807 | `ShellCommandLineTest` | partial |
 | QRY-808 | `CreateIndexDeclaredFormsTest` | partial |
 | QRY-809 | `DocumentNodeStepsTest` | partial |
+| QRY-810 | `StepsFromAnAttributeTest`; `XPathAxisTest`; jqwik `XmlDocumentOrderAxesPropertyTest` | partial |
+| QRY-811 | `JsonDocumentNodeOutputTest`; `ShellCommandLineTest`; `JsonDocumentNodeQueryTest` | partial |
+| QRY-812 | `AutomaticCommitTest`; over the server jqwik `OverlappingUpdateProperty` | partial |
+| QRY-813 | `UpdatingQueryEvaluationTest`; over the server `UpdatingQueryAnswerHttpTest` | partial |
+| QRY-814 | `StaleUpdateTest`; `HeldWriterUpdateTest`; `RevisionOriginTest`; `ForwardedRevisionOriginTest`; `ChangeBasisTest`; `HistoryWalkOriginTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
 | QRY-930 | `StoredItemPositionTest`; `XmlSequencePassesTest` | partial |
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
-| QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
+| QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `RepeatedNamesPropertyTest`; `RepeatedNamesTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
 | QRY-942 | `CASMomentDifferentialTest`; `CASKeySerializerEdgeCaseTest.keysAgreeWithTheValues` | partial |
 | QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `ObjectMemberPositionWorkBudgetTest`; `SirixQueryContextFailedApplyTest` | partial |

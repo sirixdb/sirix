@@ -8,6 +8,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.function.Executable;
 
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * exactly.
  */
 final class ProjectionIndexByteScanTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
 
   @Test
   void numericOperatorsPreserveSignedLimitsMissingCellsAndPartialWords() {
@@ -100,7 +104,7 @@ final class ProjectionIndexByteScanTest {
         System.arraycopy(GroupLanes.toArray(nativeMissing, 0, 2), 0, expectedMissing, 0, 2);
       }
 
-      final NumericGroupAggTable actual = new NumericGroupAggTable(0, 16);
+      final NumericGroupAggTable actual = MEMORY.keep(new NumericGroupAggTable(0, 16));
       final int initialCapacity = actual.capacity();
       final long[] actualMissing;
       try (GroupWorkspace workspace = new GroupWorkspace()) {
@@ -159,7 +163,7 @@ final class ProjectionIndexByteScanTest {
     for (int query = 0; query < 2; query++) {
       final GroupDistinctAccumulator distinct = new GroupDistinctAccumulator(1, Long.MAX_VALUE);
       final GroupDistinctAccumulator.Worker worker = distinct.worker(0);
-      final NumericGroupAggTable groups = new NumericGroupAggTable(1, 16, true);
+      final NumericGroupAggTable groups = MEMORY.keep(new NumericGroupAggTable(1, 16, true));
       try (GroupWorkspace workspace = new GroupWorkspace()) {
         ProjectionIndexByteScan.conjunctiveAggregateByGroupStringFlat(query == 0
             ? leaves

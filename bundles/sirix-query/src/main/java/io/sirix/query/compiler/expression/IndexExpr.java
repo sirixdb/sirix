@@ -1,11 +1,13 @@
 package io.sirix.query.compiler.expression;
 
+import io.sirix.query.RevisionOrigin;
 import io.sirix.utils.ChildCounts;
 import io.sirix.utils.Utf8;
 
 import io.sirix.query.function.jn.JNFun;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrays;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -75,38 +77,32 @@ public final class IndexExpr implements Expr {
   private static final SequenceType INTEGER_REVISION_TYPE = new SequenceType(AtomicType.INT, Cardinality.ZeroOrOne);
 
   /** In place of a position: the node itself is the item. */
-  private static final int THE_NODE = Integer.MAX_VALUE;
+  static final int THE_NODE = Integer.MAX_VALUE;
 
   private final String databaseName;
 
   private final String resourceName;
 
-  private final int revision;
 
   private final Map<String, Object> properties;
 
   /** The steps to the indexed nodes; null for a CAS row source, which has its own properties. */
   private final @Nullable JsonSteps steps;
 
-  private final @Nullable Expr revisionOperand;
+  /** The revision or the point in time the query names, {@code -1} or nothing if it names none. */
+  private final Expr revisionOperand;
   private final @Nullable Expr fallback;
   private final @Nullable NegativePositionPrefix negativePositionPrefix;
 
   private record NegativePositionPrefix(byte[][] fields, int[] positions) {
   }
 
-  public IndexExpr(final Map<String, Object> properties) {
-    this(properties, null, null);
-  }
-
-  public IndexExpr(final Map<String, Object> properties, final @Nullable Expr revisionOperand,
-      final @Nullable Expr fallback) {
-    this.revisionOperand = revisionOperand;
+  public IndexExpr(final Map<String, Object> properties, final Expr revisionOperand, final @Nullable Expr fallback) {
+    this.revisionOperand = requireNonNull(revisionOperand);
     this.fallback = fallback;
     this.properties = requireNonNull(properties);
     databaseName = requiredProperty("databaseName", String.class);
     resourceName = requiredProperty("resourceName", String.class);
-    revision = requiredProperty("revision", Integer.class);
     steps = properties.containsKey("casSourcePath")
         ? null
         : requiredProperty("steps", JsonSteps.class);
@@ -131,11 +127,16 @@ public final class IndexExpr implements Expr {
     final var database = jsonCollection.getDatabase();
 
     final var resourceSession = database.beginResourceSession(resourceName);
-    final int resolvedRevision = resolveRevision((SirixQueryContext) ctx, tuple, resourceSession);
+    final int requestedRevision = requestedRevision((SirixQueryContext) ctx, tuple, resourceSession);
+    final boolean requested = requestedRevision != -1;
+    final int resolvedRevision = requested
+        ? requestedRevision
+        : implicitRevision((SirixQueryContext) ctx, resourceSession);
     if (steps == null) {
-      return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision);
+      return evaluateCASSource(ctx, tuple, jsonCollection, resourceSession, resolvedRevision, requested);
     }
-    final JsonNodeReadOnlyTrx rtx = resourceSession.beginNodeReadOnlyTrx(resolvedRevision);
+    final JsonNodeReadOnlyTrx rtx =
+        RevisionOrigin.of(resourceSession.beginNodeReadOnlyTrx(resolvedRevision), requested);
     final Item[] items;
     try {
       items = lookup(resourceSession.getRtxIndexController(resolvedRevision), rtx, steps, jsonCollection);
@@ -168,19 +169,52 @@ public final class IndexExpr implements Expr {
     }
     // Share omitted-count resolutions across every posting list, regardless of posting order.
     final Long2IntOpenHashMap arrayLengths = validateNegativeBounds(rtx);
-    final LongArrayList keys = switch (actual.getType()) {
-      case PATH -> pathNodes(controller, actual, rtx, steps, arrayLengths);
-      case NAME -> namedNodes(controller, actual, rtx, steps, arrayLengths);
-      case CAS -> filteredItems(controller, actual, rtx, steps, arrayLengths);
-      default -> throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + actual.getType());
-    };
-    if (keys == null) {
-      return null;
+    if (actual.getType() == IndexType.CAS) {
+      final LongArrayList keys = filteredItems(controller, actual, rtx, steps, arrayLengths);
+      return keys == null
+          ? null
+          : itemsOf(keys, false, THE_NODE, rtx, collection, arrayLengths);
     }
-    final int position = actual.getType() == IndexType.CAS || steps.isName(steps.size() - 1)
+    final int last = steps.size() - 1;
+    final boolean endsWithName = steps.isName(last);
+    final int position = endsWithName
         ? THE_NODE
-        : steps.position(steps.size() - 1);
-    return itemsOf(keys, position, rtx, collection, arrayLengths);
+        : steps.position(last);
+    // The elements of an array have no names: several of them have one parent. Elements are not the
+    // first step, because a lookup has a step with a name behind or before them.
+    final boolean areMembers = endsWithName || steps.isName(last - 1);
+    final Item[] items = itemsOf(nodes(controller, actual, rtx, steps, arrayLengths), areMembers, position, rtx,
+        collection, arrayLengths);
+    if (items != null) {
+      return items;
+    }
+    final LongArrayList keys = nodes(controller, actual, rtx, steps, arrayLengths);
+    keepFirstMembers(keys, rtx);
+    return itemsOf(keys, false, position, rtx, collection, arrayLengths);
+  }
+
+  /** The nodes to which the steps lead; the arrays themselves if the last step selects elements. */
+  private static LongArrayList nodes(final IndexController<?, ?> controller, final IndexDef definition,
+      final JsonNodeReadOnlyTrx rtx, final JsonSteps steps, final @Nullable Long2IntOpenHashMap arrayLengths) {
+    return switch (definition.getType()) {
+      case PATH -> pathNodes(controller, definition, rtx, steps, arrayLengths);
+      case NAME -> namedNodes(controller, definition, rtx, steps, arrayLengths);
+      default ->
+        throw new QueryException(JNFun.ERR_INVALID_INDEX_TYPE, "Index type not known: " + definition.getType());
+    };
+  }
+
+  /** Drops every member that has a namesake in front of it in its object. */
+  private static void keepFirstMembers(final LongArrayList keys, final JsonNodeReadOnlyTrx rtx) {
+    int kept = 0;
+    for (int i = 0; i < keys.size(); i++) {
+      final long key = keys.getLong(i);
+      rtx.moveTo(key);
+      if (!hasEarlierNamesake(rtx)) {
+        keys.set(kept++, key);
+      }
+    }
+    keys.size(kept);
   }
 
   /**
@@ -403,23 +437,36 @@ public final class IndexExpr implements Expr {
   /**
    * The items of an answer in document order (QRY-940): the nodes {@code keys}, which ascend, or
    * their elements at {@code position}.
+   *
+   * <p>
+   * If the nodes are members, all of their name and path are among them, so an object that has the
+   * name twice is the parent of two. It costs no memory to see this: once a node is read, its parent
+   * takes its place in {@code keys}. Parents that ascend are not sorted: no two of them are equal.
+   *
+   * @param areMembers whether the nodes are members whose names may be repeated
+   * @return the items, or null if two of the members have one parent
    */
-  private static Item[] itemsOf(final LongArrayList keys, final int position, final JsonNodeReadOnlyTrx rtx,
-      final JsonDBCollection collection, final @Nullable Long2IntOpenHashMap arrayLengths) {
-    final var items = new ArrayList<Item>(keys.size());
-    final ArrayList<SirixDeweyID> order =
-        keys.size() > 1 && rtx.getResourceSession().getResourceConfig().areDeweyIDsStored
-            ? new ArrayList<>(keys.size())
-            : null;
-    final JsonNodeReadOnlyTrx itemTrx = new ThreadSafeJsonReadOnlyTrx(rtx);
-    for (int i = 0; i < keys.size(); i++) {
+  static Item @Nullable [] itemsOf(final LongArrayList keys, final boolean areMembers, final int position,
+      final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection,
+      final @Nullable Long2IntOpenHashMap arrayLengths) {
+    final int size = keys.size();
+    final ItemList items = new ItemList(rtx, collection, size);
+    long previousParent = Fixed.NULL_NODE_KEY.getStandardProperty();
+    boolean isAscending = true;
+    for (int i = 0; i < size; i++) {
       rtx.moveTo(keys.getLong(i));
+      if (areMembers) {
+        final long parent = rtx.getParentKey();
+        isAscending &= parent > previousParent;
+        previousParent = parent;
+        keys.set(i, parent);
+      }
       if (position == THE_NODE) {
-        addItem(items, order, rtx, itemTrx, collection);
+        items.add();
       } else if (position == JsonSteps.ALL) {
         if (rtx.moveToFirstChild()) {
           do {
-            addItem(items, order, rtx, itemTrx, collection);
+            items.add();
           } while (rtx.moveToRightSibling());
         }
       } else {
@@ -432,22 +479,65 @@ public final class IndexExpr implements Expr {
           }
         }
         if (moveToArrayPosition(rtx, index)) {
-          addItem(items, order, rtx, itemTrx, collection);
+          items.add();
         }
       }
     }
-    final Item[] answer = items.toArray(new Item[0]);
-    return order == null || isAscending(order)
-        ? answer
-        : inOrder(answer, order);
+    return isAscending || !hasEqualKeys(keys)
+        ? items.inOrder()
+        : null;
   }
 
-  private static void addItem(final List<Item> items, final @Nullable List<SirixDeweyID> order,
-      final JsonNodeReadOnlyTrx rtx, final JsonNodeReadOnlyTrx itemTrx, final JsonDBCollection collection) {
-    if (order != null) {
-      order.add(rtx.getDeweyID());
+  /** Whether a key is there twice. Sorts the keys. */
+  private static boolean hasEqualKeys(final LongArrayList keys) {
+    final long[] sorted = keys.elements();
+    final int size = keys.size();
+    // This sort is fast where the keys ascend for the most part, as they do after some late inserts.
+    Arrays.sort(sorted, 0, size);
+    for (int i = 1; i < size; i++) {
+      if (sorted[i - 1] == sorted[i]) {
+        return true;
+      }
     }
-    items.add(JsonItemFactory.INSTANCE.getSequence(itemTrx, collection));
+    return false;
+  }
+
+  /** The items of the nodes on which the cursor stands, one after the other. */
+  private static final class ItemList {
+    private final JsonNodeReadOnlyTrx rtx;
+    private final JsonNodeReadOnlyTrx itemTrx;
+    private final JsonDBCollection collection;
+    /** Null if the order of the node keys is right: without DeweyIDs, and for a single node. */
+    private final @Nullable ArrayList<SirixDeweyID> order;
+    private Item[] items;
+    private int size;
+
+    ItemList(final JsonNodeReadOnlyTrx rtx, final JsonDBCollection collection, final int expectedSize) {
+      this.rtx = rtx;
+      this.collection = collection;
+      itemTrx = new ThreadSafeJsonReadOnlyTrx(rtx);
+      items = new Item[expectedSize];
+      order = expectedSize > 1 && rtx.getResourceSession().getResourceConfig().areDeweyIDsStored
+          ? new ArrayList<>(expectedSize)
+          : null;
+    }
+
+    void add() {
+      if (order != null) {
+        order.add(rtx.getDeweyID());
+      }
+      items = ObjectArrays.grow(items, size + 1);
+      items[size++] = JsonItemFactory.INSTANCE.getSequence(rtx, itemTrx, collection);
+    }
+
+    Item[] inOrder() {
+      final Item[] answer = size == items.length
+          ? items
+          : Arrays.copyOf(items, size);
+      return order == null || isAscending(order)
+          ? answer
+          : IndexExpr.inOrder(answer, order);
+    }
   }
 
   private static boolean isAscending(final List<SirixDeweyID> order) {
@@ -498,12 +588,8 @@ public final class IndexExpr implements Expr {
     return definition.hasCompleteNumericCoverage() && (upper == null || AtomicUtil.isExactIntegerProbe(upper));
   }
 
-  private int resolveRevision(final SirixQueryContext context, final Tuple tuple, final JsonResourceSession session) {
-    if (revisionOperand == null) {
-      return revision == -1
-          ? implicitRevision(context, session)
-          : revision;
-    }
+  /** The revision the query asked for, or {@code -1} if it named none. */
+  private int requestedRevision(final SirixQueryContext context, final Tuple tuple, final JsonResourceSession session) {
     final boolean byInstant = Boolean.TRUE.equals(properties.get("revisionByInstant"));
     final Item value = (Item) FunctionConversionSequence.asTypedSequence(byInstant
         ? INSTANT_REVISION_TYPE
@@ -512,22 +598,22 @@ public final class IndexExpr implements Expr {
       final Instant instant = DATE_TIME_TO_INSTANT.convert((DateTime) value);
       return context.resolveRevision(session, instant);
     }
-    final int number = value == null
+    return value == null
         ? -1
         : ((IntNumeric) value).intValue();
-    return number == -1
-        ? implicitRevision(context, session)
-        : number;
   }
 
   /** QRY-801: a selection that names no revision reads the store's implicit revision. */
   private int implicitRevision(final SirixQueryContext context, final JsonResourceSession session) {
-    return context.getJsonItemStore().implicitRevisions().revision(session);
+    final int revision = context.getJsonItemStore().implicitRevisions().revision(session);
+    RevisionOrigin.read(context, session, revision);
+    return revision;
   }
 
   @SuppressWarnings("unchecked")
   private @Nullable Sequence evaluateCASSource(final QueryContext context, final Tuple tuple,
-      final JsonDBCollection collection, final JsonResourceSession session, final int revisionNumber) {
+      final JsonDBCollection collection, final JsonResourceSession session, final int revisionNumber,
+      final boolean requested) {
     final Path<QNm> path = (Path<QNm>) requiredProperty("casSourcePath", Path.class);
     final Type type = requiredProperty("casSourceType", Type.class);
     final var controller = session.getRtxIndexController(revisionNumber);
@@ -535,7 +621,7 @@ public final class IndexExpr implements Expr {
     if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
       return requireNonNull(fallback).evaluate(context, tuple);
     }
-    final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revisionNumber);
+    final JsonNodeReadOnlyTrx rtx = RevisionOrigin.of(session.beginNodeReadOnlyTrx(revisionNumber), requested);
     boolean retained = false;
     try {
       final long arrayKey = resolveSourceArray(rtx, collection);

@@ -10,7 +10,7 @@ import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
-import io.sirix.query.function.jn.JNFun;
+import io.sirix.query.function.sdb.SDBFun;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -133,14 +133,14 @@ final class JsonUpdatesTest {
           assertThrows(QueryException.class, () -> run("(insert json {\"x\":1} into jn:doc('d','r'," + revisions[0]
               + "), insert json {\"y\":2} into jn:doc('d','r'," + revisions[1] + "))"));
 
-      assertEquals(JNFun.ERR_UPDATES_OF_TWO_REVISIONS, refused.getCode());
+      assertEquals(SDBFun.ERR_MIXED_REVISIONS, refused.getCode());
       assertEquals(2, newestRevision());
       assertEquals(newest, revision(2));
     }
   }
 
   @Test
-  @DisplayName("queries with a commit of their own add to one revision, and none drops what is not committed")
+  @DisplayName("queries with a commit of their own add to one revision, and one that names none does not drop it")
   void updatesBeforeAnExplicitCommit() {
     run("insert json {\"later\":1} into jn:doc('d','r')");
     try (var context = SirixQueryContext.createWithJsonStoreAndCommitStrategy(store, CommitStrategy.EXPLICIT);
@@ -148,8 +148,8 @@ final class JsonUpdatesTest {
       new Query(chain, "insert json {\"x\":1} into jn:doc('d','r',1)").evaluate(context);
       new Query(chain, "insert json {\"y\":2} into jn:doc('d','r',1)").evaluate(context);
       final QueryException refused = assertThrows(QueryException.class,
-          () -> new Query(chain, "insert json {\"z\":3} into jn:doc('d','r',2)").evaluate(context));
-      assertEquals(JNFun.ERR_UPDATES_OF_TWO_REVISIONS, refused.getCode());
+          () -> new Query(chain, "insert json {\"z\":3} into jn:doc('d','r')").evaluate(context));
+      assertEquals(SDBFun.ERR_MIXED_REVISIONS, refused.getCode());
       final var session = ((JsonDBObject) store.lookup("d").getDocument("r")).getResourceSession();
       try (var writer = session.getNodeTrx().orElseThrow()) {
         writer.commit();

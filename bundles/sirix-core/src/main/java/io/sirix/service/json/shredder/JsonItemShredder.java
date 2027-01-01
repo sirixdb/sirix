@@ -11,6 +11,7 @@ import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.exception.SirixException;
 import io.sirix.node.NodeKind;
+import io.sirix.service.FailedLoad;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.ShredderCommit;
 import io.sirix.service.json.JsonNumber;
@@ -159,7 +160,13 @@ public final class JsonItemShredder implements Callable<Long> {
   @Override
   public Long call() {
     final long revision = wtx.getRevisionNumber();
-    insertNewContent();
+    final long mutationSequence = wtx.getMutationSequence();
+    try {
+      insertNewContent();
+    } catch (final RuntimeException | Error failure) {
+      FailedLoad.forbidCommit(wtx, mutationSequence, failure);
+      throw failure;
+    }
     commit.commit(wtx);
     return revision;
   }

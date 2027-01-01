@@ -13,6 +13,7 @@ import io.sirix.index.IndexType;
 import io.sirix.node.NodeKind;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageLayout;
+import io.sirix.query.RevisionOrigin;
 
 /**
  * The elements of one JSON array that live in a given range of record pages.
@@ -62,6 +63,7 @@ final class ArrayPageRangeSequence extends LazySequence {
 
   private final JsonResourceSession session;
   private final int revision;
+  private final boolean revisionRequested;
   private final long arrayNodeKey;
   private final JsonDBCollection collection;
   private final JsonItemFactory itemFactory;
@@ -69,14 +71,16 @@ final class ArrayPageRangeSequence extends LazySequence {
   private final long pageKeyTo;
 
   /**
+   * @param revisionRequested whether that revision was asked for (QRY-814)
    * @param pageKeyFrom first record page key, inclusive
    * @param pageKeyTo last record page key, exclusive
    */
-  ArrayPageRangeSequence(final JsonResourceSession session, final int revision, final long arrayNodeKey,
-      final JsonDBCollection collection, final JsonItemFactory itemFactory, final long pageKeyFrom,
-      final long pageKeyTo) {
+  ArrayPageRangeSequence(final JsonResourceSession session, final int revision, final boolean revisionRequested,
+      final long arrayNodeKey, final JsonDBCollection collection, final JsonItemFactory itemFactory,
+      final long pageKeyFrom, final long pageKeyTo) {
     this.session = session;
     this.revision = revision;
+    this.revisionRequested = revisionRequested;
     this.arrayNodeKey = arrayNodeKey;
     this.collection = collection;
     this.itemFactory = itemFactory;
@@ -116,7 +120,7 @@ final class ArrayPageRangeSequence extends LazySequence {
         return null;
       }
       if (rtx == null) {
-        rtx = session.beginNodeReadOnlyTrx(revision);
+        rtx = RevisionOrigin.of(session.beginNodeReadOnlyTrx(revision), revisionRequested);
         reader = session.beginStorageEngineReader(revision);
       }
       while (true) {

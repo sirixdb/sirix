@@ -40,10 +40,10 @@ Full MODEL/IDX/DIFF/LIM/SEC chapters, query execution beyond the [QRY scope](QRY
 and broader valid-time semantics remain P1;
 MCP, OPS beyond distribution, and formal models remain later work. Required cross-cutting decisions already
 have stable owners here: HOT rules FMT-301–304, defaults CONF-106, budgets CONV-301,
-JSON replacement JAPI-301–302, exact XML copies JAPI-303, one XML root element JAPI-304, the content of XML documents JAPI-318, JAPI-319 and REST-227, one interpretation of a document type definition JAPI-320, stored DeweyIDs JAPI-305, refused moves JAPI-312, indexes after moves JAPI-313, XML replacements JAPI-314, the place of an XML import JAPI-315, joined XML texts in indexes JAPI-316, the cursor after an XML removal JAPI-317, applicable JSON diffs JAPI-306 and
+JSON replacement JAPI-301–302, exact XML copies JAPI-303, one XML root element JAPI-304, the content of XML documents JAPI-318, JAPI-319 and REST-227, the insert positions of a REST update REST-229, one interpretation of a document type definition JAPI-320, stored DeweyIDs JAPI-305, refused moves JAPI-312, indexes after moves JAPI-313, XML replacements JAPI-314, the place of an XML import JAPI-315, joined XML texts in indexes JAPI-316, the cursor after an XML removal JAPI-317, applicable JSON diffs JAPI-306 and
 equal JSON numbers JAPI-307, derived backup TXN-613, conditional writes TXN-311 with
 REST-204/205 and JAPI-111, descendant counts FMT-501, CONF-110 and TXN-901–908 with
 JAPI-112, REST-214/215 and QRY-701/702, hash-kind removal CONF-111 with JAPI-113 and REST-216,
 the diff-annotated read REST-301–311, and revision-pinned query result paging REST-401–404 with
-QRY-801, a query's rights at the engine's write boundary REST-226, the diff functions QRY-901/902, and XML valid time VER-402/403 with CONF-112, QRY-910 and
+QRY-801, a query's rights at the engine's write boundary REST-226, a failed query request saves nothing REST-230 and says what it had saved before REST-232, no successful change is lost QRY-812/814 and REST-231, an updating query is evaluated once QRY-813, the diff functions QRY-901/902, and XML valid time VER-402/403 with CONF-112, QRY-910 and
 REST-225.

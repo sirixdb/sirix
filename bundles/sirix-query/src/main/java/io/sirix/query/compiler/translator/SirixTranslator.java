@@ -178,7 +178,7 @@ public class SirixTranslator extends TopDownTranslator {
     } else if (node.getType() == XQ.DerefDescendantExpr) {
       return derefDescendantExpr(node);
     }
-    final Expr translated = super.anyExpr(node);
+    final Expr translated = ScanReadExpr.around(super.anyExpr(node), node);
     return Boolean.TRUE.equals(node.getProperty(LetMaterializationStage.MATERIALIZE))
         ? new MaterializeExpr(translated, (QNm[]) node.getProperty(LetMaterializationStage.GLOBAL_DEFAULTS),
             new ConjunctInputs(new QNm[0], (QNm[]) node.getProperty(LetMaterializationStage.CAPTURED), new QNm[0],
@@ -405,7 +405,8 @@ public class SirixTranslator extends TopDownTranslator {
 
   /** The routed call with the ordinary one behind it, for a route that refuses while it runs. */
   private Expr withGenericCall(final AST node, final String annotation) {
-    return new VectorizedFallbackExpr(super.functionCall(node), genericCall(node, annotation));
+    return new VectorizedFallbackExpr(ScanReadExpr.around(super.functionCall(node), node),
+        genericCall(node, annotation));
   }
 
   private Expr genericCall(final AST node, final String annotation) {
@@ -435,12 +436,9 @@ public class SirixTranslator extends TopDownTranslator {
   }
 
   private Expr indexExpr(AST node) {
-    return new IndexExpr(node.getProperties(), node.getChildCount() == 0
+    return new IndexExpr(node.getProperties(), expr(node.getChild(0), true), node.getChildCount() < 2
         ? null
-        : expr(node.getChild(0), true),
-        node.getChildCount() < 2
-            ? null
-            : expr(node.getChild(1), true));
+        : expr(node.getChild(1), true));
   }
 
   @Override

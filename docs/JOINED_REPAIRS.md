@@ -29,6 +29,9 @@ Two of the branches went on after their merge. These heads are in:
 | `246c09f3c` | `claude/sirixdb-writer-faults-xetkco`, `a2e150dbb3` | A flush that waits for its turn is left to the pool (TXN-708) |
 | `ab29bcc3e` | `claude/sirixdb-1-0-faults-ssyveq`, `60f11a7799` | An equality over array elements asks for the minimum document size (QRY-940) |
 | `ad8a9d050` | `claude/sirixdb-writer-faults-xetkco`, `d5add40da` | No file: that branch took over the rule of this one for a waiting flush (TXN-708) |
+| `6b0995c1e` | `claude/sirixdb-1-0-faults-ssyveq`, `6e4e0d771c` | Metadata of a store that another process truncated, members repeated in one object, and a comparison of warm caches with a fresh process ([what a process remembers](TRUNCATION_CACHES.md)) |
+| `8bb81037a` | `claude/sirixdb-writer-flush-threads-lu6qud`, `e3c9e5e27c`; it contains the writer branch | A writer that finds no place for its flush writes it itself (TXN-708, clause 4) |
+| `da8ebbc89` | `claude/sirixdb-1-0-faults-ssyveq`, `fc570cad79` | A truncation forgets the revision list of its own resource only; a lookup sorts parents only if they do not ascend |
 
 The sixth branch is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -41,6 +44,18 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | `1c7558763` | `4ac57c7d8` | Creation of an index with one argument (QRY-808) |
 | `07f671be9` | `7cfea91f3` | A step that leads nowhere (QRY-809) |
 | `3b81e1126`, `f8bf1377d` | the same, `7ccf84a1f` | Tests of these |
+| `cf018628b` | `2eb10c450` | An XML update over REST without `nodeId` acts on the root element |
+| `79a2758cf`, `2698d93ce`, `35f4b4bb1`, `2f48ba183` | `4049a1b9e`, `0f54242a0`, `ffa40517d` | A load that fails after it changed the document leaves the writer rollback-only (TXN-315) |
+| `d1a81a413` | `27fad2196` | A moved text is in the indexes at its new place only (JAPI-316) |
+| `b8d4e11e0`, `8bba77998` | `95731eedd`, `fc9db917c` | Path statistics follow moves and renames (JAPI-321) |
+| `54b83d357`, `145760d8e` | `3ff40f0f0`, `82ec94865` | Tests of replacements, moves and truncations in random histories |
+| `b9cfabfa3` | the test of `6d2b19647` | A path summary of a revision number that was given again; the repair was here already, see below |
+| `d95551b47` | `fc8145ac5` | `following` and `preceding` from an attribute (QRY-810) |
+| `1c4a1f614` | `147a1f050` | A JSON document node is printed as its value (QRY-811) |
+| `6f3d8ea14`, `d9a923cb9`, `408ecef4a` | `ebb840a31`, `d94bfc629`, `a5fdfcbe6` | Less code and more tests for it |
+| `5c4816dec`, `cebc92d1b` | `f4b944e89`, `bed81d334` | An insert position that an update over REST cannot have is answered 400 (REST-229) |
+
+With them the branch is in up to `a5fdfcbe6`, but for the [two changes of stored bytes](#two-changes-of-stored-bytes), and #1679 is covered.
 
 `main` at `aa29328a93` is merged behind them. It had taken the first part of the XML branch as one squashed commit (#1744), and the rights of a query at the place where the engine writes
 (#1749). The merge was made against the original commits of #1744, whose last tree is that of the squash, so that only what one side changed afterwards met: 13 files instead of 71.
@@ -63,16 +78,20 @@ change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later comm
 | Changes over REST (REST-228, TXN-307) | The turns of the writers, and the one owner that closes a committed writer | The close in each route |
 | An update of an unreadable resource with a body that is refused | 500 for the page before 400 for the body: the damage is the news | The other order |
 | Cases of the fault sweep with a derived resource | The pause of the maintenance before the store opens, of the XML branch | The wait for the maintenance added here: the worker could still begin in between |
+| Readers that a session or a query chain keeps (TXN-404) | The refusal while one of a removed revision is open. So a reader that is kept needs only thread and revision as key | The identity of the history as a third part of the key. With it a kept reader of a revision that stays was opened again after every truncation (`SharedReadersAfterTruncationTest`) |
 | Cursor after `truncateTo` (TXN-401, TXN-404) | The transaction refuses every change until its rollback; that one puts the cursor in place | The rollback inside `truncateTo`; see [choices](#choices-a-maintainer-may-decide-otherwise) |
 | `sdb:path` (QRY-931, QRY-809) | For JSON the walk of the query branch, for XML the check for the document node | The older walk for JSON, which gave wrong positions |
 | Replacement of a resource (TXN-613, REST-226) | The question for the rights of a replacement, of `main`, then the refusal while a backup holds the resource | The question for a plain write in front of the backup |
 | `bit:parse` of a document with a document type declaration in a REST query (REST-226, JAPI-320) | The refusal of `main`. The reader of the XML branch opens nothing that a declaration names, so it is a second guard now | The test that a call without a policy reads the file: JAPI-320 refuses it by name |
 | Counts of descendants after an insertion to the left (TXN-901) | The count of `main`, from the left neighbour or the parent | The walk to the left from the anchor |
+| Flush of a writer that gets no place in the queue (TXN-708 clause 4), repaired on both sides at once | The writer writes its flush itself; both sides had the same rule | Nothing |
+| Path summaries after `truncateTo` (TXN-404) | The mechanism of the query branch: a truncation drops the summaries of the resource, and one that a reader loads late is stored under the ended cache identity. The tests of both sides pass on it | The XML branch emptied the cache only, so a late reader could put an old summary back |
+| A load that fails (TXN-315) inside one change (TXN-506) | The mark is set before the change ends, so no timer commits in between. Over REST the answer is sent after it | The mark behind the change. The loaders of the other branches need none: a bulk load (TXN-309) marks the writer itself, a replay of a history rolls back, and an import of an export is aborted |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
 (#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
-times: on `main` it is the rights of a query and stays so. The content of an XML document over REST is REST-227, as on `main`, and the turns of the writers are REST-228.
+times: on `main` it is the rights of a query and stays so. The content of an XML document over REST is REST-227, as on `main`, the turns of the writers are REST-228, and the insert positions of an update REST-229.
 
 ## Found while they met
 
@@ -153,7 +172,7 @@ records differs by up to 1.3 % in both directions from one process to the next, 
 
 The first count found 488 bytes more in each commit. Every commit makes a new writer, and since TXN-709 and TXN-710 it came with a buffer for the
 open containers of a subtree and a set of parked index leaves. Both are made with the first subtree and the first parked leaf now, and
-`WriterStateAllocationBudgetTest` holds that. A new transaction log takes 7,120 bytes and new hash maintenance 1,904, on the base 7,104 and 1,904; the merge had 7,168 and 2,328.
+`WriterStateAllocationBudgetTest` holds that, in the allocation task: in a process where another test mocks the log, Mockito adds 24 bytes to its constructor. A new transaction log takes 7,120 bytes and new hash maintenance 1,904, on the base 7,104 and 1,904; the merge had 7,168 and 2,328.
 
 The second round of the query branch brought 88 bytes more for a scan with empty caches, eight for each page read: the regions of every page had room for the
 kinds of the values, which only a condition on a text asks for (QRY-208). They hang on a reference now that fits into the padding of the object, and take
@@ -237,10 +256,12 @@ The three failures:
 
 The skipped tests need a switch (crash suites, traces, planned steps of the specification) or a user without the rights of root. Not run: the native image and `durabilityTest`.
 
-Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 51 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
+Models on the joined code: the traces of the [commit](model-checking/harness/trace-coverage.md) models, 53 executions, and of [reader page safety](model-checking/reader-page-safety/README.md), 16, are behaviours of
 their models. All configurations of the flush end as [listed](model-checking/README.md), with the same number of states.
 
-Mutants of the lines written for the join: @@MUT@@ PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill
+Mutants of the lines written for the join: of 152 that PIT made, 132 were killed, 13 ended in a timeout and five had no test, for the reason in the next
+sentence; two survived. One of them showed that a wait read its clock wrong, which is repaired; the other is equivalent and
+has its entry. PIT cannot change `SirixVectorizedExecutor` (too many operations); its five mutants were made by hand, and behaviour tests kill
 each.
 
 ## Commits of the older pull requests
@@ -249,6 +270,7 @@ each.
 |---|---|
 | #1675, backup | `ca2c62c8d`, `8ba381757`, `ba695639c`; it is built on #1677 |
 | #1677, truncation under open readers | `156a073d6`, `4f76db460`, `cd3b0f118`, `d57ecc476`; on the writer branch `b0e5a9e80` |
+| #1679, root element, replacement and difference import of XML | in the merge `188d9f188`: `dc4b13cc5`, `bc157a5f3`, `7e537a5b9`, `2fe532464`, `6c4059835`, `f7dcad282`; then `cf018628b`, `79a2758cf`, `2698d93ce`, `35f4b4bb1`, `d1a81a413`, `b8d4e11e0` |
 | #1687, path summary route | `bd557f580`, `6a87467d4`, `99464ebd8` |
 | #1701, a waiting writer holds up nobody | `78ad41f73` |
 | #1710, API manifest | `c2d8dfae2` |
@@ -270,7 +292,10 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | A second `truncateTo` needs no rollback in between | Refusing it as well is one rule more to explain, and `TransactionImpl` takes back several commits |
 | A close that discards changes does not make the transaction ready again; a move beside it may fail | Every move takes the lock of the transaction: two atomic operations for each step of a scan by a writer |
 | The key of a page list is the incarnation of the resource, not the commit time (QRY-209) | The time saves a field in the executor and gives a wrong answer where a caller chooses the times |
+| A load that fails makes the whole transaction rollback-only (TXN-315), so the caller loses its earlier changes in it, too | The load takes back its own part: a second way to undo beside the rollback |
 | A REST query may not parse a document with a document type declaration, as on `main` | `PUT` and `POST` accept its internal subset, and the reader opens no file, so a query could be allowed the same: one rule of REST-226 less, but a right is loosened |
+| A writer that gets no place in the queue of flushes writes its flush itself, beside `sirix.asyncFlush.appendParallelism` (TXN-708 clause 4) | It waits until a place is free: places that idle writers keep for lost flushes stop it for ever, or it fails after the stall time |
+| An update over REST at a place that cannot take the body is answered 400 with the reason (REST-229) | 500, as before: the client cannot tell its own fault from one of the server |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
 ## Two changes of stored bytes

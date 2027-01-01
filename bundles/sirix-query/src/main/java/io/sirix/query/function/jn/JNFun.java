@@ -101,13 +101,6 @@ public final class JNFun {
    */
   public static final QNm ERR_RESOURCE_NOT_FOUND = new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0007");
 
-  /**
-   * Error code raised when updates that build on different revisions of one resource would have to go
-   * into one new revision (QRY-950).
-   */
-  public static final QNm ERR_UPDATES_OF_TWO_REVISIONS =
-      new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "SIRIXDBF0008");
-
   public static void register() {
     // dummy function to cause static block
     // to be executed exactly once

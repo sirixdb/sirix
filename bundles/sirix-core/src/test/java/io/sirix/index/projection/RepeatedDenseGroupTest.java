@@ -1,6 +1,7 @@
 package io.sirix.index.projection;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -10,9 +11,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class RepeatedDenseGroupTest {
 
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   @Test
   void repeatedProbeStillSeparatesEveryIdentityLaneAndPreservesFirstSeen() {
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, true, 0L, 3).useDenseIndex();
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, true, 0L, 3)).useDenseIndex();
     final long[] identity = {99L, 0L, 17L, 23L, 99L};
     final int first = table.acquireExact(7L, 13L, identity, 1);
     increment(table, first);
@@ -38,7 +42,7 @@ final class RepeatedDenseGroupTest {
 
   @Test
   void zeroProbeAndItsSubstituteRemainDistinctOnRepeatedAcquisitions() {
-    final NumericGroupAggTable table = new NumericGroupAggTable(0, 16, false, 0L, 1).useDenseIndex();
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 16, false, 0L, 1)).useDenseIndex();
     final long[] zeroIdentity = {0L};
     final long[] otherIdentity = {1L};
     final int zero = table.acquireExact(0L, 5L, zeroIdentity, 0);
@@ -53,7 +57,7 @@ final class RepeatedDenseGroupTest {
 
   @Test
   void repeatedHandlesSurviveIndexAndStorageGrowthWithoutAliasingRecycledChunks() {
-    final NumericGroupAggTable table = new NumericGroupAggTable(1, 16, true).useDenseIndex();
+    final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(1, 16, true)).useDenseIndex();
     final int groups = 40_000;
     for (int group = 1; group <= groups; group++) {
       final int handle = table.acquire(group, group);

@@ -30,6 +30,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,6 +63,10 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
  */
 @Isolated
 final class ProjectionOpenRowGroupTailTest {
+
+  @RegisterExtension
+  static final GroupMemory MEMORY = new GroupMemory();
+
   private static final String RESOURCE = "resource";
   private static final int INDEX = 0;
   private static final byte[] KINDS = {ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_LONG,
@@ -553,7 +558,7 @@ final class ProjectionOpenRowGroupTailTest {
                                         final ColumnSlice[][] predicateColumns =
                                             {store.columnMaskedView(-1, fetcher, keep)};
                                         final ColumnSlice[] groupColumn = store.columnMaskedView(0, fetcher, keep);
-                                        final NumericGroupAggTable table = new NumericGroupAggTable(0, 64);
+                                        final NumericGroupAggTable table = MEMORY.keep(new NumericGroupAggTable(0, 64));
                                         try (GroupWorkspace workspace = new GroupWorkspace()) {
                                           final GroupBuffer missing =
                                               ProjectionIndexByteScan.newGroupAggAcc(workspace, 0, Long.MAX_VALUE);

@@ -5,6 +5,7 @@ package io.sirix.access.trx.node;
 
 import io.sirix.access.Databases;
 import io.sirix.api.CommitOutcome;
+import io.sirix.api.ChangeBasis;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
@@ -508,19 +509,18 @@ final class UnknownCommitOutcomeRecoveryTest {
 
   /** Clause 2: nobody can say whether the changes of such a commit are in the store. */
   @Test
-  void theQuestionForUncommittedChangesReportsTheUnknownOutcome() {
+  void theQuestionForTheBasisOfAChangeReportsTheUnknownOutcome() {
     FaultedStore.create(database, Flavor.JSON, StorageType.FILE_CHANNEL);
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
         final ResourceSession<?, ?> session = db.beginResourceSession(FaultedStore.RESOURCE);
         final NodeTrx wtx = session.beginNodeTrx()) {
-      assertFalse(wtx.hasUncommittedChanges());
       FaultedStore.insert(wtx, 1);
-      assertTrue(wtx.hasUncommittedChanges());
+      assertSame(ChangeBasis.CONTINUES, wtx.basisFor(wtx.getRevisionNumber(), true));
       faults.arm(1, Loss.LOST);
       final CommitOutcomeUnknownException unknown = assertThrows(CommitOutcomeUnknownException.class, wtx::commit);
 
       final CommitOutcomeUnknownException asked =
-          assertThrows(CommitOutcomeUnknownException.class, wtx::hasUncommittedChanges);
+          assertThrows(CommitOutcomeUnknownException.class, () -> wtx.basisFor(1, true));
 
       assertEquals(unknown.getRevision(), asked.getRevision());
       assertSame(unknown.getCause(), asked.getCause());

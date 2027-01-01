@@ -224,6 +224,24 @@ final class ShellCommandLineTest {
         Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString())));
   }
 
+  @ParameterizedTest
+  @Verifies("QRY-811")
+  @CsvSource(delimiter = '|', quoteCharacter = '`',
+      value = {"sdb:select-item($$, 0)|{\"a\":[1]}", "{\"k\": sdb:select-item($$, 0)}|{\"k\":{\"a\":[1]}}"})
+  void aJsonDocumentNodeIsPrinted(final String query, final String expected) throws Exception {
+    final Path file = directory.resolve("default-" + UUID.randomUUID());
+    Files.writeString(file, "{\"a\":[1]}");
+    final Path database = Path.of(System.getProperty("user.home"), "sirix-data", file.getFileName().toString());
+    try {
+      final Printed printed = run("-fType", "json", "-f", file.toString(), "-q", query);
+      assertEquals(0, printed.status(), printed.errors());
+      // The shell prints a heading above the result.
+      assertEquals("Queryresult" + expected, printed.output().replaceAll("\\s", ""));
+    } finally {
+      Databases.removeDatabase(database);
+    }
+  }
+
   /** A document of the other type is refused, and no database stays behind. */
   @ParameterizedTest
   @Verifies("QRY-807")

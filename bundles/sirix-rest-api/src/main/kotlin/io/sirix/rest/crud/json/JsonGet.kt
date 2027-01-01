@@ -61,30 +61,36 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
 
         createCompileChain(routingContext, query, manager, revisionNumber, xmlDBStore, jsonDBStore)
             .use { sirixCompileChain ->
-            if (startResultSeqIndex == null) {
-                val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
-                val unpagedQuery = PermissionCheckingQuery(
-                    sirixCompileChain,
-                    query,
-                    keycloak,
-                    routingContext.get("user")!!,
-                    authz
-                )
-                permissionCheckingQuery = unpagedQuery
-                unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
-            } else {
-                val more = QuerySerializer.serializePaginated(
-                    sirixCompileChain,
-                    query,
-                    queryCtx,
-                    startResultSeqIndex,
-                    endResultSeqIndex,
-                    keycloak,
-                    authz,
-                    routingContext.get("user")!!,
-                    JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
-                ) { serializer, startItem -> serializer.serialize(startItem) }
-                routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+            try {
+                if (startResultSeqIndex == null) {
+                    val serializer = JsonDBSerializer(stringBuilder, false, includeNodeIdentity)
+                    val unpagedQuery = PermissionCheckingQuery(
+                        sirixCompileChain,
+                        query,
+                        keycloak,
+                        routingContext.get("user")!!,
+                        authz
+                    )
+                    permissionCheckingQuery = unpagedQuery
+                    unpagedQuery.prettyPrint().serialize(queryCtx, serializer)
+                } else {
+                    val more = QuerySerializer.serializePaginated(
+                        sirixCompileChain,
+                        query,
+                        queryCtx,
+                        startResultSeqIndex,
+                        endResultSeqIndex,
+                        keycloak,
+                        authz,
+                        routingContext.get("user")!!,
+                        JsonDBSerializer(stringBuilder, true, includeNodeIdentity)
+                    ) { serializer, startItem -> serializer.serialize(startItem) }
+                    routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
+                }
+            } catch (failure: Throwable) {
+                // REST-230: the chain closes the stores next, and the JSON store commits what it finds open.
+                jsonDBStore.rollbackWriters(failure)
+                throw failure
             }
         }
 
@@ -291,7 +297,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
         return Databases.openJsonDatabase(dbFile)
     }
 
-    override suspend fun getDBCollection(
+    override fun getDBCollection(
         databaseName: String?,
         database: Database<JsonResourceSession>
     ): JsonDBCollection {

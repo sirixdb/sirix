@@ -8,7 +8,7 @@
   update grows at most in proportion to the members of the object. It grew with their square.
 - Extend [QRY-951](QRY-query-execution.md#qry-951--a-stored-array-or-object-is-one-item-whoever-reads-it): content that is
   read through the writer is copied before the update that stores it.
-- Add [JAPI-321](JAPI-java-api.md#japi-321--the-functions-of-sirix-come-before-those-of-the-engine). The functions of
+- Add [JAPI-322](JAPI-java-api.md#japi-322--the-functions-of-sirix-come-before-those-of-the-engine). The functions of
   Sirix come before the ones of the engine with the same names.
 - Add [QRY-944](QRY-query-execution.md#qry-944--a-route-over-columns-gives-what-the-interpreter-gives). A route over
   columns gives what the interpreter gives.
@@ -20,6 +20,8 @@
   index of dates, times, parts of dates or durations finds what the values say, with UTC for a missing timezone.
 - Amend [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) clause 2. The
   question for uncommitted changes makes the report, too.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
   that has truncated refuses every change and every commit, and its timed commit passes.
 - Amend [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress) with clause 7. A close,
@@ -40,7 +42,9 @@
   ends the background part of a pipelined commit, a call that waits for it returns in bounded time with a known
   outcome, the writer refuses further writes, and its close works.
 - Add [TXN-708](TXN-transactions-durability.md#txn-708--a-background-flush-depends-on-no-serializer-thread). A
-  background flush ends with every page written whatever becomes of the threads that encode pages for it.
+  background flush ends with every page written whatever becomes of the threads that encode pages for it. A
+  writer that finds no place for its flush, because lost flushes of idle writers hold them or the pool stands
+  still, writes it itself.
 - Add [QRY-208](QRY-query-execution.md#qry-208--the-vectorized-route-decides-where-as-the-interpreter-does). The
   vectorized route decides every condition of a `where` clause as the interpreter does, for null, numbers, texts,
   arrays and objects, or hands the query over before it has given a result. A text is not comparable with a number
@@ -51,8 +55,8 @@
   memory pool that does not grow with the subtree, also when the document has indexes, and a crash in the middle
   leaves the revision before whole. TXN-709 no longer names the removal as open.
 - Add [QRY-950](QRY-query-execution.md#qry-950--the-updates-of-a-query-make-one-change). All updates of a query go into
-  one revision, also if the query updates an older one; updates of two revisions of a resource are refused with
-  `jn:SIRIXDBF0008`; an update of what the same query removes has no effect.
+  one revision, also if the query updates an older one; updates of two revisions of a resource are refused as
+  QRY-814 says; an update of what the same query removes has no effect.
 - Add [QRY-951](QRY-query-execution.md#qry-951--a-stored-array-or-object-is-one-item-whoever-reads-it). When two items
   of stored documents are the same array or object, and what an updated item shows.
 - Add [QRY-941](QRY-query-execution.md#qry-941--an-index-does-not-change-an-update). An update of a JSON document has
@@ -76,6 +80,29 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- **REST-229** (new): the insert positions of an update, for every kind of XML and JSON node. A combination that is not possible is answered 400 with the reason.
+- **QRY-811** (new): a JSON document node in a query result is written as the value the document holds, by every serializer and also inside constructed values.
+- Add [QRY-810](QRY-query-execution.md#qry-810--following-and-preceding-from-an-attribute): what follows an
+  attribute begins with the content of its element, and what precedes it is what precedes its element.
+- Add [JAPI-321](JAPI-java-api.md#japi-321--the-statistics-of-an-xml-path-are-about-the-values-it-has): the
+  path statistics of an XML resource follow moves and renames and leave comments and processing instructions
+  out.
+- Amend [JAPI-316](JAPI-java-api.md#japi-316--a-text-that-joins-its-neighbour-leaves-the-indexes): a moved
+  text is in the value indexes at its new place only, also when it joins a text there.
+- Add [TXN-315](TXN-transactions-durability.md#txn-315--a-load-that-fails-commits-no-part): a load, a content
+  handler or a subtree copy that fails after it changed the document leaves the transaction rollback-only; one
+  that changed nothing leaves it usable.
+  [JAPI-315](JAPI-java-api.md#japi-315--the-content-of-an-xml-import-stands-at-the-asked-place) now says so
+  with and without a following text, and
+  [JAPI-304](JAPI-java-api.md#japi-304--an-xml-document-has-at-most-one-root-element) that a query applies its
+  inserts before its deletes.
+- Amend [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an XML update without `nodeId` acts on
+  the root element whatever stands before it, and on the first node of a document without one.
+- Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
+  kept in memory under a revision number.
+- Amend [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):
+  `xmlns=""` agrees with an element without a prefix and without a namespace, in a rename and at the end of
+  an import.
 - Add [QRY-809](QRY-query-execution.md#qry-809--a-step-that-leads-nowhere-selects-nothing): a step from a
   node that has nothing on the axis selects nothing, from a document node above all. `sdb:select-parent` and
   `sdb:path` of a document node are empty.
@@ -240,6 +267,22 @@
   `dropWhitespaceOnlyText`. An XML answer is no longer indented unless the request has `prettyPrint`.
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
+
+- Add [QRY-814](QRY-query-execution.md#qry-814--an-update-never-drops-a-revision-it-has-not-seen),
+  [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and
+  [REST-231](REST-api.md#rest-231--a-successful-change-is-in-the-newest-revision). A change that names no
+  revision is applied only to the newest one and refused with `sdb:SIRIXDBF0008` when another writer has
+  committed since; the server then evaluates the request again. A change that names a revision starts
+  from it. No stored byte changes its form.
+
+- Add [QRY-813](QRY-query-execution.md#qry-813--an-updating-query-is-evaluated-once) and
+  [REST-232](REST-api.md#rest-232--a-failed-request-that-has-saved-something-says-so). An updating query is
+  evaluated once. A failed query request that has committed something carries `commitOutcome`
+  `"committed"`. No stored byte changes its form.
+
+- Add [REST-230](REST-api.md#rest-230--a-query-request-that-fails-saves-nothing). A query request that
+  ends with an error saves nothing it has not committed itself, whoever opened the writer. Successful
+  requests, embedded callers and the command line are not affected. No stored byte changes its form.
 
 - Add [REST-226](REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes). The rights
   of a REST query are decided where the engine admits a writer or creates, replaces or removes a

@@ -12,6 +12,7 @@ import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
 import io.sirix.rest.crud.openDatabaseOrNotFound
 import io.sirix.rest.crud.WriteTurns
+import io.sirix.rest.crud.stageAt
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
@@ -26,24 +27,26 @@ import io.sirix.rest.crud.moveToOrNotFound
 /**
  * The insertion modes of an XML update. A mode only stages its change; [insert] is the one place that
  * commits, so no mode can publish a revision without the commit metadata of the request (REST-223).
+ *
+ * @property parameter the value of the parameter `insert`, as the description of the API writes it
  */
-enum class XmlInsertionMode {
-    ASFIRSTCHILD {
+enum class XmlInsertionMode(val parameter: String) {
+    ASFIRSTCHILD("asFirstChild") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.insertSubtreeAsFirstChild(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
-    ASRIGHTSIBLING {
+    ASRIGHTSIBLING("asRightSibling") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.insertSubtreeAsRightSibling(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
-    ASLEFTSIBLING {
+    ASLEFTSIBLING("asLeftSibling") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.insertSubtreeAsLeftSibling(xmlReader, XmlNodeTrx.Commit.No)
         }
     },
-    REPLACE {
+    REPLACE("replace") {
         override fun stage(wtx: XmlNodeTrx, xmlReader: XMLEventReader) {
             wtx.replaceNode(xmlReader)
         }
@@ -54,7 +57,7 @@ enum class XmlInsertionMode {
 
     /** Applies the change at the cursor and publishes it as one revision. */
     fun insert(wtx: XmlNodeTrx, xmlReader: XMLEventReader, commitMessage: String?, commitTimestamp: Instant?) {
-        stage(wtx, xmlReader)
+        stageAt(wtx, parameter) { stage(wtx, xmlReader) }
         wtx.commit(commitMessage, commitTimestamp)
     }
 
@@ -134,7 +137,8 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
     }
 
     /**
-     * Moves to the node to update: the addressed one, or the first child of the document root.
+     * Moves to the node to update: the addressed one. For the document root and without an address that is the
+     * root element, or the first node of a document that has none (REST-223).
      *
      * @throws IllegalArgumentException (400) for an attribute or a namespace. The subtree inserts leave
      *   such a target unchanged without an error, which would publish a revision that contains no change.
@@ -148,6 +152,13 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
         }
         if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
             wtx.moveToFirstChild()
+            val firstChild = wtx.nodeKey
+            while (!wtx.isElement) {
+                if (!wtx.moveToRightSibling()) {
+                    wtx.moveTo(firstChild)
+                    return
+                }
+            }
         }
     }
 }

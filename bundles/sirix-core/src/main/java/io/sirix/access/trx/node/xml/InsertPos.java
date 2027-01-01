@@ -46,7 +46,7 @@ public enum InsertPos {
   ASFIRSTCHILD {
     @Override
     void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
-        final XmlNodeTrx wtx) {
+        final XmlNodeTrxImpl wtx) {
       assert fromNode != null;
       assert toNode != null;
       assert wtx != null;
@@ -85,7 +85,7 @@ public enum InsertPos {
           // Merge text nodes.
           wtx.moveTo(moved.getNodeKey());
           builder.insert(0, wtx.getValue());
-          wtx.setValue(builder.toString());
+          wtx.joinMovedText(builder.toString());
 
           // Remove first child.
           wtx.moveTo(oldFirstChildKey);
@@ -163,7 +163,7 @@ public enum InsertPos {
   ASRIGHTSIBLING {
     @Override
     void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
-        final XmlNodeTrx wtx) {
+        final XmlNodeTrxImpl wtx) {
       assert fromNode != null;
       assert toNode != null;
       assert wtx != null;
@@ -204,7 +204,7 @@ public enum InsertPos {
         // Merge text nodes.
         wtx.moveTo(movedNode.getNodeKey());
         builder.append(wtx.getValue());
-        wtx.setValue(builder.toString());
+        wtx.joinMovedText(builder.toString());
 
         final StructNode insertAnchor =
             wtx.getStorageEngineWriter().prepareRecordForModification(toNode.getNodeKey(), IndexType.DOCUMENT, -1);
@@ -238,7 +238,7 @@ public enum InsertPos {
         // Merge text nodes.
         wtx.moveTo(movedNode.getNodeKey());
         builder.insert(0, wtx.getValue());
-        wtx.setValue(builder.toString());
+        wtx.joinMovedText(builder.toString());
 
         // Remove right sibling.
         wtx.moveTo(toNode.getRightSiblingKey());
@@ -307,7 +307,7 @@ public enum InsertPos {
   ASNONSTRUCTURAL {
     @Override
     void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
-        final XmlNodeTrx wtx) {
+        final XmlNodeTrxImpl wtx) {
       // Not allowed.
       throw new AssertionError("May never be invoked!");
     }
@@ -337,7 +337,7 @@ public enum InsertPos {
   ASLEFTSIBLING {
     @Override
     void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
-        final XmlNodeTrx wtx) {
+        final XmlNodeTrxImpl wtx) {
       throw new UnsupportedOperationException();
     }
 
@@ -367,11 +367,11 @@ public enum InsertPos {
    *        of the record may already have grown (TXN-912)
    * @param formerParentKey its parent before the move
    * @param toNode determines where the subtree has to be inserted
-   * @param wtx write-transaction which implements the {@link XmlNodeTrx} interface
+   * @param wtx the writer that moves the subtree
    * @throws SirixException if an I/O error occurs
    */
   abstract void processMove(final StructNode fromNode, final long formerParentKey, final StructNode toNode,
-      final XmlNodeTrx wtx) throws SirixException;
+      final XmlNodeTrxImpl wtx) throws SirixException;
 
   /**
    * Insert a node (copy operation).

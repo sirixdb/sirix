@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * A program that has run a query of the engine alone gets the functions of Sirix afterwards. The
  * functions are registered once for a JVM, so the test needs one of its own.
  */
-@Verifies("JAPI-321")
+@Verifies("JAPI-322")
 final class EngineUsedFirstTest {
 
   @TempDir

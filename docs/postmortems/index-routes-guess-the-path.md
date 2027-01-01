@@ -42,6 +42,7 @@
   | PATH `[7].a.b`, 1 of 1,000 | 9,982 | 9,980 |
   | NAME `[].a.b.c`, 1,000 results | 7,000 | 2,000 |
 
-- Choices: without DeweyIDs the answer comes by node key; the other way is a scan for each such resource. PATH and
-  NAME give a repeated member twice; the other way is a walk over the members in front of each result.
+- Choices: without DeweyIDs the answer comes by node key; the other way is a scan for each such resource.
+- PATH and NAME still gave a repeated member twice after this repair
+  ([write-up](path-and-name-lookups-give-a-hidden-member.md)).
 - Lesson: hold an index against the scan for random queries ([lesson](../lessons.d/index-routes-guess-the-path.md)).

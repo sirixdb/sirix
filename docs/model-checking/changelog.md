@@ -21,6 +21,7 @@ The [README](README.md) has the results. Verdicts are those of TLC on the versio
 | `pipeline` | pages that a writer writes before its commit (`EarlyPages`, `EarlyWaits`) | hypothesis H4 | found finding 8 |
 | `flush` | a writer learns of a failed flush at its next insert, before the permit is back | the execution `write-fails`, recorded again | none |
 | `flush` | the thread that writes the flush dies before it takes the task (`MaxCoordDeath`); the waiting foreground takes it over (`TakeOver`) | TXN-708 clause 4 | no violation; without the takeover the writer never ends |
+| `flush` | in a trace the thread that writes the flush may be lost; a writer without a place in the queue writes its flush itself, which is a `Claim` that comes at once | the executions `coordinator-dies` and `no-place` of the repaired code | all 8 executions explained, by TLC and by `FlushTraceTest`; the model itself is unchanged |
 
 Configurations: `MC` is the code without the faults that break it; `MC_hunt_*` and `MC_live_*`
 each look for one violation, with the repair taken out; `MC_repaired*` are the present code and have to be free of violations.

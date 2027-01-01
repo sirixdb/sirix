@@ -138,7 +138,7 @@ final class HOTIntegrateTest {
     assertEquals(root.getHeight() + 1, newRootPage.getHeight(), "the trie height grows by one");
     assertCleanAndRoutes(newRoot, keys, "cascade-new-root");
     assertEquals(hexSet(keys), collectKeys(newRoot.getPage()), "the cascade preserves the keys");
-    closeAll(newRoot.getPage());
+    closeAll(newRoot.getPage(), leaf);
     System.out.println("[integrate] cascade to a new root — clean");
   }
 
@@ -184,7 +184,7 @@ final class HOTIntegrateTest {
         "a full-path cascade grows the height by exactly one");
     assertCleanAndRoutes(newRoot, keys, "multi-level-cascade");
     assertEquals(hexSet(keys), collectKeys(newRoot.getPage()), "the cascade preserves the keys");
-    closeAll(newRoot.getPage());
+    closeAll(newRoot.getPage(), leaf);
     System.out.println("[integrate] multi-level cascade — clean");
   }
 

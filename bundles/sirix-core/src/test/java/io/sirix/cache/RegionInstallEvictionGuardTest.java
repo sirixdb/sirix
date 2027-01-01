@@ -287,7 +287,8 @@ final class RegionInstallEvictionGuardTest {
           page.close();
         }
       }
-      assertEquals(activeBefore, frames.getActiveMemoryBytes(), "no payload frame outlives its table owner");
+      // Less than before is no leak: what an earlier test class left behind may be released meanwhile.
+      assertTrue(frames.getActiveMemoryBytes() <= activeBefore, "no payload frame outlives its table owner");
     });
   }
 
