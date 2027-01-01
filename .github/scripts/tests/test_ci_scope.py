@@ -136,7 +136,8 @@ class RuleTest(unittest.TestCase):
                 ('TestRestApi', ('tests/release/smoke.sh', 'tests/release/free-port.sh',
                                  'tests/release/smoke-jars.sh')),
                 ('NativeImageTest', ('tests/native/check_executable.py',
-                                     'tests/native/test_check_executable.py'))):
+                                     'tests/native/test_check_executable.py',
+                                     'tests/native/cpu_features.py'))):
             for path in paths:
                 with self.subTest(path=path):
                     self.assertEqual(running([path]), ALWAYS | {'Sonar', job})

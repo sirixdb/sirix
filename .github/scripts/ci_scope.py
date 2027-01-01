@@ -96,7 +96,8 @@ JOBS = {
                                  ('sirix-query', 'sirix-kotlin-cli', 'sirix-rest-api')),
                            modules=('sirix-query', 'sirix-kotlin-cli', 'sirix-rest-api'),
                            inputs=('tests/native/check_executable.py',
-                                   'tests/native/test_check_executable.py')),
+                                   'tests/native/test_check_executable.py',
+                                   'tests/native/cpu_features.py')),
     'Deploy': Job(('Deploy to OSSRH and Docker Hub',), event=DEPLOYING),
 }
 
