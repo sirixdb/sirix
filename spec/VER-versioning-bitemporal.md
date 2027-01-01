@@ -142,8 +142,10 @@ revision on top of the head, for one that publishes a revert, and for the first 
 - An automatic commit MUST carry the message `autoCommit`, and a later explicit commit of the same
   transaction MUST NOT inherit it.
 - A commit attempt that failed before publication MUST NOT leave its message to the retry.
-- A revision without a message MUST NOT store another revision's message: such a commit writes the
-  same number of bytes whatever message its predecessor has.
+- A revision without a message MUST NOT store another revision's message: the bytes of that message
+  MUST NOT occur in what such a commit writes. The number of bytes it writes MUST NOT depend on the
+  length of its predecessor's message, except for the numbers of places in the file, which a page
+  stores in as many bytes as the number needs (FMT-228): fewer than 64 bytes.
 
 The last-revert revision of FMT-209 is state of the resource and not metadata of one commit, so later
 revisions carry it forward. A revision committed before this requirement was implemented keeps the

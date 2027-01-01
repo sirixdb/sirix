@@ -2,6 +2,12 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
+  the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
+  writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact
+  parent pages a page stores a place in the file in as many bytes as the number needs, and a message of 32 KiB in
+  the predecessor moves the places of the next commit: its revision root page had 191 bytes instead of 186, every
+  other page was equal, and the message was not in it.
 - Amend [FMT-604](FMT-disk-format.md#fmt-604--aggregate-part-chunks-limits-and-refusals). A leaf of the aggregate
   tree splits at 10,320 bytes of slots, five full chunks, and no longer at 4,128. With two chunks the trees of a
   small store had 19,000 and 20,000 leaves of one or two slots after 10,000 publications, under roots of height 10
