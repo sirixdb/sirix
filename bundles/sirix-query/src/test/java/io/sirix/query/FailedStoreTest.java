@@ -28,6 +28,7 @@ import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.query.node.XmlDBCollection;
 import io.sirix.query.node.XmlStoreOptions;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -288,6 +289,96 @@ final class FailedStoreTest {
         store.drop("db");
       }
     }
+  }
+
+  /** Refuses whoever may not create a resource, or not change one, and notes the names asked for. */
+  private record Refusing(boolean create, boolean write, List<String> asked) implements MutationAuthorizer {
+    @Override
+    public void authorizeWrite(final String databaseName, final String resourceName) {
+      decide(databaseName, resourceName, write);
+    }
+
+    @Override
+    public void authorizeDelete(final String databaseName) {
+      throw new SecurityException("refused");
+    }
+
+    @Override
+    public void authorizeCreate(final String databaseName, final @Nullable String resourceName) {
+      decide(databaseName, resourceName, create);
+    }
+
+    private void decide(final String databaseName, final @Nullable String resourceName, final boolean refused) {
+      assertEquals("db", databaseName);
+      asked.add(String.valueOf(resourceName));
+      if (refused) {
+        throw new SecurityException("refused");
+      }
+    }
+  }
+
+  private static String automatic(final List<String> asked) {
+    assertTrue(asked.getFirst().matches("resource[0-9]+"), asked.toString());
+    return asked.getFirst();
+  }
+
+  /** Who may not create a resource stores nothing, in whatever way, and is asked for the name it would have. */
+  @ParameterizedTest
+  @EnumSource(JsonCall.class)
+  void whoMayNotCreateStoresNoJson(final JsonCall call) {
+    final List<String> asked = new ArrayList<>();
+    try (final BasicJsonDBStore store = jsonStore(StorageType.FILE_CHANNEL)) {
+      final JsonDBCollection collection = store.create("db", "kept", "[7]");
+      assertThrows(Exception.class,
+          () -> MutationAuthorization.where(new Refusing(true, false, asked)).call(() -> {
+            call(call, store, "[1]");
+            return null;
+          }));
+      assertEquals(call.named
+          ? List.of("new")
+          : List.of(automatic(asked)), asked);
+      assertEquals(Map.of("kept", 1), resources(collection.getDatabase()));
+      assertEquals(List.of("kept"), directories(directory.resolve("db")));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(XmlCall.class)
+  void whoMayNotCreateStoresNoXml(final XmlCall call) {
+    final List<String> asked = new ArrayList<>();
+    try (final BasicXmlDBStore store = xmlStore()) {
+      final XmlDBCollection collection = store.create("db", "kept", new DocumentParser("<k/>"));
+      assertThrows(RuntimeException.class,
+          () -> MutationAuthorization.where(new Refusing(true, false, asked)).run(() -> call(call, store, "<a/>")));
+      assertEquals(call.named
+          ? List.of("new")
+          : List.of(automatic(asked)), asked);
+      assertEquals(Map.of("kept", 1), resources(collection.getDatabase()));
+      assertEquals(List.of("kept"), directories(directory.resolve("db")));
+    }
+  }
+
+  /** To import into a resource that exists is to change it: the right to create one is not enough. */
+  @Test
+  void whoMayOnlyCreateImportsIntoNoResourceThatExists() {
+    final List<String> asked = new ArrayList<>();
+    final Refusing authorizer = new Refusing(false, true, asked);
+    try (final BasicJsonDBStore store = jsonStore(StorageType.FILE_CHANNEL)) {
+      final JsonDBCollection collection = store.create("db", "kept", "[7]");
+      assertThrows(SecurityException.class, () -> MutationAuthorization.where(authorizer)
+                                                                       .run(() -> collection.importResource("kept",
+                                                                           json("[1]"), NO_OPTIONS)));
+      assertEquals(Map.of("kept", 1), resources(collection.getDatabase()));
+      store.drop("db");
+    }
+    try (final BasicXmlDBStore store = xmlStore()) {
+      final XmlDBCollection collection = store.create("db", "kept", new DocumentParser("<k/>"));
+      assertThrows(SecurityException.class, () -> MutationAuthorization.where(authorizer)
+                                                                       .run(() -> collection.importResource("kept",
+                                                                           new DocumentParser("<a/>"), null, null)));
+      assertEquals(Map.of("kept", 1), resources(collection.getDatabase()));
+    }
+    assertEquals(List.of("kept", "kept"), asked);
   }
 
   /** A content constructed by the query, which {@code xn:store} reads while it writes. */
