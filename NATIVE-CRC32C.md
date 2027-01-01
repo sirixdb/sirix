@@ -12,7 +12,7 @@ Measured on 1 January 2027 on a 4-core x64 virtual machine (Intel Xeon 2.30 GHz 
 | The 25.0 line runs CRC32C in software | **True**, with every target, `-march=native` included. |
 | 25.1.3 and later hold a routine that needs CLMUL and SSE4.2 | **True**, but it is built in only when the *build* target has both. |
 | So a current GraalVM makes CRC32C fast | **False by default.** GraalVM's `x86-64-v3` has SSE4.2 but not CLMUL, in every release from 25.0 to 25.6. |
-| Software CRC32C costs 2.7 times the instructions of XXH3 | **False in a real image.** It costs about half of the project's XXH3 over `byte[]` and 4 % of it over direct memory ([why](#a-second-finding-xxh3-over-direct-memory)). |
+| Software CRC32C costs 2.7 times the instructions of XXH3 | **False in a real image.** For 32 KB it costs about half the instructions of the project's XXH3 over `byte[]` and 4 % over direct memory ([why](#a-second-finding-xxh3-over-direct-memory)). In time it is a quarter slower over `byte[]`. |
 
 ## Which image holds the instruction
 
@@ -65,17 +65,55 @@ Empty cells were not counted.
 
 ## Time per call
 
-Nanoseconds, 32 KB, medians of alternating blocks on the otherwise idle machine. The full range of sizes shows the same ratios from 414 B on; at 64 B the call itself dominates.
+Nanoseconds, medians of alternating blocks on the otherwise idle machine, pinned Oracle GraalVM 25.6.5.1.
 
-**Interim: the timings of the pinned GraalVM follow.**
+| Block, memory | CRC32C, until now | CRC32C, new | XXH3 | CRC32C, `native` | HotSpot CRC32C | HotSpot XXH3 |
+|---|---:|---:|---:|---:|---:|---:|
+| 64 B, direct | 23.6 | 6.5 | 402 | 6.8 | 6.2 | 16.9 |
+| 414 B, direct | 200 | 19.1 | 2,806 | 9.8 | 9.7 | 71.7 |
+| 2 KB, direct | 1,020 | 69.8 | 13,433 | 28.1 | 23.7 | 373 |
+| 8 KB, direct | 4,100 | 274 | 51,770 | 84.7 | 82.7 | 946 |
+| 32 KB, direct | 16,450 | 1,094 | 207,653 | 360 | 352 | 3,428 |
+| 64 KB, direct | 32,821 | 2,212 | 408,465 | 921 | 895 | 7,719 |
+| 64 B, `byte[]` | 31.6 | 5.7 | 35.1 | 6.4 | 5.6 | 23.3 |
+| 414 B, `byte[]` | 206 | 19.3 | 212 | 10.4 | 8.8 | 111 |
+| 2 KB, `byte[]` | 1,030 | 70.2 | 888 | 27.9 | 24.9 | 497 |
+| 8 KB, `byte[]` | 4,136 | 274 | 3,341 | 96.1 | 87.1 | 1,902 |
+| 32 KB, `byte[]` | 16,596 | 1,092 | 13,179 | 356 | 351 | 8,013 |
+| 64 KB, `byte[]` | 33,146 | 2,206 | 26,250 | 907 | 898 | 16,121 |
 
-The last column is what `-march=native` gives on this machine with AVX-512. It is not portable and is shown only as the limit.
+For 32 KB the change makes CRC32C 15 times faster: 1.1 instead of 16.5 microseconds, against 13.2 for XXH3 over `byte[]`. In time, software CRC32C is **slower** than XXH3 over `byte[]` (by a quarter from 8 KB on), although it runs fewer instructions: each step of its table loop waits for the one before.
+
+Software CRC32C takes the same time on the other releases: 16.2 microseconds with Oracle 25.0.4, 16.3 with CE 25.0.2 and 16.7 with CE 25.6.5.1, for 32 KB direct.
+
+`native` is `-march=native` on this machine with AVX-512. It is not portable and is shown only as the limit. HotSpot is OpenJDK 25 on the same machine and also uses AVX-512, which is why it is three times faster than the portable image.
 
 ## The project's own binaries with the change
 
 All built with the pinned Oracle GraalVM 25.6.5.1, once from `aa29328` and once from this branch.
 
-**Interim: sizes and start times follow. All builds and smoke tests pass.**
+| | Until now | New |
+|---|---:|---:|
+| Shared library `libsirix.so.0` | 78,710,968 bytes | 78,710,968 bytes |
+| `sirix-cli` | 100,010,464 bytes | 100,076,000 bytes |
+| `sirix-rest-api` | 138,742,240 bytes | 138,676,704 bytes |
+| Start: `sirix-cli --help` | 4.4 ms | 4.5 ms |
+| Start: `sirix-cli`, read a resource of 2,000 records | 26.6 ms | 27.1 ms |
+| Start: server until `/health` answers | 14.6 ms | 14.5 ms |
+| Start: load the library and create an isolate (its test image) | 0.97 ms | 1.03 ms |
+
+**Size does not change, and start time changes by nothing a user can notice.** Only the library shows a repeatable difference: 0.05 ms more, in either order of starting. Medians of 201 (command line), 41 (server) and 1,001 (library) alternating starts. For the command line program, an identical copy of the old one differed from its original by 2.0 ms on the read, more than old and new differ. The sizes of the two programs are those of plain builds. The published ones are profile-guided: 135,072,224 and 194,578,912 bytes with the change; I did not build them without it.
+
+What ran with the change:
+
+| From | Check | Result |
+|---|---|---|
+| `release.yml` | both programs: instrumented build, training, profile-guided build, packing, `tests/release/smoke.sh` | pass |
+| `native-library.yml` | `:sirix-native:verifyNativeLibrary`, all ten checks; the 95 tests of `check_library.py` | pass |
+| `native-library-smoke.yml` | `tests/native/run-smoke.sh all` (core and query) | pass |
+| `gradle.yml` | `nativeSmokeTest` of the command line (8 tests), query (50) and server (8) | pass |
+
+The last two rows build test images of their own, which do not take the new option. They show that the change disturbs nothing, not that they use the instruction. In the shared library, built with the community edition, I found the 17 `crc32` instructions with the change and none without it. The files of the workflows need no change.
 
 ## What breaks
 
@@ -100,11 +138,11 @@ The default also depends on the build machine: if that lacks `x86-64-v3`, the bu
 
 ## A routine of our own
 
-Not needed, and not worth writing. A table of 16 slices over `MemorySegment` costs 274,488 instructions for 32 KB, more than the JDK's own software loop in the same image (159,829) and 1.3 times the best XXH3 (218,371), both with the memory layouts prepared at build time. A table of 8 slices is what the JDK's loop already is.
+Not needed, and not worth writing. A table of 16 slices over `MemorySegment` costs 274,488 instructions for 32 KB, even with its memory layouts prepared at build time. That is more than the JDK's own software loop (159,829) and 1.3 times the best XXH3 (218,371). In time it gains little: 13.2 microseconds against 16.5 for the JDK's loop and 1.1 for the instruction. A table of 8 slices is what the JDK's loop already is.
 
 ## A second finding: XXH3 over direct memory
 
-The project's XXH3 costs 12 times more over direct memory than over `byte[]` in the image (4.06 against 0.33 million instructions for 32 KB). `HashAccesses` is initialised at run time, so its layouts are not constants to the compiler. Initialising `io.sirix.io` and `net.openhft.hashing` at build time lowers it to 0.22 million on the pinned release; on the 25.0 line it does not help. I tried this only in the small program. It matters today, whatever the checksum becomes, and is left for a change of its own. Even then CRC32C with the processor's instruction needs 22 times fewer instructions.
+The project's XXH3 costs 12 times more over direct memory than over `byte[]` in the image (4.06 against 0.33 million instructions for 32 KB). `HashAccesses` is initialised at run time, so its layouts are not constants to the compiler. Initialising `io.sirix.io` and `net.openhft.hashing` at build time lowers it to 0.22 million on the pinned release; on the 25.0 line it does not help. I tried this only in the small program. In time that is 9 instead of 208 microseconds. It matters today, wherever the project hashes direct memory, and is left for a change of its own. Even then CRC32C with the processor's instruction needs 22 times fewer instructions.
 
 ## aarch64, by reading only
 
@@ -123,16 +161,20 @@ The project already is on the innovation line, so the change costs nothing new. 
 
 **Licence.** Oracle GraalVM comes under the GraalVM Free Terms and Conditions in both lines (the licence files of 25.0.4, 25.0.5.1 and 25.6.5.1 are identical). Use is free, in production too. Passing on is allowed only without a fee, and this covers the images it builds: nobody may sell the published binaries as such without a licence from Oracle. This is so today and does not change. The community edition is GPL 2 with the Classpath Exception and has no such limit. It builds the shared library, but not the command line program and the server as they are: it has neither the G1 collector (`--gc=G1`) nor profile-guided builds.
 
+## Seen on the way
+
+`nativeSharedLibrary` does not name the GraalVM installation as an input of the Gradle task. After a switch to another GraalVM, Gradle takes the library for up to date and keeps the one from the old compiler. The fresh checkouts of the workflows are not affected. Not changed here.
+
 ## To decide before a merge
 
 1. **The higher floor.** CLMUL as a requirement is a new default, which `AGENTS.md` leaves to the maintainer.
 2. **The specifications.** OPS-101 and NATIVE-503 name the CPU target `x86-64-v3`. They should add CLMUL. `tests/native/check_library.py` checks `-march` only, so nothing would notice if the option were lost; a test for it belongs to the same change. I left these files alone, as the task asked.
 3. **Sign-off.** The commits carry no `Signed-off-by` line, because the task wanted no names in them. The DCO check of a pull request needs one (`git rebase --signoff`).
-4. **If CLMUL may not be required**, CRC32C stays software in the image: 180,000 instructions against 328,000 for XXH3 over `byte[]` for 32 KB, still fewer, but about the same time.
+4. **If CLMUL may not be required**, CRC32C stays software in the image: 16.6 microseconds for 32 KB against 13.2 for XXH3 over `byte[]`. Then the move to CRC32C costs the native programs time until GraalVM 25.7, whose default includes CLMUL.
 
 ## How it was measured
 
 - **Small program** outside the repository: `java.util.zip.CRC32C`, the project's `HashAlgorithm.XXH3` and a 16-slice table over a direct `ByteBuffer` and a `byte[]`.
 - **Instructions:** the virtual machine has no hardware counters, so `perf` cannot count. I counted with callgrind, as the difference of two runs with different numbers of calls. callgrind emulates a processor without AVX-512, so the counts hold for AVX2 machines.
 - **Older processors:** emulated with QEMU.
-- **Commit messages and sources:** statements on GraalVM's options come from the sources of the releases and the help text of `native-image`. The dates of support and release could only be read through a search index, because the network here blocks those pages; check them before you rely on them: [support roadmap](https://docs.oracle.com/en/graalvm/support-roadmap.html), [release calendar](https://www.graalvm.org/release-calendar/), [release train](https://medium.com/graalvm/accelerating-the-graalvm-release-train-26b0d7cff2ab).
+- **Sources:** statements on GraalVM's options come from the sources of the releases and the help text of `native-image`. The dates of support and release could only be read through a search index, because the network here blocks those pages; check them before you rely on them: [support roadmap](https://docs.oracle.com/en/graalvm/support-roadmap.html), [release calendar](https://www.graalvm.org/release-calendar/), [release train](https://medium.com/graalvm/accelerating-the-graalvm-release-train-26b0d7cff2ab).
