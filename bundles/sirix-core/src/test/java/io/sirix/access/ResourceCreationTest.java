@@ -37,13 +37,13 @@ import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -272,6 +272,7 @@ final class ResourceCreationTest {
   void aHeldNameIsPassedOverOrWaitedFor() throws Exception {
     try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
       final Thread waiting;
+      final Thread whole;
       final List<String> given = new ArrayList<>();
       try (ResourceCreation creation = database.beginResourceCreation()) {
         stage(database, creation, "a", false);
@@ -287,10 +288,14 @@ final class ResourceCreationTest {
             given.add(other.stage("a", ResourceCreationTest::persistent));
           }
         });
-        waiting.start();
-        while (waiting.getState() != Thread.State.WAITING) {
-          assertTrue(waiting.isAlive());
-          Thread.onSpinWait();
+        whole = new Thread(() -> MutationGate.acquireDatabase(databasePath).close());
+        whole.setDaemon(true);
+        for (final Thread next : List.of(waiting, whole)) {
+          next.start();
+          while (next.getState() != Thread.State.WAITING) {
+            assertTrue(next.isAlive());
+            Thread.onSpinWait();
+          }
         }
         creation.publish();
       }
@@ -298,12 +303,8 @@ final class ResourceCreationTest {
       assertEquals(1, given.size());
       assertNull(given.getFirst());
       assertEquals(Set.of(KEPT, "a"), completeResources(database));
-      // Who has passed over a name holds nothing any more: the whole database can be taken.
-      CompletableFuture.runAsync(() -> {
-        try (MutationGate.Handle whole = MutationGate.acquireDatabase(databasePath)) {
-          assertNotNull(whole);
-        }
-      }).orTimeout(60, TimeUnit.SECONDS).join();
+      // Who has passed over a name holds nothing any more: who waits for the whole database gets it.
+      assertTrue(whole.join(Duration.ofMinutes(1)));
       for (final String registry : List.of("DATABASES", "RESOURCES")) {
         final Field field = MutationGate.class.getDeclaredField(registry);
         field.setAccessible(true);
