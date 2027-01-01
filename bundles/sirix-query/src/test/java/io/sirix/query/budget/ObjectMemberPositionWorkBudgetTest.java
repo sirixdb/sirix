@@ -107,6 +107,11 @@ final class ObjectMemberPositionWorkBudgetTest {
         assertEquals(access.expected(i), access.at(object, i));
       }
       assertTrue(moves.get() <= (long) MOVES_PER_MEMBER * MEMBERS, () -> moves + " moves for " + MEMBERS + " members");
+
+      // the member that was asked for last, as by a caller that wants its name and then its value
+      moves.set(0);
+      assertEquals(access.expected(MEMBERS - 1), access.at(object, MEMBERS - 1));
+      assertTrue(moves.get() <= MOVES_PER_MEMBER, () -> moves + " moves for the same member again");
     }
   }
 

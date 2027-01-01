@@ -78,11 +78,6 @@ record StoredXmlUpdate(UpdateOp delegate, XmlDBNode target) implements UpdateOp 
     target.applyUpdate(delegate);
   }
 
-  @Override
-  public String toString() {
-    return delegate.toString();
-  }
-
   /**
    * What an update brings to its target. The engine does not say it, but it applies an update to any
    * node that it is given, and this one only takes notes.

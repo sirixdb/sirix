@@ -206,6 +206,15 @@ final class StoredItemIdentityTest {
   }
 
   @Test
+  @DisplayName("an object without members has none at any position")
+  void noMemberByPosition() {
+    final JsonDBObject empty = (JsonDBObject) store.create("empty", "r", "{}").getDocument("r");
+    assertNull(empty.name(0));
+    assertNull(empty.value(0));
+    assertNull(empty.value(1));
+  }
+
+  @Test
   @DisplayName("the members of an object of the writer by position follow its changes")
   void membersOfTheWriterByPosition() {
     final var session = ((JsonDBObject) collection.getDocument("r")).getResourceSession();

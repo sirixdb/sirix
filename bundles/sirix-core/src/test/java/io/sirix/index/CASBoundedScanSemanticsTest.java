@@ -7,6 +7,7 @@ import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
+import io.brackit.query.expr.Cast;
 import io.brackit.query.jdm.Type;
 import io.brackit.query.util.path.Path;
 import io.brackit.query.util.path.PathParser;
@@ -26,12 +27,15 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -280,6 +284,32 @@ final class CASBoundedScanSemanticsTest {
       final Atomic noon = new DateTime("2020-06-15T12:00:00Z");
       assertEquals(List.of("2020-06-15T12:00:00Z", "2020-06-15T14:00:00+02:00"),
           valuesOf(rtx, dateRangeHits(indexController, rtx, casDef, noon, noon)), "dateTime == noon");
+    });
+  }
+
+  /**
+   * A part of a date without a timezone is one in UTC. The index stores these types as their text, so
+   * equal values have several keys, and an equality search must find all of them.
+   */
+  @ParameterizedTest
+  @CsvSource({"GYE,2020,2020Z,2021", "GYM,2020-05,2020-05Z,2020-06", "GMON,--05,--05Z,--06", "GMD,--05-04,--05-04Z,--05-05",
+      "GDAY,---04,---04Z,---05"})
+  void anEqualitySearchFindsEveryTextOfAPartOfADate(final String typeName, final String local, final String utc,
+      final String other) {
+    final Map<String, Type> types = Map.of("GYE", Type.GYE, "GYM", Type.GYM, "GMON", Type.GMON, "GMD", Type.GMD, "GDAY",
+        Type.GDAY);
+    final Type type = types.get(typeName);
+    final String json = "[{\"t\":\"" + local + "\"},{\"t\":\"" + utc + "\"},{\"t\":\"" + other + "\"}]";
+
+    withCASIndex(json, Set.of(T_PATH), type, (indexController, rtx, casDef) -> {
+      for (final String probe : List.of(local, utc)) {
+        final Atomic key = Cast.cast(null, new Str(probe), type);
+        assertEquals(List.of(local, utc),
+            valuesOf(rtx,
+                indexController.openCASIndex(rtx.getStorageEngineReader(), casDef,
+                    indexController.createCASFilter(Set.of(T_PATH), key, SearchMode.EQUAL, new JsonPCRCollector(rtx)))),
+            probe);
+      }
     });
   }
 

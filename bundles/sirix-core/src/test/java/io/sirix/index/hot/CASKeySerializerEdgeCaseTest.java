@@ -3,6 +3,7 @@
  */
 package io.sirix.index.hot;
 
+import io.brackit.query.atomic.AbstractTimeInstant;
 import io.brackit.query.atomic.Atomic;
 import io.brackit.query.atomic.Bool;
 import io.brackit.query.atomic.Date;
@@ -29,6 +30,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -549,8 +551,9 @@ final class CASKeySerializerEdgeCaseTest {
     @DisplayName("keys agree with the values in equality and order, and decode to an equal value")
     void keysAgreeWithTheValues() {
       final String[] days = {"2020-02-28", "2020-02-29", "2020-03-01", "2019-12-31", "2020-01-01", "2020-04-30",
-          "2020-05-01", "1900-02-28", "1900-03-01", "32767-12-31", "-32767-01-01"};
-      final String[] times = {"00:00:00", "24:00:00", "00:30:00.25", "09:59:59.999999", "13:00:00", "23:59:59"};
+          "2020-05-01", "2020-01-02", "2020-02-01", "2020-11-30", "2020-12-01", "1900-02-28", "1900-03-01",
+          "2000-02-28", "2000-02-29", "2000-03-01", "32767-12-31", "-32767-01-01"};
+      final String[] times = {"00:00:00", "24:00:00", "00:30:00.25", "09:59:59.999999", "10:00:00", "13:00:00", "23:59:59"};
       final String[] zones = {"", "Z", "+14:00", "-14:00", "+00:30", "-00:30", "-10:00", "+09:45"};
       final List<Atomic> dateTimes = new ArrayList<>();
       final List<Atomic> dates = new ArrayList<>();
@@ -579,6 +582,7 @@ final class CASKeySerializerEdgeCaseTest {
         final Atomic decoded = CASKeySerializer.INSTANCE.deserialize(firstKey, 0, firstKey.length).getAtomicValue();
         assertEquals(first.type(), decoded.type());
         assertEquals(0, first.atomicCmp(decoded), first + " was decoded to " + decoded);
+        assertNotNull(((AbstractTimeInstant) decoded).getTimezone(), "the key is a moment in UTC");
         for (final Atomic second : values) {
           assertEquals(Integer.signum(first.atomicCmp(second)),
               Integer.signum(Arrays.compareUnsigned(firstKey, key(second, type))), first + " and " + second);

@@ -682,7 +682,7 @@ public final class JsonDBObject extends AbstractItem
    * Moves the cursor to a member by its position. Positions that are asked for in ascending order
    * take two moves each and not a walk from the first member.
    *
-   * @return {@code false} if the object has no such member, with the cursor on the object
+   * @return {@code false} if the object has no such member
    */
   private boolean moveToMember(final int index) {
     final Member last = lastMember;
@@ -694,7 +694,6 @@ public final class JsonDBObject extends AbstractItem
     }
     for (; current < index; current++) {
       if (!rtx.moveToRightSibling()) {
-        moveRtx();
         return false;
       }
     }

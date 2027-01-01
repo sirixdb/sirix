@@ -183,4 +183,28 @@ final class StoredAttributeUpdateTest {
       assertEquals(2, collection.getDocument().getTrx().getRevisionNumber());
     }
   }
+
+  /** A node that the open writer no longer has takes no updates, and no other node gets them. */
+  @ParameterizedTest
+  @CsvSource(delimiter = '|', quoteCharacter = '~',
+      value = {"rename node $$/e/@a as 'c'", "delete node $$/e/@a", "replace node $$/e/@a with attribute c {3}",
+          "replace value of node $$/e/@a with 3", "insert node attribute c {3} into $$/e/f",
+          "rename node $$/e/f as 'g'", "replace node $$/e/f with <g/>"})
+  void aNodeThatTheWriterDeletedIsNotUpdated(final String update) {
+    try (final BasicXmlDBStore store = BasicXmlDBStore.newBuilder().location(directory).build();
+        final SirixCompileChain chain = SirixCompileChain.createWithNodeStore(store);
+        final SirixQueryContext context =
+            SirixQueryContext.createWithNodeStoreAndCommitStrategy(store, CommitStrategy.EXPLICIT)) {
+      final XmlDBCollection collection = store.create("data", new DocumentParser("<e a='1' b='2'><f/><h/></e>"));
+      final XmlDBNode first = collection.getDocument(1);
+      context.setContextItem(first);
+      new Query(chain, "(delete node $$/e/@a, delete node $$/e/f)").execute(context);
+      context.setContextItem(first);
+      new Query(chain, update).execute(context);
+      try (final XmlNodeTrx writer = first.getTrx().getResourceSession().getNodeTrx().orElseThrow()) {
+        writer.commit();
+      }
+      assertEquals("<e b=\"2\"><h/></e>", print(chain, context, collection.getDocument()));
+    }
+  }
 }

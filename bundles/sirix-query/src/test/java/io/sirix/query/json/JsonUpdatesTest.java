@@ -168,6 +168,8 @@ final class JsonUpdatesTest {
       append json $d.l into $d.l                          | {"l":[1,[1]],"o":{"p":5}}
       insert json $d.l into $d.l at position 0            | {"l":[[1],1],"o":{"p":5}}
       insert json {"q":$d} into $d.o                      | {"l":[1],"o":{"p":5,"q":{"l":[1],"o":{"p":5}}}}
+      append json {"q":$d.l} into $d.l                    | {"l":[1,{"q":[1]}],"o":{"p":5}}
+      append json {"a":1,"q":[2,$d.o]} into $d.l          | {"l":[1,{"a":1,"q":[2,{"p":5}]}],"o":{"p":5}}
       insert json $d.o into $d                            | {"l":[1],"o":{"p":5},"p":5}
       replace json value of $d.o.p with $d.o              | {"l":[1],"o":{"p":{"p":5}}}
       replace json value of $d.o with [$d,$d.o]           | {"l":[1],"o":[{"l":[1],"o":{"p":5}},{"p":5}]}
