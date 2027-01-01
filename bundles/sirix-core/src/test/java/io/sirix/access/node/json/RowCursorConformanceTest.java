@@ -62,6 +62,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Random;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -673,6 +674,42 @@ final class RowCursorConformanceTest {
       assertEquals(1, cursor.getLastModifiedRevisionNumber());
       assertTrue(cursor.moveTo(3));
       assertFalse(cursor.valueEquals("2".getBytes(StandardCharsets.UTF_8)));
+    }
+  }
+
+  /** A cursor reads texts through one buffer, which grows; a text is whole whatever was read before it. */
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aTextOfAnyLengthIsReadWholeAfterAnyOther(final boolean rows) {
+    final List<String> texts = new ArrayList<>();
+    for (int length = 0; length <= 300; length++) {
+      texts.add("a".repeat(length));
+      texts.add("\u00fc".repeat(length / 2) + length); // two bytes for a character
+    }
+    final Path path = directory.resolve("texts");
+    try (final ForcedForms _ = ForcedForms.on((_, _) -> rows);
+        final Database<JsonResourceSession> database = create(path, VersioningType.FULL);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(
+          texts.stream().map(text -> "{\"t\":\"" + text + "\"}").collect(Collectors.joining(",", "[", "]"))));
+      writer.commit();
+    }
+    Databases.clearGlobalCaches();
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(path);
+        final JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+      for (final boolean rising : new boolean[] {true, false}) {
+        try (final JsonNodeReadOnlyTrx cursor = session.beginNodeReadOnlyTrx()) {
+          for (int i = 0; i < texts.size(); i++) {
+            final int text = rising
+                ? i
+                : texts.size() - 1 - i;
+            // An object with its one field after the array, which is node 1.
+            assertTrue(cursor.moveTo(3 + 2L * text));
+            assertEquals(texts.get(text), cursor.getValue());
+          }
+        }
+      }
     }
   }
 

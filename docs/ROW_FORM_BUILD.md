@@ -907,6 +907,9 @@ from the page. `RowRecordWorkBudgetTest` does the same for one record.
   shape table, once for each opened resource: two or three pages in the test.
 - Two builds of the same source differ by up to 12 instructions for an operation, depending on what the compiler puts into which caller. A
   difference below that means nothing.
+- **Opening a reader** of a JSON resource allocated 3,184 bytes until 1 January and 2,776 of an XML resource, where the base of the joined repairs takes 2,736. Every query opens readers. `ReaderStateAllocationBudgetTest` allows 2,728 and came with those repairs; both kinds keep
+  to it now. The row form itself needs one `RowRecord` (104 bytes) and the reference to the shape table (80). What paid for them: the cursor takes the `RowRecord` of the page reader over and does not make a second one; the buffer for texts, the list of XPath items, a second key for
+  index pages, two arrays for names and a callback come with their first use; and the descriptor of the file is read by method handles, which box nothing.
 
 ### Scans
 
@@ -1120,7 +1123,8 @@ those in front of them (FMT-267). The counts above did not show it: they are of 
 
 One attempt at each, on the joined state, against main `aa29328a9`:
 
-- **Supply History 1 Q4, warm** was 0.5 % above main. It is 7 % below now, without work of its own: the leaves of the temporal aggregates hold four chunks (FMT-604), and the query reads 10 pages where main reads 19.
+- **Supply History 1 Q4, warm** was 0.5 % above main. It is level now (10.65 against 10.77 million instructions by the least of six runs), without work of its own, and reads 10 pages where main reads 19. A text here of the same day said 7 % below: that was
+  counted after 40 runs, when much was not compiled yet.
 - **ClickBench Q36, warm** is about 4 % above main after 300 runs (10.42 to 11.00 million instructions against 10.90 to 11.18 million); the 1 to 2 % of 31 December were counted after fewer runs. 59,000 instructions of it ask the path summary whether a field lies
   below an array. Rule 10 of QRY-208 wants the question, and without it an answer could be wrong, so it stays; 30,000 more read the records of rows that no lane decides.
 - **Loads of records that share no shape** were 4.4 % above main in the top compiler (16.64 against 15.94 million instructions a page) and are 1.8 % above it (16.22 million). The writer looks at the first 64 records now and goes on to 256 only if one of them had a known shape
