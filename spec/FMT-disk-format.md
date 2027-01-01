@@ -3207,6 +3207,51 @@ declarations and field names with equal and with neighbouring hashes, also aroun
 compare with a plain tree in every revision and for every versioning type: the path classes and their
 counts, the answers of a path filter by name, and the answers of the PATH, CAS and NAME indexes.
 
+### FMT-505 — The type name of an XML resource
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):constructor; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`enterFirstName`
+- **Verified by:** [XmlTypeNameEntryTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/XmlTypeNameEntryTest.java) (counts and written pages of each commit, over reverts, truncations and old revisions); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java) (a crash at every write of such a history and of random ones)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Until 2026-12-31 every write transaction counted the name once more in all four dictionaries, and so did every commit that went on with the same transaction. The counts said nothing, and each XML commit wrote the name page, a page of each dictionary and the pages above them, also when no name had changed.
+
+Every node of an XML resource has the type `xs:untyped`. Each of its four name dictionaries (elements,
+namespaces, attributes, processing instructions) holds this name as one occurrence that belongs to the
+resource and to no node:
+
+1. Revision 0, which the creation of the resource writes, MUST enter it, as the first entry of each
+   dictionary and with the count 1.
+2. No commit may count it again for the resource, also not after a rollback, a revert or a truncation to
+   any revision, revision 0 included. A namespace with the text `xs:untyped` is a name like
+   any other, and its nodes are counted beside the one occurrence.
+3. A commit that changes no name MUST NOT write a name page or a page of a dictionary.
+
+The entry is there before any node, so its key is the hash of the name in each revision. It cannot be
+removed, because the occurrence of the resource is never taken away.
+
+What a commit writes that changes one text, in a document of 2,000 elements with 5 and with 2,000
+different names, pages and bytes per commit (mean of seven commits):
+
+| Versioning | 5 names, before | 5 names, after | 2,000 names, before | 2,000 names, after |
+| --- | --- | --- | --- | --- |
+| FULL | 9 pages, 3,004 bytes | 4 pages, 1,556 bytes | 10 pages, 14,590 bytes | 4 pages, 5,507 bytes |
+| DIFFERENTIAL | 9 pages, 2,133 bytes | 4 pages, 811 bytes | 10 pages, 8,335 bytes | 4 pages, 1,945 bytes |
+| INCREMENTAL | 9 pages, 2,675 bytes | 4 pages, 1,129 bytes | 10 pages, 10,981 bytes | 4 pages, 3,388 bytes |
+| SLIDING_SNAPSHOT | 9 pages, 2,211 bytes | 4 pages, 826 bytes | 10 pages, 8,408 bytes | 4 pages, 1,959 bytes |
+
+The four pages are the leaf with the text, the indirect page above it, the page of the path summary and
+the revision root. The five or six that are gone are the name page, a page of each of the four
+dictionaries and, with 2,000 names, the indirect page above one of them.
+
+**Acceptance criteria.** For every versioning type, write a history with several transactions, commits
+without a new name, a rollback, a revert to an older revision and to revision 0, and a truncation to
+both. In each revision, also after a new process, require the count 1 in each dictionary, and that the
+file holds no name page for a commit that changed no name. Stop such a history at every write and every
+force of its commits, and require that the store opens with one of the two revisions around the crash,
+whole, and can go on.
+
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 
 A temporal aggregate index stores its groups as slots of a HOT tree (`IndexType` id 12). The slots
@@ -3655,6 +3700,7 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
 | FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java) | partial |
 | FMT-504 | See [FMT-504 verification](#fmt-504--the-names-of-a-path-class). | partial |
+| FMT-505 | See [FMT-505 verification](#fmt-505--the-type-name-of-an-xml-resource). | partial |
 | FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
 | FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
 | FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |

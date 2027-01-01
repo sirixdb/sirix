@@ -348,6 +348,17 @@ public interface StorageEngineWriter extends StorageEngineReader {
   int createNameKey(String name, NodeKind kind);
 
   /**
+   * Enter a name that belongs to the resource as the first one of a dictionary, with one occurrence
+   * (FMT-505). A dictionary that has held a name before is left alone, and nothing is written then.
+   *
+   * @param name the name
+   * @param kind kind of node, selecting the dictionary
+   * @throws SirixIOException if the new entry cannot be stored
+   * @throws NullPointerException if {@code name} or {@code kind} is {@code null}
+   */
+  void enterFirstName(String name, NodeKind kind);
+
+  /**
    * The key of a name, for a record that carries it without being an occurrence of it: a path class
    * (FMT-504). A name that is not in the dictionary enters it with the count 0. Its key is taken from
    * then on, and the first node with the name counts it. The caller creates that node before the

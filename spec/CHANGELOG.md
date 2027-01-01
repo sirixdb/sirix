@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-505](FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource): the name `xs:untyped`, the type of
+  every XML node, is entered once per resource, with the count 1 in each of the four name dictionaries,
+  where each commit counted it once more. Stored counts change, the form of a record does not. An XML
+  commit that changes no name writes no name page.
 - Add [FMT-504](FMT-disk-format.md#fmt-504--the-names-of-a-path-class): a path class stores -1 for a namespace it
   does not have, where it stored 0, and for every other part of its name the key that the part has in the
   dictionary. A key takes four bytes either way. [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails)

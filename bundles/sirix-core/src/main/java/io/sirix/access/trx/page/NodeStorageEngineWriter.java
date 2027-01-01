@@ -2167,6 +2167,15 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
+  public void enterFirstName(final String name, final NodeKind nodeKind) {
+    requireNonNull(name);
+    // The highest key a dictionary has used says it without a page of the dictionary, and never falls.
+    if (namePageForLookup().getMaxNodeKey(NamePage.dictionaryOffset(nodeKind)) == 0) {
+      createNameKey(name, nodeKind);
+    }
+  }
+
+  @Override
   public int reserveNameKey(final String name, final NodeKind nodeKind) {
     storageEngineReader.assertNotClosed();
     requireNonNull(name);
