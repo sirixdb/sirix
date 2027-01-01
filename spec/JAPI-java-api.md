@@ -409,7 +409,8 @@ else frees or reuses the bytes of the page.
 
 A cursor MUST hold its page exactly once, and a move to another page MUST take one guard and release
 one. The new page MUST be held before the old one is given up. After the cursor is closed it MUST hold
-none.
+none. A close on another thread may meet a move that is under way: each guard MUST then be given back by
+exactly one of the two, and a guard that the move takes after the close MUST be given back by the move.
 
 A page can be evicted, closed or orphaned at any moment before it is held. A move that finds such a
 page MUST look the page up again. It MUST NOT report the record as absent for that reason, MUST NOT

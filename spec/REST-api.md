@@ -600,8 +600,10 @@ before anything is opened, created or connected to. That covers
 - the functions of the namespace `io`, `bit:mkdir`, `bit:load`, the query library's own two-argument
   `jn:load`, and `xn:serialize` with a file argument, by any prefix or none;
 - a module import that names a location, which is opened while the query is compiled;
-- `bit:parse` of a document with a document type declaration, because the parser opens what such a
-  declaration names;
+- `bit:parse` of a document with a document type declaration, because such a declaration can name files
+  and URLs; that the parser opens none of them
+  ([JAPI-320](JAPI-java-api.md#japi-320--one-interpretation-of-a-document-type-definition)) is a second
+  guard, not a reason to ask less;
 - a database name that leads outside the data directory, or contains a `..` path component,
   for reading as for writing. A database an operator put into the data directory by a
   symbolic link has a name like any other;
