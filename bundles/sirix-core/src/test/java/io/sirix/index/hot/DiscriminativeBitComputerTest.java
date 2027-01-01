@@ -50,7 +50,8 @@ class DiscriminativeBitComputerTest {
 
         final MemorySegment leftKey = MemorySegment.ofArray(left);
         final MemorySegment rightKey = MemorySegment.ofArray(right);
-        assertEquals(expected, DiscriminativeBitComputer.computeDifferingBit(leftKey, rightKey), "segments, bit " + bit);
+        assertEquals(expected, DiscriminativeBitComputer.computeDifferingBit(leftKey, rightKey),
+            "segments, bit " + bit);
         assertEquals(expected, DiscriminativeBitComputer.computeDifferingBit(leftKey, right), "mixed, bit " + bit);
 
         final MemorySegment both = MemorySegment.ofArray(new byte[2 * keyLength + 3]);

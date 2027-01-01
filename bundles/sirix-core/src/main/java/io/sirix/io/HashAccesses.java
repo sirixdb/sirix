@@ -39,7 +39,8 @@ import java.nio.ByteOrder;
  * The segment accesses name the layouts of {@link LE} directly and keep none of their own. A native
  * image compiles a segment access to a plain load only when the layout is a constant while the
  * method is parsed, and only a class initialized at build time provides that; {@code LE} is listed
- * for it. A layout held here cost about 1,000 instructions for every eight bytes of a page checksum.
+ * for it. A layout held here cost about 1,000 instructions for every eight bytes of a page
+ * checksum.
  */
 public final class HashAccesses {
 
