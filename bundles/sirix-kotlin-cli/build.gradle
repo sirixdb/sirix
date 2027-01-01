@@ -165,6 +165,8 @@ graalvmNative {
             buildArgs.add('--gc=G1')
             // Set max heap for the native image runtime
             buildArgs.add('-R:MaxHeapSize=4g')
+            // The processor's own CRC32C instruction on x64 (root build.gradle)
+            buildArgs.addAll(rootProject.ext.nativeImageCpuArgs)
 
             // Profile-Guided Optimization (PGO) support
             // Step 1: Build instrumented binary: ./gradlew :sirix-kotlin-cli:nativeCompile -Ppgo-instrument
