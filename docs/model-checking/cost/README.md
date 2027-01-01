@@ -169,7 +169,8 @@ Before is the merge of `aa29328a9` (`4a43868d`), after is the repair of TXN-708 
 | 1000 times take a free place in the queue of the flushes | 43,000 → 32,000 | 0 | 2,000 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 - Taking a free place reads the clock once instead of twice and executes 32 bytecodes instead of 43, with the same two atomic calls and no
-  allocation. With `SCOPE=product` the calls inside the semaphore of the JDK are not counted; it is asked once, as before.
+  allocation. The calls inside the semaphore of the JDK are not counted in either scope; it is asked once, as before. With `SCOPE=all` the
+  allocations are equal in every row too.
 - Allocations, forces, channel calls and written bytes are equal. Bytecodes, atomic calls and the bytes of the calling thread differ by what two
   runs of one code differ by, because threads of the pools take part.
 - Only a writer that finds no place within 50 milliseconds pays: while lost flushes of idle writers hold them all, about 100 milliseconds for each
