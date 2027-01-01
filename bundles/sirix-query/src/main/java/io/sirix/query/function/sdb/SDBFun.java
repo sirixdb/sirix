@@ -43,6 +43,7 @@ import io.sirix.query.function.xml.trx.GetNamespaceCount;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Signature;
 import io.brackit.query.jdm.Type;
+import io.brackit.query.jdm.type.AnyNodeType;
 import io.brackit.query.jdm.type.AtomicType;
 import io.brackit.query.jdm.type.Cardinality;
 import io.brackit.query.jdm.type.SequenceType;
@@ -95,7 +96,8 @@ public final class SDBFun {
     Namespaces.predefine(SDBFun.SDB_PREFIX, SDBFun.SDB_NSURI);
 
     // get path
-    Functions.predefine(new GetPath(GetPath.GET_PATH, new Signature(SequenceType.STRING, SequenceType.NODE)));
+    Functions.predefine(new GetPath(GetPath.GET_PATH,
+        new Signature(new SequenceType(AtomicType.STR, Cardinality.ZeroOrOne), SequenceType.NODE)));
 
     // get nodeKey
     Functions.predefine(new GetNodeKey(GetNodeKey.GET_NODEKEY,
@@ -106,8 +108,8 @@ public final class SDBFun {
         new SequenceType(new AtomicType(Type.LON), Cardinality.One))));
 
     // select parent
-    Functions.predefine(
-        new SelectParent(SelectParent.SELECT_PARENT, new Signature(SequenceType.NODE, SequenceType.NODE)));
+    Functions.predefine(new SelectParent(SelectParent.SELECT_PARENT,
+        new Signature(new SequenceType(AnyNodeType.ANY_NODE, Cardinality.ZeroOrOne), SequenceType.NODE)));
 
     // serialize
     Functions.predefine(new Serialize());

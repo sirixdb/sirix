@@ -885,7 +885,7 @@ tests = ["io.sirix.query.compiler.optimizer.stats.DescendantCountPlannerConforma
 
 [[association]]
 class = "io.sirix.query.function.sdb.SDBFun"
-tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest"]
+tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest", "io.sirix.query.node.DocumentNodeStepsTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetDescendantCount"
@@ -1935,7 +1935,7 @@ tests = ["io.sirix.access.trx.page.BoundedParallelPassTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlDBNode"
-tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNodeReplacementCopyTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest"]
+tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNodeReplacementCopyTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest", "io.sirix.query.node.DocumentNodeStepsTest", "io.sirix.query.node.XmlDBNodeComparisonTest"]
 
 # TXN-404: path classes are kept under the cache identity.
 
@@ -2019,11 +2019,7 @@ tests = [
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetPath"
-tests = [
-  "io.sirix.query.function.sdb.trx.GetPathNodeStoreTest",
-  "io.sirix.query.function.sdb.trx.GetPathTest",
-  "io.sirix.query.scan.StoredItemPositionTest",
-]
+tests = ["io.sirix.query.function.sdb.trx.GetPathNodeStoreTest", "io.sirix.query.function.sdb.trx.GetPathTest", "io.sirix.query.scan.StoredItemPositionTest", "io.sirix.query.node.DocumentNodeStepsTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.LevelOrder"
@@ -2351,3 +2347,7 @@ tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreateNameIndex"
 tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.SelectParent"
+tests = ["io.sirix.query.node.DocumentNodeStepsTest"]

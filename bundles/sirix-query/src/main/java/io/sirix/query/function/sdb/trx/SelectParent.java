@@ -1,7 +1,6 @@
 package io.sirix.query.function.sdb.trx;
 
 import io.brackit.query.QueryContext;
-import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.function.AbstractFunction;
 import io.brackit.query.jdm.Sequence;
@@ -22,8 +21,11 @@ import io.sirix.query.node.XmlDBNode;
  * is:
  * </p>
  * <ul>
- * <li><code>sdb:get-parent($doc as xs:structured-item) as xs:structured-item</code></li>
+ * <li><code>sdb:select-parent($doc as xs:structured-item) as xs:structured-item?</code></li>
  * </ul>
+ * <p>
+ * The empty sequence for the document node, which has no parent.
+ * </p>
  *
  * @author Moshe Uminer
  */
@@ -52,6 +54,6 @@ public final class SelectParent extends AbstractFunction {
       }
     }
 
-    throw new QueryException(new QNm("Couldn't select parent node."));
+    return null;
   }
 }
