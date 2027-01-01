@@ -346,4 +346,6 @@ renames, copied histories, imports and the value page.
 - **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
 - **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
   registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest` and
-  `JsonDBCollectionAutomaticNamesTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function.
+  `JsonDBCollectionAutomaticNamesTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
+- **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
+  answers and bound variables are right. The base does the same.

@@ -2501,6 +2501,10 @@ class = "io.sirix.query.RevisionConflictException"
 tests = ["io.sirix.query.StaleUpdateTest"]
 
 [[association]]
+class = "io.sirix.query.compiler.translator.DerefDescendantExpr"
+tests = ["io.sirix.query.RevisionOriginTest", "io.sirix.query.JsonIntegrationTest", "io.sirix.query.compiler.translator.TraversalCloseOwnershipTest"]
+
+[[association]]
 class = "io.sirix.query.compiler.translator.ScanReadExpr"
 tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.UpdatingQueryEvaluationTest"]
 
