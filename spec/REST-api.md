@@ -698,8 +698,8 @@ When a query request fails after it has committed something, or has created, rep
 resource or a database, the failure answer MUST carry the member `commitOutcome` with the value
 `"committed"`, and its message MUST say that what was committed before is saved, that only the answer is
 incomplete, and that the request is not to be sent again as it is. Status and the other members are those
-of the error. A creation that fails and is undone by the function that made it is not claimed; whatever
-stays of it is, such as the empty resource a failed `jn:store` leaves in a database that existed before.
+of the error. A creation that fails and is undone by the function that made it is not claimed: a failed
+store leaves nothing ([TXN-406](TXN-transactions-durability.md#txn-406--a-store-adds-its-resources-complete-or-not-at-all)).
 The answer MUST NOT contain a part of the result. What was not committed is not saved
 (REST-230). An answer without that member claims nothing of the kind; when the outcome of a commit is
 unknown or refused, `commitOutcome` says that instead (TXN-705).

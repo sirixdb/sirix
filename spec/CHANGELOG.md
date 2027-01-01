@@ -51,6 +51,12 @@
   The maintainer decided this default on 2026-12-31. The API description names `prettyPrint` on every
   route that answers in XML.
 
+- Add [TXN-406](TXN-transactions-durability.md#txn-406--a-store-adds-its-resources-complete-or-not-at-all).
+  A store or load into an existing database adds all its resources, each complete, or none, also when the
+  process ends in the middle. While it runs its resources have internal names `$create-…`, and a store of
+  several has a record `.sirix-create-publish` in the first of them while it publishes. Both are gone when
+  it ends, or after the next open. No stored byte of a resource changes its form.
+
 - Add [QRY-811](QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen),
   [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and
   [REST-228](REST-api.md#rest-228--a-successful-change-is-in-the-newest-revision). A change that names no

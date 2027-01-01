@@ -483,6 +483,45 @@ incarnation is served to the new one. A reader MUST NOT observe a resource paire
 incarnation's derived state. Replacement MUST NOT be represented as a transaction spanning the two
 resources: it publishes one new resource and retires one old one, in that order.
 
+### TXN-406 — A store adds its resources complete or not at all
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [ResourceCreation.java](../bundles/sirix-core/src/main/java/io/sirix/api/ResourceCreation.java); [LocalDatabase.java](../bundles/sirix-core/src/main/java/io/sirix/access/LocalDatabase.java):`beginResourceCreation`, `publishCreation`, `completeCreation`, `recoverInterruptedReplacements`; [ReplacementNames.java](../bundles/sirix-core/src/main/java/io/sirix/access/ReplacementNames.java):`creationName`, `writeCreationRecord`; [JsonDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBCollectionImpl.java):`addAll`, `importResource`; [XmlDBCollectionImpl.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBCollectionImpl.java):`addAll`, `importResource`
+- **Verified by:** [ResourceCreationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/ResourceCreationTest.java) (publication, refusal, and a cold open of the files as they were at every directory barrier); [FailedStoreTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/FailedStoreTest.java) (every store and load function and every collection call); [FailedQueryRequestHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/FailedQueryRequestHttpTest.kt) (over the REST server)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** Added on 2027-01-01. Until then the resource was created under its name first and filled afterwards, and a failure left it behind empty: the store could not be repeated, because the name was taken. `Database.createResource` still makes an empty resource under its name, which is what it is asked for; a caller that fills it afterwards in a transaction of its own, as REST `PUT`, the command line and the MCP server do, removes it on a failure but leaves it empty when the process ends in between.
+
+`store`, `load` and every call that adds content to an existing database as a new resource MUST add all
+resources of the call, each complete with the indexes the call asks for, or none. This holds for
+malformed content, for a failure of the storage, and for a process that ends at any point of the call.
+
+1. While the call runs, and after it failed, no listing, lookup, query or document count MUST show a
+   resource of it. An `IN_MEMORY` resource is the exception while the call runs: its state belongs to its
+   path, so it is filled in place, and it MUST be gone when the call has failed.
+2. After a failure a resource name of the call MUST be as free as before it. This includes a name that
+   belonged to a resource removed earlier. The next store under it MUST succeed, and its history MUST hold
+   nothing of the failed call.
+3. A resource whose name is taken MUST stay as it was: content, revisions and settings. A call that writes
+   into an existing resource MUST do so in one transaction and roll it back on a failure. It commits no
+   intermediate revision, however large the input is.
+4. The content MUST be written under an internal name of the form `$create-<sha256-target>-<random>`, built
+   as the names of TXN-405 are, and hidden like them. Only a name of exactly this form is internal.
+5. One resource without a derived companion is published by one durable rename. When more has to move, a
+   record in the first resource of the call MUST name every internal name with its target, and MUST be
+   durable before the first rename: it is the decision for all of them. That resource is renamed last and
+   the record is removed after it.
+6. An interrupted call MUST be resolved when the database is next opened, before anything is served. With a
+   record the remaining renames are carried out. Without one every internal resource of the call is removed.
+7. A publication that fails while the database is open MUST move everything back and remove the record
+   before the failure is reported. If that fails too, the database MUST refuse further access until it is
+   opened again, which then decides by clause 6.
+8. The names a running call will publish MUST NOT be given to anybody else. A store under such a name waits
+   for the call; an automatic name passes over it.
+9. Removing what a failed call wrote needs no right to delete: the caller made it, and nobody saw it. A
+   request that fails so has saved nothing ([REST-229](REST-api.md#rest-229--a-failed-request-that-has-saved-something-says-so)).
+
 ### TXN-501 — Dirty transaction close
 
 - **Level:** MUST

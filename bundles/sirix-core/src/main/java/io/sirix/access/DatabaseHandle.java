@@ -3,6 +3,7 @@ package io.sirix.access;
 import io.sirix.api.Database;
 import io.sirix.api.NodeReadOnlyTrx;
 import io.sirix.api.NodeTrx;
+import io.sirix.api.ResourceCreation;
 import io.sirix.api.ResourceReplacement;
 import io.sirix.api.ResourceSession;
 import io.sirix.api.Transaction;
@@ -80,6 +81,22 @@ final class DatabaseHandle<T extends ResourceSession<? extends NodeReadOnlyTrx, 
   public ResourceReplacement beginResourceReplacement(final String resourceName) {
     Objects.requireNonNull(resourceName, "resourceName");
     return database().beginResourceReplacement(resourceName);
+  }
+
+  @Override
+  public ResourceCreation beginResourceCreation() {
+    database();
+    return owner.localDatabase.beginResourceCreation(this::createStagedResource);
+  }
+
+  /** Created by the user of this handle; its name is held by the creation already. */
+  private boolean createStagedResource(final ResourceConfiguration config) {
+    try (var retirement = owner.localDatabase.getNotifications().retire()) {
+      synchronized (this) {
+        database();
+        return owner.localDatabase.createResource(config, resourceStore);
+      }
+    }
   }
 
   @Override

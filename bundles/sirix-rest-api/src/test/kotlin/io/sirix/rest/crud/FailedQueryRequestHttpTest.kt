@@ -29,6 +29,7 @@ import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertAll
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -285,6 +286,73 @@ class FailedQueryRequestHttpTest {
             assertTrue(Pause.reached.tryAcquire(20, TimeUnit.SECONDS), "the query never reached its pause")
         }
         Pause.proceed.release()
+    }
+
+    /**
+     * TXN-406: a store into a database that exists leaves nothing when its content is malformed, for a
+     * caller too who may create and not delete. The same call with correct content works afterwards.
+     */
+    @Test
+    fun aFailedStoreLeavesNothing() = live {
+        fun listed() = (JSON + XML).filter { Files.exists(storage.resolve(it)) }.associateWith { database ->
+            Files.list(storage.resolve(database).resolve("resources")).use { entries -> entries.map { it.fileName.toString() }.sorted().toList() }
+        }
+        val calls = listOf(
+            Triple("jn:store('j','new',CONTENT)", "'[1'", "'[1]'"),
+            Triple("jn:store('j',(),('[1]',CONTENT))", "'[1'", "'[1]'"),
+            Triple("jn:load('j','new',CONTENT)", "'[1'", "'[1]'"),
+            Triple("xn:store('x','new',CONTENT)", "document{<a/>,<b/>}", "<a/>"),
+            Triple("xn:load('x','new',CONTENT)", "'<a>'", "'<a/>'"),
+            Triple("xn:load('x',(),('<a/>',CONTENT))", "'<a>'", "'<a/>'")
+        )
+        for ((call, malformed, correct) in calls) for (roles in listOf(null, "view,create")) {
+            val before = listed() to saved()
+            val failed = query("let \$s := ${call.replace("CONTENT", malformed)} return 1", roles = roles)
+            assertEquals(400, failed.statusCode(), "$call: ${failed.bodyAsString()}")
+            assertFalse(failed.bodyAsJsonObject()!!.containsKey("commitOutcome"), failed.bodyAsString())
+            assertFalse("\$create-" in failed.bodyAsString()!!, failed.bodyAsString())
+            assertEquals(before, listed() to saved(), call)
+            val stored = query("let \$s := ${call.replace("CONTENT", correct)} return 1", roles = roles)
+            assertEquals(200, stored.statusCode(), "$call: ${stored.bodyAsString()}")
+            assertTrue(listed().values.sumOf { it.size } > before.first.values.sumOf { it.size }, call)
+            restore()
+        }
+    }
+
+    /** The disk fails while the content is committed: that is not an unknown outcome, because it is removed. */
+    @Test
+    fun aStoreThatCannotBeMadeDurableLeavesNothing() {
+        ForceFaults.install(directory.toRealPath()).use { faults ->
+            live {
+                var barrier = 0
+                var refused = 0
+                var last: Boolean
+                do {
+                    val before = saved()
+                    faults.arm(++barrier, ForceFaults.Loss.LOST)
+                    val answer = query("let \$s := jn:store('j','new','[1]') return 1")
+                    val reached = faults.fired()
+                    val failed = answer.statusCode() >= 400
+                    // The close of a writer forces once more what its commit has made durable already.
+                    assertTrue(failed || !reached || barrier in faults.closeBarriers(), "barrier $barrier of ${faults.trace()}")
+                    faults.arm(0, ForceFaults.Loss.KEPT)
+                    assertEquals(before, saved())
+                    last = !reached
+                    val there = query("jn:doc('j','new')").bodyAsString()!!
+                    if (failed) {
+                        refused++
+                        assertTrue(reached, answer.bodyAsString())
+                        assertFalse(answer.bodyAsJsonObject()!!.containsKey("commitOutcome"), "barrier $barrier: ${answer.bodyAsString()}")
+                        assertFalse("[1]" in there, "barrier $barrier: $there")
+                    } else {
+                        assertEquals(200, answer.statusCode(), answer.bodyAsString())
+                        assertTrue("[1]" in there, there)
+                        restore()
+                    }
+                } while (!last)
+                assertTrue(refused > 1)
+            }
+        }
     }
 
     /** What a function committed by itself stays; what the request has not committed does not. */
