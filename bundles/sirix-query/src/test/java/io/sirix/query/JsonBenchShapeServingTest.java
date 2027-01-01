@@ -182,6 +182,35 @@ public final class JsonBenchShapeServingTest extends AbstractJsonTest {
     Assertions.assertEquals(answers.getFirst(), answers.getLast());
   }
 
+  /** QRY-208, rule 10, for the field of the first column: the route serves it until a record holds an array there. */
+  @Test
+  public void anArrayUnderTheFirstColumnIsLeftToTheInterpreter() throws IOException {
+    final String sums = """
+          for $e in jn:doc('json-path1','jbshape.jn')[]
+          let $k := $e.kind
+          group by $k
+          let $s := sum($e.time_us)
+          order by $s descending
+          return {"kind": $k, "sum": $s}
+        """;
+    query(STORE);
+    query(INDEX);
+    withFixture((chain, ctx, _) -> assertServed(chain, ctx, sums, "a sum for each kind"));
+    query("""
+          let $doc := jn:doc('json-path1','jbshape.jn')
+          return replace json value of $doc[0].kind with ["commit"]
+        """);
+    ProjectionIndexRegistry.clear();
+    ProjectionIndexCatalog.clearCache();
+    final List<String> answers = new ArrayList<>(2);
+    withFixture((chain, ctx, _) -> {
+      final long before = SirixVectorizedExecutor.groupAggServedCount();
+      answers.add(answerOrError(chain, ctx, sums));
+      Assertions.assertEquals(before, SirixVectorizedExecutor.groupAggServedCount());
+    });
+    Assertions.assertEquals(answers.getFirst(), answers.getLast());
+  }
+
   private static String answerOrError(final SirixCompileChain chain, final SirixQueryContext ctx, final String query)
       throws IOException {
     try {

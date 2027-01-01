@@ -4751,10 +4751,10 @@ class = "io.sirix.query.scan.SirixVectorizedExecutor"
 method = "collectColumns"
 descriptor = "(Lio/sirix/page/KeyValueLeafPage;J[IILio/sirix/query/scan/SirixVectorizedExecutor$CompiledPredicate;JLio/sirix/query/scan/SirixVectorizedExecutor$SourcePathMatcher;Lio/sirix/query/scan/SirixVectorizedExecutor$EvalBatch;Lio/sirix/api/json/JsonNodeReadOnlyTrx;)V"
 mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [23]
+indexes = [28]
 description = "removed call to io/sirix/query/scan/SirixVectorizedExecutor$EvalBatch::ensureCapacity"
 kind = "equivalent"
-checked_at = "504ea4686096eefe4843d15ed14107d1a2872d80"
+checked_at = "bb35e474817b68704b3cbbef69a97fd9823ed112"
 justification = """The call refuses a batch with less room than the page has records of the anchor. A page has at most 1,024 slots, and every batch
 is made with room for as many, so the call does nothing but compare two ints for any page. It is there for who makes a smaller batch one day."""
 
@@ -6163,3 +6163,17 @@ kind = "equivalent"
 checked_at = "ccb67134a8109ea18c44a7d877a65ca9a89b4fb0"
 justification = """The two differ for the node key 0 alone. That is the root of the path summary, which is no
 array; a path without an array has -1, and the key of an array is at least 1."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "projectionOfSelection"
+descriptor = "([Ljava/lang/String;[Ljava/lang/String;Z)Lio/sirix/index/projection/ProjectionIndexRegistry$Handle;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [28]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "bb35e474817b68704b3cbbef69a97fd9823ed112"
+justification = """withWarmup returns the handle that it is given. All it can do besides is to start a
+read-ahead on another thread, and both of its switches, sirix.projection.prefetchAll and
+sirix.projection.globalDict.rank, are off unless an operator sets them. With them the mutant warms the columns for
+a selection of records and not for all records; the values and the refusals are the same."""
