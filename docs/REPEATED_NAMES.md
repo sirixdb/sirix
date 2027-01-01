@@ -39,15 +39,15 @@ Instructions of one lookup, counted with Valgrind and the first compiler of the 
 
 | `count` of | Results | PATH, before to after | NAME, before to after |
 |---|---:|---:|---:|
-| numbers below each record, `D[].a` | 2,000 | 16.47 to 15.51 M (−5.8 %) | 23.20 to 19.55 M (−15.7 %) |
+| numbers below each record, `D[].a` | 2,000 | 16.47 to 15.49 M (−6.0 %) | 23.20 to 19.75 M (−14.9 %) |
 | one name in front, `D[].b.a` | 2,000 | 16.27 to 14.89 M (−8.5 %) | 20.85 to 17.91 M (−14.1 %) |
 | three names in front, `D[].b.c.e.a` | 2,000 | 13.92 to 12.58 M (−9.6 %) | 21.53 to 17.29 M (−19.7 %) |
-| objects, `D[].b.a` | 2,000 | 13.15 to 13.20 M (+0.4 %) | 15.70 to 14.88 M (−5.2 %) |
+| objects, `D[].b.a` | 2,000 | 13.15 to 13.19 M (+0.3 %) | 15.70 to 14.88 M (−5.2 %) |
 | arrays, `D[].b` | 2,000 | 13.84 to 13.63 M (−1.5 %) | 17.73 to 16.84 M (−5.0 %) |
-| 200 members in front, `D[].a` | 200 | 2.48 to 2.49 M (+0.7 %) | 3.51 to 3.32 M (−5.6 %) |
+| 200 members in front, `D[].a` | 200 | 2.48 to 2.47 M (−0.4 %) | 3.51 to 3.32 M (−5.6 %) |
 | 200 members in front of a name in front, `D[].b.a` | 200 | 2.27 to 2.18 M (−4.2 %) | 3.28 to 3.01 M (−8.0 %) |
 | 50 results for each record, `D[].b[].a` | 2,000 | 16.15 to 15.09 M (−6.6 %) | 22.69 to 19.22 M (−15.3 %) |
-| members inserted later, in random order, `D[].a` | 2,000 | 14.45 to 14.50 M (+0.4 %) | 23.51 to 21.11 M (−10.2 %) |
+| members inserted later, in random order, `D[].a` | 2,000 | 14.62 to 14.67 M (+0.4 %) | 23.51 to 21.11 M (−10.2 %) |
 
 Moves of the cursor and page reads are the same (`IndexRouteWorkBudgetTest`, no bound changed), and allocation is
 lower in each row by 4 bytes a result: 442,594 to 434,578 bytes for 2,000 results.
