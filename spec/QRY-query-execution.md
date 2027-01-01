@@ -1248,6 +1248,20 @@ exactly the nodes whose values satisfy the comparison, for one path, for several
 3. Every value of the type can be stored in an indexed field, also one whose moment lies in another year in UTC than the
    type can hold.
 
+### QRY-943 — The implicit timezone is UTC
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`getDateTime`, `getImplicitTimezone`; [DateTimeToInstant.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/DateTimeToInstant.java)
+- **Verified by:** [SirixQueryContextTimeTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextTimeTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+The implicit timezone of every query is UTC, whatever the timezone of the machine is: `implicit-timezone()` is `PT0S`,
+`current-dateTime()`, `current-date()` and `current-time()` are in UTC, and the functions that adjust a date or time to
+the implicit timezone take UTC. Stored data is compared and indexed by the same rule
+([QRY-942](#qry-942--an-index-of-moments-and-durations-answers-what-the-values-answer)), so an answer does not change
+with the machine that gives it.
+
 ## Requirements — updates of JSON documents
 
 ### QRY-950 — The updates of a query make one change

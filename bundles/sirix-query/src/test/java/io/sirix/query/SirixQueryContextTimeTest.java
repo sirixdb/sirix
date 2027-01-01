@@ -2,7 +2,6 @@ package io.sirix.query;
 
 import io.brackit.query.Query;
 import io.brackit.query.atomic.Atomic;
-import io.brackit.query.atomic.DTD;
 import io.brackit.query.atomic.Date;
 import io.brackit.query.atomic.DateTime;
 import io.brackit.query.atomic.QNm;
@@ -20,15 +19,13 @@ import io.sirix.query.node.XmlDBNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.TimeZone;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -43,21 +40,8 @@ final class SirixQueryContextTimeTest {
   Path directory;
 
   @ParameterizedTest
-  @CsvSource({"-04:00, true, 4, 0", "-03:30, true, 3, 30", "+05:30, false, 5, 30", "+02:00, false, 2, 0"})
-  void timezoneEncodingPreservesSignAndMagnitudes(final String offset, final boolean negative, final int hours,
-      final int minutes) {
-    final DTD timezone = SirixQueryContext.timezoneFromOffset(ZoneOffset.of(offset));
-
-    assertEquals(negative, timezone.isNegative());
-    assertEquals(0, timezone.getDays());
-    assertEquals(hours, timezone.getHours());
-    assertEquals(minutes, timezone.getMinutes());
-    assertEquals(0, timezone.getMicros());
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"current-dateTime()", "current-date()", "current-time()", "implicit-timezone()"})
-  void currentFunctionsShareOneStableInstantAndJvmOffset(final String firstFunction) {
+  @ValueSource(strings = {"current-dateTime()", "current-date()", "current-time()"})
+  void currentFunctionsShareOneStableInstantInUtc(final String firstFunction) {
     try (final var jsonStore = BasicJsonDBStore.newBuilder().location(directory.resolve("json")).build();
         final var xmlStore = BasicXmlDBStore.newBuilder().location(directory.resolve("xml")).build();
         final var ctx = SirixQueryContext.createWithJsonStoreAndNodeStoreAndCommitStrategy(xmlStore, jsonStore,
@@ -139,12 +123,31 @@ final class SirixQueryContextTimeTest {
     }
   }
 
+  /** QRY-943: an answer does not depend on the timezone of the machine. */
+  @Test
+  void theImplicitTimezoneIsUtcOnEveryMachine() {
+    final TimeZone machine = TimeZone.getDefault();
+    TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        final var ctx = SirixQueryContext.createWithJsonStore(store);
+        final var chain = SirixCompileChain.createWithJsonStore(store)) {
+      for (final String query : List.of("implicit-timezone() eq xs:dayTimeDuration('PT0S')",
+          "timezone-from-dateTime(current-dateTime()) eq implicit-timezone()",
+          "adjust-dateTime-to-timezone(xs:dateTime('2024-01-15T12:00:00')) eq xs:dateTime('2024-01-15T12:00:00')",
+          "adjust-time-to-timezone(xs:time('12:00:00')) eq xs:time('12:00:00')",
+          "adjust-date-to-timezone(xs:date('2024-01-15')) eq xs:date('2024-01-15')")) {
+        assertEquals("true", new Query(chain, query).evaluate(ctx).toString(), query);
+      }
+    } finally {
+      TimeZone.setDefault(machine);
+    }
+  }
+
   private static void assertCurrentInstant(final SirixQueryContext ctx, final Instant before, final Instant after) {
     final DateTime dateTime = ctx.getDateTime();
     final Instant instant = CONVERTER.convert(dateTime);
     assertTrue(!instant.isBefore(before) && !instant.isAfter(after),
-        () -> dateTime + " must denote the current instant in " + ZoneId.systemDefault());
-    final OffsetDateTime expected = instant.atZone(ZoneId.systemDefault()).toOffsetDateTime();
-    assertEquals(new DateTime(expected.toString()).stringValue(), dateTime.stringValue());
+        () -> dateTime + " must denote the current instant");
+    assertEquals(new DateTime(instant.toString()).stringValue(), dateTime.stringValue());
   }
 }

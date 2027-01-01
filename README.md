@@ -567,12 +567,12 @@ jn:open('mydb','myresource', xs:dateTime('2024-01-15T10:30:00Z'))
 
 JSONiq/XQuery timestamp inputs for temporal queries and commits honor explicit timezone
 offsets: `2024-01-15T12:30:00+02:00` denotes the same instant as `2024-01-15T10:30:00Z`.
-Offsets must be whole minutes from `-14:00` through `+14:00`. Inputs without a timezone
-are converted as UTC, independently of the query's implicit timezone.
+Offsets must be whole minutes from `-14:00` through `+14:00`. The implicit timezone of a
+query is UTC on every machine: a date or time without a timezone is one in UTC, in comparisons,
+in indexes and as the point of a temporal query.
 
-The query context captures `current-dateTime()` on first use with the JVM's timezone
-offset at that instant. `current-date()`, `current-time()`, and `implicit-timezone()`
-derive from that same snapshot, which remains stable for the context's lifetime. In `sirix-shell`
+The query context captures `current-dateTime()` in UTC on first use. `current-date()` and
+`current-time()` derive from that same snapshot, which remains stable for the context's lifetime. In `sirix-shell`
 each query takes its own snapshot; it follows the system clock, including any clock adjustments.
 
 ### Temporal Axis Functions

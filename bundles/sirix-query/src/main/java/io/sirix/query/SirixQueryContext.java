@@ -3,6 +3,7 @@ package io.sirix.query;
 import io.brackit.query.BrackitQueryContext;
 import io.brackit.query.QueryContext;
 import io.brackit.query.QueryException;
+import io.brackit.query.atomic.AbstractTimeInstant;
 import io.brackit.query.atomic.AnyURI;
 import io.brackit.query.atomic.DTD;
 import io.brackit.query.atomic.Date;
@@ -49,7 +50,6 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Collections;
 import java.util.ArrayList;
@@ -649,23 +649,16 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
     time = null;
   }
 
+  /** The instant of the query in the implicit timezone, which is UTC on every machine (QRY-943). */
   @Override
   public DateTime getDateTime() {
     if (dateTime == null) {
-      final OffsetDateTime now = OffsetDateTime.ofInstant(Instant.now(), ZoneId.systemDefault());
-      final DTD timezone = timezoneFromOffset(now.getOffset());
+      final OffsetDateTime now = OffsetDateTime.ofInstant(Instant.now(), ZoneOffset.UTC);
       dateTime = new DateTime((short) now.getYear(), (byte) now.getMonthValue(), (byte) now.getDayOfMonth(),
-          (byte) now.getHour(), (byte) now.getMinute(), now.getSecond() * 1_000_000 + now.getNano() / 1_000, timezone);
+          (byte) now.getHour(), (byte) now.getMinute(), now.getSecond() * 1_000_000 + now.getNano() / 1_000,
+          AbstractTimeInstant.UTC_TIMEZONE);
     }
     return dateTime;
-  }
-
-  static DTD timezoneFromOffset(final ZoneOffset offset) {
-    final int offsetSeconds = requireNonNull(offset, "offset").getTotalSeconds();
-    final int magnitude = Math.abs(offsetSeconds);
-    // DTD encodes its sign separately from the hour and minute magnitudes.
-    return new DTD(offsetSeconds < 0, 0, (byte) (magnitude / 3600), (byte) (magnitude / 60 % 60),
-        magnitude % 60 * 1_000_000);
   }
 
   @Override
@@ -686,7 +679,7 @@ public final class SirixQueryContext implements QueryContext, AutoCloseable {
 
   @Override
   public DTD getImplicitTimezone() {
-    return getDateTime().getTimezone();
+    return AbstractTimeInstant.UTC_TIMEZONE;
   }
 
   @Override

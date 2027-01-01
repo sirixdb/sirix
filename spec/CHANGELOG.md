@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-943](QRY-query-execution.md#qry-943--the-implicit-timezone-is-utc). The implicit timezone is UTC and no
+  longer the timezone of the machine.
 - Add [QRY-942](QRY-query-execution.md#qry-942--an-index-of-moments-and-durations-answers-what-the-values-answer). A CAS
   index of dates, times, parts of dates or durations finds what the values say, with UTC for a missing timezone.
 - Amend [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) clause 2. The
