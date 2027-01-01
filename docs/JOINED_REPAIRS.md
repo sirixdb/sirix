@@ -33,7 +33,8 @@ Two of the branches went on after their merge. These heads are in:
 | `8bb81037a` | `claude/sirixdb-writer-flush-threads-lu6qud`, `e3c9e5e27c`; it contains the writer branch | A writer that finds no place for its flush writes it itself (TXN-708, clause 4) |
 | `da8ebbc89` | `claude/sirixdb-1-0-faults-ssyveq`, `fc570cad79` | A truncation forgets the revision list of its own resource only; a lookup sorts parents only if they do not ascend |
 | `0a05230bf` | `claude/sirixdb-rest-rollback-zl4b3p`, `7597f4e7a3` | An update never drops a revision that it has not seen: it is refused, and the server tries it again (QRY-814, REST-231). An updating query is evaluated once (QRY-813). The automatic commit saves every resource that a query changed (QRY-812). A failed request saves nothing that it has not committed (REST-230), and says so when it has committed something (REST-232) |
-| `b3bbee1cb` | `claude/sirixdb-1-0-faults-ssyveq`, `651d7c183f` | A failed parallel import and a repeated commit return their page frames (TXN-709, TXN-305) |
+| `b3bbee1cb` | `claude/sirixdb-1-0-faults-ssyveq`, `651d7c183e` (the message of the merge has a wrong last digit) | A failed parallel import and a repeated commit return their page frames (TXN-709, TXN-305) |
+| the merge behind it | the same branch, `5d9ef52337` | Thirteen test classes give back the pages that they make |
 
 One more is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:

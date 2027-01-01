@@ -209,7 +209,6 @@ final class WorkerPageBuilder implements BulkRecordSink {
       pages.add(unfinished);
     }
     retireAll(pages);
-    pages.clear();
   }
 
   /** Returns the frames of pages that the intent log does not own. */
