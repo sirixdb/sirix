@@ -33,9 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Random updating queries against a model (QRY-950). A query has one to five updates of the newest or
- * of an older revision, and what it inserts can be a part of the document. The model makes the new
- * document from the old one in one pass, so it has no order in which updates could disturb each
+ * Random updating queries against a model (QRY-950). A query has one to five updates of the newest
+ * or of an older revision, and what it inserts can be a part of the document. The model makes the
+ * new document from the old one in one pass, so it has no order in which updates could disturb each
  * other.
  */
 @Verifies("QRY-950")
@@ -52,11 +52,7 @@ final class JsonUpdatesModelTest {
   Path directory;
 
   private enum Kind {
-    DELETE,
-    REPLACE,
-    RENAME,
-    INSERT,
-    APPEND
+    DELETE, REPLACE, RENAME, INSERT, APPEND
   }
 
   /**
@@ -190,7 +186,10 @@ final class JsonUpdatesModelTest {
     return null;
   }
 
-  /** The errors of which the query has to raise one: the first of an update alone, else those of their sum. */
+  /**
+   * The errors of which the query has to raise one: the first of an update alone, else those of their
+   * sum.
+   */
   private static Set<QNm> errors(final List<Update> updates) {
     for (final Update update : updates) {
       final QNm error = error(update);
@@ -276,7 +275,8 @@ final class JsonUpdatesModelTest {
     if (target instanceof List<?> array) {
       final int position = random.nextInt(array.size() + (random.nextInt(8) == 0
           ? 2
-          : 0) + (array.isEmpty()
+          : 0)
+          + (array.isEmpty()
               ? 1
               : 0));
       return switch (random.nextInt(4)) {
