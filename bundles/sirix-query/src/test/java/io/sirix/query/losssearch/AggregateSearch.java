@@ -20,11 +20,14 @@ import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.access.trx.node.json.objectvalue.ObjectRecordValue;
 import io.sirix.access.trx.node.json.objectvalue.StringValue;
 import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.changelog.ChangeLogSlab;
+import io.sirix.index.changelog.ChangeLogStorage;
 import io.sirix.index.aggregate.DerivedIndexTestSupport;
 import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.io.StorageType;
@@ -41,6 +44,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.StringReader;
+import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -48,9 +52,14 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
@@ -88,6 +97,8 @@ public final class AggregateSearch {
   private int projections;
   private int compared;
   private int refused;
+  private int slabs;
+  private int changes;
 
   private AggregateSearch(final java.nio.file.Path directory, final long seed) {
     this.random = new Random(seed * 1_000_003L + 11);
@@ -122,7 +133,8 @@ public final class AggregateSearch {
         System.out.println("OK " + (flips == 0
             ? "aggregates"
             : "aggregateFlips") + " histories=1 commits=" + search.committed.size() + " queries="
-            + search.compared + " refused=" + search.refused + " served=" + (TemporalAggregateRoute.servedCount() - served) + damage + " | " + plan);
+            + search.compared + " refused=" + search.refused + " slabs=" + search.slabs
+            + " changes=" + search.changes + " served=" + (TemporalAggregateRoute.servedCount() - served) + damage + " | " + plan);
       } catch (final Throwable e) {
         failed = true;
         System.out.println("FAILED aggregates | " + plan);
@@ -211,6 +223,7 @@ public final class AggregateSearch {
     commit("last");
     close();
     compare(60);
+    changeLog();
   }
 
   private void open() {
@@ -611,6 +624,207 @@ public final class AggregateSearch {
     }
     query.append("order by $g return {\"g\":$g,").append(String.join(",", lanes)).append('}');
     return query.toString();
+  }
+
+  // ---------------------------------------------------------------------------------- change log
+
+  /** The records of a revision with the values of their fields, read from the resource without indexes. */
+  private static Map<Long, Map<String, Object>> rows(final JsonResourceSession session, final int revision) {
+    final Map<Long, Map<String, Object>> rows = new TreeMap<>();
+    try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(revision)) {
+      reader.moveTo(1);
+      if (!reader.moveToFirstChild()) {
+        return rows;
+      }
+      do {
+        final long record = reader.getNodeKey();
+        final Map<String, Object> row = new HashMap<>();
+        if (reader.moveToFirstChild()) {
+          do {
+            row.put(reader.getName().getLocalName(), reader.isNumberValue()
+                ? reader.getNumberValue()
+                : reader.isStringValue()
+                    ? reader.getValue()
+                    : NULL);
+          } while (reader.moveToRightSibling());
+        }
+        rows.put(record, row);
+        reader.moveTo(record);
+      } while (reader.moveToRightSibling());
+    }
+    return rows;
+  }
+
+  private static boolean same(final Object one, final Object other) {
+    return Objects.equals(one instanceof Number number
+        ? whole(number)
+        : one, other instanceof Number number
+            ? whole(number)
+            : other);
+  }
+
+  /** The number 3.0 is the number 3. */
+  private static Number whole(final Number number) {
+    final BigDecimal decimal = new BigDecimal(number.toString());
+    return decimal.stripTrailingZeros().scale() <= 0 && decimal.abs().compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) < 0
+        ? (Number) decimal.longValue()
+        : number;
+  }
+
+  /** The projection that temporal aggregates of a revision are kept from, with its fields. */
+  private static Map<Integer, List<String>> sources(final JsonResourceSession session, final int revision) {
+    final Map<Integer, List<String>> sources = new TreeMap<>();
+    final Set<IndexDef> definitions = session.getRtxIndexController(revision).getIndexes().getIndexDefs();
+    for (final IndexDef aggregate : definitions) {
+      if (aggregate.isTemporalAggregateIndex()) {
+        final int projection = aggregate.getTemporalAggregateSpec().projectionId();
+        for (final IndexDef definition : definitions) {
+          if (definition.getType() == IndexType.PROJECTION && definition.getID() == projection) {
+            sources.put(projection,
+                definition.getProjectionFields()
+                          .stream()
+                          .map(field -> field.toString().substring("/[]/".length()))
+                          .toList());
+          }
+        }
+      }
+    }
+    return sources;
+  }
+
+  /** Each slab of the change log against the records of its revision and of the revision before it. */
+  private void changeLog() {
+    Databases.clearGlobalCaches();
+    try (Database<JsonResourceSession> store = Databases.openJsonDatabase(directory.resolve(DATABASE));
+         JsonResourceSession indexed = store.beginResourceSession("with");
+         JsonResourceSession plain = store.beginResourceSession("without")) {
+      final int newest = indexed.getMostRecentRevisionNumber();
+      // For each projection and revision the rows as the log has told them last.
+      final Map<Integer, Map<Integer, Map<Long, ChangeLogSlab.Row>>> told = new HashMap<>();
+      for (int revision = 2; revision <= newest; revision++) {
+        for (final Map.Entry<Integer, List<String>> source : sources(indexed, revision).entrySet()) {
+          final ChangeLogSlab slab;
+          try (JsonNodeReadOnlyTrx reader = indexed.beginNodeReadOnlyTrx(revision)) {
+            // The revision before it is not always the one it was made from.
+            final int parent = revision - 1;
+            if (!sources(indexed, parent).containsKey(source.getKey())) {
+              continue;
+            }
+            slab = ChangeLogStorage.read(reader.getStorageEngineReader(), source.getKey(), revision);
+          }
+          if (!sources(indexed, slab.baseRevision()).containsKey(source.getKey())) {
+            continue;
+          }
+          slabs++;
+          slab(slab, source.getValue(), rows(plain, slab.baseRevision()), rows(plain, revision));
+          final Map<Integer, Map<Long, ChangeLogSlab.Row>> states =
+              told.computeIfAbsent(source.getKey(), _ -> new HashMap<>());
+          states.put(revision, chained(slab, states.getOrDefault(slab.baseRevision(), Map.of())));
+        }
+      }
+    }
+  }
+
+  /** What an entry says about the past has to be what the log said last about the record. */
+  private static Map<Long, ChangeLogSlab.Row> chained(final ChangeLogSlab slab,
+      final Map<Long, ChangeLogSlab.Row> base) {
+    final Map<Long, ChangeLogSlab.Row> rows = new HashMap<>(base);
+    for (final ChangeLogSlab.Entry entry : slab.entries()) {
+      final ChangeLogSlab.Row last = base.get(entry.record());
+      final ChangeLogSlab.Row before = entry.before();
+      final String place = "change log of revision " + slab.revision() + " from " + slab.baseRevision() + ", record "
+          + entry.record();
+      if (last != null && (before == null || before.object != last.object || !Arrays.equals(before.flags, last.flags)
+          || !Arrays.equals(before.numbers, last.numbers))) {
+        throw new IllegalStateException(place + ": before " + (before == null
+            ? "nothing"
+            : Arrays.toString(before.flags) + Arrays.toString(before.numbers)) + ", and the log said last "
+            + Arrays.toString(last.flags) + Arrays.toString(last.numbers));
+      }
+      final ChangeLogSlab.Row after = entry.after();
+      if (after == null) {
+        rows.remove(entry.record());
+        continue;
+      }
+      rows.put(entry.record(), after);
+      for (int column = 0; before != null && column < after.flags.length; column++) {
+        if ((before.flags[column] != after.flags[column] || before.numbers[column] != after.numbers[column]
+            || !Objects.deepEquals(before.text[column], after.text[column]))
+            && (entry.changed()[column >>> 6] & 1L << column) == 0) {
+          throw new IllegalStateException(place + ": column " + column + " differs and is not marked");
+        }
+      }
+    }
+    return rows;
+  }
+
+  private void slab(final ChangeLogSlab slab, final List<String> fields, final Map<Long, Map<String, Object>> before,
+      final Map<Long, Map<String, Object>> after) {
+    final Map<Long, ChangeLogSlab.Entry> entries = new HashMap<>();
+    for (final ChangeLogSlab.Entry entry : slab.entries()) {
+      entries.put(entry.record(), entry);
+      final String place = "change log of revision " + slab.revision() + " from " + slab.baseRevision() + ", record "
+          + entry.record();
+      cells(place + " before", fields, entry.before(), before.get(entry.record()));
+      cells(place + " after", fields, entry.after(), after.get(entry.record()));
+      changes++;
+    }
+    final Set<Long> keys = new TreeSet<>(before.keySet());
+    keys.addAll(after.keySet());
+    for (final Long key : keys) {
+      final Map<String, Object> old = before.get(key);
+      final Map<String, Object> now = after.get(key);
+      for (int column = 0; column < fields.size(); column++) {
+        final String field = fields.get(column);
+        final boolean same = old != null && now != null && same(old.get(field), now.get(field));
+        final ChangeLogSlab.Entry entry = entries.get(key);
+        if (!same && (entry == null || old != null && now != null
+            && (entry.changed()[column >>> 6] & 1L << column) == 0)) {
+          throw new IllegalStateException("change log of revision " + slab.revision() + " from " + slab.baseRevision()
+              + ": record " + key + " changed in " + field + " from " + old + " to " + now + ", and the log "
+              + (entry == null
+                  ? "does not hold it"
+                  : "does not mark the cell"));
+        }
+      }
+    }
+  }
+
+  private static void cells(final String place, final List<String> fields, final ChangeLogSlab.Row row,
+      final Map<String, Object> record) {
+    if ((row == null) != (record == null)) {
+      throw new IllegalStateException(place + ": the log has " + (row == null
+          ? "no row"
+          : "a row") + ", the document " + record);
+    }
+    if (row == null) {
+      return;
+    }
+    for (int column = 0; column < fields.size(); column++) {
+      final Object value = record.get(fields.get(column));
+      final boolean number = List.of("tier", "price", "units").contains(fields.get(column));
+      final boolean clean = number
+          ? value instanceof Integer || value instanceof Long
+          : value instanceof String;
+      final boolean right;
+      if (value == null) {
+        right = !row.present(column);
+      } else if (number && value instanceof Number given && whole(given) instanceof Long whole) {
+        // 3.0 may be marked as a number of another kind, and is the number 3 if it is not.
+        right = row.present(column) && row.numbers[column] == whole
+            && (!clean || row.flags[column] == ChangeLogSlab.PRESENT);
+      } else if (clean) {
+        right = row.flags[column] == ChangeLogSlab.PRESENT && (number
+            || value.equals(row.text[column]));
+      } else {
+        // A value that the column cannot hold has to be marked as such.
+        right = row.flags[column] != ChangeLogSlab.PRESENT;
+      }
+      if (!right) {
+        throw new IllegalStateException(place + ": " + fields.get(column) + " is " + value + ", and the log has flags "
+            + row.flags[column] + ", number " + row.numbers[column] + ", text " + row.text[column]);
+      }
+    }
   }
 
   /** Turns single bits of the store and asks the same queries again. */

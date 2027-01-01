@@ -3,6 +3,8 @@
  */
 package io.sirix.losssearch;
 
+import io.sirix.access.trx.node.AfterCommitState;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
@@ -47,15 +49,20 @@ final class Readers {
         final List<Model> models = published.get();
         final int which = random.nextInt(models.size());
         final Model model = models.get(which);
-        if (model.head() < 1) {
+        final Story<?, ?> story = stories.get(which);
+        // A commit that the store makes by itself in the background can be read when it has ended.
+        final int newest = story.plan.after == AfterCommitState.KEEP_OPEN_ASYNC_COMMIT
+            ? Math.min(model.head(), story.session.getMostRecentRevisionNumber())
+            : model.head();
+        if (newest < 1) {
           Thread.onSpinWait();
           continue;
         }
         // Half of the time one of the newest, which the writer is building on.
         final int revision = random.nextBoolean()
-            ? Math.max(1, model.head() - random.nextInt(3))
-            : 1 + random.nextInt(model.head());
-        new Checker<>(stories.get(which).session, model, random.nextLong()).revision(revision);
+            ? Math.max(1, newest - random.nextInt(3))
+            : 1 + random.nextInt(newest);
+        new Checker<>(story.session, model, random.nextLong()).revision(revision);
         readings.incrementAndGet();
       }
     } catch (final Throwable e) {
