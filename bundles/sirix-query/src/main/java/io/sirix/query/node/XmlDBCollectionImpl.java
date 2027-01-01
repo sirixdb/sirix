@@ -4,8 +4,6 @@ import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.jdm.node.AbstractTemporalNode;
 import io.brackit.query.node.AbstractNodeCollection;
-import io.brackit.query.node.parser.CollectionParser;
-import io.brackit.query.node.parser.NodeSubtreeHandler;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.node.stream.ArrayStream;
 import org.jspecify.annotations.Nullable;
@@ -372,7 +370,7 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
   }
 
-  private XmlDBNode writeResource(NodeSubtreeParser parser, final String resourceName, final String commitMessage,
+  private XmlDBNode writeResource(final NodeSubtreeParser parser, final String resourceName, final String commitMessage,
       final Instant commitTimestamp, final boolean bulkImport) {
     final XmlResourceSession resource = database.beginResourceSession(resourceName);
     final XmlNodeTrx wtx;
@@ -386,23 +384,27 @@ public final class XmlDBCollectionImpl extends AbstractNodeCollection<AbstractTe
     }
 
     try {
-      final NodeSubtreeHandler handler =
+      final SubtreeBuilder handler =
           new SubtreeBuilder(this, wtx, InsertPosition.AS_FIRST_CHILD, Collections.emptyList());
 
-      // Make sure the CollectionParser is used.
-      if (!(parser instanceof CollectionParser)) {
-        parser = new CollectionParser(parser);
-      }
-
-      parser.parse(handler);
+      handler.build(parser);
 
       wtx.commit(commitMessage, commitTimestamp);
 
       // Historical caches must use revision-specific readers, never the mutable writer.
       return new XmlDBNode(wtx, this);
     } catch (final Exception e) {
-      wtx.close();
-      closeResourceSession(resource);
+      // A writer with pending changes refuses to close: that would hide this failure and keep it open.
+      try {
+        wtx.rollback();
+      } catch (final RuntimeException rollbackFailure) {
+        e.addSuppressed(rollbackFailure);
+      }
+      try {
+        closeResourceSession(resource); // closes the writer too
+      } catch (final RuntimeException closeFailure) {
+        e.addSuppressed(closeFailure);
+      }
       throw e;
     }
   }

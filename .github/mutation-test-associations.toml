@@ -16,7 +16,7 @@ tests = ["io.sirix.io.CommitTimestampPrecisionConformanceTest", "io.sirix.io.Com
 # QRY-901/902: the script and the session of xn:diff are tested through the function.
 [[association]]
 class = "io.sirix.query.function.xml.diff.XmlDiffScript"
-tests = ["io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest"]
+tests = ["io.sirix.query.function.xml.diff.XmlDiffScriptTest", "io.sirix.query.function.xml.diff.XmlDiffSessionTest", "io.sirix.query.function.xml.diff.XmlDiffScriptPropertyTest"]
 
 [[association]]
 class = "io.sirix.diff.XmlFullDiff"
@@ -157,7 +157,7 @@ tests = ["io.sirix.query.function.sdb.trx.CommitTimestampOutputTest"]
 
 [[association]]
 class = "io.sirix.mcp.ToolHandlers"
-tests = ["io.sirix.mcp.CommitTimestampOutputTest"]
+tests = ["io.sirix.mcp.CommitTimestampOutputTest", "io.sirix.mcp.XmlContentToolTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HistoryHandler"
@@ -187,7 +187,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.function.xml.io.Load"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
 
 [[association]]
 class = "io.sirix.query.function.FreeResourceName"
@@ -204,7 +204,7 @@ tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.Load
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
@@ -247,7 +247,7 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.XMLFun"
-tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest"]
+tests = ["io.sirix.query.function.xml.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.xml.temporal.XmlTemporalFunctionsTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
 
 # FMT-305: the level split, the NAME key bound and the exact re-check are behaviour-tested from the
 # names and the geometry that reach them, so none of these tests carries the name of the class it
@@ -510,7 +510,7 @@ tests = ["io.sirix.query.function.jn.io.StoreLoadSignatureTest"]
 
 [[association]]
 class = "io.sirix.query.function.xml.io.Store"
-tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest"]
+tests = ["io.sirix.query.function.xml.io.StoreLoadSignatureTest", "io.sirix.query.function.RetiredStoreFlagTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
 
 [[association]]
 class = "io.sirix.query.json.BasicJsonDBStore"
@@ -636,7 +636,7 @@ tests = ["io.sirix.node.json.NumberNodeTest", "io.sirix.node.json.NumberNodePrim
 
 [[association]]
 class = "io.sirix.diff.AbstractDiff"
-tests = ["io.sirix.diff.XmlDiffHashEquivalenceTest", "io.sirix.diff.StructuralDiffTest", "io.sirix.diff.FullDiffTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest", "io.sirix.service.json.BasicJsonDiffSubtreeSelectionTest", "io.sirix.diff.JsonDiffReplayPropertyTest", "io.sirix.diff.JsonDiffChangedSiblingTest"]
+tests = ["io.sirix.diff.XmlDiffHashEquivalenceTest", "io.sirix.diff.StructuralDiffTest", "io.sirix.diff.FullDiffTest", "io.sirix.service.json.serialize.CoreDiffReadFlatWorkTest", "io.sirix.service.json.BasicJsonDiffTest", "io.sirix.service.json.JsonDiffEdgeCaseTest", "io.sirix.diff.JsonDiffHashEquivalenceTest", "io.sirix.diff.JsonDiffSerializerArrayPositionTest", "io.sirix.diff.JsonDiffSerializerStaleTupleRegressionTest", "io.sirix.diff.JsonDiffIngestPositionsTest", "io.sirix.diff.DiffFactoryHashKindTest", "io.sirix.budget.BasicJsonDiffWorkBudgetTest", "io.sirix.service.json.BasicJsonDiffSubtreeSelectionTest", "io.sirix.diff.JsonDiffReplayPropertyTest", "io.sirix.diff.JsonDiffChangedSiblingTest", "io.sirix.diff.XmlTopLevelNodeDiffTest"]
 
 [[association]]
 class = "io.sirix.diff.DiffFactory"
@@ -739,7 +739,7 @@ tests = ["io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.XmlRolli
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
-tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.XmlImportFailureRollbackTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.access.node.xml.XmlSubtreeCopyTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.OverallTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.AttributeAndNamespaceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.XmlHashedDiffReorderTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest", "io.sirix.budget.XmlHashRefreshWorkBudgetTest", "io.sirix.access.trx.node.MoveHashFullRehashPropertyTest", "io.sirix.access.trx.node.xml.XmlSiblingRevisionTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest", "io.sirix.access.trx.node.RefusedMoveTest", "io.sirix.access.trx.node.xml.XmlMoveDeweyIdTest"]
+tests = ["io.sirix.access.node.xml.XmlRootElementOfAnImportTest", "io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.access.trx.node.NegativeDescendantCountRefusalTest", "io.sirix.access.trx.node.RemovalFailureRollbackTest", "io.sirix.access.trx.node.XmlImportFailureRollbackTest", "io.sirix.access.trx.node.xml.XmlAutoCommitMoveAndImportTest", "io.sirix.access.node.xml.XmlSubtreeCopyTest", "io.sirix.access.node.xml.UpdateTest", "io.sirix.access.node.xml.HashTest", "io.sirix.access.node.xml.OverallTest", "io.sirix.access.node.xml.PICommentTest", "io.sirix.access.node.xml.AttributeAndNamespaceTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest", "io.sirix.access.trx.node.MoveAndCopyPositionCountTest", "io.sirix.access.trx.node.CountsAfterRefusedOperationTest", "io.sirix.access.trx.node.AbstractNodeTrxImplTest", "io.sirix.diff.HashedDiffEditSequenceTest", "io.sirix.diff.XmlHashedDiffReorderTest", "io.sirix.diff.XmlHashedDiffSubtreeAggregateTest", "io.sirix.budget.XmlHashRefreshWorkBudgetTest", "io.sirix.access.trx.node.MoveHashFullRehashPropertyTest", "io.sirix.access.trx.node.xml.XmlSiblingRevisionTest", "io.sirix.access.trx.node.xml.XmlConditionalWriteConformanceTest", "io.sirix.access.trx.node.RefusedMoveTest", "io.sirix.access.trx.node.xml.XmlMoveDeweyIdTest", "io.sirix.service.xml.content.XmlLoadContentTest", "io.sirix.service.xml.content.XmlWhitespaceOnlyTextOptionTest", "io.sirix.access.node.xml.XmlSingleRootElementTest", "io.sirix.access.node.xml.XmlRemoveCursorTest", "io.sirix.access.node.xml.XmlReplacementTest", "io.sirix.access.node.xml.XmlJoinedTextIndexTest", "io.sirix.property.XmlTopLevelHistoryPropertyTest"]
 
 [[association]]
 class = "io.sirix.api.NodeReadOnlyTrx"
@@ -759,7 +759,7 @@ tests = ["io.sirix.cli.commands.HashKindCommandTest", "io.sirix.cli.commands.Des
 
 [[association]]
 class = "io.sirix.cli.parser.CliArgType"
-tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
+tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest", "io.sirix.cli.commands.XmlContentCommandTest"]
 
 [[association]]
 class = "io.sirix.index.path.summary.PathNode"
@@ -851,7 +851,7 @@ tests = ["io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.query.node.BasicXmlDBStore"
-tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StoreHandleLifecycleTest", "io.sirix.query.ShellCommandLineTest", "io.sirix.query.function.ServerFileAccessTest"]
+tests = ["io.sirix.query.HashDefaultOffStoreTest", "io.sirix.query.node.XmlDBCollectionCreationAuthorizationTest", "io.sirix.query.StoreDescendantCountOptionsConformanceTest", "io.sirix.query.node.XmlStoreBuilderDescendantCountsTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StoreHandleLifecycleTest", "io.sirix.query.ShellCommandLineTest", "io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.function.ServerFileAccessTest"]
 
 [[association]]
 class = "io.sirix.query.node.XmlStoreOptions"
@@ -875,7 +875,7 @@ tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cl
 
 [[association]]
 class = "io.sirix.cli.parser.CreateSubcommand"
-tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
+tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest", "io.sirix.cli.commands.XmlContentCommandTest"]
 
 # CONF-111 / JAPI-113: spec-derived parsing, persisted hashes and creation authorization.
 [[association]]
@@ -1176,7 +1176,7 @@ tests = ["io.sirix.format.SingleFormConformanceTest"]
 # read that does not end keeps.
 [[association]]
 class = "io.sirix.query.Main"
-tests = ["io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StalledTaskReleaseTest", "io.sirix.query.ShellCommandLineTest"]
+tests = ["io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StalledTaskReleaseTest", "io.sirix.query.ShellCommandLineTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
 
 [[association]]
 class = "io.sirix.access.ReadTransactionScope"
@@ -1356,12 +1356,28 @@ class = "io.sirix.access.ValidTimeConfig"
 tests = ["io.sirix.access.XmlValidTimePathTest"]
 
 [[association]]
+class = "io.sirix.service.xml.shredder.AbstractShredder"
+tests = ["io.sirix.access.node.xml.XmlSingleRootElementTest", "io.sirix.access.node.xml.XmlReplacementTest", "io.sirix.access.trx.node.SubtreeImportPositionCountTest"]
+
+[[association]]
+class = "io.sirix.query.node.XmlDBNode"
+tests = ["io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest"]
+
+[[association]]
+class = "io.sirix.query.node.SubtreeBuilder"
+tests = ["io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest"]
+
+[[association]]
+class = "io.sirix.axis.visitor.ModificationVisitor"
+tests = ["io.sirix.axis.visitor.ModificationVisitorTest"]
+
+[[association]]
 class = "io.sirix.rest.crud.Revisions"
 tests = ["io.sirix.rest.crud.RestMethodParityTest", "io.sirix.rest.crud.HeadGetSelectionProperty", "io.sirix.rest.crud.ConditionalWriteTokenTest", "io.sirix.rest.crud.ReadNodeIdValidationTest", "io.sirix.rest.crud.ReadAnswerParityTest"]
 
 [[association]]
 class = "io.sirix.cli.commands.XmlCreate"
-tests = ["io.sirix.cli.commands.CreateCommitTest"]
+tests = ["io.sirix.cli.commands.CreateCommitTest", "io.sirix.cli.commands.XmlContentCommandTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.HeadHandler"
@@ -1389,7 +1405,7 @@ tests = ["io.sirix.rest.crud.ReadAnswerParityTest", "io.sirix.rest.crud.RestMeth
 
 [[association]]
 class = "io.sirix.cli.commands.Update"
-tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.UpdateTest"]
+tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.UpdateTest", "io.sirix.cli.commands.XmlContentCommandTest"]
 
 [[association]]
 class = "io.sirix.cli.commands.XmlInsertionMode"
@@ -1398,6 +1414,19 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
 tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.ServerFileAccessTest"]
+
+# JAPI-318, JAPI-319: the ways an XML document goes in and out are tested through the caller's API.
+[[association]]
+class = "io.sirix.query.function.xml.io.XmlStoreArguments"
+tests = ["io.sirix.query.function.xml.io.XmlQueryContentTest", "io.sirix.query.function.xml.io.XmlStoreOptionsTest"]
+
+[[association]]
+class = "io.sirix.mcp.SirixMcpServer"
+tests = ["io.sirix.mcp.XmlContentToolTest"]
+
+[[association]]
+class = "io.sirix.cli.parser.UpdateSubCommand"
+tests = ["io.sirix.cli.commands.XmlContentCommandTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
@@ -1412,12 +1441,17 @@ tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
 # REST-226: what an import stages for itself is exempt, and nothing else is.
 [[association]]
 class = "io.sirix.access.PrivateStagingDatabase"
-tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.diff.importing.ImportStagingRemovalTest"]
 
 # REST-226: an import asks for the right on its target before it stages anything.
 [[association]]
 class = "io.sirix.diff.service.JsonFMSEImport"
-tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest"]
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.diff.importing.ImportStagingRemovalTest"]
+
+# REST-226: an import asks for the right on its target before it stages anything.
+[[association]]
+class = "io.sirix.diff.service.FMSEImport"
+tests = ["io.sirix.access.ResourceAccessScopeWriteBoundaryTest", "io.sirix.diff.importing.ImportStagingRemovalTest"]
 
 # REST-226: an import asks for the right on its target before it stages anything.
 [[association]]

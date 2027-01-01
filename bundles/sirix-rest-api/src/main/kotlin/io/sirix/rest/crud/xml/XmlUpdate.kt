@@ -5,7 +5,9 @@ import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.xml.XmlNodeTrx
+import io.sirix.rest.crud.AbstractCreateHandler.Companion.dropsWhitespaceOnlyText
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
 import io.sirix.rest.crud.beginSessionOrNotFound
@@ -13,6 +15,7 @@ import io.sirix.rest.crud.openDatabaseOrNotFound
 import io.sirix.rest.crud.checkWritePrecondition
 import io.sirix.service.xml.serialize.XmlSerializer
 import io.sirix.service.xml.shredder.XmlShredder
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Path
 import java.time.Instant
@@ -64,7 +67,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
 
     override suspend fun update(
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
-        resFileToStore: String, ctx: RoutingContext
+        document: Buffer, ctx: RoutingContext
     ) {
         val vertxContext = ctx.vertx().orCreateContext
 
@@ -82,6 +85,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                 manager.use {
                     val commitMessage = ctx.queryParam("commitMessage").getOrNull(0)
                     val commitTimestamp = getCommitTimestamp(ctx, manager.resourceConfig)
+                    val dropWhitespaceOnlyText = dropsWhitespaceOnlyText(ctx)
 
                     // An unknown insertion mode is refused before the writer is admitted; none at
                     // all replaces the addressed node.
@@ -91,8 +95,7 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         XmlInsertionMode.getInsertionModeByName(insertionMode)
                     }
                     val wtx = manager.beginNodeTrx()
-                    // The head this writer published: it appends at the head, so once it has
-                    // committed, the revision it is based on is the one it published.
+                    // The head this writer published.
                     var revision = -1
                     val maxNodeKey = wtx.use {
                         // REST-204: after writer admission, before any mutation. A supplied
@@ -101,20 +104,24 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
                         checkWritePrecondition(ctx.request(), wtx, writeTarget(wtx, nodeId, mode.name))
                         moveToTarget(wtx, nodeId)
 
-                        val xmlReader = XmlShredder.createStringReader(resFileToStore)
+                        // The document itself says how its bytes are decoded (JAPI-318).
+                        val content = XmlShredder.createStreamReader(ByteArrayInputStream(document.bytes))
+                        val xmlReader =
+                            if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
 
                         mode.insert(wtx, xmlReader, commitMessage, commitTimestamp)
 
-                        revision = wtx.revisionNumber - 1
-                        wtx.maxNodeKey
+                        val maxNodeKey = wtx.maxNodeKey
+                        // TXN-307: the insertion is committed, so a close that fails does not fail the request.
+                        revision = CommittedWriter.close(wtx)
+                        maxNodeKey
                     }
 
                     if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {
                         val out = ByteArrayOutputStream()
                         val serializerBuilder = XmlSerializer.XmlSerializerBuilder(manager, out, revision)
 
-                        val serializer =
-                            serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+                        val serializer = serializerBuilder.buildAnswer(ctx)
 
                         // The serializer reads the revision this update published.
                         body = XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, intArrayOf(revision))

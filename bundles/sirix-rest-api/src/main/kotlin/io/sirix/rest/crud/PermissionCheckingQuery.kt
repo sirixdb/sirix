@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.query.SirixStringSerializer
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.oauth2.OAuth2Auth
@@ -16,7 +17,6 @@ import io.brackit.query.jdm.Sequence
 import io.brackit.query.module.Module
 import io.brackit.query.operator.TupleImpl
 import io.brackit.query.util.serialize.Serializer
-import io.brackit.query.util.serialize.StringSerializer
 import java.io.PrintStream
 import java.io.PrintWriter
 
@@ -102,7 +102,7 @@ class PermissionCheckingQuery {
 
     fun serialize(ctx: QueryContext, out: PrintWriter) {
         val result: Sequence? = run(ctx, true)
-        StringSerializer(out).use { serializer ->
+        SirixStringSerializer(out).use { serializer ->
             serializer.isFormat = isPrettyPrint
             serializer.use {
                 serializer.serialize(result)

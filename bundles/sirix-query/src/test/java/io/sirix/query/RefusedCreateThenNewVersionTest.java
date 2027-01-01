@@ -158,7 +158,7 @@ final class RefusedCreateThenNewVersionTest {
 
   private List<Path> stagedDocuments() throws IOException {
     try (Stream<Path> children = Files.list(directory.resolve("shop"))) {
-      return children.filter(child -> child.getFileName().toString().startsWith(".sirix-json-import-")).toList();
+      return children.filter(child -> child.getFileName().toString().startsWith(".sirix-import-")).toList();
     }
   }
 

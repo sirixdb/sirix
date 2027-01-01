@@ -1139,7 +1139,7 @@ allocation budgets: the dictionary read view, the HOT bound seek, the name-index
 recheck and the page envelope, with blocking compilation (`-Xbatch`) so warmup completes before
 their bounds are measured on slower ARM runners.
 
-The paired HOT sibling-read and unchanged-put budgets run in `zeroAllocationBudgetTest` instead:
+The XML load budget and the paired HOT sibling-read and unchanged-put budgets run in `zeroAllocationBudgetTest` instead:
 their exact arm equality must exclude one-off top-tier compile-request allocations as well as mocks.
 
 The exact-zero allocation budgets of [CONV-306](../spec/CONV-conventions.md#conv-306--exact-zero-allocation-budgets)

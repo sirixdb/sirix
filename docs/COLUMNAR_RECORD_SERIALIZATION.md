@@ -24,14 +24,16 @@ including `Long.MIN_VALUE`, and preserves Brackit's field order and JSON escapin
 computed `ArrayObject` records whose field values have exactly the classes `Int32`, `Int64`, `Str`,
 `Bool`, or `Null`, or are absent (`null`). This covers grouped row answers such as SH1 Q8 without
 changing their query routes.
-`SirixStringSerializer` delegates other values and pretty printing to Brackit's serializer.
+`SirixStringSerializer` writes XML nodes through `XmlNodePrinter` under the
+[XML output contract](../spec/JAPI-java-api.md#japi-319--writing-out-an-xml-document-keeps-its-content).
+It delegates other values and their pretty printing to Brackit's serializer.
 REST computed records remain compact, including when `JsonDBSerializer`'s pretty-print flag is
 enabled; that flag applies to database-backed items. REST fallback records use a character writer
 so the fallback does not add an encoding round trip.
 
-When an unsupported item follows batched records, the adapter drains the buffer and delegates
-the remaining suffix to one Brackit call. The original iterator is consumed and closed once,
-and fallback printer allocations and flushes stay constant regardless of the suffix length.
+When an unsupported item follows batched records, the adapter drains the buffer, writes XML nodes
+through `XmlNodePrinter`, and delegates each intervening run of other items to Brackit.
+The original iterator is consumed and closed once.
 
 Any route producing columns can use the public column factories or `ColumnarRecordSequence.Builder`.
 Factory and constructor arrays are copied. A row selection may reorder, repeat, or select a subset
