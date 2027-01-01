@@ -38,7 +38,7 @@ final class ScanReadExpr implements Expr {
     }
     // An aggregate function is annotated on its argument.
     Object source = node.getProperty("VECTORIZED_SOURCE_REF");
-    if (source == null && node.getChildCount() > 0) {
+    if (source == null && node.getChildCount() != 0) {
       source = node.getChild(0).getProperty("VECTORIZED_SOURCE_REF");
     }
     return source instanceof SourceRef reference
@@ -58,13 +58,14 @@ final class ScanReadExpr implements Expr {
     return ExprUtil.asItem(evaluate(context, tuple));
   }
 
+  /** A scan changes nothing, and it answers something. */
   @Override
   public boolean isUpdating() {
-    return scan.isUpdating();
+    return false;
   }
 
   @Override
   public boolean isVacuous() {
-    return scan.isVacuous();
+    return false;
   }
 }

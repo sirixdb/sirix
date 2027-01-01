@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -174,6 +175,7 @@ final class StaleUpdateTest {
       "sdb:commit($d.o)"})
   void aChangeOfTheNewestJsonRevisionIsRefusedOnceAnotherCallerHasCommitted(final String change) {
     assertConflict("let $d := " + JSON_DOC + " return " + change, "j", "r");
+    assertTrue(json.lookup("j").getDatabase().beginResourceSession("r").getNodeTrx().isEmpty(), "a writer is left");
     assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
     assertEquals(2, newest("jn:doc('j','r')"));
     assertWriterReleased("jn:doc('j','r')");
@@ -199,6 +201,7 @@ final class StaleUpdateTest {
       "sdb:commit($d)"})
   void aChangeOfTheNewestXmlRevisionIsRefusedOnceAnotherCallerHasCommitted(final String change) {
     assertConflict("let $d := " + XML_DOC + " return " + change, "x", "r");
+    assertTrue(xml.lookup("x").getDatabase().beginResourceSession("r").getNodeTrx().isEmpty(), "a writer is left");
     assertEquals("<r><foreign/><a k=\"v\">text</a><b/></r>", serialized("xn:doc('x','r')"));
     assertEquals(2, newest("xn:doc('x','r')"));
     assertWriterReleased("xn:doc('x','r')");
@@ -417,11 +420,37 @@ final class StaleUpdateTest {
   @ParameterizedTest
   @ValueSource(strings = {
       "count(for $i in jn:doc('p','rows')[] where $i.n eq 1 return $i)",
+      "string-join(for $i in jn:doc('p','rows')[] where $i.n eq 1 return string($i.n), ',')",
       "sum(for $i in jn:doc('p','rows')[] return $i.n)",
+      "sum(for $i in jn:doc('p','rows')[] return $i.n) + 1",
+      "count(for $i in jn:doc('p','rows')[] where $i.n gt 0 return $i)",
+      "string-join(for $i in jn:doc('p','rows')[] order by $i.n descending return string($i.n), ',')",
+      "sum(for $i in jn:doc('p','rows')[] let $k := $i.n group by $k return count($i))",
       "count(jn:valid-at('p','rows',xs:dateTime('2020-06-01T00:00:00Z')))"})
   void aValueAnIndexOrAScanAnsweredIsAsOldAsItsRevision(final String value) {
     createRows();
     run("let $d := jn:doc('p','rows') let $i := jn:create-cas-index($d,'xs:integer','/[]/n') return sdb:commit($d)");
+    reopenStores();
+    assertConflict("let $v := " + value + ", $f := t:commit('p/rows') return insert json $v into jn:doc('p','rows')",
+        "p", "rows");
+    assertEquals("2", serialized("count(jn:doc('p','rows')[])"));
+  }
+
+  /** As above, for the rows, the groups and the values a projection answers without the documents. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "sum(for $i in jn:doc('p','rows')[] return $i.n)",
+      "count(for $i in jn:doc('p','rows')[] where $i.n gt 0 return $i)",
+      "string-join(for $i in jn:doc('p','rows')[] where $i.n gt 0 return string($i.n), ',')",
+      "sum(for $i in jn:doc('p','rows')[] where $i.n gt 0 return $i.n)",
+      "string-join(for $i in jn:doc('p','rows')[] where $i.n gt 0 order by $i.n descending return string($i.n), ',')",
+      "count(for $i in jn:doc('p','rows')[] where $i.n gt 0 order by $i.n return $i)",
+      "string-join(for $i in jn:doc('p','rows')[] let $k := $i.n group by $k "
+          + "return string(sum($i.n)), ',')"})
+  void aValueAProjectionAnsweredIsAsOldAsItsRevision(final String value) {
+    createRows();
+    run("let $d := jn:doc('p','rows') let $i := jn:create-projection-index($d,'/[]',('/[]/n'),('long')) "
+        + "return sdb:commit($d)");
     reopenStores();
     assertConflict("let $v := " + value + ", $f := t:commit('p/rows') return insert json $v into jn:doc('p','rows')",
         "p", "rows");
@@ -466,6 +495,10 @@ final class StaleUpdateTest {
   @ValueSource(strings = {
       "let $v := jn:doc('j','r').o.a let $c := sdb:commit(jn:doc('j','r')) "
           + "return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := string(xn:doc('x','r')/r/a) "
+          + "let $e := bit:eval(\"insert nodes <own/> as last into xn:doc('x','r')/r\") "
+          + "return (replace value of node xn:doc('x','r')/r/a with $v, "
+          + "replace json value of jn:doc('j','r').o.a with 2)",
       "let $v := jn:doc('j','r').o.a let $e := bit:eval(\"replace json value of jn:doc('j','r').o.a with 1\") "
           + "return replace json value of jn:doc('j','r').o.a with $v + 1",
       "let $v := t:after(jn:doc('j','r',1)).o.a return replace json value of jn:doc('j','r').o.a with $v + 1",
@@ -490,6 +523,94 @@ final class StaleUpdateTest {
     assertEquals("{\"o\":{\"a\":5,\"b\":2},\"arr\":[1,2,3],\"foreign\":7}", serialized("jn:doc('j','r')"));
   }
 
+  /** What a query reads once more is not forgotten, and what it read before its own commit neither. */
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "let $o := jn:doc('j','r').o.a, $v := jn:doc('p','rows')[0].n, $f := t:commit('p/rows') "
+          + "return insert json $v into jn:doc('p','rows')",
+      "let $n := jn:doc('j','r').o.a, $f := t:commit('j/r'), $m := jn:doc('j','r').o.a "
+          + "return insert json {'sum':$n + $m} into jn:doc('j','r')",
+      "let $v := jn:doc('j','r').o.a let $e := bit:eval(\"insert json {'own':1} into jn:doc('j','r')\"), "
+          + "$f := t:commit('j/r') return replace json value of jn:doc('j','r').o.a with $v + 1",
+      "let $v := string(xn:doc('x','r')/r/a) "
+          + "let $e := bit:eval(\"insert nodes <own/> as last into xn:doc('x','r')/r\"), $f := t:commit('x/r') "
+          + "return replace value of node xn:doc('x','r')/r/a with $v"})
+  void whatWasReadStaysReadUntilTheEndOfTheQuery(final String query) {
+    createRows();
+    final QueryException failure = assertThrows(QueryException.class, () -> run(query));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+  }
+
+  /** The older of two revisions counts, also if it is read last. */
+  @Test
+  void anOlderBoundItemReadAfterTheNewestRevisionIsRefused() {
+    final JsonDBItem item = json.lookup("j").getDocument("r");
+    foreignJson();
+    final QueryException failure = assertThrows(QueryException.class, () -> runWith(item,
+        "let $n := jn:doc('j','r').o.a let $v := $$.o.a return insert json {'sum':$n + $v} into jn:doc('j','r')"));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+  }
+
+  /** What the query wrote itself is not something it has read. */
+  @Test
+  void aChangeOfANamedRevisionDoesNotCountAsRead() {
+    run("let $e := bit:eval(\"let $i := jn:create-name-index(jn:doc('j','r',1),'a') "
+        + "return insert json {'own':1} into jn:doc('j','r',1)\"), $f := t:commit('j/r') "
+        + "return insert json {'new':1} into jn:doc('j','r')");
+    assertEquals("{\"o\":{\"a\":1,\"b\":2},\"arr\":[1,2,3],\"own\":1,\"foreign\":7,\"new\":1}", serialized("jn:doc('j','r')"));
+  }
+
+  /** The rows of a sorted scan are items of the revision the query named. */
+  @Test
+  void aRowOfAScanStartsFromTheNamedRevision() {
+    createRows();
+    run("t:after(jn:doc('p','rows'))");
+    run("for $i in jn:doc('p','rows',1)[] where $i.n ge 1 order by $i.n return replace json value of $i.n with 5");
+    assertEquals("1", serialized("count(jn:doc('p','rows')[])"));
+    assertEquals("5", serialized("jn:doc('p','rows')[0].n"));
+    final QueryException failure = assertThrows(QueryException.class, () -> run("for $i in t:after(jn:doc('p','rows'))[] "
+        + "where $i.n ge 1 order by $i.n return replace json value of $i.n with 6"));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+  }
+
+  /** An index answers items of the revision the query named. */
+  @Test
+  void anItemAnIndexFoundStartsFromTheNamedRevision() {
+    createRows();
+    run("let $d := jn:doc('p','rows') let $i := jn:create-cas-index($d,'xs:integer','/[]/n') return sdb:commit($d)");
+    reopenStores();
+    run("t:after(jn:doc('p','rows'))");
+    run("for $i in jn:doc('p','rows',2)[] where $i.n eq 1 return replace json value of $i.n with 5");
+    assertEquals("1", serialized("count(jn:doc('p','rows')[])"));
+    assertEquals("5", serialized("jn:doc('p','rows')[0].n"));
+    final QueryException failure = assertThrows(QueryException.class, () -> run("for $i in jn:doc('p','rows')[] "
+        + "where $i.n eq 5 return replace json value of t:after($i).n with 6"));
+    assertEquals("SIRIXDBF0008", failure.getCode().getLocalName());
+  }
+
+  /** A scan of an item the caller bound reads at the revision of the item, named or not. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aScanOfABoundItemHasTheOriginOfTheItem(final boolean named) {
+    createRows();
+    final JsonDBItem rows = named
+        ? json.lookup("p").getDocument("rows", 1)
+        : json.lookup("p").getDocument("rows");
+    run("t:after(jn:doc('p','rows'))");
+    for (final String scan : List.of("sum(for $i in $d[] return $i.n)", "count(for $i in $d[] where $i.n eq 1 return $i)",
+        "(for $i in $d[] where $i.n eq 1 order by $i.n return $i.n)")) {
+      final String query = "declare variable $d external; let $v := " + scan
+          + " return insert json $v into jn:doc('p','rows')";
+      if (named) {
+        evaluate(CommitStrategy.AUTO, query, context -> context.bind(new QNm("d"), rows));
+      } else {
+        final QueryException failure = assertThrows(QueryException.class,
+            () -> evaluate(CommitStrategy.AUTO, query, context -> context.bind(new QNm("d"), rows)), scan);
+        assertEquals("SIRIXDBF0008", failure.getCode().getLocalName(), scan);
+      }
+    }
+  }
+
   private void foreignJson() {
     run("t:after(jn:doc('j','r'))");
   }
@@ -506,6 +627,11 @@ final class StaleUpdateTest {
     final int evaluated = newest((database.equals("x") ? "xn" : "jn") + ":doc('" + database + "','" + resource + "')");
     final QueryException failure = assertThrows(QueryException.class, () -> run(query));
     assertEquals("sdb:SIRIXDBF0008", failure.getCode().getPrefix() + ":" + failure.getCode().getLocalName());
+    final RevisionConflictException conflict = assertInstanceOf(RevisionConflictException.class, failure);
+    assertEquals(database, conflict.databaseName());
+    assertEquals(resource, conflict.resourceName());
+    assertEquals(evaluated, conflict.revision());
+    assertEquals(evaluated + 1, conflict.newestRevision());
     for (final String part : new String[] {database, resource, "revision " + evaluated, "revision " + (evaluated + 1)}) {
       assertTrue(failure.getMessage().contains(part), failure.getMessage());
     }

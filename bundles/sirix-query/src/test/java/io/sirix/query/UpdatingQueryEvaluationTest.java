@@ -1,6 +1,11 @@
 package io.sirix.query;
 
 import io.brackit.query.Query;
+import io.brackit.query.module.Variables;
+import io.brackit.query.module.Module;
+import io.brackit.query.jdm.Expr;
+import io.brackit.query.atomic.Str;
+import io.brackit.query.QueryException;
 import io.brackit.query.QueryContext;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
@@ -18,6 +23,9 @@ import io.brackit.query.module.StaticContext;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.compiler.EvaluatedOnceModule;
+import io.sirix.query.compiler.optimizer.stats.Histogram;
+import io.sirix.query.compiler.optimizer.stats.StatisticsCatalog;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -34,10 +42,18 @@ import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** QRY-813: an updating query is evaluated once. {@code o:tick()} counts how often it is called. */
 @Verifies("QRY-813")
@@ -153,6 +169,70 @@ final class UpdatingQueryEvaluationTest {
       assertEquals(2, session.getMostRecentRevisionNumber());
       assertEquals(1, session.getRtxIndexController(2).getIndexes().getIndexDefs().size());
     }
+  }
+
+  /** Estimates that describe the content before the change must not steer a later query. */
+  @ParameterizedTest
+  @ValueSource(strings = {"insert json 5 into jn:doc('j','r')", "insert node <n/> into xn:doc('x','r')/r"})
+  void aSavedChangeDropsTheStatisticsOfItsResource(final String query) {
+    final StatisticsCatalog catalog = StatisticsCatalog.getInstance();
+    final String database = query.contains("json")
+        ? "j"
+        : "x";
+    final Histogram values = new Histogram.Builder(1).addValue(1).build();
+    catalog.put(database, "r", "a", values);
+    catalog.put(database, "other", "a", values);
+    try {
+      serialized(query);
+      assertNull(catalog.get(database, "r", "a"));
+      assertSame(values, catalog.get(database, "other", "a"));
+    } finally {
+      catalog.invalidateDatabase(database);
+    }
+  }
+
+  /** A scan answers something, so it is no part of an updating expression. */
+  @Test
+  void aScanBesideAnUpdateIsRefused() {
+    final QueryException failure = assertThrows(QueryException.class, () -> serialized(
+        "(insert json 5 into jn:doc('j','r'), sum(for $i in jn:doc('j','r')[] return $i.a))"));
+    assertEquals("XUST0001", failure.getCode().getLocalName());
+    assertEquals("[{\"a\":1},2]", serialized("jn:doc('j','r')"));
+  }
+
+  /** Only the evaluation of the body differs from the query as it was compiled. */
+  @Test
+  void theRestOfTheQueryIsAsItWasCompiled() {
+    final Module compiled = mock(Module.class);
+    final Expr body = mock(Expr.class);
+    final QNm option = new QNm("option");
+    when(compiled.getBody()).thenReturn(body);
+    assertSame(compiled, EvaluatedOnceModule.of(compiled));
+    when(body.isUpdating()).thenReturn(true);
+    when(compiled.getTargetNS()).thenReturn("urn:target");
+    when(compiled.getImportedModules()).thenReturn(List.of(compiled));
+    when(compiled.getOptions()).thenReturn(Map.of(option, new Str("set")));
+    when(compiled.getStaticContext()).thenReturn(mock(StaticContext.class));
+    when(compiled.getVariables()).thenReturn(mock(Variables.class));
+    final Module module = EvaluatedOnceModule.of(compiled);
+    assertEquals("urn:target", module.getTargetNS());
+    assertEquals(compiled.getImportedModules(), module.getImportedModules());
+    assertEquals(compiled.getOptions(), module.getOptions());
+    assertSame(compiled.getStaticContext(), module.getStaticContext());
+    assertSame(compiled.getVariables(), module.getVariables());
+    module.importModule(compiled);
+    verify(compiled).importModule(compiled);
+    module.addOption(option, new Str("new"));
+    verify(compiled).addOption(option, new Str("new"));
+
+    final Item answer = new Int32(5);
+    when(body.evaluate(context, null)).thenReturn(answer);
+    assertTrue(module.getBody().isUpdating());
+    assertFalse(module.getBody().isVacuous());
+    assertSame(answer, module.getBody().evaluate(context, null));
+    assertSame(answer, module.getBody().evaluateToItem(context, null));
+    when(body.isVacuous()).thenReturn(true);
+    assertTrue(module.getBody().isVacuous());
   }
 
   @Test

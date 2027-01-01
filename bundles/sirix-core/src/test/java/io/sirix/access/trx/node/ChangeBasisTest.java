@@ -185,6 +185,22 @@ final class ChangeBasisTest {
     }
   }
 
+  /** A revision the writer has committed on the way is its own, whoever reads it. */
+  @Test
+  void anAutomaticallyCommittedRevisionIsContinued() {
+    try (final JsonNodeTrx writer = session.beginNodeTrx(2)) {
+      for (int i = 0; i < 5; i++) {
+        change(writer);
+      }
+      final int committed = session.getMostRecentRevisionNumber();
+      assertTrue(committed > 3, "nothing was committed automatically");
+      assertBasis(CONTINUES, writer, committed, NOT_REQUESTED);
+      assertBasis(CONTINUES, writer, 3, NOT_REQUESTED);
+      assertBasis(OVERTAKEN, writer, 2, NOT_REQUESTED);
+      writer.commit();
+    }
+  }
+
   @Test
   void aTimedCommitKeepsTheStart() throws InterruptedException {
     try (final JsonNodeTrx writer = session.beginNodeTrx(20, TimeUnit.MILLISECONDS, AfterCommitState.KEEP_OPEN)) {

@@ -1281,7 +1281,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [133]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "9023a301ff439f13081bf8a80757d7fbbb2d3fe9"
 justification = """Document counts. discard() empties what an open count bracket collected and closes the bracket. A
 bracket is open or non-empty only between an operation's begin and end, on the writer's thread.
 Every insert, copy, move, replacement and import ends its bracket in a finally block, so it is
@@ -1305,7 +1305,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
 indexes = [138]
 description = "removed call to io/sirix/access/trx/node/DescendantCountMaintenance::discard"
 kind = "equivalent"
-checked_at = "363b2c17cc1d0353154a075293d8899522686316"
+checked_at = "9023a301ff439f13081bf8a80757d7fbbb2d3fe9"
 justification = """Path-summary counts, the second maintenance of the transaction; its bracket opens and closes with
 the document one in beginCountedOperation and endCountedOperation, and the path-summary writer's
 own brackets end in finally blocks. The argument is that of the document counts: every operation

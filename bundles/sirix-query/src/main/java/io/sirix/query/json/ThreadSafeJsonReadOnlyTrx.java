@@ -48,10 +48,11 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
   private JsonNodeReadOnlyTrx ownerTrx;
   private final long ownerThreadId;
   private final DetachedCursorProvider detachedCursorProvider;
+  /** Set before the first item is published, like the owner; it outlives the owner (QRY-811). */
+  private boolean revisionRequested;
   /** Published together with the cleared owner by the volatile {@link #ownerDetached} write. */
   private JsonResourceSession detachedResourceSession;
   private int detachedRevision;
-  private boolean detachedRevisionRequested;
   private int detachedId;
   private volatile boolean ownerDetached;
   private volatile boolean closed;
@@ -67,6 +68,7 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
     this.ownerTrx = Objects.requireNonNull(ownerTrx, "ownerTrx must not be null");
     this.ownerThreadId = Thread.currentThread().threadId();
     detachedCursorProvider = provider;
+    revisionRequested = ownerTrx.isRevisionRequested();
   }
 
   @Override
@@ -129,24 +131,13 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
 
   @Override
   public boolean isRevisionRequested() {
-    if (!ownerDetached) {
-      final JsonNodeReadOnlyTrx owner = ownerTrx;
-      if (owner != null) {
-        return owner.isRevisionRequested();
-      }
-      awaitDetachPublication();
-    }
-    return detachedRevisionRequested;
+    return revisionRequested;
   }
 
-  /** A cursor shared with other items is never marked: call this before {@link #detachOwner()}. */
+  /** Marks this proxy only: the cursors behind it may be shared with other items. */
   @Override
   public void markRevisionRequested() {
-    final JsonNodeReadOnlyTrx owner = ownerTrx;
-    if (owner == null) {
-      throw new IllegalStateException("The cursor of this proxy is shared already");
-    }
-    owner.markRevisionRequested();
+    revisionRequested = true;
   }
 
   @Override
@@ -290,7 +281,6 @@ public final class ThreadSafeJsonReadOnlyTrx implements ForwardingJsonNodeReadOn
   private void captureDetachedMetadata(final JsonNodeReadOnlyTrx owner) {
     detachedResourceSession = owner.getResourceSession();
     detachedRevision = owner.getRevisionNumber();
-    detachedRevisionRequested = owner.isRevisionRequested();
     detachedId = owner.getId();
   }
 

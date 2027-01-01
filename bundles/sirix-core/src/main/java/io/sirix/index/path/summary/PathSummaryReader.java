@@ -838,10 +838,10 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     throw new UnsupportedOperationException();
   }
 
-  /** Nothing is changed through a path summary, so the origin of its revision does not matter. */
+  /** No change starts from a path summary, so its revision has no origin. */
   @Override
   public boolean isRevisionRequested() {
-    return false;
+    throw new UnsupportedOperationException();
   }
 
   @Override

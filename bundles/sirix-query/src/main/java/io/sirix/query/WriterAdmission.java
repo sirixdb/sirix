@@ -131,9 +131,7 @@ public final class WriterAdmission {
    * the same revision.
    */
   static void requireSameStart(final NodeTrx writer, final NodeReadOnlyTrx source) {
-    final ChangeBasis basis = basis(writer, source);
-    refuse(basis, source, true);
-    if (basis != ChangeBasis.CONTINUES) {
+    if (basis(writer, source) != ChangeBasis.CONTINUES) {
       throw mixed(source);
     }
   }

@@ -42,9 +42,7 @@ final class EvaluationRecord {
       return;
     }
     known.entries.merge(ResourceId.of(session), new Entry(revision, false),
-        (entry, read) -> entry.oldest <= read.oldest
-            ? entry
-            : new Entry(read.oldest, entry.changed));
+        (entry, read) -> new Entry(Math.min(entry.oldest, read.oldest), entry.changed));
     known.last = new LastRead(session, revision);
   }
 

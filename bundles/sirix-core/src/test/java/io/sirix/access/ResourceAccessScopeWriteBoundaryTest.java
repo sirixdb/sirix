@@ -1,5 +1,6 @@
 package io.sirix.access;
 
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
@@ -26,6 +27,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -660,6 +662,35 @@ final class ResourceAccessScopeWriteBoundaryTest {
     assertEquals(List.of("create database", "created database", "create database", "create resource",
         "created " + RESOURCE, "write " + RESOURCE, "create resource", "replace " + RESOURCE, "-", "remove " + RESOURCE,
         "remove " + RESOURCE, "remove database"), policy.calls);
+  }
+
+  /** REST-229: a commit that is completed in the background has begun before the caller goes on. */
+  @Test
+  @Verifies("REST-229")
+  void aCommitInTheBackgroundIsToldToo() throws IOException {
+    final Path database = createDatabase();
+    final AtomicInteger begun = new AtomicInteger();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void commitBegins() {
+        begun.incrementAndGet();
+      }
+    };
+    ResourceAccessScope.where(policy).run(() -> {
+      try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+          final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+          final JsonNodeTrx writer = session.beginNodeTrx(2, AfterCommitState.KEEP_OPEN_ASYNC_COMMIT)) {
+        final int before = writer.getRevisionNumber();
+        for (int i = 0; i < 5; i++) {
+          writer.moveToDocumentRoot();
+          writer.moveToFirstChild();
+          writer.insertNumberValueAsLastChild(i);
+        }
+        assertTrue(writer.getRevisionNumber() > before, "nothing was committed on the way");
+        assertEquals(writer.getRevisionNumber() - before, begun.get());
+        writer.commit();
+      }
+    });
   }
 
   /**

@@ -199,12 +199,12 @@ tests = ["io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.siri
 
 [[association]]
 class = "io.sirix.query.json.JsonDBCollectionImpl"
-tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.function.jn.io.OpenRevisionsTest", "io.sirix.query.LoadSourceAcquisitionTest", "io.sirix.query.LoadSourceOwnershipTest", "io.sirix.query.function.jn.io.StoreIntoExistingDatabaseTest", "io.sirix.query.function.jn.io.ReplaceResourceTest", "io.sirix.query.function.jn.temporal.DocByPointInTimeJsonTest", "io.sirix.query.json.JsonCollectionRootTest", "io.sirix.query.json.JsonCollectionQueryRegressionTest", "io.sirix.query.function.jn.io.StoreNameIndexOptionTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.RevisionOriginTest"]
 
 # Automatic resource names (#1478): xn:load's unnamed inputs are specified with the collection API.
 [[association]]
 class = "io.sirix.query.node.XmlDBCollectionImpl"
-tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest"]
+tests = ["io.sirix.query.node.XmlDBCollectionAutomaticNamesTest", "io.sirix.query.function.xml.io.ReplaceResourceTest", "io.sirix.query.function.xml.io.DocByPointInTimeTest", "io.sirix.query.node.XmlCollectionQueryRegressionTest", "io.sirix.query.function.xml.io.DropResourceTest", "io.sirix.query.function.xml.io.ImportIntegrationTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.FailedLookupTest", "io.sirix.query.node.XmlKeptDocumentTest", "io.sirix.query.node.XmlKeptDocumentPropertyTest", "io.sirix.query.node.XmlMoveSelectionHistoryTest", "io.sirix.query.RevisionOriginTest"]
 
 [[association]]
 class = "io.sirix.query.function.ImportInput"
@@ -965,11 +965,11 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.AutoWire
 
 [[association]]
 class = "io.sirix.query.compiler.expression.IndexExpr"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.StaleUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.expression.VectorizedPipelineExpr"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.RevisionOriginTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.optimizer.walker.json.AbstractJsonPathWalker"
@@ -1017,7 +1017,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.VectorizedSourceRefServingTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1397,7 +1397,7 @@ tests = ["io.sirix.cli.commands.UpdateCommitTest", "io.sirix.cli.commands.Update
 
 [[association]]
 class = "io.sirix.query.SirixQueryContext"
-tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.ServerFileAccessTest", "io.sirix.query.StoreWriterRollbackTest"]
+tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryContextFailedApplyTest", "io.sirix.query.function.ServerFileAccessTest", "io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest", "io.sirix.query.UpdatingQueryEvaluationTest"]
 
 # REST-226: the class is tested through the queries that reach it.
 [[association]]
@@ -1457,15 +1457,15 @@ tests = ["io.sirix.query.StoreWriterRollbackTest", "io.sirix.query.SirixQueryCon
 # QRY-811: the classes that decide which revision a change starts from, tested through the queries that reach them.
 [[association]]
 class = "io.sirix.query.WriterAdmission"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.RevisionOrigin"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest", "io.sirix.query.RevisionOriginTest"]
 
 [[association]]
 class = "io.sirix.query.EvaluationRecord"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.ResourceId"
@@ -1481,7 +1481,7 @@ tests = ["io.sirix.query.StaleUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.ScanReadExpr"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.UpdatingQueryEvaluationTest"]
 
 # QRY-813: the class is tested through the queries it wraps.
 [[association]]
@@ -1507,7 +1507,7 @@ tests = ["io.sirix.query.StaleUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreateTemporalAggregateIndex"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.drop.DropProjectionIndex"
@@ -1515,7 +1515,7 @@ tests = ["io.sirix.query.StaleUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.drop.DropTemporalAggregateIndex"
-tests = ["io.sirix.query.StaleUpdateTest"]
+tests = ["io.sirix.query.StaleUpdateTest", "io.sirix.query.HeldWriterUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.drop.DropValidTimeIndex"
@@ -1576,12 +1576,24 @@ tests = ["io.sirix.axis.temporal.PrefetchedFutureAxisTest", "io.sirix.axis.tempo
 
 [[association]]
 class = "io.sirix.access.trx.node.ForwardingNodeReadOnlyTrx"
-tests = ["io.sirix.axis.temporal.HistoryWalkOriginTest"]
+tests = ["io.sirix.axis.temporal.HistoryWalkOriginTest", "io.sirix.access.trx.node.ForwardedRevisionOriginTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.ForwardingJsonNodeReadOnlyTrx"
-tests = ["io.sirix.axis.temporal.HistoryWalkOriginTest"]
+tests = ["io.sirix.axis.temporal.HistoryWalkOriginTest", "io.sirix.access.trx.node.ForwardedRevisionOriginTest"]
 
 [[association]]
 class = "io.sirix.rest.crud.QueryAttempt"
 tests = ["io.sirix.rest.crud.OverlappingUpdateHttpTest"]
+
+[[association]]
+class = "io.sirix.access.trx.node.xml.ForwardingXmlNodeReadOnlyTrx"
+tests = ["io.sirix.access.trx.node.ForwardedRevisionOriginTest"]
+
+[[association]]
+class = "io.sirix.query.json.ThreadSafeJsonReadOnlyTrx"
+tests = ["io.sirix.query.RevisionOriginTest", "io.sirix.query.scan.SirixVectorizedExecutorLifecycleTest"]
+
+[[association]]
+class = "io.sirix.query.node.ThreadSafeXmlReadOnlyTrx"
+tests = ["io.sirix.query.RevisionOriginTest"]
