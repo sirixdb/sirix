@@ -39,7 +39,8 @@ KIT=bundles/sirix-benchmarks/scripts/row-form-timing.sh
 ## Trying it out
 
 A pair of every stage in its shortest form. Its numbers mean nothing. Done once on 31 December in a container with four processors, main against `512666388`, with 2,000 records of ClickBench and of JSONBench: every stage ended without an
-error, 3 minutes for the builds and 12 for the rest, and both builds gave the same 60 answers. That container has no entry in CONDITIONS.md; the trial had one in a file of its own, named by `SIRIX_BENCH_CONDITIONS`. Do not do that for a campaign.
+error, 3 minutes for the builds and 12 for the rest, and both builds gave the same 60 answers. On 1 January `build`, `stores` and `answers` ran the same way
+against the joined format, with the same result. That container has no entry in CONDITIONS.md; the trial had one in a file of its own, named by `SIRIX_BENCH_CONDITIONS`. Do not do that for a campaign.
 
 ```bash
 env -u CLICKBENCH -u JSONBENCH PAIRS=1 MAX_BUSY_PERCENT=100 RECORDS=5000 SH1_TIER=development HEAP=1g JMH_ARGS='-wi 1 -i 1 -w 100ms -r 100ms' \
