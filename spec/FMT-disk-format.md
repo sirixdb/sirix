@@ -3385,7 +3385,7 @@ when it has fewer ordinals than bytes of bits.
 Where a block is packed, `g` is its least gap and `w` the smallest width that holds all its numbers. A reader does not depend on that: it takes the value
 of a wider or lower form, of a block of one ordinal with a width, and of a long list of 64 ordinals or fewer.
 
-A reader that takes all ordinals MUST refuse, by name and without an answer: another tag than `01` and `02`; a value of more than 8,195 bytes; a value that ends inside a field; a first distance that is
+A reader that takes all ordinals MUST refuse, by name and without an answer: another tag than `01` and `02`; a value of more than 8,195 bytes; a value that is empty or ends inside a field; a first distance that is
 0 or no multiple of 4; a distance that is not the end of the block before it; a first ordinal that is not above the last one of the block before it; a width above 16; a least gap that is out of its limits
 or not in its shortest form; an ordinal above 65,535; ordinals of all blocks that are not `n`, or whose greatest is not
 *last*; bytes behind the last block; a bitmap without bytes, with a last byte of 0, or with another number of bits than `n`. A reader that looks for one ordinal reads the
@@ -3408,8 +3408,8 @@ Pin the bytes of both forms. Damage every field and require the refusal. A decod
 - **Evidence class:** code+test
 - **Gap/note:** A candidate together with FMT-269, for the same reason.
 
-A name page ends with one list for each dictionary, in the order of their numbers: the number of lists as an i32, and for each list its length
-in bytes as an i32 and the list. A list holds the keys of the records that are the entries of live names, so that a reader need not
+A name page ends with one list for each dictionary, in the order of their numbers: the number of lists as an i32 LE, and for each list its length
+in bytes as an i32 LE and the list. A list holds the keys of the records that are the entries of live names, so that a reader need not
 try every key below the greatest. `varint` is an unsigned LEB128 number in its shortest form, at most 9 bytes.
 
 | Field | Width | Meaning and limits |
@@ -3419,10 +3419,11 @@ try every key below the greatest. `varint` is an unsigned LEB128 number in its s
 | blocks | | of 128 gaps each, the last one of the rest of the `n − 1` gaps |
 
 A block is the width `w` (u8, 0 to 63), the least gap `g` (varint, at least 1) and for each gap `gap − g` in `w` bits, packed as FMT-269 packs
-them, with the same rule for bits that no gap uses. One key has no block, and no block is empty. Keys ascend, and no key is above 2^63 − 1.
+them: a writer writes 0 into bits that no gap uses, a reader ignores them. The writer takes the least gap of the block as `g` and the smallest
+width that holds all its numbers; a reader takes others as well. One key has no block, and no block is empty. Keys ascend, and no key is above 2^63 − 1.
 
 A reader MUST refuse, when it loads the page, a list that ends inside a field, a width above 63, a least gap of 0, a key above the limit, a varint that is not in its
-shortest form or longer than 9 bytes, and bytes behind the last key. A page whose dictionary was not changed MUST keep the bytes of its list.
+shortest form or longer than 9 bytes, and bytes behind the last key, or behind the count of a list without keys. A page whose dictionary was not changed MUST keep the bytes of its list.
 
 **Acceptance criteria.** Store no key, one key, 2^63 − 1 alone, both 0 and 2^63 − 1, gaps above 2^32 and lists of 1 to 1,000 random keys;
 read them back. Damage each field and require the refusal. Reopen a store after names were added and removed and require the

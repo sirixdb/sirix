@@ -66,11 +66,12 @@ all forms are equal.
 Only for keys without any gap is the portable form shorter, because it stores a run as its two ends.
 
 
-**Whole stores.** The 71 databases of the format corpus take 10,315,729 bytes instead of 10,428,180 (−1.1 %); 69 are smaller, none is larger. Few lists there are long: 151 of 7,268.
+**Whole stores.** The 71 databases of the format corpus take 10,310,457 bytes instead of 10,428,156 (−1.1 %); 69 are smaller, none is larger. Few lists there are long: 153 of 7,270.
+As they are stored, after their changes, these take 30,409 bytes instead of 119,975. For the other forms the lists of 70 databases were written anew:
 
 | Corpus | Today | Portable 64 bit | Portable 32 bit | Packed gaps |
 |---|---:|---:|---:|---:|
-| the 151 long lists | 103,473 | 98,792 | 96,980 | 16,630 |
+| 151 long lists, written anew | 103,473 | 98,792 | 96,980 | 16,630 |
 | the keys of live names | 29,012 | 16,410 | 11,394 | 2,744 |
 
 **Revisions.** Bytes that one commit writes which adds one key to one list, the mean of 48 commits after 60 others:
@@ -78,7 +79,7 @@ Only for keys without any gap is the portable form shorter, because it stores a 
 | Keys, gaps | Sliding snapshot | Full | Incremental | Differential |
 |---|---:|---:|---:|---:|
 | 1,000, 1 to 15 | 575 → 437 | 592 → 454 | 567 → 429 | 568 → 430 |
-| 1,000, 1 to 1,000 | 688 → 668 | 1,116 → 1,091 | 717 → 699 | 719 → 701 |
+| 1,000, 1 to 1,000 | 688 → 674 | 1,116 → 1,102 | 717 → 703 | 719 → 705 |
 | 10,000, 1 to 15 | 821 → 645 | 897 → 720 | 819 → 643 | 820 → 644 |
 | 100,000, 1 to 15 | 844 → 645 | 1,574 → 976 | 852 → 653 | 1,022 → 723 |
 
