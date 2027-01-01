@@ -36,7 +36,7 @@
     {
       "id": "fail-before-sirix-rest-api-offlinetest-xmlcontentresttest.acompletedocumentwithanepilogisacceptedandanextrarootisrefused",
       "kind": "fail-before",
-      "commit": "895e0eee3f9a3ebf31e47bda1429ed26d7651838",
+      "commit": "7d8571a1f1668cc2d27318f59b411a6afa850b5f",
       "base": "c8aa24f087842e12b216abb07a40c3ba25544927",
       "task": ":sirix-rest-api:offlineTest",
       "filter": "*XmlContentRestTest.aCompleteDocumentWithAnEpilogIsAcceptedAndAnExtraRootIsRefused",
