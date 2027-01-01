@@ -23,6 +23,7 @@ another process compares every revision with the model. Product code is not chan
 | 8 | A rename between two names with the same Java hash code changes neither the stored hash nor the diff | yes | yes |
 | 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
 | 10 | A bulk import that is not the first commit writes a change file that says nothing changed | yes | yes |
+| 11 | With FSST text compression, grouping and distinct values count texts twice: the column reader puts a wrong beginning before each compressed text | yes | yes |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -204,6 +205,27 @@ another process compares every revision with the model. Product code is not chan
   for the empty list. A commit that wrote no file would be answered by the computed diff.
 - Specification: JAPI-306, clause 4. FMT-218 protects against a file of another resource life and
   against damage, not against one that was written incomplete.
+
+### 11. With FSST text compression, a column scan reads every compressed text wrong
+
+- Wrong: a resource with `stringCompressionType(FSST)` (the default is `NONE`). The record of a
+  compressed text is stored right and reads right through a transaction. The reader for column scans
+  returns the same text with a symbol of the table before it, here `cataloguhttps://www...`.
+- Cause: `page/KeyValueLeafPage.java:4199-4203`, `decodeFsstInto`. A compressed value begins with a
+  header byte, `0x01` (`FSSTCompressor.HEADER_COMPRESSED`). `FSSTCompressor.decode` skips it;
+  `decodeFsstInto` decodes it as the symbol with the number 1. It is used by
+  `readFusedObjectNamedStringBytes` (`:3890`), and by that for the string column a page builds when it is
+  put together from several fragments (`:7530`), and in `SirixVectorizedExecutor.java:13403` and `:25114`.
+- History: `aCompressedTextReadsTheSameForAColumnScan`. Import 200 records with one long text each,
+  commit, read one of them in both ways.
+- Effect on queries: 2,000 records `{"city":<one of 40 texts>,"n":...}`, commit, set 6 of the numbers,
+  commit. Pages with one fragment and pages with two are then beside each other.
+  - `count(distinct-values(for $u in jn:doc('db','r')[] return $u.city))` answers 80, without FSST 40.
+  - `for $u in jn:doc('db','r')[] let $c := $u.city group by $c return ...` gives 80 groups, without FSST
+    40. No error is raised.
+  - Equality, `ne`, `lt`, `contains`, `starts-with`, `min`, `max` and grouping by two fields were right,
+    and everything was right after the first commit alone.
+- The bytes in the file are right, so a repair needs no change of the format.
 
 ## Seen, and not a fault by the specification
 

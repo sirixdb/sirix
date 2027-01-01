@@ -23,6 +23,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
+import io.sirix.cache.IndexLogKey;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
@@ -33,9 +34,11 @@ import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.xml.TextNode;
+import io.sirix.page.KeyValueLeafPage;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.settings.StringCompressionType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
@@ -58,8 +61,8 @@ import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The shortest histories that show what the search for lost or wrong data found. Each test states
@@ -436,6 +439,31 @@ final class LossSearchFindingsTest {
       assertEquals(1, computed.size(), "the array is new in revision 2");
       try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx(2)) {
         assertEquals(1, reader.getUpdateOperations().size(), "the same from the change file of the commit");
+      }
+    });
+  }
+
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 11: a column reader takes the header of an FSST value for its first symbol")
+  void aCompressedTextReadsTheSameForAColumnScan() {
+    withSession(settings().stringCompressionType(StringCompressionType.FSST), session -> {
+      final StringBuilder json = new StringBuilder("[");
+      for (int i = 0; i < 200; i++) {
+        json.append(i == 0
+            ? ""
+            : ",").append("{\"page\":\"https://www.example.org/catalogue/products/article-number-").append(1_000 + i)
+            .append("/description-and-technical-data.html\"}");
+      }
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json + "]"), JsonNodeTrx.Commit.NO).commit();
+      }
+      try (JsonNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx(1)) {
+        final KeyValueLeafPage page = (KeyValueLeafPage) trx.getStorageEngineReader()
+                                                            .getRecordPage(new IndexLogKey(IndexType.DOCUMENT, 0, 0, 1))
+                                                            .page();
+        assertTrue(trx.moveTo(3));
+        assertTrue(page.isFusedObjectNamedStringValueCompressed(3));
+        assertEquals(trx.getValue(), new String(page.readFusedObjectNamedStringBytes(3), StandardCharsets.UTF_8));
       }
     });
   }
