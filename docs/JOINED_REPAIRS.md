@@ -25,6 +25,8 @@ Two of the branches went on after their merge. These heads are in:
 | `d0f412256` | `claude/sirixdb-1-0-faults-ssyveq`, `ccba3360e4` | `where` in the vectorized route (QRY-208), creation of an index in bounded memory (TXN-711), page lists of one revision (QRY-209) |
 | `9af2ea07e` | `claude/sirixdb-writer-faults-xetkco`, `7079cc8cf7` | A bulk load in bounded memory in every mode (TXN-309), a bulk sort and a flush that do not depend on a lost thread (TXN-707, TXN-708) |
 | `211088b71` | `claude/sirixdb-1-0-faults-ssyveq`, `4da52b2b03` | Tests of QRY-208 and TXN-711, and a walk for new indexes that asks for a flush only where a builder writes |
+| `246c09f3c` | `claude/sirixdb-writer-faults-xetkco`, `a2e150dbb3` | A flush that waits for its turn is left to the pool (TXN-708) |
+| `ab29bcc3e` | `claude/sirixdb-1-0-faults-ssyveq`, `60f11a7799` | An equality over array elements asks for the minimum document size (QRY-940) |
 
 ## Where two branches met
 
@@ -38,7 +40,7 @@ Two of the branches went on after their merge. These heads are in:
 | Failure handler of the REST server (REST-209) | A pruned revision answers 410 and an unreadable page 500 | Nothing; each branch knew one of them |
 | Pages that a scan leaves out (QRY-209, TXN-404) | The lists of several revisions, bounded in number, of the query branch; as key the incarnation of the resource, of #1677 | The commit time as key: a caller can choose it. A resource made again with the same time answered 33 instead of 785 (`VectorizedAnswersAfterTruncateTest`). The one list for each field of #1677: queries of two revisions in turn scanned all pages each time |
 | Creation of a resource whose files cannot be forced, wait for a commit in progress | The tests of the writer branch | The repairs made here in the meantime |
-| Flush that no thread has begun (TXN-708 clause 4) | The waiting writer writes it, as the writer branch has it, if its thread is lost. Behind a thread that works it waits for its turn, for the stall time at most | Writing it after 50 milliseconds in each case. With a slow device the writers wrote beside the full pool; the [append saturation](../bundles/sirix-query/bench/clickbench/README.md) of the base allows no append on the thread of a caller (`PinnedTrieProjectionSpillColdReopenTest`) |
+| Flush that its writer waits for (TXN-708 clauses 4 and 5), repaired on both sides at once | The rule of the writer branch: a flush is taken over if no thread is going to write it at two looks, 50 milliseconds apart. Added here: each step of the pool starts the stall time of a flush in its queue again, and behind threads that stand still the writer writes it | The repair made here, which looked once and could take a flush from a thread that was only slow to begin. On the writer branch a flush failed if its turn took longer than the stall time, or if the threads in front stood still; its pages were whole |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
@@ -69,8 +71,11 @@ Two of the branches went on after their merge. These heads are in:
 - **The indexes of a bulk load stayed in memory in one mode** (TXN-309, TXN-711). The writer branch lets a load write in steps with `KEEP_OPEN_ASYNC_COMMIT` too; the query
   branch builds the indexes of a load in bounded memory, but asked by a rule that this mode never fulfils. Of 237 index leaves all stayed, where 80 are allowed.
   `IndexCreationMemoryBoundTest#theIndexesOfABulkLoadHoldABoundedNumberOfLeaves` failed for this mode only. The rule of a load step counts there now.
-- **A writer could write beside the full pool of writing threads** (TXN-708 clause 4), because the repair for a lost thread took every flush that had to wait for a lost one. See the table above. The first
-  version of the repair asked the clock twice and could give up a flush that it has to write; a surviving mutant showed that.
+- **A writer could write beside the full pool of writing threads** (TXN-708 clause 5, [write-up](postmortems/flush-writer-lost-before-its-start.md)). The repair for a lost thread took every flush that had not
+  begun after 50 milliseconds, also one behind the flush of another writer. The [append saturation](../bundles/sirix-query/bench/clickbench/README.md) of the base allows no append on the thread of a caller;
+  `PinnedTrieProjectionSpillColdReopenTest#fourResourcesSaturateAppendAdmissionAndColdReopen` failed.
+- **A flush failed while it waited for its turn** (TXN-708 clause 5). The stall time ran in the queue, too. `FlushWriterThreadLossTest#aFlushBehindAThreadThatAdvancesOutlastsTheStallTime` and
+  `#aFlushBehindThreadsThatStandStillIsWrittenByTheWriter` failed with "made no progress".
 - **The lists of tests had come apart.** A merge by lines had mixed eleven entries of the mutation associations, and one wrong entry voids the whole file. Seven work
   budgets of three branches were missing from the inventory, and the change scope of the CI did not know the module of the API manifest. The branches, too, lacked the budgets; the tests of the
   scripts find all of it now.
