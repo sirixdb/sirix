@@ -63,8 +63,6 @@ final class MutationAdmissionTest {
   enum Effect {
     /** The changes that are due are published before the call. */
     CHANGE,
-    /** One change of several steps; nothing is published until the next call. */
-    COMPOUND,
     /** The call has nothing to change. */
     NOTHING
   }
@@ -189,23 +187,23 @@ final class MutationAdmissionTest {
         xml("replace by stream", d, (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x><y/></x>"))),
         xml("replace first by stream", w -> go(w, 0, 0),
             (w, r) -> w.replaceNode(XmlShredder.createStringReader("<x><y/></x>"))),
-        xml("replace element by element", Effect.COMPOUND, d, (w, r) -> {
+        xml("replace element by element", d, (w, r) -> {
           go(r, 0, 0);
           return w.replaceNode(r);
-        }), xml("replace element by comment", Effect.COMPOUND, d, (w, r) -> {
+        }), xml("replace element by comment", d, (w, r) -> {
           go(r, 0, 2);
           return w.replaceNode(r);
-        }), xml("replace first element by instruction", Effect.COMPOUND, w -> go(w, 0, 0), (w, r) -> {
+        }), xml("replace first element by instruction", w -> go(w, 0, 0), (w, r) -> {
           go(r, 0, 4);
           return w.replaceNode(r);
-        }), xml("replace text by text", Effect.COMPOUND, w -> go(w, 0, 0, 0), (w, r) -> {
+        }), xml("replace text by text", w -> go(w, 0, 0, 0), (w, r) -> {
           go(r, 0, 5, 0);
           return w.replaceNode(r);
-        }), xml("replace attribute by attribute", Effect.COMPOUND, attribute, (w, r) -> {
+        }), xml("replace attribute by attribute", attribute, (w, r) -> {
           go(r, 0, 3);
           assertTrue(r.moveToAttribute(0));
           return w.replaceNode(r);
-        }), xml("replace attribute", Effect.COMPOUND, attribute,
+        }), xml("replace attribute", attribute,
             (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(name, "v")));
   }
 
