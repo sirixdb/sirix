@@ -240,9 +240,9 @@ The query path-summary thresholds are independent: `org.sirix.xquery.optimize.ch
 defaults to `100000`, and `org.sirix.xquery.optimize.descendant.threshold` defaults to `-1`.
 An existing child-only override now affects children only; set the descendant property explicitly
 to apply a threshold there too.
-`org.sirix.xquery.optimize.min.node.number`, by default `0`, is the number of nodes below which paths over a JSON
-document are scanned instead of read through its indexes. It does not govern an equality with a whole number over all
-elements of an array. All three are read once, when the query classes are loaded.
+`org.sirix.xquery.optimize.min.node.number`, by default `0`, is the number of nodes below which a JSON document is
+scanned instead of read through its indexes, for paths and filters alike. All three are read once, when the query
+classes are loaded.
 
 REST startup forwards its arguments to the Vert.x launcher. Supply the verticle and a portable
 operator-owned configuration path, for example `io.sirix.rest.SirixVerticle -conf /etc/sirix/config.json`.

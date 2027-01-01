@@ -1123,9 +1123,9 @@ one. A query that needs the order in such a document asks for it.
 leave the query to the scan. PATH and NAME routes give both members: to find it they would have to walk
 the members in front of each result, which is the work of the scan. JSONiq has no such objects.
 
-**Small documents.** A path lookup, and a filter that is answered through its path, MUST be left to the scan if the
-document has fewer nodes below its document node than `org.sirix.xquery.optimize.min.node.number`. The default is 0, so that every document
-uses its indexes. An equality with a whole number over all elements of an array does not ask for this setting.
+**Small documents.** Every lookup, of a path and of a filter, MUST be left to the scan if the document has fewer
+nodes below its document node than `org.sirix.xquery.optimize.min.node.number`. The default is 0, so that every
+document uses its indexes.
 
 **Work.** For each posting the route MUST NOT move the cursor more often than once for each step between
 the indexed node and the first position that has to be checked, plus the moves that a position or the

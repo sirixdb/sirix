@@ -24,8 +24,16 @@ import org.jspecify.annotations.Nullable;
 public final class JsonCASSourceStep extends Walker {
   private final JsonDBStore store;
 
+  /** A document with fewer nodes keeps its scan. */
+  private final int minimumNodes;
+
   public JsonCASSourceStep(final JsonDBStore store) {
+    this(store, AbstractJsonPathWalker.MIN_NODE_NUMBER);
+  }
+
+  JsonCASSourceStep(final JsonDBStore store, final int minimumNodes) {
     this.store = store;
+    this.minimumNodes = minimumNodes;
   }
 
   @Override
@@ -94,6 +102,9 @@ public final class JsonCASSourceStep extends Walker {
     final var session = collection.getDatabase().beginResourceSession(resource.stringValue());
     final Type type = Type.INR;
     final int revision = revisionData.probeRevision(store.implicitRevisions(), session);
+    if (AbstractJsonPathWalker.isSmallerThan(minimumNodes, session, revision)) {
+      return node;
+    }
     final var definition = session.getRtxIndexController(revision).getIndexes().findCASIndex(path, type);
     if (definition.isEmpty() || !definition.get().hasNumericValuesOnly()) {
       return node;
