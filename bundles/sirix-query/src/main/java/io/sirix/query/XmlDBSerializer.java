@@ -63,6 +63,8 @@ public final class XmlDBSerializer implements Serializer, AutoCloseable {
 
   private final Set<XmlNodeReadOnlyTrx> trxSet;
 
+  private final DocumentValues documents = new DocumentValues();
+
   public XmlDBSerializer(final PrintStream out, final boolean emitRESTful, final boolean prettyPrint) {
     this.out = requireNonNull(out);
     this.emitRESTful = emitRESTful;
@@ -81,6 +83,7 @@ public final class XmlDBSerializer implements Serializer, AutoCloseable {
         boolean first = true;
         Item item;
         while ((item = it.next()) != null) {
+          item = documents.of(item);
           if (item instanceof final XmlDBNode node) {
             trxSet.add(node.getTrx());
             final Kind kind = node.getKind();
