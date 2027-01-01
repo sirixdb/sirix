@@ -1157,9 +1157,8 @@ aggregate tree a second level. Page reads of one run, small store:
 Both roots are asked with their revision now, as all other index roots are. Q8 warm reads 2 pages (24 before, 16 on main). `TemporalAggregateCatchUpWorkBudgetTest.repeatedHistoricalPointsReadNoPage` holds it for the four
 versioning types ([post-mortem](postmortems/two-index-roots-were-read-again.md)).
 
-**Supply History 1 Q8 reads more pages cold, and that comes from the joined format.** Q8 needs the parts of all groups. On `main` these are 7 leaves of up to 256 entries and 64 kB each; the limit of 4,128 bytes cuts them into 218 leaves
-of about 16 entries. The bytes are the same or fewer, and the instructions are below main. The number of reads costs on a disk that answers slowly. The limit is one constant, `LEAF_BYTES` in
-`TemporalAggregateStorage` (its constructor hands it to `limitLeaves`), a rule of the writer that can change after the format is fixed. The same store, loaded with other limits:
+**Supply History 1 Q8 read more pages cold than main, and no longer does.** Q8 needs the parts of all groups. On `main` these are 7 leaves of up to 256 entries and 64 kB each; the joined format cut them into 218 leaves
+of at most 4,128 bytes, two chunks of a part. The same store, loaded with other limits, before the reader changed:
 
 | Limit of a leaf | 4,128 | 16,512 | 33,024 | Main |
 |---|---:|---:|---:|---:|
@@ -1167,9 +1166,13 @@ of about 16 entries. The bytes are the same or fewer, and the instructions are b
 | Page reads of Q6 cold | 403 | 345 | 332 | 341 |
 | Bytes of the whole store | 3,904,181 | 3,899,693 | 4,146,565 | 6,696,703 |
 
-16,512 bytes would take most of the reads away and no space. Its price is the publication of a changed record, which stores the leaf that it ends in: [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md) has 6,117 bytes with 4,128, 6,328 with 8,256 and 22,978
-without a limit; 16,512 was not measured there. The other repair keeps the limit: `TemporalAggregateRoute.primitiveGroups` asks for the first chunk of each part alone (`TemporalAggregateParts.firstChunk`), a descent for each group. Parts are numbered as they were written, so a
-cursor over their keys in ascending order could read neighbouring leaves together. Neither is part of this branch.
+Three changes took the difference away, none of them in a stored byte's meaning:
+
+- the limit is four chunks, 8,256 bytes (FMT-604). [FORMAT_INTEGRATION.md](FORMAT_INTEGRATION.md#small-aggregate-trees) has the price that a publication pays;
+- a query that needs all groups goes over the leaves in the order of their places and fetches neighbours with one request (FMT-605), where it took a descent for each group;
+- the small pages under a revision root, and the pages that a path summary needs with its names, come with one read each when they lie together (FMT-277). This takes two to ten reads off every query, and is why ClickBench and JSONBench are below main too.
+
+All 60 queries read fewer pages than on main now: [the table](ROW_FORM_COUNTS.md#cold-reads).
 
 **With the first compiler only** (`TieredStopAtLevel=1`), a step that each method goes through before the top compiler has it. It folds no bounds check of a memory
 segment and no call of the vector interface, so a loop over bytes costs it many times what it costs in the end. Queries that are not listed were not counted there:

@@ -419,7 +419,7 @@ range once while it grows, but one that stays small and changes rarely stays in 
 commit has returned.
 
 **A limit on the leaves of the aggregate tree removes it, and it is built in** (FMT-604): a leaf splits before its
-slots take more than 4,128 bytes, two full chunks of a part. It is one line in the constructor of
+slots take more than 8,256 bytes, four full chunks of a part. It was two chunks, 4,128 bytes, until 31 December 2026. It is one line in the constructor of
 `TemporalAggregateStorage`, the rule the change log already has, and a rule of the writer: no byte of any page gets
 another meaning, a reader accepts every split, and it can also change after the format is frozen. Counted on 2026-12-30
 on the final reader, for the publication of one changed record, instructions of all threads of the program:
@@ -440,7 +440,12 @@ index writer reads for it. That check guards every index against a malformed tre
 with older leaves filled up afterwards, would need a step of the writer that joins a closed leaf with its neighbour;
 the writer has none, and the stored form would allow one later.
 
-The limit costs reads, because the tree has 3.7 times as many leaves and is deeper. Instructions per read, the same
+**Why four chunks.** A query that needs every group reads every leaf: Supply History 1 Q8 read 262 pages cold with two chunks
+and 47 on main. The price of four is in the table: at 1,500 rows 3 % more instructions and 211 bytes more than with two, at
+20,000 rows 25 % and 1,132 bytes. Against main a publication takes 12 % and 23 % more instructions then, and stores 41 % and
+35 % of the bytes. The reader fetches neighbouring leaves with one request since ([ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md#cold-reads)).
+
+With two chunks the tree has 3.7 times as many leaves as without a limit, and is deeper. Instructions per read, the same
 store without a limit and with 4,128 bytes, against main:
 
 | Read | Main | No limit | 4,128 |

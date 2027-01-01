@@ -340,7 +340,7 @@ tests = ["io.sirix.index.hot.SubsetSearchPropertyTest"]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
-tests = ["io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranchSplitOverlapTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.access.trx.node.IndexCreationMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest", "io.sirix.index.hot.BulkBuildInPartsTest"]
+tests = ["io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranchSplitOverlapTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.access.trx.node.IndexCreationMemoryBoundTest", "io.sirix.access.trx.node.ParkedIndexLeafFailureTest", "io.sirix.index.hot.BulkBuildInPartsTest", "io.sirix.index.hot.HOTStraddlingLastChildTest"]
 
 [[association]]
 class = "io.sirix.index.hot.HOTIncrementalInsert"
@@ -367,7 +367,7 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.i
 
 [[association]]
 class = "io.sirix.index.hot.reader.HOTTrieReader"
-tests = ["io.sirix.budget.HOTBoundSeekReadAheadWorkBudgetTest"]
+tests = ["io.sirix.budget.HOTBoundSeekReadAheadWorkBudgetTest", "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.name.NameIndex"
@@ -389,7 +389,7 @@ tests = ["io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.Directory
 
 [[association]]
 class = "io.sirix.access.trx.page.NodeStorageEngineReader"
-tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.HeldRecordReadTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.access.trx.page.DocumentPageLookupTest", "io.sirix.access.trx.node.CursorPageGuardTest", "io.sirix.access.AsyncIntermediateCommitStaleRefTest", "io.sirix.access.trx.page.KeyedTrieIntegrationTest", "io.sirix.index.path.summary.PathSummaryRecordPageGuardTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.format.FragmentReplacementTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.node.SessionCloseDuringReadTest", "io.sirix.access.trx.page.RecordPageGuardOwnershipTest", "io.sirix.access.trx.page.NodeStorageEngineReaderTest", "io.sirix.access.trx.page.DurableBatchReadFailureReleaseTest", "io.sirix.page.pax.DocumentLongColumnTest", "io.sirix.page.pax.PreparedLongReaderTest", "io.sirix.io.ChunkedRegionReadTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.access.trx.node.TruncationAgainstOpeningReaderTest", "io.sirix.io.ValueKindsOnReadTest"]
+tests = ["io.sirix.format.UnreadablePageConformanceTest", "io.sirix.access.trx.page.NodeHistoryRunsStoreConformanceTest", "io.sirix.index.projection.SegmentDictionaryLaneEndToEndTest", "io.sirix.backup.BackupDerivedResourceTest", "io.sirix.access.trx.page.HOTLeafCacheAdmissionTest", "io.sirix.access.trx.page.LazyFragmentMaterializationTest", "io.sirix.access.trx.page.HeldRecordReadTest", "io.sirix.access.trx.page.StorageEngineReaderContractTest", "io.sirix.access.node.json.ResourceSessionTest", "io.sirix.format.PageChecksumConformanceTest", "io.sirix.page.RecordPageHeadConformanceTest", "io.sirix.index.hot.reader.HOTProjectionEntryReadTest", "io.sirix.access.trx.page.OwnedRecordPageChecksumConformanceTest", "io.sirix.access.trx.page.ForeignColumnPageReleaseTest", "io.sirix.index.hot.HOTIndirectPageReuseTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.access.trx.page.DocumentPageLookupTest", "io.sirix.access.trx.node.CursorPageGuardTest", "io.sirix.access.AsyncIntermediateCommitStaleRefTest", "io.sirix.access.trx.page.KeyedTrieIntegrationTest", "io.sirix.index.path.summary.PathSummaryRecordPageGuardTest", "io.sirix.access.trx.page.OlderFragmentChecksumsReadTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.format.FragmentReplacementTest", "io.sirix.access.trx.page.OlderFragmentChecksumsColumnReadTest", "io.sirix.access.trx.page.OverflowRecordOwnershipTest", "io.sirix.access.trx.page.OverflowPageSwizzleTest", "io.sirix.access.trx.node.SessionCloseDuringReadTest", "io.sirix.access.trx.page.RecordPageGuardOwnershipTest", "io.sirix.access.trx.page.NodeStorageEngineReaderTest", "io.sirix.access.trx.page.DurableBatchReadFailureReleaseTest", "io.sirix.page.pax.DocumentLongColumnTest", "io.sirix.page.pax.PreparedLongReaderTest", "io.sirix.io.ChunkedRegionReadTest", "io.sirix.index.vector.VectorIndexDeletionTest", "io.sirix.access.trx.node.TruncationAgainstOpeningReaderTest", "io.sirix.io.ValueKindsOnReadTest", "io.sirix.budget.RootPagesReadTogetherWorkBudgetTest", "io.sirix.budget.ReaderOpenWorkBudgetTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.DerivedIndexMaintainer"
@@ -1078,7 +1078,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.CollidingFieldNamesQueryTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest", "io.sirix.query.PageSkipRevisionPropertyTest", "io.sirix.query.VectorizedAnswersAfterTruncateTest", "io.sirix.query.scan.GroupByManyValuesTest", "io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.WhereConditionWorkBudgetTest"]
+tests = ["io.sirix.query.CollidingFieldNamesQueryTest", "io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.TruncatedHistoryQueryConformanceTest", "io.sirix.query.PageSkipRevisionPropertyTest", "io.sirix.query.VectorizedAnswersAfterTruncateTest", "io.sirix.query.scan.GroupByManyValuesTest", "io.sirix.query.scan.MembershipBehindAggregatesTest", "io.sirix.query.scan.WhereConditionTest", "io.sirix.query.scan.WhereConditionWorkBudgetTest", "io.sirix.query.scan.MaskedColumnsOfArraysWorkBudgetTest", "io.sirix.query.scan.NotEqualOverMixedNumbersTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1379,7 +1379,7 @@ tests = ["io.sirix.index.aggregate.TemporalAggregatePartFormatConformanceTest", 
 
 [[association]]
 class = "io.sirix.index.aggregate.TemporalAggregateStorage"
-tests = ["io.sirix.index.aggregate.TemporalAggregateHeadFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest", "io.sirix.index.aggregate.TemporalAggregateLentChunkTest"]
+tests = ["io.sirix.index.aggregate.TemporalAggregateHeadFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateKeyFormatConformanceTest", "io.sirix.index.aggregate.TemporalAggregateStorageStrategyTest", "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest", "io.sirix.index.aggregate.TemporalAggregateLentChunkTest", "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest"]
 
 [[association]]
 class = "io.sirix.index.aggregate.TemporalAggregateColumns"
@@ -2391,3 +2391,11 @@ tests = ["io.sirix.query.function.ServerFileAccessTest"]
 [[association]]
 class = "io.sirix.query.StoreDatabasePaths"
 tests = ["io.sirix.query.function.ServerFileAccessTest"]
+
+[[association]]
+class = "io.sirix.access.trx.page.ResourceShapes"
+tests = ["io.sirix.budget.RootPagesReadTogetherWorkBudgetTest", "io.sirix.page.row.ShapeLoadingConformanceTest"]
+
+[[association]]
+class = "io.sirix.page.row.RowPageEncoder"
+tests = ["io.sirix.page.RowsWithoutASharedShapeConformanceTest"]
