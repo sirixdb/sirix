@@ -155,7 +155,7 @@ final class RowPageOwnershipConformanceTest {
       final ShapeTable shapes = reader.shapes();
       final AtomicInteger opened = new AtomicInteger();
       // The newest fragment is opened first; for the others the table has no shape.
-      reader.readShapesFrom(() -> opened.getAndIncrement() == 0
+      reader.readShapesFrom(_ -> opened.getAndIncrement() == 0
           ? shapes
           : ShapeTable.EMPTY);
       for (long page = 1; page < 4; page++) {
@@ -190,14 +190,14 @@ final class RowPageOwnershipConformanceTest {
       assertTrue(cursor.moveTo(1));
       final NodeStorageEngineReader reader = assertInstanceOf(NodeStorageEngineReader.class,
           cursor.getStorageEngineReader());
-      reader.readShapesFrom(() -> {
+      reader.readShapesFrom(_ -> {
         throw new IllegalStateException("no shapes");
       });
       for (long page = 1; page < 4; page++) {
         final long key = page * PAGE + 1;
         assertThrows(IllegalStateException.class, () -> cursor.moveTo(key));
       }
-      reader.readShapesFrom(reader::shapes);
+      reader.readShapesFrom(_ -> reader.shapes());
       assertTrue(cursor.moveTo(PAGE + 1));
     }
     requireNothingLeft(before);

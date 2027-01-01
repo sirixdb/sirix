@@ -68,7 +68,6 @@ import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongSet;
-import io.sirix.io.IOStorage;
 import io.sirix.io.Reader;
 import io.sirix.node.ByteArrayBytesIn;
 import io.sirix.node.DeletedNode;
@@ -150,7 +149,7 @@ import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
+import java.util.function.LongFunction;
 
 import static io.sirix.utils.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
@@ -249,11 +248,11 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * One-shot latch making {@link #close()} run exactly once. {@link #isClosed} is only set at the END
    * of the close body (so {@code assertNotClosed} guards stay quiet during cleanup), which used to
    * let a concurrent or reentrant second close pass the {@code !isClosed} check and deregister the
-   * epoch-tracker ticket twice — poisoning the process-wide tracker (issue #1102). CASed 0 → 1 on
-   * entry; losers return immediately.
+   * epoch-tracker ticket twice — poisoning the process-wide tracker (issue #1102). Compared and set on
+   * entry; losers return immediately. A boolean, as in {@code AbstractNodeReadOnlyTrx}: every query opens readers.
    */
   @SuppressWarnings("unused")
-  private volatile int closeInitiated;
+  private volatile boolean closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
   private static final VarHandle GUARDED_PAGE_VH;
@@ -262,7 +261,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   static {
     try {
       CLOSE_INITIATED_VH =
-          MethodHandles.lookup().findVarHandle(NodeStorageEngineReader.class, "closeInitiated", int.class);
+          MethodHandles.lookup().findVarHandle(NodeStorageEngineReader.class, "closeInitiated", boolean.class);
       GUARDED_PAGE_VH =
           MethodHandles.lookup().findVarHandle(NodeStorageEngineReader.class, "guardedPage", KeyValueLeafPage.class);
       ROWS_IN_HAND_VH =
@@ -334,12 +333,15 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   private @Nullable KeyValueLeafPage rowsInHand;
   private long keyOfRowsInHand;
-  private final Consumer<Page> keepRows = page -> {
+  /** {@link #takeInHand}, once columns were asked for; one for all pages. */
+  private @Nullable Consumer<Page> keepRows;
+
+  private void takeInHand(final Page page) {
     ROWS_IN_HAND_VH.setVolatile(this, (KeyValueLeafPage) page);
-    if (closeInitiated != 0) { // as holdPageGuard: publish, then look at the latch
+    if (closeInitiated) { // as holdPageGuard: publish, then look at the latch
       dropRowsInHand();
     }
-  };
+  }
 
   /**
    * Cached name page of this revision.
@@ -348,14 +350,10 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   /** The shape table of the revision once somebody asked for it. */
   private @Nullable ShapeTable shapes;
-  /** Where the shapes of the pages come from that this reader opens, {@code null} for {@link #shapes()}. */
+  /** Gives the shapes of the page with a key, of every page that this reader opens; {@code null} for {@link #shapes()}. */
   // Sonar S3077: volatile publishes the function. The table that it gives synchronizes itself.
   @SuppressWarnings("java:S3077")
-  private volatile @Nullable Supplier<ShapeTable> shapesOfPages;
-  /** The same for pages of a spill file. */
-  // Sonar S3077: volatile publishes the function. The table that it gives synchronizes itself.
-  @SuppressWarnings("java:S3077")
-  private volatile @Nullable Supplier<ShapeTable> shapesOfSpilledPages;
+  private volatile @Nullable LongFunction<ShapeTable> shapesOfPages;
   /** Reads single records from pages of rows; the thread that uses the reader has it. */
   private @Nullable RowRecord rowRecord;
 
@@ -373,13 +371,13 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /**
    * This revision's name dictionaries, indexed by dictionary offset, memoized as they are reached
    * through {@link #alreadyBuiltNames(NodeKind)}. Sized to cover every offset
-   * {@link NamePage#dictionaryOffset(NodeKind)} can return (0–3), with headroom.
+   * {@link NamePage#dictionaryOffset(NodeKind)} can return (0–3), and {@code null} before the first name.
    *
    * <p>
    * Entries are the shared, immutable {@code NamesCache} copies for this reader's revision, so
    * holding them for the reader's lifetime is a reference, not a copy.
    */
-  private final Names[] namesByOffset = new Names[5];
+  private Names @Nullable [] namesByOffset;
 
   /**
    * Most recently read pages by type and index. Using specific fields instead of generic cache for
@@ -388,7 +386,8 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   private RecordPage mostRecentDocumentPage;
   private RecordPage mostRecentRecordToRevisionsPage;
   private RecordPage pathSummaryRecordPage;
-  private final RecordPage[] mostRecentNamePages = new RecordPage[4];
+  /** As {@link #mostRecentValuePages}, for the dictionaries of the name page. */
+  private RecordPage @Nullable [] mostRecentNamePages;
 
   /**
    * The record page read last in each sub-trie of the value page, in the order of their numbers, or
@@ -462,7 +461,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    * down — so nothing short of taking the shared slot away covers it.
    * </p>
    */
-  private final IndexLogKey dictionaryWalkKey = new IndexLogKey(null, 0, 0, 0);
+  private @Nullable IndexLogKey dictionaryWalkKey;
 
   /**
    * Reusable MemorySegmentBytesIn to avoid allocations on every non-flyweight record deserialization.
@@ -616,7 +615,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     }
     final StorageEngineReader opened = resourceSession.openDerivedIndexReader(this);
     derivedIndexReader = opened;
-    if (closeInitiated != 0) { // as holdPageGuard: publish, then look at the latch
+    if (closeInitiated) { // as holdPageGuard: publish, then look at the latch
       if (opened != null) {
         opened.close();
       }
@@ -1580,6 +1579,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // getRecord inside PathSummaryReader's constructor, three frames down -- then mutates the walk's
     // own key, and the caller's survives by construction rather than by an audit that the next
     // caller invalidates. See dictionaryWalkKey.
+    if (dictionaryWalkKey == null) {
+      dictionaryWalkKey = new IndexLogKey(null, 0, 0, 0);
+    }
     final IndexLogKey callersKey = reusableIndexLogKey;
     reusableIndexLogKey = dictionaryWalkKey;
     try {
@@ -2030,16 +2032,21 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     // NO_DICTIONARY, or an offset this array was not sized for: the name page stays the authority.
     // getName in particular answers ARRAY and OBJECT with synthetic literals and no dictionary at
     // all, and the path summary asks it for exactly those.
-    if (offset < 0 || offset >= namesByOffset.length) {
+    if (offset < 0 || offset >= NAME_DICTIONARIES) {
       return null;
     }
-    final Names memo = namesByOffset[offset];
+    final Names memo = namesByOffset == null
+        ? null
+        : namesByOffset[offset];
     if (memo != null) {
       return memo;
     }
     final Names cached =
         resourceBufferManager.getNamesCache().get(new NamesCacheKey(databaseId, resourceId, revisionNumber, offset));
     if (cached != null) {
+      if (namesByOffset == null) {
+        namesByOffset = new Names[NAME_DICTIONARIES];
+      }
       namesByOffset[offset] = cached;
     }
     return cached;
@@ -2059,26 +2066,18 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   /**
    * Read the shapes of the pages from here on instead of from the revision that this reader is bound
    * to: a writer reads back pages that name shapes which it has just added.
+   *
+   * @param source gives the shapes of the page with a key
    */
-  void readShapesFrom(final Supplier<ShapeTable> source) {
+  void readShapesFrom(final LongFunction<ShapeTable> source) {
     shapesOfPages = source;
   }
 
-  /** Read the shapes of the pages that the writer spills from there, as they have numbers of their own (FMT-265). */
-  void readSpilledShapesFrom(final Supplier<ShapeTable> source) {
-    shapesOfSpilledPages = source;
-  }
-
   private ShapeTable shapesOfPage(final PageReference reference) {
-    final Supplier<ShapeTable> spilled = IOStorage.isSpillKey(reference.getKey())
-        ? shapesOfSpilledPages
-        : null;
-    final Supplier<ShapeTable> source = spilled == null
-        ? shapesOfPages
-        : spilled;
+    final LongFunction<ShapeTable> source = shapesOfPages;
     return source == null
         ? shapes()
-        : source.get();
+        : source.apply(reference.getKey());
   }
 
   /** Read a page, or take it if it is the one that {@link #getRecordPageRegionsOnly} has read already. */
@@ -2113,6 +2112,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       dropRowsInHand();
     }
     keyOfRowsInHand = reference.getKey();
+    if (keepRows == null) {
+      keepRows = this::takeInHand;
+    }
     try {
       return pageReader.readRegionsOnly(reference, resourceConfig, regionKindMask, regionDeferMask, keepRows);
     } catch (final RuntimeException failure) {
@@ -3500,7 +3502,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     return switch (indexType) {
       case DOCUMENT -> mostRecentDocumentPage;
       case RECORD_TO_REVISIONS -> mostRecentRecordToRevisionsPage;
-      case NAME -> mostRecentNamePages[index];
+      case NAME -> mostRecentNamePages == null
+          ? null
+          : mostRecentNamePages[index];
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage;
       case VALUE -> mostRecentValuePages == null
           ? null
@@ -3514,7 +3518,12 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     switch (indexType) {
       case DOCUMENT -> mostRecentDocumentPage = entry;
       case RECORD_TO_REVISIONS -> mostRecentRecordToRevisionsPage = entry;
-      case NAME -> mostRecentNamePages[index] = entry;
+      case NAME -> {
+        if (mostRecentNamePages == null) {
+          mostRecentNamePages = new RecordPage[NAME_DICTIONARIES];
+        }
+        mostRecentNamePages[index] = entry;
+      }
       case DEWEYID_TO_RECORDID -> mostRecentDeweyIdPage = entry;
       case VALUE -> {
         if (mostRecentValuePages == null) {
@@ -4653,7 +4662,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
     if (previous != null) {
       PageGuard.release(previous);
     }
-    if (closeInitiated != 0) {
+    if (closeInitiated) {
       closeCurrentPageGuard();
       throw new IllegalStateException("Transaction is already closed.");
     }
@@ -4667,6 +4676,19 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
    */
   public KeyValueLeafPage getCurrentPage() {
     return guardedPage;
+  }
+
+  /**
+   * Leave the place in a page of rows at which this reader read its last record to the caller. This reader makes itself
+   * another one when it reads a record from rows again; most readers of one cursor never do.
+   */
+  public RowRecord handOverRowRecord() {
+    final RowRecord given = rowRecord;
+    rowRecord = null;
+    guardedRows = null; // whoever finds rows there expects a place in them
+    return given == null
+        ? new RowRecord()
+        : given;
   }
 
   /**
@@ -4690,7 +4712,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
         closeCurrentPageGuard();
       } finally {
         GUARDED_PAGE_VH.setVolatile(this, saved);
-        if (closeInitiated != 0) { // as holdPageGuard, but nothing is read next, so nothing is refused
+        if (closeInitiated) { // as holdPageGuard, but nothing is read next, so nothing is refused
           closeCurrentPageGuard();
         }
       }
@@ -4699,7 +4721,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
 
   @Override
   public void close() {
-    if (!CLOSE_INITIATED_VH.compareAndSet(this, 0, 1)) {
+    if (!CLOSE_INITIATED_VH.compareAndSet(this, false, true)) {
       return;
     }
     if (!isClosed) {
@@ -4742,7 +4764,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       mostRecentDocumentPage = null;
       mostRecentRecordToRevisionsPage = null;
       mostRecentDeweyIdPage = null;
-      Arrays.fill(mostRecentNamePages, null);
+      mostRecentNamePages = null;
       mostRecentValuePages = null;
       // PATH_SUMMARY handled separately below (has special bypass logic)
 
@@ -4776,9 +4798,9 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       mostRecentRecordToRevisionsPage = null;
       mostRecentDeweyIdPage = null;
       pathSummaryRecordPage = null;
-      Arrays.fill(mostRecentNamePages, null);
+      mostRecentNamePages = null;
       mostRecentValuePages = null;
-      Arrays.fill(namesByOffset, null);
+      namesByOffset = null;
       namePage = null;
 
       isClosed = true;
@@ -5619,7 +5641,7 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
   }
 
   /** Written by the thread of this reader alone. */
-  private long hotPagesReadAlone;
+  private int hotPagesReadAlone;
 
   @Override
   public long hotPagesReadAlone() {

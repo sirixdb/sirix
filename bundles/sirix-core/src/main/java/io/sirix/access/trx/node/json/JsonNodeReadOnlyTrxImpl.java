@@ -46,13 +46,11 @@ import io.sirix.node.json.ObjectNode;
 import io.sirix.node.json.StringNode;
 import io.sirix.page.row.RowRecord;
 import io.sirix.service.json.BasicJsonDiff;
-import io.sirix.service.xml.xpath.ItemListImpl;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import io.brackit.query.atomic.QNm;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -79,7 +77,7 @@ public final class JsonNodeReadOnlyTrxImpl extends
    */
   JsonNodeReadOnlyTrxImpl(final InternalResourceSession<JsonNodeReadOnlyTrx, JsonNodeTrx> resourceSession,
       final int trxId, final StorageEngineReader pageReadTransaction, final ImmutableJsonNode documentNode) {
-    super(trxId, pageReadTransaction, documentNode, resourceSession, new ItemListImpl());
+    super(trxId, pageReadTransaction, documentNode, resourceSession);
   }
 
   private static final String INSERT = InsertOperations.INSERT.getName();
@@ -281,28 +279,15 @@ public final class JsonNodeReadOnlyTrxImpl extends
 
   private String valueOf(final RowRecord row) {
     if (row.hasBytesOfText()) {
-      return textOf(row, StandardCharsets.UTF_8);
+      return row.textAsString(StandardCharsets.UTF_8);
     }
     return switch (getKind()) {
-      case STRING_VALUE, OBJECT_NAMED_STRING -> textOf(row, StandardCharsets.ISO_8859_1); // which has nothing to check
+      case STRING_VALUE, OBJECT_NAMED_STRING -> row.textAsString(StandardCharsets.ISO_8859_1); // which has nothing to check
       case BOOLEAN_VALUE, OBJECT_NAMED_BOOLEAN -> String.valueOf(row.booleanValue());
       case NULL_VALUE, OBJECT_NAMED_NULL -> "null";
       case NUMBER_VALUE, OBJECT_NAMED_NUMBER -> String.valueOf(row.numberValue());
       default -> "";
     };
-  }
-
-  /** The bytes of a text on their way into a string, so that no other array is made for them. */
-  private byte[] textBytes = new byte[64];
-
-  private String textOf(final RowRecord row, final Charset charset) {
-    int length = row.copyText(textBytes);
-    if (length < 0) {
-      // The next power of two, so that texts that become longer one by one do not need an array each.
-      textBytes = new byte[Integer.highestOneBit(-2 - length) << 1];
-      length = row.copyText(textBytes);
-    }
-    return new String(textBytes, 0, length, charset);
   }
 
   @Override

@@ -1194,8 +1194,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         : null);
     newRevisionRootPage = requireNonNull(revisionRootPage);
     this.storageEngineReader = requireNonNull(storageEngineReader);
-    storageEngineReader.readShapesFrom(this::shapes);
-    storageEngineReader.readSpilledShapesFrom(this::spilledShapes);
+    storageEngineReader.readShapesFrom(this::shapesOfPage);
     this.indexController = requireNonNull(indexController);
     checkArgument(representRevision >= 0, "The represented revision must be >= 0.");
     this.representRevision = representRevision;
@@ -6527,6 +6526,13 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   @Override
   public ShapeTable shapes() {
     return shapeAppender().table();
+  }
+
+  /** The shapes of a page that this writer reads back: those that it spills have numbers of their own (FMT-265). */
+  private ShapeTable shapesOfPage(final long key) {
+    return IOStorage.isSpillKey(key)
+        ? spilledShapes()
+        : shapes();
   }
 
   private ShapeTable spilledShapes() {

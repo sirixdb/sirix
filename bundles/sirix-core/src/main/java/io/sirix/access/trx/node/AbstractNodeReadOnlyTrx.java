@@ -52,6 +52,7 @@ import io.sirix.page.row.RowPage;
 import io.sirix.page.row.RowFormDiagnostics;
 import io.sirix.page.row.RowRecord;
 import io.sirix.service.xml.xpath.AtomicValue;
+import io.sirix.service.xml.xpath.ItemListImpl;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import io.sirix.utils.NamePageHash;
@@ -126,10 +127,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * of the close body (so {@code assertNotClosed} stays quiet during cleanup), which used to let a
    * concurrent or reentrant second close pass the {@code !isClosed} check and close the underlying
    * {@code StorageEngineReader} twice — double-deregistering its epoch-tracker ticket (issue #1102).
-   * CASed 0 → 1 on entry; losers return immediately.
+   * Compared and set on entry; losers return immediately. A boolean, like the other flags: a query
+   * opens a reader for each resource and revision, and the flags share the space of one word.
    */
   @SuppressWarnings("unused")
-  private volatile int closeInitiated;
+  private volatile boolean closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
   private static final VarHandle GUARDED_PAGE_VH;
@@ -137,7 +139,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   static {
     try {
       CLOSE_INITIATED_VH =
-          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", int.class);
+          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", boolean.class);
       GUARDED_PAGE_VH =
           MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "guardedPage", KeyValueLeafPage.class);
     } catch (final ReflectiveOperationException e) {
@@ -145,10 +147,8 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
   }
 
-  /**
-   * Read-transaction-exclusive item list.
-   */
-  protected final ItemList<AtomicValue> itemList;
+  /** Atomic values of this reader, which have negative keys. {@code null} until somebody asks for the list. */
+  private @Nullable ItemList<AtomicValue> itemList;
 
   // ==================== CURSOR STATE ====================
 
@@ -279,11 +279,9 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @param pageReadTransaction the underlying read-only page transaction
    * @param documentNode the document root node
    * @param resourceSession The resource manager for the current transaction
-   * @param itemList Read-transaction-exclusive item list.
    */
   protected AbstractNodeReadOnlyTrx(final int trxId, final StorageEngineReader pageReadTransaction,
-      final N documentNode, final InternalResourceSession<T, W> resourceSession, final ItemList<AtomicValue> itemList) {
-    this.itemList = itemList;
+      final N documentNode, final InternalResourceSession<T, W> resourceSession) {
     this.resourceSession = requireNonNull(resourceSession);
     this.id = trxId;
     this.storageEngineReader = requireNonNull(pageReadTransaction);
@@ -320,7 +318,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     final RowPage rows = page.rows();
     if (rows != null) {
       // The record is a late copy of a row, which is bound to no page. The cursor stands on that row itself, as after a move.
-      rowRecord = new RowRecord();
+      rowRecord = reader.handOverRowRecord();
       if (!rows.isPageOf(currentNodeKey) || moveOnRows(currentNodeKey, page, rows) != RECORD_BOUND) {
         return;
       }
@@ -919,7 +917,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (previous != null) {
       PageGuard.release(previous);
     }
-    if (closeInitiated != 0) {
+    if (closeInitiated) {
       releaseCurrentPageGuard();
       throw new IllegalStateException("Transaction is already closed.");
     }
@@ -1550,6 +1548,14 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     }
   }
 
+  /** The list of items of this reader; made for the first caller, as no query of Brackit has one. */
+  protected final ItemList<AtomicValue> itemList() {
+    if (itemList == null) {
+      itemList = new ItemListImpl();
+    }
+    return itemList;
+  }
+
   /**
    * Move to an item in the item list (negative keys). Falls back to object mode since item list uses
    * objects.
@@ -1558,7 +1564,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * @return true if the move was successful
    */
   private boolean moveToItemList(final long nodeKey) {
-    if (itemList.size() > 0) {
+    if (itemList != null && itemList.size() > 0) {
       DataRecord item = itemList.getItem(nodeKey);
       if (item != null) {
         // Move succeeded - release previous page guard and switch to object mode
@@ -2123,7 +2129,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   public void close() {
-    if (!CLOSE_INITIATED_VH.compareAndSet(this, 0, 1)) {
+    if (!CLOSE_INITIATED_VH.compareAndSet(this, false, true)) {
       return;
     }
     Throwable failure = null;

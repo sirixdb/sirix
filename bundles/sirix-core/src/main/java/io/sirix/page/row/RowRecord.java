@@ -4,6 +4,7 @@ import io.sirix.node.LE;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.foreign.MemorySegment;
+import java.nio.charset.Charset;
 
 /**
  * Where a reader stands in a {@link RowPage}: one record of one row, and everything that can be asked
@@ -31,9 +32,12 @@ public final class RowRecord {
   private static final int ANY_ROW = -1;
   /** What a lookup reads at most: where rows start, where the runs are, the run, the shape. */
   private static final int LONGS_OF_LOOKUP = 4;
+  private static final long[] NO_ENTRIES = new long[0];
+  private static final byte[] NO_BYTES = new byte[0];
+  private static final int SHORT_TEXT = 64;
 
   private @Nullable RowPage page;
-  private long[] entries = new long[0];
+  private long[] entries = NO_ENTRIES;
   // The slots of the row that the page has, as node keys.
   private long firstKey;
   private long keys;
@@ -54,6 +58,8 @@ public final class RowRecord {
   private int entry;
   private long nodeKey;
   private long head;
+  // The bytes of a text on their way into a string, so that no other array is made for them.
+  private byte[] textBytes = NO_BYTES;
 
   /**
    * Go to the record of a slot if the page has it. If it does not, the reader stays where it is: what it
@@ -456,6 +462,17 @@ public final class RowRecord {
     return valueClass == ValueClass.TEXT
         ? current.copyTextOfPlace(findText(current), target)
         : current.copyText(valueClass, valueAt(), body, RowPage.rank(run), target);
+  }
+
+  /** The text of the record, whose bytes are read as characters of {@code charset}. */
+  public String textAsString(final Charset charset) {
+    int length = copyText(textBytes);
+    if (length < 0) {
+      // The next power of two, so that texts that become longer one by one do not need an array each.
+      textBytes = new byte[Math.max(SHORT_TEXT, Integer.highestOneBit(-2 - length) << 1)];
+      length = copyText(textBytes);
+    }
+    return new String(textBytes, 0, length, charset);
   }
 
   /** Whether the text of the record is this one, as {@link RowPage#isText}. */
