@@ -8,6 +8,7 @@ import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.json.JsonIndexController;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
@@ -15,6 +16,7 @@ import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.IndexType;
+import io.sirix.index.aggregate.DerivedIndexMaintainer;
 import io.sirix.index.aggregate.DerivedIndexTestSupport;
 import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.io.StorageType;
@@ -36,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -328,6 +331,98 @@ final class TemporalAggregateIndexTest {
           session.getRtxIndexController(session.getMostRecentRevisionNumber())
                  .getIndexes()
                  .getNrOfIndexDefsWithType(IndexType.TEMPORAL_AGGREGATE));
+    }
+  }
+
+  /**
+   * The aggregate trails the resource by one commit. The answer joins what is stored with the commit
+   * that is not folded in yet (FMT-605): the stored group counts the present values of the lane the
+   * query asks about, also when it asks for nothing else of that lane, and a group that only the
+   * later commit has is in the answer too.
+   */
+  @Test
+  void aTrailingAggregateCountsALaneAndShowsTheGroupsOfTheLaterCommit() throws Exception {
+    final var databasePath = directory.toPath().resolve("trailing");
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(databasePath)) {
+      database.createResource(ResourceConfiguration.newBuilder("records")
+                                                   .storageType(StorageType.FILE_CHANNEL)
+                                                   .validTimePaths("lo", "hi")
+                                                   .storeDiffs(false)
+                                                   .build());
+    }
+    final String query = """
+        for $r in jn:doc('trailing','records')[]
+        where xs:dateTime($r.lo) le xs:dateTime('2024-01-02T00:00:00Z')
+          and xs:dateTime('2024-01-02T00:00:00Z') lt xs:dateTime($r.hi)
+        let $g := $r.g, $n := $r.n
+        group by $g
+        let $c := count($n)
+        order by $g
+        return {"g":$g,"c":$c}
+        """;
+    try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store);
+        var generic = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store);
+        JsonResourceSession session = store.lookup("trailing").getDatabase().beginResourceSession("records");
+        JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("""
+          [{"g":1,"n":10,"lo":"2024-01-01T00:00:00Z","hi":"2024-01-04T00:00:00Z"},
+           {"g":1,"lo":"2024-01-01T00:00:00Z","hi":"2024-01-04T00:00:00Z"},
+           {"g":1,"n":20,"lo":"2024-01-01T00:00:00Z","hi":"2024-01-04T00:00:00Z"}]
+          """), JsonNodeTrx.Commit.NO);
+      ValidTimeIndexes.createValidTimeIndexesIfConfigured(session, writer, "trailing");
+      final List<Path<QNm>> fields = new ArrayList<>();
+      for (final String name : List.of("g", "n", "lo", "hi")) {
+        fields.add(Path.parse("/[]/" + name, PathParser.Type.JSON));
+      }
+      final IndexDef projection = IndexDefs.createProjectionIdxDef(Path.parse("/[]", PathParser.Type.JSON), fields,
+          List.of(Type.LON, Type.LON, Type.STR, Type.STR), 0, IndexDef.DbType.JSON);
+      session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(Set.of(projection), writer);
+      TemporalAggregateDeclarations.declare(session.getWtxIndexController(writer.getRevisionNumber()), writer, "/[]",
+          List.of("g"), List.of("count(n)", "sum(n)"));
+      final DerivedIndexMaintainer.Resource resource =
+          Objects.requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
+      // Paused, the maintainer folds a commit in only when it is told to.
+      resource.pause();
+      writer.commit();
+      resource.drain();
+      assertEquals(1, resource.maintainedRevision());
+
+      // The second commit stays outside the stored aggregate: one more record of the stored group
+      // and the first record of another group.
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsLastChild(
+          JsonShredder.createStringReader(
+              "{\"g\":1,\"n\":30,\"lo\":\"2024-01-01T00:00:00Z\",\"hi\":\"2024-01-04T00:00:00Z\"}"),
+          JsonNodeTrx.Commit.NO);
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsLastChild(
+          JsonShredder.createStringReader(
+              "{\"g\":7,\"n\":40,\"lo\":\"2024-01-01T00:00:00Z\",\"hi\":\"2024-01-04T00:00:00Z\"}"),
+          JsonNodeTrx.Commit.NO);
+      writer.commit();
+      assertEquals(1, resource.maintainedRevision());
+
+      final long served = TemporalAggregateRoute.servedCount();
+      final String answer = evaluate(chain, context, query);
+      assertEquals(served + 1, TemporalAggregateRoute.servedCount(), "the aggregate with its tail must serve");
+      assertEquals("{\"g\":1,\"c\":3}{\"g\":7,\"c\":1}", answer.replaceAll("\\s+", ""));
+      assertEquals(evaluate(generic, context, query), answer);
+      resource.drain();
+    }
+  }
+
+  private static String evaluate(final SirixCompileChain chain, final SirixQueryContext context, final String text)
+      throws Exception {
+    try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+        PrintWriter writer = new PrintWriter(output, false, StandardCharsets.UTF_8)) {
+      new Query(chain, text).serialize(context, writer);
+      writer.flush();
+      return output.toString(StandardCharsets.UTF_8).trim();
     }
   }
 

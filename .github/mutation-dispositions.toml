@@ -5813,3 +5813,212 @@ result, refusal, open file or allocation differs. The call keeps the contract of
 interface."""
 
 # FMT-605: the totals of a part of one chunk, read where the chunk is stored.
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateStorage$GroupHead"
+method = "decode"
+descriptor = "([B)Lio/sirix/index/aggregate/TemporalAggregateStorage$GroupHead;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [74]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "ac08d79be8861300ed0ace2bcd8be6053e43cfce"
+justification = """FMT-602: width >= 64 becomes width > 64, which differs only for a head that declares a width of
+64. The original refuses it at once. The mutant reads its rows: the length check before has shown that
+every row lies inside the value, and a row of 67 bits takes the arm that reads with HeapBits.decodeAt.
+Then it asks for lowest == 0 and bits(all) == 64. bits(all) is 64 only if a difference has its highest
+bit, which makes that difference negative and lowest, a signed minimum, negative too. So the mutant
+refuses every such head with an IllegalStateException as well, before a head exists; only the message
+text differs, which no contract specifies. It reads at most 91 rows more for a value that is refused."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [623]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: the read of totals in place puts the present values of a lane into the row only if the lane was
+asked. With | for & the condition holds for every lane, so the mutant also reads the base and the field of
+the missing values of a lane that was not asked and stores their difference in the row. Sums.addRow is the
+only reader of the row and adds the present values of a lane only if the same bit of asked is set, so that
+number is never read. Layout.check has checked the base before, and the length check holds the field inside
+the part, so neither read can fail. Answers and refusals are the same; for each lane that was not asked the
+mutant reads one number and one field more."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [711]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: as for the present values in the entry before, for the sum of a lane. The mutant reads the two
+bases and the field of a sum that was not asked and stores it in the row; Sums.addRow adds the sum of a lane
+only if the same bit of askedSums is set. The bases were checked by Layout.check and the field lies inside
+the part. Answers and refusals are the same; the mutant reads two numbers and one or two fields more for
+each sum that was not asked."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Part"
+method = "addSums"
+descriptor = "(ILio/sirix/index/aggregate/TemporalAggregateParts$Sums;JJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [133]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "1c8d4011d2b66579605af89762d1c145b20e9fcd"
+justification = """FMT-605: an open part adds the sum of a lane only if it was asked and steps over the field otherwise.
+With | for & the test for a sum that was not asked never holds, so the mutant adds every sum, with the bases
+that the column last had. Sums.addWide adds two words and cannot fail, and the field lies in the row, which
+the part holds. Every read in which a sum was not asked ends with Sums.keep(asked, askedSums), because then
+asked & askedSums is not the set of all lanes, and keep sets those sums to 0 before the answer is made.
+Answers and refusals are the same; the mutant reads one or two fields more for each such sum."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "getSlottedValue"
+descriptor = "(Lio/sirix/page/KeyValueLeafPage;J)Lio/sirix/node/interfaces/DataRecord;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [79]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "5abc53e9c18da7d5fd9742e3d526f0a2f6d0983b"
+justification = """The condition is KeyValueLeafPage.DEBUG_MEMORY_LEAKS, a constant that a diagnostic
+property sets, and all it guards is one line in the log about a record that a page does not have. The method
+returns null behind it either way."""
+
+[[mutant]]
+class = "io.sirix.io.SegmentXxh3"
+method = "hash"
+descriptor = "(Ljava/nio/ByteBuffer;II)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [81]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "06f9257e6957061c4c75cb56835d0c592ab2d05c"
+justification = """The loop over a byte buffer has the arithmetic of the loop over a memory segment. When the stripes fill the
+last block the mutant enters the loop once more with done equal to stripes. The number of stripes of that block is
+0, so the inner loop reads nothing, and the sums are scrambled only for 16 stripes. No sum changes and the hash is
+the same. It differs only at a single boundary input, by at most one extra constant-time step."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Sums"
+method = "addRow"
+descriptor = "([JJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [25]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: with <= for < the loop over the lanes of a row runs once more, for the lane behind the last. It
+reads bit `lanes` of asked and of askedSums and nothing else: the second condition tests its bit before it
+reads summed[lane]. PointReader.point is the only source of both masks and takes them from its arguments
+& declaredLanes, which has the bits below `lanes` only; a declaration has at most 16 lanes
+(TemporalAggregateSpec), so bit `lanes` exists and is 0 in both. Neither condition holds, nothing is read
+and nothing is added. The answer, the work on every declared lane and the allocation are the same."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts$Sums"
+method = "addRow"
+descriptor = "([JJJ)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [65]
+description = "Replaced bitwise AND with OR"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: with | for & the sum of a row is added for every lane with a sum, also for one whose sum was not
+asked. addWide adds two words with a carry and cannot fail, whatever the row holds for that lane.
+PointReader.point is the only caller chain (totalsOrChunk) and ends every read in which a declared lane
+lacks a bit of asked & askedSums with Sums.keep(asked, askedSums), which sets both sum words of every lane
+without its bit in askedSums to 0, before validate and before any word is read into the answer. A lane
+whose sum was not asked exists only in such a read. The answer is the same; the mutant does two additions
+more for each such lane and part, which no counter of the package counts."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "<init>"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateSpec;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator"
+indexes = [189]
+description = "negated conditional"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: declaredLanes becomes all 64 bits for every declaration, which has at most 16 lanes
+(TemporalAggregateSpec). It is read in PointReader.point only: as the mask of the three arguments, and in
+(asked & askedSums) != declaredLanes. A bit at or above `lanes` in asked, askedSums or askedExtrema is
+never read: every loop tests the bits below `lanes`, and askedExtrema has its own mask. The comparison
+decides whether Sums.keep runs. With all 64 bits it also runs where every declared lane was asked by a
+mask of exactly the declared lanes; keep then finds the bit of every lane set and changes nothing. With
+all 64 bits given by the caller both forms skip it. The same answer; one loop over the lanes more in the
+first case."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "<init>"
+descriptor = "(Lio/sirix/index/aggregate/TemporalAggregateSpec;I)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.MathMutator"
+indexes = [200]
+description = "Replaced Shift Left with Shift Right"
+kind = "equivalent"
+checked_at = "f3a8ee51d8931f7feb7db8ff0cd2804044b08e4d"
+justification = """FMT-605: (1L >> lanes) - 1 is 0 for a declaration without lanes, as before, and all 64 bits for one with
+lanes. That is the value of the mutant of the condition in the line before, with the same proof:
+declaredLanes is read in PointReader.point only, bits at or above `lanes` are never read, and Sums.keep
+runs once more where it changes nothing."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "totals"
+descriptor = "(Ljava/lang/foreign/MemorySegment;J[JJJ)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.PrimitiveReturnsMutator"
+indexes = [507]
+description = "replaced int return with 0 for io/sirix/index/aggregate/TemporalAggregateParts::totals"
+kind = "equivalent"
+checked_at = "5f02f31afc18266aa0ee9c9b2cf1cc77bddca8f4"
+justification = """FMT-605: the line returns NO_ROW where the coordinate is not before the base of the coordinates
+and yet no endpoint is at or before it. The mutant returns 0, FULL_CHUNK, for which the caller
+(PointReader.totalsOrChunk) keeps the chunk, or copies a lent one, and opens the part. The opened part finds
+no endpoint at or before the coordinate either (Part.point: endpointsThrough is 0, nothing is added), so the
+answer is the same. The writer makes no part that takes this line: its base is its first endpoint
+(Builder: coordinateBase = coordinates[0] >>> shift), so the first field is 0 and is at or before every
+coordinate that is not before the base. Only bytes that no writer made reach it, and for them the mutant
+costs the copy of a chunk and nothing in the answer. The line above it, for a coordinate before the base,
+is the one that stored parts take; TemporalAggregatePointWorkBudgetTest pins that it copies nothing."""
+
+[[mutant]]
+class = "io.sirix.index.aggregate.TemporalAggregateParts"
+method = "extreme"
+descriptor = "(Ljava/util/List;JZ[I[J)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [185]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "06f9257e6957061c4c75cb56835d0c592ab2d05c"
+justification = """The mutant also takes a place that is the size of its vector, which only the search for the minimum reaches,
+by stepping up from the last value. It then compares the value the scratch holds for that vector with the
+candidate. That value is the last value of the vector, which was the candidate of the round that stepped past it.
+A vector holds each value once, ascending: the stored ones are the keys of a sorted map, and the ones made from
+candidates or from the changes of a commit join equal neighbours of values that are in order (the candidates are
+refused when they are not). So every vector that stepped got a greater value, every other one had a greater value already,
+and each later candidate is greater than each earlier one. The comparison is therefore false, no frequency is read
+behind the vector and no place moves. A vector is never empty, so the place 0 of a new search is inside it. The
+cost is one comparison of two longs more for each vector that is used up, in each round."""
+
+[[mutant]]
+class = "io.sirix.page.pax.PreparedLongReader"
+method = "bindHistory"
+descriptor = "(ILio/sirix/axis/temporal/RevertLineage;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.BooleanFalseReturnValsMutator"
+indexes = [38]
+description = "replaced boolean return with false for io/sirix/page/pax/PreparedLongReader::bindHistory"
+kind = "equivalent"
+checked_at = "06f9257e6957061c4c75cb56835d0c592ab2d05c"
+justification = """This return follows the line that marks the key as one without a stored history. The only caller, bindPage,
+does one thing when the answer is false: it marks the same key with the same value. Nothing else reads the
+answer, so the key is marked once or twice with one value, and every read of the page finds the same state. The
+cost is one more store into an array, once for each such key of a page that is bound."""

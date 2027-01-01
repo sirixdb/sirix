@@ -675,7 +675,9 @@ jobs:
   MutationParts:
     name: PIT analysis of a divided change (${{ matrix.lane }} ${{ matrix.part }})
     # CONV-207: one part of a change too large for one analysis. It gives no verdict; the mutation
-    # job of its lane judges all parts together.
+    # job of its lane judges all parts together. A part of the core lane has 150 minutes for PIT: the
+    # coverage of the whole test selection takes 12 to 20 of them in every part, and so does each
+    # mutant that hangs, where nearly every test class covers the mutated lines.
     env:
       ORG_GRADLE_PROJECT_errorProne: 'true'
     needs: [Build, PythonTooling]
@@ -684,7 +686,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 165
     strategy:
       fail-fast: false
       matrix:
@@ -711,8 +713,9 @@ jobs:
           LANE: ${{ matrix.lane }}
           MODULES: ${{ matrix.lane == 'pr-mutation' && '--skip' || '--only' }}
           PART: ${{ matrix.part }}
+          SECONDS_OF_PIT: ${{ matrix.lane == 'pr-mutation' && '9000' || '2400' }}
         run: >-
-          python3 .github/scripts/pr_mutation.py run --seconds 2400 --blocking --part "$PART"
+          python3 .github/scripts/pr_mutation.py run --seconds "$SECONDS_OF_PIT" --blocking --part "$PART"
           "$MODULES" sirix-rest-api --output "$RUNNER_TEMP/$LANE"
       - name: Upload the evidence of the part
         if: always()

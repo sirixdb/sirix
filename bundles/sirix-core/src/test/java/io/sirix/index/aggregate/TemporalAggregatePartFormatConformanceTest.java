@@ -38,6 +38,8 @@ final class TemporalAggregatePartFormatConformanceTest {
   private static final Lane ALL = new Lane(true, true);
   private static final Lane SUM = new Lane(true, false);
   private static final Lane EXTREMA = new Lane(false, true);
+  /** Bytes in front of the endpoints of a part without lanes whose counts take one bit. */
+  private static final int HEADER = 10;
 
   /**
    * One record [10, 20) with the value 7 in a lane with a sum and extrema.
@@ -221,15 +223,17 @@ final class TemporalAggregatePartFormatConformanceTest {
         HexFormat.of().formatHex(parts(8, List.of(SUM)).builder().encode(true)));
     assertEquals("010801" + "00".repeat(4) + "00".repeat(2),
         HexFormat.of().formatHex(parts(8, List.of(new Lane(false, false))).builder().encode(true)));
-    // An aggregate of record counts alone has no lane, and its part without content is one word.
-    final TemporalAggregateParts counts = parts(8, List.of());
-    final byte[] word = counts.builder().encode(true);
-    assertEquals("010800" + "00".repeat(3) + "00".repeat(2), HexFormat.of().formatHex(word));
-    assertEquals(0, point(counts, 5, word).count());
-    assertEquals(0, counts.point(lending(word), new long[] {1}, 5).count());
-    final TemporalAggregateParts.Builder copied = counts.builder();
-    copied.merge(store(word), 1);
-    assertArrayEquals(word, copied.encode(true));
+    // Without lanes it is the shortest part there is, the eight bytes that every part has: it is read
+    // and folded like any other.
+    final TemporalAggregateParts counting = parts(8, List.of());
+    final byte[] shortest = counting.builder().encode(true);
+    assertEquals("010800" + "00".repeat(3) + "00".repeat(2), HexFormat.of().formatHex(shortest));
+    assertEquals(0, point(counting, 5, shortest).count());
+    assertEquals(0, counting.point(lending(shortest), new long[] {1}, 5, null, 0, 0, 0).count());
+    final TemporalAggregateParts.Builder taken = counting.builder();
+    taken.merge(store(shortest), 1);
+    assertTrue(taken.isEmpty());
+    assertArrayEquals(shortest, taken.encode(true));
   }
 
   /** A delta is stored only if its changes do not cancel, whichever lane they differ in. */
@@ -642,6 +646,59 @@ final class TemporalAggregatePartFormatConformanceTest {
     refused(firstChunk(counted(0, 1, table + 1)));
   }
 
+  /**
+   * The start of a vector has as many bits as the size of the vector table needs, its size as many as
+   * its octet says. In a table of 2^33 bits with sizes of 31 bits the two have 65 bits, more than one
+   * load gives: they are read one after the other, and the size in full. One record, one node, one
+   * vector of 2^30 + 1 entries of one bit: the first is 0, the last is 1, and the last bit of the
+   * size is its highest. The part has a gigabyte, of which the store makes the chunks that are read.
+   * The same node with a table of eight bits reads start and size with one load.
+   */
+  @Test
+  @Verifies("FMT-601")
+  @Verifies("FMT-605")
+  void theStartAndTheSizeOfAVectorAreReadWhereTheyDoNotFitOneWord() {
+    final TemporalAggregateParts parts = parts(8, List.of(EXTREMA));
+    // No bits for coordinates, counts and missing values: one endpoint at 0 with one record. A node row
+    // has two links of one bit, then the start and the size of its vector.
+    final byte[] head = hex(HexFormat.of()
+                                     .formatHex(TemporalAggregatePartImage.header(1, 8, 1,
+                                         List.of(0, 0, 0, 0, 0, 31, 1, 0), numbers(1, 1, 1L << 33, 0, 2, 0, 1, 0, 0)))
+        // Links in bits 0 and 1, the start 0 in bits 2 to 35, the size in bits 36 to 66, the table from bit
+        // 67.
+        + "00000000" + "10000000" + "04");
+    final long table = (head.length - 9) * 8L + 67;
+    final long last = table + (1L << 30);
+    final int length = Math.toIntExact(head.length - 9 + (67 + (1L << 33) + 7) / 8);
+    final TemporalAggregateParts.Store sparse = (part, chunk) -> {
+      if (chunk >= TemporalAggregateParts.chunkCount(length)) {
+        return null;
+      }
+      final long from = chunk * 2040L;
+      final byte[] bytes = new byte[(int) Math.min(TemporalAggregateParts.CHUNK_BYTES, length - from)];
+      if (from < head.length) {
+        System.arraycopy(head, (int) from, bytes, 0, Math.min(bytes.length, head.length - (int) from));
+      }
+      final long at = (last >>> 3) - from;
+      if (at >= 0 && at < bytes.length) {
+        bytes[(int) at] |= (byte) (1 << (last & 7));
+      }
+      return bytes;
+    };
+    final AggregateSummary answer = parts.point(sparse, new long[] {1}, 15);
+    assertEquals(1, answer.count());
+    assertEquals(1, answer.present(0));
+    assertEquals(0, answer.min(0), "the first entry of the vector");
+    assertEquals(1, answer.max(0), "the last of its 2^30 + 1 entries");
+    // The start has 4 bits here: links, start in bits 2 to 5, size 1 in bits 6 to 36, a value of eight
+    // bits from bit 37.
+    final byte[] narrow = TemporalAggregatePartImage.header(1, 8, 1, List.of(0, 0, 0, 0, 0, 31, 8, 0),
+        numbers(1, 1, 8, 0, 2, 0, 1, 0, 0));
+    final AggregateSummary small = point(parts, 15, hex(HexFormat.of().formatHex(narrow) + "40000000" + "400b"));
+    assertEquals(90, small.min(0));
+    assertEquals(90, small.max(0));
+  }
+
   private static byte[] firstChunk(final byte[] start) {
     return Arrays.copyOf(start, 2048);
   }
@@ -1015,6 +1072,232 @@ final class TemporalAggregatePartFormatConformanceTest {
   }
 
   /**
+   * A read of totals answers for the lanes it was asked what a read of every lane answers, in parts
+   * of 16 lanes, the most a declaration has, and of 9, without extrema: the lengths of their later
+   * numbers lie behind the first word of lengths. The store copies its first chunk or lends it.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void totalsOfSomeOfManyLanesAreThoseOfTheWholeAnswer() {
+    for (final int[] shape : new int[][] {{16, 8}, {9, 20}}) {
+      final int count = shape[0];
+      final List<Lane> lanes = new ArrayList<>();
+      for (int lane = 0; lane < count; lane++) {
+        lanes.add(new Lane(lane % 3 != 2, false));
+      }
+      final TemporalAggregateParts parts = parts(20, lanes);
+      final TemporalAggregateParts.Builder builder = parts.builder();
+      final List<Change> changes = new ArrayList<>();
+      for (int row = 0; row < shape[1]; row++) {
+        final long[] values = new long[count];
+        final List<Long> given = new ArrayList<>();
+        long present = 0;
+        for (int lane = 0; lane < count; lane++) {
+          if ((row + lane) % 5 != 0) {
+            values[lane] = (long) (row - 3) << 3 * (lane % 16);
+            present |= 1L << lane;
+          }
+          given.add((row + lane) % 5 != 0
+              ? values[lane]
+              : null);
+        }
+        builder.add(row * 1_000L + row % 3, 1_000_000 - row * 7L, values, present, 1);
+        changes.add(new Change(row * 1_000L + row % 3, 1_000_000 - row * 7L, given, 1));
+      }
+      final byte[] part = builder.encode(true);
+      assertTrue(part.length < TemporalAggregateParts.CHUNK_BYTES, part.length + " bytes: one chunk, which is lent");
+      final long[] ids = {1};
+      final long all = (1L << count) - 1;
+      for (final long point : new long[] {0, 999, 1_000, 2_002, 7_001, 500_000, 999_951, 999_986, 1_000_000}) {
+        final AggregateSummary whole = parts.point(store(part), ids, point);
+        assertTotals(whole, changes, lanes, point);
+        for (int lane = -1; lane < count; lane++) {
+          final long one = lane < 0
+              ? 0
+              : 1L << lane;
+          for (final long[] asked : new long[][] {{one, 0}, {0, one}, {one, one}, {all & ~one, one},
+              {one, all & ~one}}) {
+            final Lending lender = lending(part);
+            final AggregateSummary lent = parts.point(lender, ids, point, null, asked[0], asked[1], 0);
+            assertEquals(1, lender.lent(), "a read of totals borrows the first chunk");
+            final AggregateSummary copied = parts.point(store(part), ids, point, null, asked[0], asked[1], 0);
+            for (final AggregateSummary answer : List.of(lent, copied)) {
+              final String where =
+                  count + " lanes, point " + point + ", lane " + lane + " of " + Arrays.toString(asked);
+              assertEquals(whole.count(), answer.count(), where);
+              for (int each = 0; each < count; each++) {
+                final boolean sum = (asked[1] >> each & 1) != 0;
+                assertEquals((asked[0] >> each & 1) != 0 || sum
+                    ? whole.present(each)
+                    : 0, answer.present(each), where + " present " + each);
+                assertEquals(sum
+                    ? whole.sum(each)
+                    : BigInteger.ZERO, answer.sum(each), where + " sum " + each);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * The numbers of the vectors start behind the totals of the lanes. Here they start at the
+   * seventeenth number of the part, the first whose length lies behind the first word of lengths: in
+   * a tree and in a part of candidates.
+   */
+  @Test
+  @Verifies("FMT-601")
+  void theNumbersOfTheVectorsStartBehindTheFirstWordOfLengths() {
+    for (final List<Lane> lanes : List.of(List.of(ALL, ALL, ALL, EXTREMA, EXTREMA),
+        List.of(ALL, ALL, ALL, ALL, EXTREMA))) {
+      final TemporalAggregateParts parts = parts(12, lanes);
+      final List<Change> changes = new ArrayList<>();
+      for (int row = 0; row < 6; row++) {
+        final List<Long> values = new ArrayList<>();
+        for (int lane = 0; lane < 5; lane++) {
+          values.add((row + lane) % 4 == 0
+              ? null
+              : (row - 2L) * (1_000 + lane) + 70_000);
+        }
+        changes.add(new Change(row * 100L + 5, 4_000 - row * 9L, values, 1));
+      }
+      for (final boolean checkpoint : new boolean[] {true, false}) {
+        final TemporalAggregateParts.Builder builder = parts.builder();
+        for (final Change change : changes) {
+          final long[] values = new long[5];
+          long present = 0;
+          for (int lane = 0; lane < 5; lane++) {
+            if (change.values().get(lane) != null) {
+              values[lane] = change.values().get(lane);
+              present |= 1L << lane;
+            }
+          }
+          builder.add(change.from(), change.to(), values, present, 1);
+        }
+        final byte[] part = builder.encode(checkpoint);
+        assertEquals(HexFormat.of().formatHex(TemporalAggregatePartImage.of(12, lanes, changes, checkpoint).encode()),
+            HexFormat.of().formatHex(part));
+        for (long point = 0; point < 1L << 12; point += 13) {
+          assertAnswer(parts, new byte[][] {part}, changes, lanes, point);
+        }
+      }
+    }
+  }
+
+  /**
+   * A part of exactly 32 numbers fills two words of lengths, and none of its half bytes is without a
+   * number: fifteen lanes without extrema, seven of them with a sum.
+   */
+  @Test
+  @Verifies("FMT-601")
+  void aPartOfThirtyTwoNumbersHasALengthInEveryHalfByte() {
+    final List<Lane> lanes = new ArrayList<>();
+    for (int lane = 0; lane < 15; lane++) {
+      lanes.add(new Lane(lane % 2 == 1, false));
+    }
+    final TemporalAggregateParts parts = parts(12, lanes);
+    final List<Change> changes = new ArrayList<>();
+    for (int row = 0; row < 9; row++) {
+      final List<Long> values = new ArrayList<>();
+      for (int lane = 0; lane < 15; lane++) {
+        values.add((row + lane) % 4 == 0
+            ? null
+            : (row - 4L) * (300 + lane) << 2 * lane);
+      }
+      changes.add(new Change(row * 50L + 3, 3_000 - row * 11L, values, 1));
+    }
+    for (final boolean checkpoint : new boolean[] {true, false}) {
+      final TemporalAggregateParts.Builder builder = parts.builder();
+      for (final Change change : changes) {
+        final long[] values = new long[15];
+        long present = 0;
+        for (int lane = 0; lane < 15; lane++) {
+          if (change.values().get(lane) != null) {
+            values[lane] = change.values().get(lane);
+            present |= 1L << lane;
+          }
+        }
+        builder.add(change.from(), change.to(), values, present, 1);
+      }
+      final byte[] part = builder.encode(checkpoint);
+      assertEquals(HexFormat.of().formatHex(TemporalAggregatePartImage.of(12, lanes, changes, checkpoint).encode()),
+          HexFormat.of().formatHex(part));
+      for (long point = 0; point < 1L << 12; point += 17) {
+        assertAnswer(parts, new byte[][] {part}, changes, lanes, point);
+      }
+    }
+  }
+
+  /**
+   * What a read was not asked it does not read, and so it adds nothing for that lane: not what the
+   * read before it left in the reader either. Here that is a number of present values which two parts
+   * would add up to more than 64 bits hold.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aReadOfTotalsAddsNothingOfTheReadBeforeToALaneItWasNotAsked() {
+    final List<Lane> lanes = List.of(SUM, SUM);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final TemporalAggregatePartImage image = new TemporalAggregatePartImage(8, lanes);
+    image.endpoints.add(0L);
+    image.counts.add(1L << 62);
+    for (int lane = 0; lane < 2; lane++) {
+      image.missing.get(lane).add(0L);
+      image.sums.get(lane).add(BigInteger.ZERO);
+    }
+    final byte[] large = image.encode();
+    final TemporalAggregateParts.Builder builder = parts.builder();
+    builder.add(10, 20, new long[] {7, 9}, 0b11, 1);
+    final byte[] small = builder.encode(true);
+    for (final TemporalAggregateParts.Store store : List.of(store(large, small, small), lending(large, small, small))) {
+      final TemporalAggregateParts.PointReader reader = parts.reader(store);
+      assertEquals(1L << 62, reader.point(new long[] {1}, 15, null, 0b01, 0b01, 0).present(0));
+      final AggregateSummary answer = reader.point(new long[] {2, 3}, 15, null, 0b10, 0b10, 0);
+      assertEquals(2, answer.count());
+      assertEquals(0, answer.present(0), "the first lane was not asked");
+      assertEquals(BigInteger.ZERO, answer.sum(0));
+      assertEquals(2, answer.present(1));
+      assertEquals(BigInteger.valueOf(18), answer.sum(1));
+    }
+  }
+
+  /**
+   * The same for parts that are opened, as a read with extrema opens them: a reader keeps its opened
+   * parts for the next read, and with them the bases that it described for the lanes of that read.
+   * Two of them keep a base of missing values of 2^62 + 5 for the first lane. The next read does not
+   * ask for that lane and must not put those bases under the records of its own two small parts.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aReadOfOpenedPartsAddsNothingOfTheReadsBeforeToALaneItWasNotAsked() {
+    final List<Lane> lanes = List.of(ALL, ALL);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final TemporalAggregatePartImage image = new TemporalAggregatePartImage(8, lanes);
+    image.endpoints.add(0L);
+    image.counts.add((1L << 62) + 5);
+    for (int lane = 0; lane < 2; lane++) {
+      image.missing.get(lane).add((1L << 62) + 5);
+      image.sums.get(lane).add(BigInteger.ZERO);
+    }
+    final byte[] large = image.encode();
+    final TemporalAggregateParts.Builder builder = parts.builder();
+    builder.add(10, 20, new long[] {7, 9}, 0b11, 1);
+    final byte[] small = builder.encode(true);
+    final TemporalAggregateParts.PointReader reader = parts.reader(store(large, small));
+    // The second opened part reads the large one, then the first.
+    assertEquals(1, reader.point(new long[] {2, 1}, 15, null, 0b01, 0, 0b01).present(0));
+    assertEquals(0, reader.point(new long[] {1}, 15, null, 0b01, 0, 0b01).present(0));
+    final AggregateSummary answer = reader.point(new long[] {2, 2}, 15, null, 0b10, 0b10, 0b10);
+    assertEquals(2, answer.count());
+    assertEquals(0, answer.present(0), "the first lane was not asked");
+    assertEquals(2, answer.present(1));
+    assertEquals(BigInteger.valueOf(18), answer.sum(1));
+    assertEquals(9, answer.min(1));
+    assertEquals(9, answer.max(1));
+  }
+
+  /**
    * What is asked of a lane is answered as in the answer for every lane, and what is not asked as for
    * a lane without records, over a checkpoint, a delta of candidates and a tail.
    */
@@ -1192,6 +1475,44 @@ final class TemporalAggregatePartFormatConformanceTest {
     }
   }
 
+  /**
+   * A vector or a candidate that breaks a rule is refused by the read that reads it. A read that was
+   * not asked for the extrema of its lane answers, so it has not looked at it.
+   */
+  @Test
+  @Verifies("FMT-605")
+  void aPointReadReadsNoVectorAndNoCandidateItWasNotAskedFor() {
+    final List<Lane> lanes = List.of(EXTREMA, EXTREMA);
+    final TemporalAggregateParts parts = parts(8, lanes);
+    final long first = 1;
+    final long second = 2;
+    final long[] id = {1};
+    // One node whose two vectors have one entry of eight bits each in a table of sixteen: links of one
+    // bit, then for each lane five bits of the start and one of the size. The second vector starts at
+    // bit 8, and in the damaged part at bit 16, behind the table.
+    final String start = HexFormat.of()
+                                  .formatHex(TemporalAggregatePartImage.header(1, 8, 2,
+                                      List.of(0, 0, 0, 0, 0, 0, 1, 8, 0, 1, 8, 0),
+                                      numbers(0, 1, 16, 0, 0, 0, 0, 1, 0, 0, 0, 0)));
+    final TemporalAggregateParts.PointReader whole = parts.reader(store(hex(start + "80280000")));
+    assertEquals(0, whole.point(id, 15).count());
+    final TemporalAggregateParts.PointReader vector = parts.reader(store(hex(start + "80300000")));
+    assertThrows(IllegalStateException.class, () -> vector.point(id, 15));
+    assertThrows(IllegalStateException.class, () -> vector.point(id, 15, null, 0, 0, second));
+    assertEquals(0, vector.point(id, 15, null, 0, 0, first).count());
+    // Candidates: the second candidate of the second lane ends before it begins.
+    final List<Change> changes =
+        List.of(new Change(10, 20, List.of(7L, 70L), 1), new Change(12, 40, List.of(9L, 90L), 1));
+    final TemporalAggregatePartImage image = TemporalAggregatePartImage.of(8, lanes, changes, false);
+    image.candidates.get(1).set(1, new Candidate(2, 1, 90, 1));
+    final TemporalAggregateParts.PointReader candidate = parts.reader(store(image.encode()));
+    assertThrows(IllegalStateException.class, () -> candidate.point(id, 15));
+    assertThrows(IllegalStateException.class, () -> candidate.point(id, 15, null, 0, 0, second));
+    final AggregateSummary answer = candidate.point(id, 15, null, 0, 0, first);
+    assertEquals(7, answer.min(0));
+    assertEquals(9, answer.max(0));
+  }
+
   private static TemporalAggregatePartImage treeImage() {
     return TemporalAggregatePartImage.of(8, List.of(ALL),
         List.of(new Change(10, 20, List.of(7L), 1), new Change(12, 40, List.of(9L), 1)), true);
@@ -1355,6 +1676,17 @@ final class TemporalAggregatePartFormatConformanceTest {
         TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, Long.MIN_VALUE, 2, 2, 0, 0, 0, 0, 0));
     refused(coordinates, 255);
     refusedByTotals(coordinates);
+    // The base may be the end of the domain, where an interval can end: no coordinate has a row then.
+    // One beyond it is refused.
+    final byte[] atTheEnd =
+        TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, 256, 2, 2, 0, 0, 0, 0, 0));
+    assertEquals(0, point(parts, 255, atTheEnd).count());
+    assertEquals(0, parts.point(store(atTheEnd), new long[] {1}, 255, null, 1, 1, 0).count());
+    assertEquals(0, parts.point(lending(atTheEnd), new long[] {1}, 255, null, 1, 1, 0).count());
+    final byte[] beyondTheEnd =
+        TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(1, 0, 0, 257, 2, 2, 0, 0, 0, 0, 0));
+    refused(beyondTheEnd, 255);
+    refusedByTotals(beyondTheEnd);
     final byte[] identities =
         TemporalAggregatePartImage.header(1, 8, 1, octets(0, 0), numbers(0, 1, 0, 0, 0, 0, 0, 0, Long.MIN_VALUE, 0, 0));
     refused(zeros(identities, 2));
@@ -1379,7 +1711,9 @@ final class TemporalAggregatePartFormatConformanceTest {
       final byte[] atLimit =
           zeros(TemporalAggregatePartImage.header(1, 8, 1, octets(octet, limits[octet]), numbers), bits);
       assertEquals(1, point(parts, 15, atLimit).count());
+      // The limits are the same for a read of totals, which takes them without opening the part.
       assertEquals(1, parts.point(store(atLimit), new long[] {1}, 15, null, 1, 1, 0).count(), "octet " + octet);
+      assertEquals(1, parts.point(lending(atLimit), new long[] {1}, 15, null, 1, 1, 0).count(), "octet " + octet);
       for (final int above : new int[] {limits[octet] + 1, 127, 128, 129, 255}) {
         if (above > limits[octet]) {
           final long needed = bits == 2
@@ -1443,6 +1777,23 @@ final class TemporalAggregatePartFormatConformanceTest {
       changed[lengths + number / 2] += (byte) (1 << 4 * (number % 2));
       return changed;
     }
+
+    /**
+     * The part with a number of {@code length} bytes, 9 to 15, where one of at most 8 was: its length
+     * says so, and the bytes it lacks follow the number, so that every later number and the packed
+     * region lie where the lengths put them and the part has the length that its counts give.
+     */
+    private byte[] inflated(final int number, final int length) {
+      final int at = behind(number);
+      final int more = length - length(number);
+      final byte[] changed = new byte[stored.length + more];
+      System.arraycopy(stored, 0, changed, 0, at);
+      Arrays.fill(changed, at, at + more, (byte) 0xFF);
+      System.arraycopy(stored, at, changed, at + more, stored.length - at);
+      final int shift = 4 * (number % 2);
+      changed[lengths + number / 2] = (byte) (changed[lengths + number / 2] & ~(15 << shift) | length << shift);
+      return changed;
+    }
   }
 
   /** Two records in one lane with a sum and extrema: nine octets and eleven numbers. */
@@ -1487,6 +1838,11 @@ final class TemporalAggregatePartFormatConformanceTest {
           final int value = length;
           refusedHeader(
               changed(fixed.stored(), bytes -> bytes[at] = (byte) (bytes[at] & ~(15 << shift) | value << shift)));
+        }
+        // A number of nine bytes or more is refused where the part has the bytes for it, too: no rule
+        // of the lengths of the part or of its counts refuses it then.
+        for (int length = 9; length < 16; length++) {
+          refusedHeader(fixed.inflated(number, length));
         }
         // A number of one byte more, which is zero, is the same number in a second form.
         final byte[] longer = fixed.longer(number);
@@ -1673,6 +2029,8 @@ final class TemporalAggregatePartFormatConformanceTest {
       final Node root = identity.nodes.getFirst();
       identity.nodes.set(0, new Node(id, root.left(), root.right(), root.vectors()));
       refused(identity.encode());
+      // A fold reads the identity of every node.
+      refusedByFold(identity.encode());
     }
   }
 
@@ -1770,6 +2128,47 @@ final class TemporalAggregatePartFormatConformanceTest {
       final TemporalAggregateParts.Builder folded = parts.builder();
       folded.merge(store(stored), 1);
       assertTrue(folded.isEmpty(), "endpoints at which nothing changes");
+    }
+  }
+
+  /**
+   * The chunk of an endpoint is found by the first endpoint that starts after the start of each
+   * chunk. Where the last endpoint starts with a chunk, or one bit before one, no endpoint starts
+   * after that place: the search must end with the chunk before, and must not take the record counts
+   * that follow the endpoints for a coordinate. A part of two chunks and one of six, with 10 bytes in
+   * front of 1,161 endpoints of 14 bits and of 2,812 endpoints of 29 bits; the record counts change
+   * with every endpoint, so that the row beside the right one has another answer.
+   */
+  @Test
+  @Verifies("FMT-604")
+  void theLastEndpointAtTheStartOfAChunkEndsTheSearchForAChunk() {
+    final long stride = 2040L * Byte.SIZE;
+    for (final int[] shape : new int[][] {{14, 1161, 0, 2}, {29, 2812, (int) stride - 1, 6}}) {
+      final int height = shape[0];
+      final int endpoints = shape[1];
+      final List<Lane> lanes = List.of();
+      final TemporalAggregatePartImage image = new TemporalAggregatePartImage(height, lanes);
+      for (int row = 0; row < endpoints; row++) {
+        image.endpoints.add(row == endpoints - 1
+            ? (1L << height) - 1
+            : row);
+        image.counts.add((long) (row & 1));
+      }
+      final byte[] stored = image.encode();
+      final int header = stored.length - (endpoints * (height + 1) + 7) / 8;
+      assertEquals(HEADER, header, "bytes in front of the endpoints");
+      assertEquals(height, stored[4], "bits of a coordinate");
+      final long lastStart = (long) header * Byte.SIZE + (endpoints - 1L) * height;
+      assertEquals(shape[2], lastStart % stride, "the last endpoint starts at bit " + lastStart);
+      assertEquals(shape[3], TemporalAggregateParts.chunkCount(stored.length));
+      final TemporalAggregateParts parts = parts(height, lanes);
+      for (final long point : new long[] {0, 1, endpoints - 3, endpoints - 2, endpoints - 1, endpoints,
+          (1L << height - 1) + 3, (1L << height) - 2, (1L << height) - 1}) {
+        final int through = point == (1L << height) - 1
+            ? endpoints
+            : (int) Math.min(point + 1, endpoints - 1);
+        assertEquals(image.counts.get(through - 1), point(parts, point, stored).count(), "point " + point);
+      }
     }
   }
 

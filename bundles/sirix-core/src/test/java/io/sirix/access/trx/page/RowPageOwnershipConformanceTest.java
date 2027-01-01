@@ -163,7 +163,8 @@ final class RowPageOwnershipConformanceTest {
         opened.set(0);
         final SirixIOException refused = assertThrows(SirixIOException.class, () -> cursor.moveTo(key));
         final String message = String.valueOf(refused.getMessage());
-        assertTrue(message.startsWith("Damaged row page " + page + ": it names shape ")
+        assertTrue(message.startsWith("Page at offset ")
+            && message.contains(" cannot be read: Damaged row page " + page + ": it names shape ")
             && message.endsWith(", the shape table has 0"), message);
         assertEquals(2, opened.get());
         assertEquals(PAGE - 1, cursor.getNodeKey());

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class AggregateSummaryTest {
   @Test
@@ -113,6 +114,48 @@ final class AggregateSummaryTest {
         }
       }
     }
+  }
+
+  /**
+   * Two summaries of two lanes are added lane by lane: the present values, the low word of a sum with
+   * its carry into the high word, and high words that are not zero themselves. A table adds the same.
+   */
+  @Test
+  void summariesOfTwoLanesAreAddedLaneByLaneWithTheirHighWords() {
+    final long[] first = {4, 3, -1, 5, 2, Long.MIN_VALUE, 7};
+    final long[] second = {6, 5, 2, 9, 4, Long.MIN_VALUE, 11};
+    final AggregateSummary summary = summary(first, new long[] {-3, 10}, new long[] {8, 20});
+    summary.add(summary(second, new long[] {-5, 12}, new long[] {6, 30}));
+    final AggregateSummary.Table table = new AggregateSummary.Table(2, 1);
+    table.append(summary(first, new long[] {-3, 10}, new long[] {8, 20}));
+    table.add(0, summary(second, new long[] {-5, 12}, new long[] {6, 30}));
+    final AggregateSummary row = new AggregateSummary(2);
+    table.read(0, row);
+    for (final AggregateSummary result : new AggregateSummary[] {summary, row}) {
+      assertEquals(10, result.count());
+      assertEquals(8, result.present(0));
+      assertEquals(6, result.present(1));
+      // -1 and 2 as unsigned words are 2^64 + 1: the carry goes to the high words 5 and 9.
+      assertEquals(BigInteger.valueOf(15).shiftLeft(64).add(BigInteger.ONE), result.sum(0));
+      // Twice 2^63 is 2^64: the low word is 0, the carry goes to the high words 7 and 11.
+      assertEquals(BigInteger.valueOf(19).shiftLeft(64), result.sum(1));
+      assertEquals(-5, result.min(0));
+      assertEquals(8, result.max(0));
+      assertEquals(10, result.min(1));
+      assertEquals(30, result.max(1));
+    }
+  }
+
+  /** A sum of zero fits a long. A sum of minus 2^64 has a low word of zero too, and does not. */
+  @Test
+  void aSumWithALowWordOfZeroFitsALongOnlyIfItIsZero() {
+    final AggregateSummary zero = summary(new long[] {1, 1, 0, 0}, new long[] {0}, new long[] {0});
+    assertTrue(zero.sumFitsLong(0));
+    assertEquals(0, zero.sumLongExact(0));
+    final AggregateSummary wide = summary(new long[] {1, 1, 0, -1}, new long[] {0}, new long[] {0});
+    assertEquals(BigInteger.ONE.shiftLeft(64).negate(), wide.sum(0));
+    assertFalse(wide.sumFitsLong(0));
+    assertThrows(ArithmeticException.class, () -> wide.sumLongExact(0));
   }
 
   @Test

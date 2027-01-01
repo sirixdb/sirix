@@ -137,6 +137,20 @@
 - Amend [FMT-249](FMT-disk-format.md#fmt-249--which-references-carry-a-checksum) and FMT-228 to FMT-230. The
   checksums of the older fragments of a page stand once, in the page that follows them, behind envelope flag
   `0x40`, and no longer in every parent page. Hash form 3 of a reference block replaces form 1.
+- Add [MEM-205](MEM-memory-pool.md#mem-205--a-page-that-no-cache-admitted-is-not-searched-for). A page cache
+  that is asked for a page instance that no cache ever admitted answers without a walk over its entries. A
+  commit walked the whole HOT leaf cache for every leaf that a split had made.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 150 minutes for PIT and no longer 80. A mutant that hangs ends PIT's test process, and the next process runs
+  every test class that covers its mutants before it judges one; where nearly every test class covers the lines
+  that is 12 to 13 minutes for each such mutant, and one part of 98 held five of them.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A line of a source
+  whose mutants cost many times the usual counts as several lines when the parts of a mutation analysis are sized,
+  and a lane has at most 128 parts and no longer 64. Six of 43 parts of a large pull request held up to 400 lines
+  of such sources and ran out of 80 minutes.
+- Amend [CONV-207](CONV-conventions.md#conv-207--a-mutation-analysis-divided-over-jobs). A part of the core lane
+  has 80 minutes for PIT and not the 40 of an undivided run: it collects the coverage of the whole test selection
+  again, which took a third of the 40 minutes and more.
 - Amend [FMT-236](FMT-disk-format.md#fmt-236--hot-leaves-are-read-as-stored). A leaf that is read in the memory it
   was decompressed into reads a word of its sections with one load. Only a leaf that was copied did; the others
   checked the place of every byte of every word.

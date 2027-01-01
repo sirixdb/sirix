@@ -234,6 +234,10 @@ final class DerivedIndexMaintainerHistoryTest {
         final AggregateSummary extremes = tail.point(storage.parts(), head.parts(), key, point, 0, 0, 1);
         assertEquals(expected, extremes.min(0));
         assertEquals(expected, extremes.max(0));
+        // The same answer as far as a query asks for it (FMT-605): the sum of the first lane alone.
+        final AggregateSummary sum = tail.point(storage.parts(), head.parts(), key, point, 0, 1, 0);
+        assertEquals(1, sum.count());
+        assertEquals(BigInteger.valueOf(expected), sum.sum(0));
       });
       assertEquals(1, groups[0]);
     }
