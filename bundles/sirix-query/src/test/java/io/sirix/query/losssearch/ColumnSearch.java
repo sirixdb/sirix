@@ -98,7 +98,7 @@ public final class ColumnSearch {
   private void resource(final JsonResourceSession session, final String name) throws IOException {
     final int newest = session.getMostRecentRevisionNumber();
     final int count = Integer.getInteger("loss.queries", 40);
-    for (int i = 0; i < count; i += 5) {
+    for (int i = 0; newest > 0 && i < count; i += 5) {
       final int revision = 1 + random.nextInt(newest);
       final List<Map<String, Object>> records = records(session, revision);
       for (int k = 0; k < 5 && records != null && !records.isEmpty(); k++) {

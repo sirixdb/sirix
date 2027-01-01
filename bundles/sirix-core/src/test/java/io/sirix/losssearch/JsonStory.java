@@ -554,7 +554,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     for (int i = 0; i < 3 && node != null && node.children.size() > 40 && random.nextInt(8) != 0; i++) {
       node = pick(random, at -> at.parent != model.document);
     }
-    if (node == null) {
+    if (node == null || barred(node, node.parent)) {
       return;
     }
     trace("remove " + node.key + " kind " + node.kind + " with " + node.children.size() + " children");
@@ -570,7 +570,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
     }
     final Node parent = pick(random, at -> at.container() && !at.within(node) && (at.kind == Model.OBJECT) == (node.name
         != null) && (at == node.parent || node.name == null || !holds(at, node.name)));
-    if (parent == null || parent != node.parent && barred(node, parent)) {
+    if (parent == null || barred(node, parent) || barred(node, node.parent)) {
       return;
     }
     final int at = random.nextInt(parent.children.size() + 1);

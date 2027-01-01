@@ -80,7 +80,7 @@ public final class XmlDiffSearch {
   private void resource(final Database<XmlResourceSession> database, final String name, final Random random) {
     final XmlResourceSession session = database.beginResourceSession(name);
     final int newest = session.getMostRecentRevisionNumber();
-    for (int i = 0; i < Integer.getInteger("loss.pairs", 10); i++) {
+    for (int i = 0; newest > 0 && i < Integer.getInteger("loss.pairs", 10); i++) {
       final int from = 1 + random.nextInt(newest);
       final int to = random.nextBoolean()
           ? Math.min(newest, from + 1)

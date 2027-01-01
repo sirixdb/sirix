@@ -18,7 +18,7 @@ another process compares every revision with the model. Product code is not chan
 | 3 | A transaction that creates a projection index over long strings and then inserts a record cannot commit | yes | yes |
 | 4 | A text that is merged into its left neighbour keeps its entry in the value index | yes | no, repaired by `aa29328a93` |
 | 5 | After a truncation, the path summary of a removed revision answers for the next revision with its number | yes | yes, and names of the document as well |
-| 6 | An array put among the records of a projection index gets no row | yes | yes |
+| 6 | An array put among the records of a projection index gets no row; one that is removed keeps its row, or cannot be removed at all | yes | yes |
 | 7 | After a truncation, a pooled reader of a removed revision makes the writer unusable once its number is reached again | yes | yes |
 | 8 | A rename between two names with the same Java hash code changes neither the stored hash nor the diff | yes | yes |
 | 9 | Two writers at the same time store compressed XML texts with the content of the other resource, or cut off; readers get wrong texts | yes | yes |
@@ -92,7 +92,7 @@ another process compares every revision with the model. Product code is not chan
 - main: the same. There the document is read wrongly as well, `{"":1}` in place of `{"new":1}`, because
   the names are not removed either.
 
-### 6. An array put among the records of a projection index gets no row
+### 6. Arrays among the records of a projection index: no row when put in, a row left when removed
 
 - Wrong: a projection index over `/[]` has a row for every item of the array. An item that is itself
   an array has one when the index is built, and none when it is inserted after that. The index stays
@@ -110,6 +110,18 @@ another process compares every revision with the model. Product code is not chan
   `IllegalStateException: Projection index 0 cannot locate moved record`, or later
   `incremental maintenance found inconsistent persistent units`, and the transaction has to be rolled
   back.
+- The same when such an array is removed, by the same line. The removal is not noticed as the end of a
+  record.
+  - `aRemovedItemOfTheRecordArrayHasNoRow`: import `[{"id":1},[1]]`, create the index, commit, remove
+    `[1]`, commit. The commit succeeds and the index keeps the row: 1 item, 2 rows. With 3,000 records
+    `{"id":...}` in place of one, the grouping query above still answers `{"k":null,"n":1}` for the
+    removed item. Without the index it has no such line, which is right.
+  - `anItemWithAnObjectInItCanBeRemoved`: the same with `[{"id":5}]`. The objects in it have no path
+    class of their own, so they are traced to the record, which is then marked as changed but not as
+    removed. The commit throws `incremental maintenance found inconsistent persistent units`. The item
+    cannot be removed as long as the index exists.
+  - Removing `[1,2]` or `[]` and putting an object in its place in the same transaction throws
+    `projection Dewey order labels are not strictly increasing`.
 
 ### 7. After a truncation, a pooled reader of a removed revision ends the writer
 

@@ -376,6 +376,37 @@ final class LossSearchFindingsTest {
     });
   }
 
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 6: an array removed from the records of a projection keeps its row")
+  void aRemovedItemOfTheRecordArrayHasNoRow() {
+    removeTheSecondItem("[1]");
+  }
+
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 6: the removal of an array with a record in it cannot be committed")
+  void anItemWithAnObjectInItCanBeRemoved() {
+    removeTheSecondItem("[{\"id\":5}]");
+  }
+
+  private void removeTheSecondItem(final String item) {
+    withSession(settings(), session -> {
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"id\":1}," + item + "]"),
+            JsonNodeTrx.Commit.NO);
+        trx.moveToDocumentRoot();
+        final IndexDef projection = IndexDefs.createProjectionIdxDef(Path.parse("/[]", PathParser.Type.JSON),
+            List.of(Path.parse("/[]/id", PathParser.Type.JSON)), List.of(Type.LON), 0, IndexDef.DbType.JSON);
+        session.getWtxIndexController(trx.getRevisionNumber()).createIndexes(Set.of(projection), trx);
+        trx.commit();
+        trx.moveTo(1);
+        trx.moveToLastChild();
+        trx.remove().commit();
+      }
+      assertEquals(2, rowsOfFirstProjection(session, 1), "one row for the object and one for the array");
+      assertEquals(1, rowsOfFirstProjection(session, 2), "the array is gone");
+    });
+  }
+
   private static long rowsOfFirstProjection(final JsonResourceSession session, final int revision) {
     try (JsonNodeReadOnlyTrx trx = session.beginNodeReadOnlyTrx(revision)) {
       final StorageEngineReader reader = trx.getStorageEngineReader();
