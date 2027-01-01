@@ -16,10 +16,16 @@ import io.sirix.access.trx.node.json.objectvalue.ObjectValue;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.cache.PageContainer;
 import io.sirix.index.path.PCRValue;
 import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.node.NodeKind;
+import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NodeFieldLayout;
+import io.sirix.service.InsertPosition;
+import io.sirix.service.json.shredder.JsonResourceCopy;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.settings.Constants;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,8 +34,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.StringReader;
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -39,6 +48,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static io.brackit.query.util.path.Path.parse;
+import static java.util.Objects.requireNonNull;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -224,7 +234,6 @@ final class RepeatedNameFlagTest {
           .append("\"}");
     }
     try (final JsonNodeTrx wtx = stored(json.append(']').toString())) {
-      final long before = RepeatedNames.readsInLongWay();
       for (int i = 0; i < objects; i++) {
         moveToElement(wtx, i + 1);
         wtx.insertObjectRecordAsLastChild("absent", new NumberValue(1));
@@ -237,7 +246,164 @@ final class RepeatedNameFlagTest {
         expected.add("/[]/p" + i);
       }
       assertEquals(expected, flags(wtx));
-      assertTrue(RepeatedNames.readsInLongWay() > before, "fixture: a member at the end of a page");
+    }
+  }
+
+  /** One check for a record has to do for all its fields: none of them may end behind the page. */
+  @Test
+  void noRecordIsReadOverTheEndOfItsPage() {
+    try (final Arena arena = Arena.ofConfined()) {
+      final MemorySegment page = arena.allocate(65_536);
+      assertEquals(page.address() + 65_536, RepeatedNames.lastStart(page) + RepeatedNames.RECORD_REACH);
+    }
+    // The kind, a place for each field, 255 bytes up to the last field, and the eight bytes read there.
+    for (final NodeKind kind : NodeKind.values()) {
+      if (kind.getId() >= 0 && NodeFieldLayout.nameKeyFieldIndexForKind(kind.getId()) >= 0) {
+        assertTrue(1 + NodeFieldLayout.fieldCountForKind(kind.getId()) + 255 + Long.BYTES <= RepeatedNames.RECORD_REACH,
+            kind.name());
+      }
+    }
+    assertEquals(Long.MIN_VALUE, RepeatedNames.lastStart(MemorySegment.ofArray(new byte[1_024])),
+        "a page on the heap has no address");
+  }
+
+  /**
+   * The first insert finds its name near the end of the object. The next ones want all names, of
+   * which most lie on pages that the transaction has not changed.
+   */
+  @Test
+  void everyInsertIntoAnObjectOutOfReachIsNoticed() {
+    try (final JsonNodeTrx wtx = stored(object(3_000))) {
+      moveToElement(wtx, 0);
+      final long object = wtx.getNodeKey();
+      for (final String name : List.of("m2998", "m10", "m20", "m30")) {
+        wtx.moveTo(object);
+        wtx.insertObjectRecordAsLastChild(name, new NumberValue(1));
+      }
+      assertEquals(Set.of("/[]/m2998", "/[]/m10", "/[]/m20", "/[]/m30"), flags(wtx));
+    }
+  }
+
+  private static String object(final int members) {
+    final StringBuilder json = new StringBuilder("[{");
+    for (int i = 0; i < members; i++) {
+      json.append(i == 0
+          ? ""
+          : ",").append("\"m").append(i).append("\":1");
+    }
+    return json.append("}]").toString();
+  }
+
+  /**
+   * A copy of the whole history brings the flag along in the revision that set it. The move changes
+   * nothing of the class but the flag: as many members as before have the name.
+   */
+  @Test
+  void aCopyOfTheHistoryKeepsTheFlagOfEachRevision() {
+    try (final JsonNodeTrx wtx = stored("[{\"a\":1},{\"a\":2},{\"c\":1}]")) {
+      moveToElement(wtx, 1);
+      wtx.moveToFirstChild();
+      final long moved = wtx.getNodeKey();
+      moveToElement(wtx, 0);
+      wtx.moveSubtreeToFirstChild(moved);
+      wtx.commit();
+      moveToElement(wtx, 2);
+      wtx.insertSubtreeAsRightSibling(JsonShredder.createStringReader("{\"b\":1,\"b\":2}"), JsonNodeTrx.Commit.NO);
+      wtx.commit();
+    }
+    database.createResource(ResourceConfiguration.newBuilder("copy")
+                                                 .buildPathSummary(true)
+                                                 .hashType(HashType.NONE)
+                                                 .storeNodeHistory(false)
+                                                 .build());
+    try (final JsonResourceSession target = database.beginResourceSession("copy")) {
+      try (final var first = session.beginNodeReadOnlyTrx(1); final JsonNodeTrx wtx = target.beginNodeTrx()) {
+        new JsonResourceCopy.Builder(wtx, first, InsertPosition.AS_FIRST_CHILD).copyAllRevisionsUpToMostRecent()
+                                                                               .build()
+                                                                               .call();
+      }
+      final List<Set<String>> expected = List.of(Set.of(), Set.of("/[]/a"), Set.of("/[]/a", "/[]/b"));
+      assertEquals(expected.size(), session.getMostRecentRevisionNumber());
+      assertEquals(expected.size(), target.getMostRecentRevisionNumber());
+      for (int revision = 1; revision <= expected.size(); revision++) {
+        try (final PathSummaryReader source = session.openPathSummary(revision);
+            final PathSummaryReader copied = target.openPathSummary(revision)) {
+          assertEquals(expected.get(revision - 1), RepeatedNameOracle.flaggedPaths(source), "source " + revision);
+          assertEquals(expected.get(revision - 1), RepeatedNameOracle.flaggedPaths(copied), "copy " + revision);
+        }
+      }
+    }
+  }
+
+  /** A page holds 256 KiB. What does not fit is kept beside it, and is a member like any other. */
+  @ParameterizedTest
+  @ValueSource(strings = {"x", "m2", "x y z", "x m899 m5 m700"})
+  void aMemberBesideAFullPageIsTold(final String inserted) {
+    final StringBuilder json = new StringBuilder("[{");
+    for (int i = 0; i < 900; i++) {
+      json.append("\"m").append(i).append("\":\"").append("0123456789".repeat(40)).append("\",");
+    }
+    json.append("\"last\":1},{\"x\":1,\"y\":1,\"z\":1}]");
+    try (final JsonNodeTrx wtx = stored(json.toString())) {
+      moveToElement(wtx, 0);
+      final long object = wtx.getNodeKey();
+      final Set<String> expected = new HashSet<>();
+      for (final String name : inserted.split(" ")) {
+        wtx.moveTo(object);
+        wtx.insertObjectRecordAsLastChild(name, new NumberValue(1));
+        if (name.startsWith("m")) {
+          expected.add("/[]/" + name);
+        }
+      }
+      final PageContainer pages = requireNonNull(
+          wtx.getStorageEngineWriter().getChangedDocumentPage(object >> Constants.NDP_NODE_COUNT_EXPONENT));
+      assertTrue(((KeyValueLeafPage) pages.getComplete()).getSideSlotCount() > 100, "fixture: a full page");
+      assertEquals(expected, flags(wtx));
+    }
+  }
+
+  /** What the transaction changed counts, not what its page held before. */
+  @Test
+  void aNameThatTheTransactionTookAwayDoesNotCount() {
+    try (final JsonNodeTrx wtx =
+        stored("[{\"a\":1,\"b\":1,\"c\":1,\"d\":1,\"e\":1},{\"y\":1,\"z\":1,\"b\":1,\"c\":1}]")) {
+      moveToMember(wtx, 0, 1);
+      wtx.setObjectKeyName("y");
+      moveToMember(wtx, 0, 2);
+      wtx.setObjectKeyName("z");
+      moveToElement(wtx, 0);
+      wtx.insertObjectRecordAsLastChild("b", new NumberValue(1));
+      assertEquals(Set.of(), flags(wtx), "renamed");
+
+      moveToMember(wtx, 1, 2);
+      wtx.remove();
+      moveToMember(wtx, 1, 2);
+      wtx.remove();
+      moveToElement(wtx, 1);
+      wtx.insertObjectRecordAsLastChild("b", new NumberValue(1));
+      assertEquals(Set.of(), flags(wtx), "removed");
+    }
+  }
+
+  /** The second insert wants the class of each member, which an array names in another way. */
+  @Test
+  void membersOfEveryKindAreToldByASecondInsert() {
+    final String members = "\"arr\":[1],\"obj\":{\"a\":1},\"str\":\"s\",\"num\":1.5,\"bool\":true,\"nul\":null";
+    final List<String> names = List.of("arr", "obj", "str", "num", "bool", "nul");
+    for (final String present : names) {
+      try (final JsonNodeTrx wtx = stored("[{" + members + "},{\"x\":1,\"y\":[1]}]")) {
+        moveToElement(wtx, 0);
+        final long object = wtx.getNodeKey();
+        for (final String name : List.of("x", "y", present)) {
+          wtx.moveTo(object);
+          wtx.insertObjectRecordAsLastChild(name, new ArrayValue());
+        }
+        assertEquals(Set.of("/[]/" + present), flags(wtx), present);
+        wtx.moveToDocumentRoot();
+        wtx.moveToFirstChild();
+        wtx.remove();
+        wtx.commit();
+      }
     }
   }
 
