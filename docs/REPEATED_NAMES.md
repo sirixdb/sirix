@@ -8,79 +8,39 @@ that, what the repair costs, and why it is a flag in the path summary.
 
 `D` is the document. "Right" is the answer of the scan.
 
-| Route | Repeated last name (`D[].a`) | Repeated name before it (`D.d[].a`) |
+| Route | Before | Now |
 |---|---|---|
-| Scan (interpreter) | right | right |
-| CAS index | right: finds it and leaves the query to the scan | right |
-| PATH and NAME index | right since this change, also `count`, `sum`, `exists` | **wrong**: results below the hidden member are there |
-| PATH and NAME, elements of an array (`D[].a[]`) | right, unless the first member is no array | **wrong** |
-| Vectorized executor: sum, avg, min, max, filter, group | **wrong** | **wrong** |
-| Projection index | **wrong** | **wrong** |
+| Scan (interpreter) | right | right, unchanged |
+| CAS index | right, by a check for each result | right; leaves a repeated name to the scan before it reads the index |
+| PATH and NAME index | wrong below a repeated name | the same |
+| Vectorized executor: sum, avg, min, max, filter, group, sort | wrong | leaves the query to the scan if one of its names is repeated anywhere in the document |
+| Projection index | wrong | the same |
+| Stored temporal aggregates | wrong | leaves the query to the scan if a projected field is repeated |
 
-Examples of the open part, over `[{"a":1,"b":3,"a":2},{"a":4,"b":5},{"b":6}]`:
+Examples, over `[{"a":1,"b":3,"a":2},{"a":4,"b":5},{"b":6}]`:
 
-| Query | Right | Executor and projection index |
+| Query | Right | Executor and projection index before |
 |---|---:|---:|
 | `sum(for $r in D[] return $r.a)` | 5 | 7 |
 | `avg(for $r in D[] return $r.a)` | 2.5 | 2.33 |
 | `count(for $r in D[] where $r.a eq 2 return $r)` | 0 | 1 |
 | `sum(for $r in D[] where $r.a gt 0 return $r.b)` | 8 | 11 |
 
-`RepeatedNamesTest.noRouteSeesAHiddenMember` holds these and the other cases. It is enabled with the routes that read the
-flag.
+An index asks for the path classes of its path. The executor knows its members by their names, so it asks whether a name is
+repeated on any path; a document that repeats `a` in one place has every scan of an `a` done by the interpreter.
 
-## What the repair costs
+### A resource without a path summary
 
-A lookup of a path whose last name is the result has all members of that name and path. Two of them in one object
-have one parent, so the lookup reads the parent of each result and looks whether the parents ascend.
+It has no place for the flag, and its queries by the vectorized executor still see the later member. The other answer is to
+leave all of them to the scan, which costs every document without a path summary its fast path, whether a name is repeated
+or not. The path summary is on by default. This is a choice that a maintainer can take differently.
 
-Instructions of one lookup, counted with Valgrind and the first compiler of the JVM. Repeated runs differ by about
-1 %.
+## Why each lookup must not find out by itself
 
-| `count` of | Results | PATH, before to after | NAME, before to after |
-|---|---:|---:|---:|
-| numbers below each record, `D[].a` | 2,000 | 16.47 to 15.49 M (−6.0 %) | 23.20 to 19.75 M (−14.9 %) |
-| one name in front, `D[].b.a` | 2,000 | 16.27 to 14.89 M (−8.5 %) | 20.85 to 17.91 M (−14.1 %) |
-| three names in front, `D[].b.c.e.a` | 2,000 | 13.92 to 12.58 M (−9.6 %) | 21.53 to 17.29 M (−19.7 %) |
-| objects, `D[].b.a` | 2,000 | 13.15 to 13.19 M (+0.3 %) | 15.70 to 14.88 M (−5.2 %) |
-| arrays, `D[].b` | 2,000 | 13.84 to 13.63 M (−1.5 %) | 17.73 to 16.84 M (−5.0 %) |
-| 200 members in front, `D[].a` | 200 | 2.48 to 2.47 M (−0.4 %) | 3.51 to 3.32 M (−5.6 %) |
-| 200 members in front of a name in front, `D[].b.a` | 200 | 2.27 to 2.18 M (−4.2 %) | 3.28 to 3.01 M (−8.0 %) |
-| 50 results for each record, `D[].b[].a` | 2,000 | 16.15 to 15.09 M (−6.6 %) | 22.69 to 19.22 M (−15.3 %) |
-| members inserted later, in random order, `D[].a` | 2,000 | 14.62 to 14.67 M (+0.4 %) | 23.51 to 21.11 M (−10.2 %) |
+To see that `d` in `D.d[].a` is repeated, a lookup without the flag has to climb from its results to the `d` above them and
+walk the members in front of it.
 
-Moves of the cursor and page reads are the same (`IndexRouteWorkBudgetTest`, no bound changed), and allocation is
-lower in each row by 4 bytes a result: 442,594 to 434,578 bytes for 2,000 results.
-
-In time, with both compilers of the JVM, in microseconds: the mean over pairs of processes that ran in turn on a quiet
-machine with 4 cores, with its standard error. No row is slower beyond the error; the last one cannot be told from no
-change.
-
-| `count` of | Pairs | PATH, before to after | NAME, before to after |
-|---|---:|---:|---:|
-| `D[].a` | 8 | 198 to 184 (−7 ± 3 %) | 242 to 216 (−11 ± 6 %) |
-| `D[].b.a` | 8 | 200 to 190 (−5 ± 4 %) | not measured |
-| objects, `D[].b.a` | 8 | 197 to 184 (−7 ± 5 %) | not measured |
-| `D[].b[].a` | 8 | 184 to 174 (−6 ± 4 %) | 220 to 190 (−13 ± 5 %) |
-| 200 members in front, `D[].a` | 12 | 42 to 39 (−7 ± 4 %) | 48 to 46 (−5 ± 3 %) |
-| 200 members in front of a name in front, `D[].b.a` | 57 | 37 to 36 (−4 ± 3 %) | 45 to 45 (+1.6 ± 2.5 %) |
-
-The check alone costs 5 % to 7 %. It is paid for by work that was done twice. The cursor looked up the slot and its kind
-a second time to recognize an overflow record, in every move of every read, and an item read its kind and its value or first
-member through the proxy that other threads may use.
-
-The parents are sorted only if they do not ascend: sorting them always cost about 140 instructions a result, 2.4 % more
-than before for objects, and was taken back.
-
-If the parents do not ascend, as after a late insert into an older object, they are sorted in place. Only if two of them are
-equal the lookup runs again and walks the members in front of its results.
-
-## Why the walk is not the answer for names in front
-
-To see that `d` in `D.d[].a` is repeated, each lookup has to climb from its results to the `d` above them and walk the
-members in front of it.
-
-| PATH lookup | Before | With the walk |
+| PATH lookup | Without | With the walk |
 |---|---:|---:|
 | one name in front, 2,000 results | 16.27 M | 34.72 M (+113 %) |
 | three names in front, 2,000 results | 13.92 M | 65.62 M (+371 %) |
@@ -88,8 +48,9 @@ members in front of it.
 | objects, 2,000 results | 13.15 M | 29.32 M (+123 %) |
 | 200 members in front of a name in front, 200 results | 2.27 M | 157.58 M (+6,827 %) |
 
-One single move to the parent for each result already costs 54 % and breaks the budget of
-`IndexRouteWorkBudgetTest`, without a walk.
+One single move to the parent for each result already costs 54 % and breaks the budget of `IndexRouteWorkBudgetTest`. For a
+short time a lookup compared the parents of its results instead, which is right only if the last name is the repeated one.
+That check was 5 % to 7 % of a lookup, and it is gone.
 
 ## Is the answer already stored?
 

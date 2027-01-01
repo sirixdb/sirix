@@ -20,7 +20,6 @@ import io.sirix.query.function.sdb.explain.QueryPlan;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -74,12 +73,6 @@ final class RepeatedNamesTest {
     check(index, query, expected);
   }
 
-  /**
-   * What the routes still answer wrongly. They cannot know that a name is repeated without a walk
-   * over the members of every object, which would make every read slower; see QRY-940, <i>Repeated
-   * names</i>, and docs/REPEATED_NAMES.md.
-   */
-  @Disabled("known gap of QRY-940: needs a fact in the path summary that no store has yet")
   @ParameterizedTest(name = "{0}: {2}")
   @CsvSource(delimiter = '|', quoteCharacter = '`',
       textBlock = """

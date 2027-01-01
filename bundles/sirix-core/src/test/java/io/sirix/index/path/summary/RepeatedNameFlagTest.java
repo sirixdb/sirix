@@ -130,6 +130,27 @@ final class RepeatedNameFlagTest {
     }
   }
 
+  @Test
+  void aValueTooLongForItsPageHidesNoNameAndFlagsNone() {
+    final String text = "\"" + "long value ".repeat(20_000) + "\"";
+    try (final JsonNodeTrx wtx =
+        stored("[{\"a\":1,\"s\":" + text + ",\"t\":" + text + "},{\"b\":1,\"s\":1,\"a\":1},{\"s\":" + text + "}]")) {
+      wtx.commit();
+    }
+    session.close();
+    database.close();
+    Databases.clearGlobalCaches();
+    database = Databases.openJsonDatabase(directory.resolve("database"));
+    session = database.beginResourceSession(RESOURCE);
+    try (final JsonNodeTrx wtx = session.beginNodeTrx()) {
+      moveToElement(wtx, 0);
+      wtx.insertObjectRecordAsLastChild("b", new NumberValue(3));
+      moveToElement(wtx, 2);
+      wtx.insertObjectRecordAsLastChild("s", new NumberValue(3));
+      assertEquals(Set.of("/[]/s"), flags(wtx));
+    }
+  }
+
   private static void moveToElement(final JsonNodeTrx wtx, final int index) {
     wtx.moveToDocumentRoot();
     assertTrue(wtx.moveToFirstChild());

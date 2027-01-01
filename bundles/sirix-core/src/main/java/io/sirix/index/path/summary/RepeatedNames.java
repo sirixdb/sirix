@@ -4,17 +4,21 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.PageContainer;
 import io.sirix.index.IndexType;
+import io.sirix.node.DeltaVarIntCodec;
+import io.sirix.node.LE;
 import io.sirix.node.NodeKind;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.node.interfaces.NameNode;
 import io.sirix.node.interfaces.StructNode;
 import io.sirix.page.KeyValueLeafPage;
+import io.sirix.page.NodeFieldLayout;
 import io.sirix.settings.Constants;
 import io.sirix.settings.Fixed;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.foreign.MemorySegment;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static java.util.Objects.requireNonNull;
@@ -65,6 +69,11 @@ public final class RepeatedNames {
   private int readCount;
   private int oldest;
   private long membersRead;
+
+  /** The page of the member that is read, while members are read. */
+  private long pageOfLog = NULL_KEY;
+  private @Nullable KeyValueLeafPage changed;
+  private @Nullable KeyValueLeafPage complete;
 
   /** The last member that was taken out of an object, which has no other one of its class. */
   private long takenClass = NULL_KEY;
@@ -220,76 +229,133 @@ public final class RepeatedNames {
    */
   private int readMembers(final long newKey, final long wantedPath, final @Nullable LongOpenHashSet all) {
     final long before = membersRead;
-    int result = follow(newKey, false, wantedPath, all);
-    if (result == ABSENT) {
-      result = follow(newKey, true, wantedPath, all);
+    if (!takePage(newKey >> Constants.NDP_NODE_COUNT_EXPONENT)) {
+      return OUT_OF_REACH;
     }
+    int result = ABSENT;
+    final long left = siblingOf(newKey, false);
+    final long right = siblingOf(newKey, true);
+    if (left != NULL_KEY) {
+      result = follow(left, false, wantedPath, all);
+    }
+    if (result == ABSENT && right != NULL_KEY) {
+      result = follow(right, true, wantedPath, all);
+    }
+    pageOfLog = NULL_KEY;
+    changed = null;
+    complete = null;
     MEMBERS_READ.addAndGet(membersRead - before);
     return result;
   }
 
-  private int follow(final long newKey, final boolean right, final long wantedPath,
-      final @Nullable LongOpenHashSet all) {
-    long pageKey = NULL_KEY;
-    PageContainer pages = null;
-    long key = newKey;
-    while (true) {
-      if (key >> Constants.NDP_NODE_COUNT_EXPONENT != pageKey) {
-        pageKey = key >> Constants.NDP_NODE_COUNT_EXPONENT;
-        pages = storage.getChangedDocumentPage(pageKey);
+  /** A sibling of the new member, whose record is in the changed half of the page taken last. */
+  private long siblingOf(final long key, final boolean right) {
+    final int slot = StorageEngineReader.recordPageOffset(key);
+    final KeyValueLeafPage page = requireNonNull(changed);
+    DataRecord record = page.getRecord(slot);
+    if (record == null) {
+      if (page.getSlotNodeKindId(slot) != 0) {
+        return page.getSlotSiblingKey(slot, right);
       }
-      if (pages == null) {
+      record = storage.getRecord(key, IndexType.DOCUMENT, -1);
+    }
+    final StructNode member = (StructNode) record;
+    return right
+        ? member.getRightSiblingKey()
+        : member.getLeftSiblingKey();
+  }
+
+  private int follow(final long start, final boolean right, final long wantedPath,
+      final @Nullable LongOpenHashSet all) {
+    long key = start;
+    do {
+      if (key >> Constants.NDP_NODE_COUNT_EXPONENT != pageOfLog
+          && !takePage(key >> Constants.NDP_NODE_COUNT_EXPONENT)) {
         return OUT_OF_REACH;
       }
       final int slot = StorageEngineReader.recordPageOffset(key);
-      KeyValueLeafPage page = (KeyValueLeafPage) pages.getModified();
+      KeyValueLeafPage page = requireNonNull(changed);
       DataRecord record = page.getRecord(slot);
-      if (record == null && !page.hasSlot(slot)) {
-        // The changed half of a page need not hold the records that did not change.
-        page = (KeyValueLeafPage) pages.getComplete();
-        record = page.getRecord(slot);
+      long base = -1L;
+      if (record == null) {
+        base = page.getInlineRecordBase(slot);
+        if (base < 0) {
+          // The changed half of a page need not hold the records that did not change.
+          page = requireNonNull(complete);
+          record = page.getRecord(slot);
+          base = record == null
+              ? page.getInlineRecordBase(slot)
+              : -1L;
+        }
       }
-      final int kindId = record == null
-          ? page.getSlotNodeKindId(slot)
-          : 0;
-      if (record == null && kindId == 0) {
-        record = storage.getRecord(key, IndexType.DOCUMENT, -1); // inline in its general form
-      }
+      final int kindId;
       final long pathKey;
       final long next;
-      final boolean array;
-      if (kindId != 0) {
+      if (base >= 0) {
+        // The kind and the places of the first seven fields, which all named records have: one read.
+        final MemorySegment bytes = page.getSlottedPage();
+        final long head = bytes.get(LE.LONG, base);
+        kindId = (int) head & 0xFF;
+        final int pathField = NodeFieldLayout.pathNodeKeyFieldIndexForKind(kindId);
+        final int nextField = right
+            ? NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId)
+            : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
+        if (pathField < 0 || nextField < 0) {
+          return OUT_OF_REACH;
+        }
+        final long fields = base + 1 + NodeFieldLayout.fieldCountForKind(kindId);
+        pathKey = DeltaVarIntCodec.decodeDeltaFromSegment(bytes, fields + placeOf(head, pathField), key);
+        next = DeltaVarIntCodec.decodeDeltaFromSegment(bytes, fields + placeOf(head, nextField), key);
+      } else if (record == null && page.getSlotNodeKindId(slot) != 0) {
+        // A long value has its record next to the page, which is in memory as well.
+        kindId = page.getSlotNodeKindId(slot);
         pathKey = page.getObjectKeyPathNodeKeyFromSlot(slot, key);
         next = page.getSlotSiblingKey(slot, right);
-        array = kindId == NodeKind.OBJECT_NAMED_ARRAY.getId();
-      } else if (record instanceof final StructNode member && record instanceof final NameNode name) {
+      } else {
+        if (record == null) {
+          record = storage.getRecord(key, IndexType.DOCUMENT, -1);
+        }
+        if (!(record instanceof final StructNode member) || !(record instanceof final NameNode name)) {
+          return OUT_OF_REACH;
+        }
+        kindId = member.getKind().getId();
         pathKey = name.getPathNodeKey();
         next = right
             ? member.getRightSiblingKey()
             : member.getLeftSiblingKey();
-        array = record.getKind() == NodeKind.OBJECT_NAMED_ARRAY;
-      } else {
+      }
+      membersRead++;
+      final long namePath = kindId == NodeKind.OBJECT_NAMED_ARRAY.getId()
+          ? classOfArray(pathKey)
+          : pathKey;
+      if (namePath == NULL_KEY) {
         return OUT_OF_REACH;
       }
-      if (key != newKey) {
-        membersRead++;
-        final long namePath = array
-            ? classOfArray(pathKey)
-            : pathKey;
-        if (namePath == NULL_KEY) {
-          return OUT_OF_REACH;
-        }
-        if (all != null) {
-          all.add(namePath);
-        } else if (namePath == wantedPath) {
-          return PRESENT;
-        }
-      }
-      if (next == NULL_KEY) {
-        return ABSENT;
+      if (all != null) {
+        all.add(namePath);
+      } else if (namePath == wantedPath) {
+        return PRESENT;
       }
       key = next;
+    } while (key != NULL_KEY);
+    return ABSENT;
+  }
+
+  /** Take both halves of a page of the document, if this transaction has changed it. */
+  private boolean takePage(final long pageKey) {
+    final PageContainer pages = storage.getChangedDocumentPage(pageKey);
+    if (pages == null) {
+      return false;
     }
+    pageOfLog = pageKey;
+    changed = (KeyValueLeafPage) pages.getModified();
+    complete = (KeyValueLeafPage) pages.getComplete();
+    return true;
+  }
+
+  /** Where a field starts behind the field table, out of the first eight bytes of its record. */
+  private static int placeOf(final long head, final int field) {
+    return (int) (head >>> ((field + 1) << 3)) & 0xFF;
   }
 
   /**

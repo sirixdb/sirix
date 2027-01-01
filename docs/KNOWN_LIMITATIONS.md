@@ -36,7 +36,6 @@ Categories used:
 | `index/hot/HOTMicrobenchmark.java` (class-level) | bench/manual | HOT microbenchmark suite. Designed to pollute the regular suite — enable manually. |
 | `index/hot/HOTIndexIntegrationTest.java#testHOTPathIndexMultiRevisionVersioning` | (not actually disabled) | The `@Disabled` here is in a comment, not on a test. False positive in `grep`. |
 | `page/SirixLZ77DumpEncodedTest.java#dumpEncodedFrameForNativeBench` | manual-utility | Utility that dumps a canonical encoded frame for the standalone C bench. Not a test. |
-| `sirix-query` `query/scan/RepeatedNamesTest.java#noRouteSeesAHiddenMember` | known-gap | An object with a name twice: PATH and NAME lookups below such a member, the vectorized executor and projection indexes still see the later one ([QRY-940](../spec/QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives)). [REPEATED_NAMES.md](REPEATED_NAMES.md) proposes one bit in the path summary. |
 | ~~`io/ChecksumVerificationTest.java#CorruptionExceptionTests`~~ | re-enabled | 4 `SirixCorruptionException` constructor tests — re-enabled this session; all pass. |
 | ~~`access/AsyncAutoCommitTest.java:asyncAutoCommit_underDocumentedConstraints_works`~~ | re-enabled | Surfaced the `KeyedTrieWriter.prepareIndirectPage` ClassCastException under `KEEP_OPEN_ASYNC_FLUSH` — root cause was a cross-generation `logKey` collision in `TransactionIntentLog.put`. Fixed this session by adding an `activeTilGeneration == currentGeneration` guard before reusing `existingKey`. Test now passes. |
 
@@ -58,6 +57,15 @@ Categories used:
   the import is durable until the single final commit publishes. The synchronous
   auto-commit mode (`-Dsirix.import.asyncFlush=false`) restores
   progress-checkpoint revisions where a crash loses only the tail.
+
+### A repeated member name in a resource without a path summary
+
+If an object has a name twice, a query sees the first member
+([QRY-940](../spec/QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives)). The path summary says which names
+are repeated. A resource that was created without one (`buildPathSummary(false)`) cannot say it, and the vectorized executor
+still serves its aggregates, filters and groups: `sum(for $r in D[] return $r.a)` over `[{"a":1,"a":2}]` is 3 there, not 1.
+The default is a path summary. Leaving every such resource to the scan would take the fast path from documents that have no
+repeated name ([REPEATED_NAMES.md](REPEATED_NAMES.md#a-resource-without-a-path-summary)).
 
 ### Parallel bulk import accepts some malformed JSON
 

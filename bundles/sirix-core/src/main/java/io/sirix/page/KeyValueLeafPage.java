@@ -3544,6 +3544,19 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Where the record of a slot starts in {@link #getSlottedPage()}, or -1 if it is not stored there.
+   * A reader of several fields of a record takes this once instead of one lookup for each field.
+   *
+   * @param slotNumber the slot index (0-1023)
+   */
+  public long getInlineRecordBase(final int slotNumber) {
+    final MemorySegment page = slottedPage;
+    return page == null || !PageLayout.isSlotPopulated(page, slotNumber)
+        ? -1L
+        : PageLayout.HEAP_START + heapOffsetOf(page, slotNumber);
+  }
+
+  /**
    * Read the key of a slot's left or right sibling straight from the slot bytes, without binding a
    * flyweight or moving a transaction cursor.
    *
