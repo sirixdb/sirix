@@ -12,12 +12,14 @@ import io.sirix.crash.DirectoryCrashModel;
 import io.sirix.exception.SirixIOException;
 import io.sirix.exception.SirixUsageException;
 import io.sirix.index.aggregate.DerivedIndexMaintainer;
+import io.sirix.io.DurabilityFence;
 import io.sirix.io.DurableFiles;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.bytepipe.Encryptor;
 import io.sirix.io.fault.ForceFaults;
 import io.sirix.exception.CommitOutcomeUnknownException;
+import io.sirix.page.UberPage;
 import io.sirix.spec.Verifies;
 import io.sirix.utils.SirixFiles;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,7 @@ import org.mockito.MockedStatic;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -58,6 +61,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 
 /** TXN-406: the resources of a store appear together and complete, or not at all. */
 @Verifies("TXN-406")
@@ -133,6 +137,10 @@ final class ResourceCreationTest {
     return database.resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile());
   }
 
+  private Path recordOf(final String resource) {
+    return resourceDirectory(databasePath).resolve(resource).resolve(ReplacementNames.CREATION_RECORD_FILE);
+  }
+
   /** Every listed resource is complete: one revision that holds the name of the resource. */
   private static Set<String> completeResources(final Database<? extends ResourceSession<?, ?>> database) {
     final Set<String> names = resourceNames(database);
@@ -170,6 +178,7 @@ final class ResourceCreationTest {
         assertEquals(List.of("b", "a", "c"), creation.publish());
 
         assertTrue(left.isClosed());
+        assertFalse(Files.exists(recordOf("b")), "the record of a finished store is removed");
         assertEquals(id, database.getResourceID("b"));
         assertEquals("b", database.getResourceName(id));
         assertThrows(SirixUsageException.class, creation::publish);
@@ -364,6 +373,11 @@ final class ResourceCreationTest {
           stage(database, creation, name, false);
         }
         failTheRename(failing, 1, afterTheRename, () -> assertThrows(SirixIOException.class, creation::publish));
+        for (final String name : directories(databasePath)) {
+          // A process that ends now leaves no decision to publish.
+          assertTrue(KEPT.equals(name) || ReplacementNames.isCreationName(name), name);
+          assertFalse(Files.exists(recordOf(name)), name);
+        }
         assertEquals(Set.of(KEPT), completeResources(database));
       }
       assertEquals(Set.of(KEPT), directories(databasePath));
@@ -394,6 +408,139 @@ final class ResourceCreationTest {
       action.run();
     }
     assertTrue(renames.get() >= failing + times - 1, "the injected failure never ran");
+  }
+
+  /** One rename decides for one resource: there is no record to write, and no barrier to wait for. */
+  @Test
+  void aSingleResourceNeedsNoRecord() {
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+        ResourceCreation creation = database.beginResourceCreation()) {
+      stage(database, creation, "a", false);
+      try (MockedStatic<ReplacementNames> names = mockStatic(ReplacementNames.class, CALLS_REAL_METHODS)) {
+        creation.publish();
+        names.verify(() -> ReplacementNames.writeCreationRecord(any(), any()), never());
+      }
+    }
+  }
+
+  /** The caller asks for the name its resource will have, and needs the right for that one. */
+  @Test
+  void whoMayNotHaveTheNameStagesNothing() {
+    final List<String> asked = new ArrayList<>();
+    final ResourceAccessScope.Policy policy = new ResourceAccessScope.Policy() {
+      @Override
+      public void checkDatabase(final Path database, final boolean write) {}
+
+      @Override
+      public void checkResource(final Path database, final String resource, final boolean write) {
+        if (write) {
+          asked.add(resource);
+          throw new SecurityException("refused");
+        }
+      }
+
+      @Override
+      public void checkWrite() {}
+    };
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+        ResourceCreation creation = database.beginResourceCreation()) {
+      ResourceAccessScope.where(policy).run(() -> {
+        assertThrows(SecurityException.class, () -> creation.stage("a", ResourceCreationTest::persistent));
+        assertThrows(SecurityException.class, () -> creation.stageIfFree("b", ResourceCreationTest::persistent));
+      });
+      assertEquals(List.of("a", "b"), asked);
+      assertEquals(Set.of(KEPT), directories(databasePath));
+    }
+  }
+
+  /** A store cannot be published through a database whose lifetime has ended; the next open removes it. */
+  @Test
+  void aClosedDatabaseRefusesPublication() {
+    final Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath);
+    final ResourceCreation creation = database.beginResourceCreation();
+    stage(database, creation, "a", false);
+    database.close();
+    assertThrows(IllegalStateException.class, creation::publish);
+    assertFalse(directories(databasePath).contains("a"));
+    creation.close();
+    assertEquals(Set.of(KEPT), reopened(databasePath));
+    assertEquals(Set.of(KEPT), directories(databasePath));
+  }
+
+  /** What a store cannot remove is reported, all of it, and does not keep the names taken. */
+  @Test
+  void everyFailureToRemoveAnUnfinishedStoreIsReported() {
+    final ResourceAccessScope.Policy policy = new ResourceAccessScope.Policy() {
+      @Override
+      public void checkDatabase(final Path database, final boolean write) {}
+
+      @Override
+      public void checkResource(final Path database, final String resource, final boolean write) {}
+
+      @Override
+      public void checkWrite() {}
+
+      @Override
+      public void removed(final Path database, final String resource) {
+        throw new IllegalStateException("cannot remove " + resource);
+      }
+    };
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      final ResourceCreation creation = database.beginResourceCreation();
+      final String a = stage(database, creation, "a", false);
+      final String b = stage(database, creation, "b", false);
+      final String c = stage(database, creation, "c", false);
+      ResourceAccessScope.where(policy).run(() -> {
+        final IllegalStateException failure = assertThrows(IllegalStateException.class, creation::close);
+        assertEquals("cannot remove " + c, failure.getMessage());
+        assertEquals(List.of("cannot remove " + b, "cannot remove " + a),
+            Stream.of(failure.getSuppressed()).map(Throwable::getMessage).toList());
+      });
+      assertEquals(Set.of(KEPT), completeResources(database));
+      assertEquals(Boolean.TRUE, CompletableFuture.supplyAsync(() -> {
+        try (ResourceCreation again = database.beginResourceCreation()) {
+          stage(database, again, "a", false);
+          again.publish();
+          return true;
+        }
+      }).join());
+    }
+    assertEquals(Set.of(KEPT, "a"), reopened(databasePath));
+    assertEquals(Set.of(KEPT, "a"), directories(databasePath));
+  }
+
+  /** A derived resource whose last commit may not be durable is no more publishable than its source. */
+  @Test
+  void anUncertainDerivedResourceIsNotPublished() {
+    try (Database<? extends ResourceSession<?, ?>> database = open(Model.JSON, databasePath)) {
+      try (ResourceCreation creation = database.beginResourceCreation()) {
+        final Path derived = resourceDirectory(databasePath).resolve(
+            stage(database, creation, "a", true) + DerivedIndexMaintainer.SUFFIX);
+        assertTrue(Files.isDirectory(derived));
+        DurabilityFence.of(derived.resolve(ResourceConfiguration.ResourcePaths.DATA.getPath()))
+                       .commitOutcomeUnknown("db", derived.getFileName().toString(), 2, 1L, new UberPage(2),
+                           new IOException("injected force failure"));
+        assertThrows(CommitOutcomeUnknownException.class, creation::publish);
+      }
+      assertEquals(Set.of(KEPT), completeResources(database));
+    }
+    assertEquals(Set.of(KEPT), reopened(databasePath));
+  }
+
+  /** The database behind the handles of the callers keeps the same rule. */
+  @Test
+  void theSharedDatabaseCreatesAlike() throws ReflectiveOperationException {
+    try (Database<? extends ResourceSession<?, ?>> handle = open(Model.JSON, databasePath)) {
+      final Field owner = DatabaseHandle.class.getDeclaredField("owner");
+      owner.setAccessible(true);
+      final LocalDatabase<?, ?> shared = ((Databases.OpenDatabase<?>) owner.get(handle)).localDatabase;
+      try (ResourceCreation creation = shared.beginResourceCreation()) {
+        stage(handle, creation, "a", false);
+        assertEquals(Set.of(KEPT), resourceNames(handle));
+        creation.publish();
+      }
+      assertEquals(Set.of(KEPT, "a"), completeResources(handle));
+    }
   }
 
   /** If the store cannot be withdrawn either, the recorded decision stands: the next open carries it out. */

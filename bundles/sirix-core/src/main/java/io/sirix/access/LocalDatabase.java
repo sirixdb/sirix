@@ -950,7 +950,6 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
    *        user of the caller's handle
    */
   ResourceCreation beginResourceCreation(final Predicate<ResourceConfiguration> creator) {
-    notifications.assertNotInCallback();
     assertAcceptingResources();
     return new StagedCreation(creator);
   }
