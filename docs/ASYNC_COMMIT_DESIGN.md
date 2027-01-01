@@ -148,7 +148,7 @@ Choices that could be made differently:
 | The stall time is 120 s, for each step (`sirix.commit.stallTimeoutMillis`). | A shorter one takes a slow disk for a dead one and forces a reopen; none is the wait without end. |
 | A failure before the hardening starts is a known one, and fences nothing. The writer still ends, because its open epoch builds on the lost revision. | Treating it as unknown would refuse every write until a reopen, although nothing is in doubt. |
 | The thread that writes a flush encodes pages as well, whenever it would wait. | Encoding only when no serializer has begun keeps the number of encoding threads at the size of the pool, but leaves the pages of a serializer that is slow to start to nobody. |
-| A waiting call takes a flush from a lost thread after seeing it twice without one, 50 ms apart. | Writing it at once would do the work on the thread of the writer whenever the pool is a moment late, and end the parallelism. A longer time delays a writer whose thread is lost. |
+| A waiting call takes a flush from a lost thread after seeing it twice without one, at looks 50 ms apart. | Writing it at once would do the work on the thread of the writer whenever the pool is a moment late, and end the parallelism. A longer time delays a writer whose thread is lost. |
 | The parts of a bulk sort are found level by level, each range split at a median of nine. | One split into many parts needs a second array, or an exchange between threads, and more allocation. |
 | A close is refused while a thread is still inside the part. | Releasing the writer would let a successor, or another process, write into files that the thread still writes. |
 

@@ -173,6 +173,38 @@ final class FlushWriterThreadLossTest {
     assertEquals(0, outsideThePool.get(), "flushes that a writer wrote itself, of " + flushes.get());
   }
 
+  /**
+   * A thread that begins 75 milliseconds after it got its flush is not lost. The machine may stop the
+   * one thread or the other for longer, so the pool has to write one of twenty such flushes, not
+   * each.
+   */
+  @Test
+  void aFlushWhoseThreadBeginsSoonIsLeftToIt(@TempDir final Path root) throws Exception {
+    final Path store = create(root, VersioningType.SLIDING_SNAPSHOT);
+    final AtomicInteger flushes = new AtomicInteger();
+    final AtomicInteger writtenByThePool = new AtomicInteger();
+    NodeStorageEngineWriter.asyncFlushFaultHook = (_, site) -> {
+      if ("write".equals(site) && flushes.getAndIncrement() == 0
+          && NodeStorageEngineWriter.isSnapshotAppendWorkerThread()) {
+        writtenByThePool.incrementAndGet();
+      }
+    };
+    try (final var database = FaultedStore.open(store, Flavor.JSON);
+        final var session = (JsonResourceSession) database.beginResourceSession(FaultedStore.RESOURCE)) {
+      for (int round = 0; round < 20 && writtenByThePool.get() == 0; round++) {
+        replaceThreads("every-one-is-slow");
+        flushes.set(0);
+        try (final JsonNodeTrx writer = session.beginNodeTrx(1_000, AfterCommitState.KEEP_OPEN_ASYNC_FLUSH)) {
+          FlushSerializerFailureTest.insert(writer, LOST_VALUES);
+          writer.rollback();
+        }
+      }
+    } finally {
+      NodeStorageEngineWriter.asyncFlushFaultHook = null;
+    }
+    assertEquals(1, writtenByThePool.get(), "first flushes that the thread wrote which got them");
+  }
+
   private static void awaitUninterrupted(final CountDownLatch latch) {
     try {
       latch.await();
@@ -234,12 +266,17 @@ final class FlushWriterThreadLossTest {
           : healthy.newThread(work);
       case "none-starts" -> null;
       // Longer than several flushes take: it finds its own flush written, and maybe the next one waiting.
-      case "every-one-is-late" -> healthy.newThread(() -> {
-        LockSupport.parkNanos(700_000_000L);
-        work.run();
-      });
+      case "every-one-is-late" -> late(work, 700_000_000L);
+      case "every-one-is-slow" -> late(work, 75_000_000L);
       default -> throw new IllegalArgumentException(fault);
     };
+  }
+
+  private Thread late(final Runnable work, final long nanos) {
+    return healthy.newThread(() -> {
+      LockSupport.parkNanos(nanos);
+      work.run();
+    });
   }
 
   private static Thread lost() {

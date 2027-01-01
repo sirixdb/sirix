@@ -1000,9 +1000,9 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   private static final long ASYNC_FLUSH_PROGRESS_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(250L);
 
   /**
-   * How long a flush has no thread before its waiting writer takes that for the loss of the thread.
+   * How often a waiting writer looks at its flush. One without a thread at two looks is abandoned.
    */
-  private static final long ASYNC_FLUSH_START_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
+  private static final long ASYNC_FLUSH_LOOK_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
 
   /**
    * Test-only fault injection for asynchronous flush and its rollback teardown, {@code null} in
@@ -3113,12 +3113,11 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         ? System.nanoTime()
         : 0L;
     boolean interrupted = false;
-    long lookNanos = ASYNC_FLUSH_START_NANOS;
     boolean abandoned = false;
     try {
       for (;;) {
         try {
-          if (flushPermit.tryAcquire(lookNanos, TimeUnit.NANOSECONDS)) {
+          if (flushPermit.tryAcquire(ASYNC_FLUSH_LOOK_NANOS, TimeUnit.NANOSECONDS)) {
             recordSuccessfulFlushPermitAcquire(waitStart, rotationAcquire);
             return true;
           }
@@ -3128,9 +3127,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
           if (abandoned && abandonedBefore) {
             writeAbandonedSnapshot();
           }
-          lookNanos = abandoned
-              ? ASYNC_FLUSH_START_NANOS
-              : ASYNC_FLUSH_PROGRESS_POLL_NANOS;
         } catch (final InterruptedException e) {
           interrupted = true;
         }
