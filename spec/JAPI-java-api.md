@@ -672,11 +672,11 @@ transaction can retain memory proportional to the content until it completes.
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [XmlNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeTrxImpl.java):`mergeAdjacentTexts`
-- **Verified by:** [XmlJoinedTextIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlJoinedTextIndexTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java)
+- **Verified by:** [XmlJoinedTextIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlJoinedTextIndexTest.java); [XmlMovedTextIndexTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/xml/XmlMovedTextIndexTest.java); [XmlTopLevelHistoryPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/property/XmlTopLevelHistoryPropertyTest.java)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Partial only until the tests have passed in a default CI lane.
 
-Where a removal, a move or a replacement takes a node from between two texts, the left text takes the value of both and the right text ends. The value of the right text MUST then leave every value index and the path statistics, as if that text had been removed, and the left text MUST be in them with the joined value only. An index MUST NOT name a node that the document does not have.
+Where a removal, a move or a replacement takes a node from between two texts, the left text takes the value of both and the right text ends. The value of the right text MUST then leave every value index and the path statistics, as if that text had been removed, and the left text MUST be in them with the joined value only. A moved text MUST be in the value indexes at its new place only, with the value it has there, also when it joins a text at that place. An index MUST NOT name a node that the document does not have, and not one under a path at which the document does not have it.
 
 ### JAPI-317 — The cursor after an XML removal
 

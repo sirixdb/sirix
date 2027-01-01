@@ -2353,13 +2353,8 @@ final class XmlNodeTrxImpl extends
             : null;
         // Remove old value from indexes before mutating the node.
         notifyPrimitiveIndexChange(IndexController.ChangeType.DELETE, (ImmutableNode) node, pathNodeKey);
-        final long oldHash = node.computeHash(bytes);
         final byte[] byteVal = getBytes(value);
-        node.setRawValue(byteVal);
-
-        nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node);
-        persistUpdatedRecord(node);
-        nodeHashing.adaptHashedWithUpdate(oldHash);
+        storeValue(node, byteVal);
 
         // Index new value.
         notifyPrimitiveIndexChange(IndexController.ChangeType.INSERT, (ImmutableNode) node, pathNodeKey);
@@ -2378,6 +2373,26 @@ final class XmlNodeTrxImpl extends
         lock.unlock();
       }
     }
+  }
+
+  /**
+   * Gives the moved text at the cursor the value it has together with the text it joins at its new
+   * place. A move takes the values of the subtree out of every index before it changes the links and
+   * enters them again when the subtree has its new parent and its new path class. Here the text still
+   * has the former ones, so only the record and its hash change (JAPI-316).
+   */
+  void joinMovedText(final String value) {
+    storeValue((ValueNode) storageEngineWriter.prepareRecordForModification(getNodeKey(), IndexType.DOCUMENT, -1),
+        getBytes(value));
+  }
+
+  /** Changes the value of the record at the cursor and the hashes, and no index. */
+  private void storeValue(final ValueNode node, final byte[] value) {
+    final long oldHash = node.computeHash(bytes);
+    node.setRawValue(value);
+    nodeReadOnlyTrx.setCurrentNode((ImmutableXmlNode) node);
+    persistUpdatedRecord(node);
+    nodeHashing.adaptHashedWithUpdate(oldHash);
   }
 
   @Override
