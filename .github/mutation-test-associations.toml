@@ -2400,7 +2400,7 @@ tests = ["io.sirix.index.CASBoundedScanSemanticsTest"]
 
 [[association]]
 class = "io.sirix.query.StoredXmlUpdate"
-tests = ["io.sirix.query.node.StoredAttributeUpdateTest"]
+tests = ["io.sirix.query.node.StoredAttributeUpdateTest", "io.sirix.query.node.XmlAxisContentRegressionTest"]
 
 [[association]]
 class = "io.sirix.query.json.JsonDBItem"
