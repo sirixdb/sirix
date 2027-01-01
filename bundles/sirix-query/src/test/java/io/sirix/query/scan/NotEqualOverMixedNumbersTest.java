@@ -4,6 +4,7 @@
 package io.sirix.query.scan;
 
 import io.brackit.query.Query;
+import io.brackit.query.QueryException;
 import io.brackit.query.util.serialize.StringSerializer;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
@@ -12,12 +13,14 @@ import io.sirix.query.json.BasicJsonDBStore;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * {@code ne} over a field that has whole numbers and others, whose pages are read record by record.
@@ -31,10 +34,10 @@ final class NotEqualOverMixedNumbersTest {
   @TempDir
   Path directory;
 
-  /** Every fourth record has a 2; one record has {@code other}, and two have no number. */
-  private static String document(final String other) {
+  /** Every fourth record has a 2; one record has {@code first}, one has no number, and one is {@code third}. */
+  private static String document(final String first, final String third) {
     final StringBuilder json =
-        new StringBuilder("[{\"id\":0,\"v\":").append(other).append("},{\"id\":1},{\"id\":2,\"v\":\"2\"}");
+        new StringBuilder("[{\"id\":0,\"v\":").append(first).append("},{\"id\":1},").append(third);
     for (int i = 3; i < RECORDS; i++) {
       json.append(",{\"id\":").append(i).append(",\"v\":").append(i % 4).append('}');
     }
@@ -58,10 +61,25 @@ final class NotEqualOverMixedNumbersTest {
     try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
-      store.create("db", "r", document(other));
+      store.create("db", "r", document(other, "{\"id\":2}"));
       assertEquals(expected, count(chain, context, "$u.v ne " + literal));
       assertEquals((long) RECORDS - expected, count(chain, context, "not($u.v ne " + literal + ")"));
       assertEquals(expectedAbove, count(chain, context, "$u.v ne " + literal + " and $u.id gt 100"));
+    }
+  }
+
+  /** A text is not comparable with a number, whatever the numbers beside it are (QRY-208). */
+  @ParameterizedTest
+  @ValueSource(strings = {"2.5", "2.0", "2.5e0", "2"})
+  void aTextBesideTheNumbersIsATypeError(final String other) {
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      store.create("db", "r", document(other, "{\"id\":2,\"v\":\"2\"}"));
+      for (final String predicate : new String[] {"$u.v ne 2", "not($u.v ne 2)"}) {
+        final QueryException refused = assertThrows(QueryException.class, () -> count(chain, context, predicate));
+        assertEquals("XPTY0004", refused.getCode().getLocalName());
+      }
     }
   }
 
