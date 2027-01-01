@@ -2,6 +2,11 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [FMT-311](FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log).
+  Clause 1.4 says in words what it required already: the first key of the first child of a node and the last key
+  of the last one are judged like every other key of a child that is read. The writer read the edges between
+  children only, so a last child whose last key the node led elsewhere was taken. Clause 4 now says what the
+  refusal of such a child names.
 - Amend [VER-209](VER-versioning-bitemporal.md#ver-209--commit-metadata-belongs-to-its-own-revision). The bytes of
   the predecessor's message do not occur in what a commit without a message writes, and the number of bytes it
   writes differs by fewer than 64 whatever that message is; it no longer has to be the same number. With the compact

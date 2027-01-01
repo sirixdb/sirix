@@ -2561,8 +2561,8 @@ record. FMT-404 applies: this requirement changes which labels are chosen and no
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`registerFreshSubtree`, `requireUntouchedChildrenKept`, `madeNodesMalformed`, `changedChildrenOutOfPlace`, `keptPartialKeysDefect`, `keptChildOutOfPlace`, `validatePublishedStructuralPath`, `validatePublishedStructuralScopeBounded`, `ensurePathChildrenLoaded`, `setExhaustiveStructuralChecks`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`heightOfTallest`
-- **Verified by:** [HOTInsertConservationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertConservationTest.java); [HOTInsertComparisonAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest.java) (clause 6, an exact-zero budget of CONV-306 in a JVM of its own); [HOTExhaustiveStructuralChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExhaustiveStructuralChecksTest.java); [TemporalAggregatePublicationWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePublicationWorkBudgetTest.java); [HOTLoneHalfFoldPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLoneHalfFoldPublicationTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java)
+- **Code:** [AbstractHOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/AbstractHOTIndexWriter.java):`registerFreshSubtree`, `requireUntouchedChildrenKept`, `madeNodesMalformed`, `changedChildrenOutOfPlace`, `keptPartialKeysDefect`, `keptChildOutOfPlace`, `outerKeyMisled`, `validatePublishedStructuralPath`, `validatePublishedStructuralScopeBounded`, `ensurePathChildrenLoaded`, `setExhaustiveStructuralChecks`; [HOTIncrementalInsert.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIncrementalInsert.java):`heightOfTallest`
+- **Verified by:** [HOTInsertConservationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertConservationTest.java); [HOTKeptChildComparisonTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTKeptChildComparisonTest.java) (clause 1.4: which untouched child is read, by count, and what a refusal names); [HOTInsertComparisonAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTInsertComparisonAllocationBudgetTest.java) (clause 6, an exact-zero budget of CONV-306 in a JVM of its own); [HOTExhaustiveStructuralChecksTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTExhaustiveStructuralChecksTest.java); [TemporalAggregatePublicationWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/TemporalAggregatePublicationWorkBudgetTest.java); [HOTLoneHalfFoldPublicationTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLoneHalfFoldPublicationTest.java); [HOTStructuralPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStructuralPropertyTest.java)
 - **Evidence class:** code+test (counted page reads)
 - **Gap/note:** Partial until a passing default-lane result is attributed to the tests (CONV-102). No stored byte changes its form. An untouched child is judged by its partial key as it was and by its place among the other children, and where those do not decide by the keys at its two edges; no check, the exhaustive one of clause 5 included, reads every key below a child. The height of the tree itself grows with a history of ascending keys (clause 3 bounds the pages by it, and does not bound it).
 
@@ -2600,7 +2600,10 @@ the more leaves the index had, although it changed one of them.
       in one node again are told apart by the same key bit as before: which bit parts two ranges of
       keys is a matter of the keys alone. A child for which the two do not hold is read: the last key
       in front of it, its own first and last key and the first key behind it MUST be in order, and
-      the node MUST lead each of them to the child which holds it. No insert is refused for a partial
+      the node MUST lead each of them to the child which holds it. No child stands in front of the
+      first child of a node and none behind the last: the first key of the one and the last key of
+      the other are judged all the same. That key is in the leaf which the edge beside it read if the
+      child is a leaf, and one more descent away if it is a node. No insert is refused for a partial
       key alone. An untouched child node below a new parent whose most significant bit is less
       significant than that of its old parent is read, and its own most significant bit MUST be
       below the parent's.
@@ -2617,7 +2620,10 @@ the more leaves the index had, although it changed one of them.
    nodes reads those children, for their most significant bits and their heights; and the handlers
    which rebuild a part of the tree between two keys read the pages of that part.
 4. **A violation** of clause 1 or 2 MUST fail the put and mark the transaction for rollback. Nothing
-   is repaired and no check is skipped for it (FMT-309, clause 4).
+   is repaired and no check is skipped for it (FMT-309, clause 4). The refusal of a child which does
+   not stand where its keys lead (clause 1.4) MUST name the slot of that child, the partial keys, the
+   discriminative bits and the height of its node, and the same of the node it stood in before if
+   it stood in one.
 5. **The exhaustive check.** With the switch `hot.validate.structural.exhaustive` the writer
    additionally judges every child of every node on the route and every page of the replaced part, as
    it did before this requirement, reading what it needs. The property, stress and crash tests of the
