@@ -22,7 +22,7 @@ import java.util.List;
  * Adversarial correctness sweep for {@link JsonSerializer}.
  *
  * <p>The {@code 83} shapes live in {@code src/test/resources/json/correctnessSweepShapes.json} (a
- * JSON array of {@code {name, json}}) so the exact bytes — including raw control characters, NUL,
+ * JSON array of {@code {name, json}}) so the exact bytes — including escaped control characters, NUL,
  * astral surrogate pairs, BOM, bidi marks and big-number literals — are preserved verbatim rather
  * than re-transcribed into Java string literals. Each shape is shredded into a fresh hash-enabled
  * resource and then put through three families of checks; failures are COLLECTED (never fail-fast)
@@ -35,8 +35,8 @@ import java.util.List;
  *       key-order-insensitively, arrays order-sensitively, numbers by exact value). The mapper uses
  *       {@code USE_BIG_INTEGER_FOR_INTS} + {@code USE_BIG_DECIMAL_FOR_FLOATS} so the 2^53 / 2^64 /
  *       2^128 / 30-plus-digit-integer and 40-digit-decimal shapes are compared without silent double
- *       rounding, and {@code ALLOW_UNQUOTED_CONTROL_CHARS} so the raw-control-char shapes parse at
- *       all (Jackson's default mode rejects unescaped control chars). On mismatch the JSON Pointer
+ *       rounding. It takes nothing but JSON, so an unescaped control character in the output is a
+ *       failure. On mismatch the JSON Pointer
  *       path of the first divergence plus expected-vs-actual is recorded.</li>
  *   <li><b>(B) metadata validity</b> — serialize with {@code withMetaData(true)} AND with
  *       {@code withNodeKeyAndChildCountMetaData(true)}, at {@code maxLevel} in
@@ -80,8 +80,7 @@ public final class JsonCorrectnessSweepTest {
   // 2^128, 30+-digit integers, 40-digit decimals). Both the input and the Sirix output are parsed
   // with the SAME mapper so node kinds line up: integers -> BigIntegerNode, floats -> DecimalNode;
   // JsonNode.equals then enforces int-vs-float typing (1 != 1.0) and value-exact numeric equality.
-  // ALLOW_UNQUOTED_CONTROL_CHARS lets the raw-control-char shapes (NUL/VT/US/BEL/ESC inside strings)
-  // be read; we compare round-tripped VALUES, so input-side escaping is irrelevant to (A).
+  // Round-tripped VALUES are compared, so input-side escaping is irrelevant to (A).
   private final ObjectMapper exactMapper = SweepShapes.exactMapper();
 
   @Before

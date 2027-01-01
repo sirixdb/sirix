@@ -35,7 +35,7 @@ import static org.junit.Assert.assertTrue;
  *
  * <ol>
  *   <li>{@link #charAndByteSinksAgreeOnEverySweepShape()} — every shape of the adversarial sweep
- *       corpus (raw control characters, NUL, DEL, astral surrogate pairs, BOM, bidi marks, unicode
+ *       corpus (control characters, NUL, DEL, astral surrogate pairs, BOM, bidi marks, unicode
  *       and escape-laden object KEYS) serialized through both sinks, asserted identical. This is
  *       the differential test: whichever pipeline's fast path mis-fires, the two disagree.</li>
  *   <li>{@link #escapeAndNonAsciiShapesSerializeExactly()} — a handful of shapes whose exact
