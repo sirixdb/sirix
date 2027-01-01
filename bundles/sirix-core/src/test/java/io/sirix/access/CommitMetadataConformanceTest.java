@@ -189,18 +189,25 @@ final class CommitMetadataConformanceTest {
   @EnumSource(DatabaseType.class)
   void aCommitWithoutAMessageWritesTheSameBytesWhateverItsPredecessorSaid(final DatabaseType type) throws Exception {
     final long afterSilence = bytesOfAnEmptyCommitAfter(type, null);
-    final long afterLongMessage = bytesOfAnEmptyCommitAfter(type, uncompressible());
+    final long afterLongMessage = bytesOfAnEmptyCommitAfter(type, uncompressible(32 * 1024));
     assertEquals(afterSilence, afterLongMessage);
   }
 
   /**
    * The bytes from the revision root of an empty commit to the root of the next one, where the first
-   * of the two follows a commit with {@code message}. The size of the file says nothing, since it
-   * grows ahead of the commits.
+   * of the two follows a commit with {@code message}. The size of the file says
+   * nothing, since it grows ahead of the commits. The offsets in a revision root take fewer bytes
+   * near the start of a file, so a long text in the document comes first in each history.
    */
   private long bytesOfAnEmptyCommitAfter(final DatabaseType type, final String message) throws Exception {
     create(type, StorageType.FILE_CHANNEL, VersioningType.SLIDING_SNAPSHOT);
-    commit(type, ALICE, message);
+    try (final var database = open(type, ALICE);
+        final var session = database.beginResourceSession(RESOURCE);
+        final var writer = session.beginNodeTrx()) {
+      insert(writer);
+      insertText(writer, uncompressible(128 * 1024));
+      writer.commit(message);
+    }
     for (int i = 0; i < 2; i++) {
       try (final var database = open(type, ALICE);
           final var session = database.beginResourceSession(RESOURCE);
@@ -218,10 +225,10 @@ final class CommitMetadataConformanceTest {
     }
   }
 
-  /** 32 KiB that no codec shortens to nothing: consecutive pseudo-random identifiers. */
-  private static String uncompressible() {
-    final StringBuilder text = new StringBuilder(32 * 1024);
-    for (int i = 0; text.length() < 32 * 1024; i++) {
+  /** A text that no codec shortens to nothing: consecutive pseudo-random identifiers. */
+  private static String uncompressible(final int length) {
+    final StringBuilder text = new StringBuilder(length + 36);
+    for (int i = 0; text.length() < length; i++) {
       text.append(UUID.nameUUIDFromBytes(new byte[] {(byte) i, (byte) (i >> 8)}));
     }
     return text.toString();
@@ -282,6 +289,15 @@ final class CommitMetadataConformanceTest {
       xml.moveToDocumentRoot();
       xml.moveToFirstChild();
       xml.insertElementAsFirstChild(new QNm("e"));
+    }
+  }
+
+  /** Adds a text below the node that {@link #insert} just added. */
+  private static void insertText(final NodeTrx writer, final String text) {
+    if (writer instanceof JsonNodeTrx json) {
+      json.insertStringValueAsFirstChild(text);
+    } else {
+      ((XmlNodeTrx) writer).insertTextAsFirstChild(text);
     }
   }
 

@@ -607,11 +607,7 @@ final class ValuePageStoreConformanceTest {
     for (int commit = 0; commit < expected.length; commit++) {
       final int revision = commit + 1;
       final String what = type + ", revision " + revision;
-      // An XML writer counts the name of the node type anew in every transaction, so each of its commits
-      // changes names.
-      assertEquals(type == DatabaseType.XML
-          ? 1
-          : expected[commit][0], count(pages, revision, PageKind.NAMEPAGE), what + ", name pages");
+      assertEquals(expected[commit][0], count(pages, revision, PageKind.NAMEPAGE), what + ", name pages");
       assertEquals(expected[commit][1], count(pages, revision, PageKind.VALUE_PAGE), what + ", value pages");
     }
   }
@@ -698,10 +694,7 @@ final class ValuePageStoreConformanceTest {
       assertArrayEquals(bytes("name0"), writer.getRawName(old, kind));
     });
     final List<StoredPage> pages = ParentPageStores.pages(store());
-    // Every transaction of an XML resource counts the name of the node type.
-    assertEquals(type == DatabaseType.JSON
-        ? 0
-        : 1, count(pages, 2, PageKind.NAMEPAGE));
+    assertEquals(0, count(pages, 2, PageKind.NAMEPAGE));
     assertEquals(1, count(pages, 3, PageKind.NAMEPAGE));
   }
 

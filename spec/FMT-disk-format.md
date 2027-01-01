@@ -2264,7 +2264,7 @@ every number from 2 to the largest one of the bitmap that is written require a r
 - **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`prepareValuePage`
 - **Verified by:** [ValuePageStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ValuePageStoreConformanceTest.java); [StoredValueHistoryDifferentialTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredValueHistoryDifferentialTest.java); [StoredXmlHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredXmlHistoryTest.java); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved. A writer of XML counts the name of the node type in every transaction, so each commit of an XML resource changes names and writes a name page, with or without values. That is older than the value page.
+- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved. A commit of an XML resource wrote a name page in every case, because its writer counted the name of the node type anew; [FMT-505](#fmt-505--the-type-name-of-an-xml-resource) ended that.
 
 *A commit writes what it changes.* A commit that adds a symbol table or a value MUST write exactly one
 value page. A commit that adds neither MUST NOT write one; its revision root names the value page of the
