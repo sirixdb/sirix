@@ -166,11 +166,9 @@ public final class IndexDefs {
   }
 
   /**
-   * Create a projection {@link IndexDef}. Rows materialised at query time correspond one-to-one with
-   * the records matching {@code rootPath}, and each row carries the declared field columns in
-   * {@code fieldPaths} order — HOT leaf pages are laid out as parallel primitive arrays (one per
-   * column + a {@code recordKey} column), enabling SIMD-friendly multi-field filter scans without the
-   * OBJECT_KEY indirection the generic predicate path pays.
+   * Create a projection {@link IndexDef}. The persisted column layout follows {@code fieldPaths}
+   * order, enabling SIMD-friendly multi-field filter scans without the OBJECT_KEY indirection the
+   * generic predicate path pays. See {@code rootPath} below for the row membership contract.
    *
    * @param rootPath projection root (e.g. {@code /[]}); JSON array membership follows TXN-914 in
    *        {@code spec/TXN-transactions-durability.md}
