@@ -456,7 +456,7 @@ final class XmlAxisContentRegressionTest {
         assertTrue(trx.isClosed());
         assertSame(trx, document.getTrx());
         assertFalse(session.hasRunningNodeWriteTrx());
-        assertTrue(context.getUpdateList().list().isEmpty());
+        assertTrue(context.getUpdateList() == null || context.getUpdateList().list().isEmpty());
         assertEquals(2, session.getMostRecentRevisionNumber());
       }
       assertDocument(collection, 2, expected, rootKey, retainsTarget

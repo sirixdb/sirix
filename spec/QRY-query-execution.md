@@ -284,7 +284,7 @@ give `xs:integer` 0 for `sum` and `count` (N3).
 - **Code:** sirix `ScanResult.GroupByResult`, `SirixVectorizedExecutor` `parallelGroupByCount`, `typedGroupKeyCounts`, `encodeTypedGroupKey`, `requireDenseGroupField`; `SirixTranslator` `withGenericCall`
 - **Verified by:** `GroupByManyValuesTest` (4,095 to 9,000 values, texts with a common beginning, compressed texts, distinct counts, joins, several fields), `GroupingAndMembershipPropertyTest` (random documents and revisions, all versioning types, against the interpreter), `MembershipBehindAggregatesTest`, `TypedGroupByDifferentialTest`; the table alone against a map, and the spread of its keys: `GroupTableTest`; compressed texts on every way to a text: `CompressedTextRoutesTest`, `CompressedFieldTextReadTest`; allocation: `GroupTableAllocationBudgetTest`.
 - **Evidence class:** code+test (local execution)
-- **Gap/note:** Groupings whose numeric keys the interpreter merges depending on their order (integers beside integral doubles from 2^53 on, decimals that collide with the double of another key, a stored -0.0) still end in an error of the route and not in the interpreter's answer, as `TypedGroupByDifferentialTest` fixes it. The result caches of an executor keep whole group results as long as the executor lives.
+- **Gap/note:** Groupings whose numeric keys the interpreter merges depending on their order are left to it (QRY-210). The result caches of an executor keep whole group results as long as the executor lives.
 
 A `group by` and a count of distinct values MUST end and MUST give the interpreter's rows for any number of
 distinct values that memory holds, in any number of group fields, for texts that share a beginning of any
@@ -382,6 +382,27 @@ that the next scan by the same field leaves out the others.
    interpreter.
 3. A scan that stopped early MUST NOT leave remembered pages.
 4. The remembered pages of one resource MUST be bounded in number, however many revisions are read.
+
+### QRY-210 — Every route compares, orders and groups values as the interpreter does
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** sirix `SirixVectorizedExecutor` `scalarEvalDbl`, `rewriteFpCmpForIntegralColumn`, `GroupKeyEvidence`, `tiesWithOtherZero`, `MixedAgg.extreme`; `WhereRules`
+- **Verified by:** `ValueOrderPropertyTest` (random documents, indexes, updates and queries, against the interpreter), `FpCmpIntegralRewriteTest`, `TypedGroupByDifferentialTest`, `ProjectionDoubleAggregateServingTest`.
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** That a tie of types or of zero signs, and a group key whose text depends on the first record, go to the interpreter is a choice; it costs the scan and the evaluation by the interpreter.
+
+The vectorized scan, a projection index, a CAS or PATH index, a sorted scan, a grouping and an aggregate MUST
+give the values that the interpreter gives for the same query.
+
+1. `-0.0` and `0.0` are equal in comparisons, group keys, distinct values and index lookups, and neither is
+   lower. `ne` holds between `NaN` and everything, and no other comparison with `NaN` holds.
+2. `false` is lower than `true`.
+3. `min` and `max` give the value with the type and the sign of zero that the interpreter gives. Where two equal
+   values of different types or signs compete, the record order decides, and the route MUST refuse.
+4. A group key keeps its stored type. If equal keys have different texts, the first record decides, and the
+   route MUST refuse. So it MUST for a key that is `-0.0` or a float.
+5. Aggregates over floats, except `count`, MUST be left to the interpreter.
+6. A refusal (QRY-304) happens before the route has given a result, also if a worker thread finds the reason.
 
 ## Requirements — scope, attribution and fallback
 
@@ -1101,7 +1122,7 @@ of an array (`[]`) or one position of it. The variable of a `let` stands for its
 `$$` that ends in a name, `v` and `w` are literals and `op` is `eq`, `lt`, `le`, `gt`, `ge` or its general
 form. With `and`, both sides MUST have the same `p`, the first a lower and the second an upper bound. Any
 other comparison, `ne` and `!=` with it, MUST be left to the scan. So MUST an order comparison with a truth
-value: the scan of this version takes `true` as the lower one, XQuery `false`. If `p` steps over all elements of an
+value: the order of truth values belongs to the engine that evaluates the scan. If `p` steps over all elements of an
 array, one element can meet the first bound and another one the second; general comparisons with two
 bounds are then left to the scan.
 
@@ -1231,6 +1252,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
 | QRY-208 | jqwik `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `TextComparisonExprTest`; `CheapFirstConjunctTest`; `WhereConditionWorkBudgetTest`; `ValueKindsAllocationBudgetTest`; `ValueKindsOnReadTest`; `SlotKindsOfAPageTest`; `ValueKindsOfNamesTest`; jqwik `SirixLZ77PrefixDecodeTest` | partial |
 | QRY-209 | `PageSkipRegistryTest`; `WhereConditionTest`; jqwik `WhereConditionPropertyTest`; jqwik `PageSkipRevisionPropertyTest`; `VectorizedAnswersAfterTruncateTest` | partial |
+| QRY-210 | jqwik `ValueOrderPropertyTest`; `FpCmpIntegralRewriteTest`; `TypedGroupByDifferentialTest`; `ProjectionDoubleAggregateServingTest` | partial |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |
 | QRY-303 | `RegionPredicatedAggregateSeamTest` | proposed |

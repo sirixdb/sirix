@@ -11,5 +11,5 @@
   otherwise holds what was read from the item's revision.
 - Why tests missed it: no engine version before compared stored items, and no test read an item after its update except
   one, whose expected value held the fault.
-- Regression test: `StoredItemIdentityTest` (7 of 10 cases failed before).
+- Regression test: `StoredItemIdentityTest` (6 of 9 cases failed before).
 - Lesson: an identity names everything that the key is relative to ([lesson](../lessons.d/stored-item-identity.md)).

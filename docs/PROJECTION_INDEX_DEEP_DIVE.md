@@ -1142,9 +1142,9 @@ result `xs:double` — and the serving arithmetic reproduces the
 interpreter's bit for bit: sums fold seed-first in document order
 (identical to the interpreter's pairwise fold, which the review proved is
 *not* the same as a zero-seeded fold — a lone `-0.0` and ill-conditioned
-sums like `[1e16, 1, 1]` expose the difference), and min/max use
-`Double.compare` total order, which distinguishes `-0.0 < 0.0` where IEEE
-`<` does not. Regression tests pin each of these edges against the
+sums like `[1e16, 1, 1]` expose the difference), and min/max
+take `-0.0` and `0.0` as equal, as the interpreter does: if the extreme value is the zero
+that the encoding prefers and the other zero is there too, the interpreter answers. Regression tests pin each of these edges against the
 interpreter's serialized output.
 
 The subtlety is what counts as a double source. SirixDB's JSON shredder

@@ -29,6 +29,8 @@ final class WhereRules {
   static final byte NULL = 6;
   /** An array or an object. */
   static final byte COMPLEX = 7;
+  /** A float, which the interpreter compares by a rule of its own. */
+  static final byte FLOAT = 8;
 
   /** Outcomes of a condition. */
   static final byte FALSE = 0;

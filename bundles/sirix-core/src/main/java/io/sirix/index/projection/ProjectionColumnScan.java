@@ -620,9 +620,9 @@ public final class ProjectionColumnScan {
 
   /**
    * Conjunctive numeric-double aggregate — {@code acc = [count, sum, min, max]} as doubles,
-   * initialised to {@code {0, 0, +Inf, -Inf}}. Min/max use {@code Double.compare} total order (parity
-   * with the interpreter's comparator, {@code -0.0 < 0.0}); the kernel sum is diagnostic only —
-   * served sums fold seed-first through {@link MatchingDoubleCursor}.
+   * initialised to {@code {0, 0, +Inf, -Inf}}. Min/max use {@code Double.compare} total order, in
+   * which {@code -0.0 < 0.0}: the caller settles a tie of the two zeros. The kernel sum is diagnostic
+   * only — served sums fold seed-first through {@link MatchingDoubleCursor}.
    */
   public static void conjunctiveAggregateNumericDouble(final ProjectionColumnStore store,
       final ColumnPredicate[] predicates, final int numericColumn, final double[] acc,

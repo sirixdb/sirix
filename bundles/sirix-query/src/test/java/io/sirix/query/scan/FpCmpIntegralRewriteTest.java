@@ -46,15 +46,14 @@ public final class FpCmpIntegralRewriteTest {
 
   private static final int[] OPS = {OP_GT, OP_LT, OP_GE, OP_LE, OP_EQ};
 
-  /** Oracle: the interpreter's promotion semantics. */
+  /** Oracle: the interpreter's promotion semantics, for which -0.0 is 0.0 (QRY-210). */
   private static boolean oracle(final long v, final int op, final double d) {
-    final int c = Double.compare((double) v, d);
     return switch (op) {
-      case OP_GT -> c > 0;
-      case OP_LT -> c < 0;
-      case OP_GE -> c >= 0;
-      case OP_LE -> c <= 0;
-      case OP_EQ -> c == 0;
+      case OP_GT -> v > d;
+      case OP_LT -> v < d;
+      case OP_GE -> v >= d;
+      case OP_LE -> v <= d;
+      case OP_EQ -> v == d;
       default -> throw new IllegalStateException();
     };
   }

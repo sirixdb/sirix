@@ -827,10 +827,8 @@ public final class ProjectionIndexByteScan {
             final double v = ProjectionDoubleEncoding.decode(getLongLE(payload, base + (rowBase + i) * 8));
             count++;
             sum += v;
-            // Double.compare total order, NOT IEEE < / >: the interpreter's min/max
-            // (MinMaxAggregator via Atomic.cmp) distinguishes -0.0 < 0.0, and served
-            // results must pick the identical winner. Ties keep the first-seen value on
-            // both pipelines.
+            // Double.compare total order, NOT IEEE < / >: it does not depend on the order of
+            // the rows. To the language the two zeros are equal; the caller settles that tie.
             if (Double.compare(v, min) < 0)
               min = v;
             if (Double.compare(v, max) > 0)

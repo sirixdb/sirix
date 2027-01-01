@@ -937,9 +937,8 @@ public final class TypedGroupByDifferentialTest {
     // JSON ingestion loses the sign of zero: "-0.0e0" routes through
     // BigDecimal (which has no signed zero) and stores +0.0, so document data
     // can never carry a -0.0 group key — both engines group it with 0/0.0.
-    // (The executor still guards loudly against a true -0.0 key from other
-    // value sources: the interpreter would merge it with 0 but render the
-    // FIRST tuple's lexical, which a parallel scan cannot reproduce.)
+    // (The executor refuses a true -0.0 key from other value sources: the
+    // interpreter merges it with 0 and renders the FIRST tuple's lexical.)
     shredExtraResource("negzero.jn", "[{\"v\":0},{\"v\":-0.0e0},{\"v\":0.0e0},{\"v\":1}]");
     final String q = "for $u in jn:doc('" + DB + "','negzero.jn')[] let $v := $u.v group by $v "
         + "return {\"v\": $v, \"n\": count($u)}";
@@ -947,32 +946,28 @@ public final class TypedGroupByDifferentialTest {
         "zero-family group keys must merge identically");
   }
 
+  /**
+   * Above 2^53 one double equals several longs, so the first key of a group decides which of them it
+   * takes: only the interpreter forms these groups (QRY-206).
+   */
   @Test
-  void plateauLongDoubleMixFailsLoud() throws Exception {
-    // Above 2^53 one double is atomicCmp-equal to SEVERAL distinct longs —
-    // the interpreter's grouping is order-dependent there (verified by probe:
-    // the same values group differently depending on arrival order).
-    shredExtraResource("plateau.jn",
+  void aDoubleThatEqualsSeveralLongsIsGroupedByTheInterpreter() throws Exception {
+    assertGroupedByTheInterpreter("plateau.jn",
         "[{\"v\":9007199254740993},{\"v\":9007199254740992.0e0},{\"v\":9007199254740992}]");
-    final var ex =
-        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> run2On("plateau.jn", "for $u in jn:doc('"
-            + DB + "','plateau.jn')[] let $v := $u.v group by $v " + "return {\"v\": $v, \"n\": count($u)}", true));
-    org.junit.jupiter.api.Assertions.assertTrue(String.valueOf(ex.getMessage()).contains("2^53"),
-        "loud error should explain the plateau hazard, got: " + ex.getMessage());
   }
 
+  /** The decimal equals the double 0.1e0 but is printed in another way, as the first key is. */
   @Test
-  void inexactDecimalImageCollisionFailsLoud() throws Exception {
-    // A decimal that is NOT the shortest double form but whose double image
-    // collides with a present double key: the interpreter merges them while
-    // their lexical renderings differ — order-dependent rendering.
-    shredExtraResource("inexact.jn",
+  void aDecimalThatEqualsADoubleWithAnotherTextIsGroupedByTheInterpreter() throws Exception {
+    assertGroupedByTheInterpreter("inexact.jn",
         "[{\"v\":0.1e0},{\"v\":0.1000000000000000055511151231257827021181583404541015625}]");
-    final var ex =
-        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> run2On("inexact.jn", "for $u in jn:doc('"
-            + DB + "','inexact.jn')[] let $v := $u.v group by $v " + "return {\"v\": $v, \"n\": count($u)}", true));
-    org.junit.jupiter.api.Assertions.assertTrue(String.valueOf(ex.getMessage()).contains("decimal"),
-        "loud error should explain the decimal-image hazard, got: " + ex.getMessage());
+  }
+
+  private void assertGroupedByTheInterpreter(final String resource, final String records) throws Exception {
+    shredExtraResource(resource, records);
+    final String query = "for $u in jn:doc('" + DB + "','" + resource + "')[] let $v := $u.v group by $v "
+        + "return {\"v\": $v, \"n\": count($u)}";
+    assertEquals(normalize(run2On(resource, query, false)), normalize(run2On(resource, query, true)));
   }
 
   @Test

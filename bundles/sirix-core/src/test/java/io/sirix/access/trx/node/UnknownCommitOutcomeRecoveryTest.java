@@ -609,9 +609,8 @@ final class UnknownCommitOutcomeRecoveryTest {
       final NodeTrx wtx = session.beginNodeTrx();
       FaultedStore.insert(wtx, 1);
       faults.arm(1, Loss.LOST);
-      final List<Executable> own =
-          List.of(wtx::commit, wtx::hasUncommittedChanges, wtx::commit, wtx::rollback,
-              () -> FaultedStore.mutateInPlace(wtx));
+      final List<Executable> own = List.of(wtx::commit, wtx::hasUncommittedChanges, wtx::commit, wtx::rollback,
+          () -> FaultedStore.mutateInPlace(wtx));
       for (final Executable operation : own) {
         assertAbout(store, false, assertThrows(CommitOutcomeUnknownException.class, operation));
       }

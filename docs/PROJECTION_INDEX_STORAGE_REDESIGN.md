@@ -1247,7 +1247,8 @@ plus the path-summary suites touched by #1122.
    review refuted both a zero-seeded fold — lone `-0.0` absorption — and
    delegation to brackit's `SumAvgAggregator` batch path, which the
    document pipeline's non-`Dbl` items never take; `[1e16, 1, 1]` pins it),
-   min/max via `Double.compare` total order in the kernel (`-0.0 < 0.0`).
+   min/max in the kernel, left to the interpreter where both zeros compete
+   (`-0.0` equals `0.0`, QRY-210).
    Served results are per-func cached ahead of the MixedAgg cache. Practical
    reach: plain JSON decimals shred as `BigDecimal`, so the bit lights up
    for exponent-form sources — `ProjectionDoubleAggregateServingTest` pins

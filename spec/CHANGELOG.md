@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-210](QRY-query-execution.md#qry-210--every-route-compares-orders-and-groups-values-as-the-interpreter-does).
+  Zeros of both signs, `NaN`, booleans, extreme values and group keys have one meaning on every route; where the
+  interpreter's answer depends on the order of the records, the route leaves the query to it.
 - Amend [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) clause 2. A
   writer whose last commit has an unknown outcome reports it also when it is asked for uncommitted changes.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction

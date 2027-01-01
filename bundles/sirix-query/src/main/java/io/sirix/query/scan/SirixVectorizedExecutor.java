@@ -2421,7 +2421,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             tryProjectionMultiGroupCounts(sourcePath, groupFields, null);
         return wtxProjected == null
             ? null
-            : buildTypedGroupRecords(wtxProjected, outNames, countName);
+            : buildTypedGroupRecords(wtxProjected, outNames, countName, null);
       }
       if (predicate instanceof PredicateNode.AlwaysFalse) {
         return new ItemSequence();
@@ -2442,7 +2442,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final Object2LongOpenHashMap<String> projected =
           tryProjectionMultiGroupCounts(sourcePath, groupFields, predicate);
       if (projected != null) {
-        fresh = buildTypedGroupRecords(projected, outNames, countName);
+        fresh = buildTypedGroupRecords(projected, outNames, countName, null);
       }
       if (fresh == null) {
         fresh = completeSourceGroupByCount(sourcePath, predicate, groupFields, outNames, countName);
@@ -2492,6 +2492,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static final byte TK_DBL = 5;
   private static final byte TK_DECSTR = 6;
   private static final byte TK_COMPLEX = 7;
+  private static final byte TK_FLOAT = 8;
 
   /**
    * Per-record typed view of the fields in a {@link CompiledPredicate} layout. Parallel to
@@ -3527,10 +3528,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * Parallel kernel stats {@code [count, sum, min, max]} for a resolved double-column serving. count
-   * is exact; min/max use {@code Double.compare} total order in the kernel (identical winner to the
-   * interpreter's {@code MinMaxAggregator}) and are merge-order-insensitive; the kernel {@code sum}
-   * is NOT served (association order is not the interpreter's — served sums go through
-   * {@link #serveDoubleSumAvg}).
+   * is exact; min/max use {@code Double.compare} total order in the kernel and are
+   * merge-order-insensitive. The caller settles a tie of the two zeros, which the kernel does not see
+   * as one ({@code tiesWithOtherZero}); the kernel {@code sum} is NOT served (association order is
+   * not the interpreter's — served sums go through {@link #serveDoubleSumAvg}).
    */
   private double[] doubleKernelStats(final DoubleAggServing s) {
     if (s.sliceStore() != null) {
@@ -3671,11 +3672,16 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         case "count" -> served = new Int64((long) doubleKernelStats(s)[0]);
         default -> {
           final double[] stats = doubleKernelStats(s);
+          final boolean isMin = "min".equals(func);
+          final double extreme = stats[isMin
+              ? 2
+              : 3];
+          if (stats[0] != 0 && tiesWithOtherZero(s, extreme, isMin)) {
+            return null;
+          }
           served = stats[0] == 0
               ? new ItemSequence()
-              : new Dbl(stats["min".equals(func)
-                  ? 2
-                  : 3]);
+              : new Dbl(extreme);
         }
       }
       if (!"count".equals(func)) {
@@ -3686,6 +3692,25 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // Malformed leaf discovered mid-scan — decline and fall back.
       return null;
     }
+  }
+
+  /**
+   * Whether a zero of the other sign is among the values of this extreme one. They are equal, so the
+   * first one in document order counts, which the kernels do not know: they put -0.0 directly below
+   * 0.0. So a smallest value of 0.0 or a greatest one of -0.0 is the only zero, and only the other
+   * two cases cost a second pass.
+   */
+  private boolean tiesWithOtherZero(final DoubleAggServing s, final double extreme, final boolean isMin) {
+    final boolean isNegative = Double.doubleToRawLongBits(extreme) != 0L;
+    if (extreme != 0.0d || isNegative != isMin) {
+      return false;
+    }
+    final ProjectionIndexScan.ColumnPredicate[] preds = Arrays.copyOf(s.preds, s.preds.length + 1);
+    preds[s.preds.length] = ProjectionIndexScan.ColumnPredicate.numeric(s.col, ProjectionIndexScan.Op.EQ, isNegative
+        ? POSITIVE_ZERO_CELL
+        : NEGATIVE_ZERO_CELL);
+    return doubleKernelStats(
+        new DoubleAggServing(s.handle, s.col, preds, s.sliceStore, s.pure, s.fetcher, s.materializer))[0] != 0;
   }
 
   /**
@@ -3989,8 +4014,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   private Sequence typedGroupByCount(final String[] sourcePath, final PredicateNode predicateOrNull,
       final String[] groupFields, final String[] outNames, final String countName) throws Exception {
-    final Object2LongOpenHashMap<String> merged = typedGroupKeyCounts(sourcePath, predicateOrNull, groupFields);
-    return buildTypedGroupRecords(merged, outNames, countName);
+    final GroupKeyEvidence evidence = new GroupKeyEvidence(groupFields.length);
+    final Object2LongOpenHashMap<String> merged =
+        typedGroupKeyCounts(sourcePath, predicateOrNull, groupFields, evidence);
+    return buildTypedGroupRecords(merged, outNames, countName, evidence);
   }
 
   /**
@@ -4209,6 +4236,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   private Object2LongOpenHashMap<String> typedGroupKeyCounts(final String[] sourcePath,
       final PredicateNode predicateOrNull, final String[] groupFields) throws Exception {
+    return typedGroupKeyCounts(sourcePath, predicateOrNull, groupFields, new GroupKeyEvidence(groupFields.length));
+  }
+
+  /** @param mergedEvidence empty; what the scan finds out about the keys is added to it */
+  private Object2LongOpenHashMap<String> typedGroupKeyCounts(final String[] sourcePath,
+      final PredicateNode predicateOrNull, final String[] groupFields, final GroupKeyEvidence mergedEvidence)
+      throws Exception {
     final PredicateNode effective = predicateOrNull == null
         ? PredicateNode.AlwaysTrue.INSTANCE
         : predicateOrNull;
@@ -4352,7 +4386,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (!evalCompiled(cp, 0, scratch))
               continue;
             keyBuf.setLength(0);
-            encodeTypedGroupKey(typed, groupIdxs, groupFields, keyBuf, evidence);
+            encodeTypedGroupKey(typed, groupIdxs, keyBuf, evidence);
             local.addTo(keyBuf.toString(), 1L);
           }
         }
@@ -4377,7 +4411,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
     // Fail-closed numeric-key consistency (plateau / decimal-image mixtures —
     // interpreter grouping is order-dependent there).
-    final GroupKeyEvidence mergedEvidence = new GroupKeyEvidence(groupIdxs.length);
     for (final GroupKeyEvidence ev : perThreadEvidence) {
       mergedEvidence.mergeFrom(ev);
     }
@@ -4502,7 +4535,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
               recordBuf.add((int) pk);
             for (final int slot : matches) {
               tallySparseGroupSlot(rtx, kv, slot, base + slot, anchorPathNodeKey, structuralSourceMatcher, cp, scratch,
-                  typed, groupIdxs, fieldIdx, groupFields, keyBuf, evidence, local);
+                  typed, groupIdxs, fieldIdx, keyBuf, evidence, local);
             }
           }
         }
@@ -4523,7 +4556,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // single-key 'm' synthesis above.
       final TypedGroupScratch allMissing = new TypedGroupScratch(cp.fieldNames.length);
       final StringBuilder keyBuf = new StringBuilder(groupCount);
-      encodeTypedGroupKey(allMissing, groupIdxs, groupFields, keyBuf, mergedEvidence);
+      encodeTypedGroupKey(allMissing, groupIdxs, keyBuf, mergedEvidence);
       merged.addTo(keyBuf.toString(), recordCount - visited);
     }
     // The extra passes contributed keys the first consistency check never saw.
@@ -4560,8 +4593,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private void tallySparseGroupSlot(final JsonNodeReadOnlyTrx rtx, final KeyValueLeafPage kv, final int slot,
       final long anchorObjectKey, final long anchorPathNodeKey,
       final @Nullable SourcePathMatcher structuralSourceMatcher, final CompiledPredicate cp, final EvalScratch scratch,
-      final TypedGroupScratch typed, final int[] groupIdxs, final int fieldIdx, final String[] groupFields,
-      final StringBuilder keyBuf, final GroupKeyEvidence evidence, final Object2LongOpenHashMap<String> local) {
+      final TypedGroupScratch typed, final int[] groupIdxs, final int fieldIdx, final StringBuilder keyBuf,
+      final GroupKeyEvidence evidence, final Object2LongOpenHashMap<String> local) {
     if (anchorPathNodeKey != -1L && kv.getObjectKeyPathNodeKeyFromSlot(slot, anchorObjectKey) != anchorPathNodeKey) {
       return;
     }
@@ -4578,7 +4611,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return;
     }
     keyBuf.setLength(0);
-    encodeTypedGroupKey(typed, groupIdxs, groupFields, keyBuf, evidence);
+    encodeTypedGroupKey(typed, groupIdxs, keyBuf, evidence);
     local.addTo(keyBuf.toString(), 1L);
   }
 
@@ -4842,9 +4875,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /** Typed-number fill: integers stay longs, doubles stay doubles, decimals keep their literal. */
   private static void fillTypedNumber(final TypedGroupScratch typed, final int fi, final Number n) {
-    if (n instanceof Double || n instanceof Float) {
+    if (n instanceof Double) {
       typed.dbl[fi] = n.doubleValue();
       typed.kind[fi] = TK_DBL;
+    } else if (n instanceof Float) {
+      typed.kind[fi] = TK_FLOAT; // the interpreter has a space of its own for it (QRY-210)
     } else if (n instanceof BigDecimal || n instanceof BigInteger) {
       typed.str[fi] = n.toString();
       typed.kind[fi] = TK_DECSTR;
@@ -4863,8 +4898,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * NON-TRANSITIVE when values of different numeric types share a double image without being exactly
    * equal (the >=2^53 long plateau; non-shortest-form decimals), and the merged group's RENDERED key
    * is the first tuple's lexical form. Both are unreproducible by an unordered parallel scan, so such
-   * mixtures fail LOUDLY instead of silently grouping differently. One instance per worker;
-   * {@link #mergeFrom} folds them post-scan.
+   * mixtures are left to the interpreter. One instance per worker; {@link #mergeFrom} folds them
+   * post-scan.
    */
   private static final class GroupKeyEvidence {
     final boolean[] longEncoded;
@@ -4875,6 +4910,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
     /** Whether a grouped record holds an array or an object under a group field. */
     boolean complexKey;
+    /** Whether a key is -0.0 or a float: the first record of its group says how it is printed. */
+    boolean keyOfFirstRecord;
+    /** The types of the keys encoded as a long, and those encoded as a double, one bit each. */
+    final byte[] typesInLongSpace;
+    final byte[] typesInDoubleSpace;
+    /** Whether the same number prints differently as a double and as an integer or a decimal. */
+    final boolean[] textDependsOnType;
+
+    static final byte TYPE_INTEGER = 1;
+    static final byte TYPE_DECIMAL = 2;
+    static final byte TYPE_DOUBLE = 4;
 
     GroupKeyEvidence(final int nGroupFields) {
       longEncoded = new boolean[nGroupFields];
@@ -4882,6 +4928,29 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       inexactDecIntegralImage = new boolean[nGroupFields];
       doubleImages = new it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[nGroupFields];
       inexactDecImages = new it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[nGroupFields];
+      typesInLongSpace = new byte[nGroupFields];
+      typesInDoubleSpace = new byte[nGroupFields];
+      textDependsOnType = new boolean[nGroupFields];
+    }
+
+    /** A double as a key: outside this range it is printed with an exponent. */
+    static boolean hasExponent(final double d) {
+      final double magnitude = Math.abs(d);
+      return magnitude != 0.0d && (magnitude < 1.0e-6d || magnitude >= 1.0e6d);
+    }
+
+    /** The key of a group encoded as a long, in the type of the keys of its field. */
+    Atomic ofLong(final int g, final long value) {
+      return typesInLongSpace[g] == TYPE_DOUBLE
+          ? new Dbl(value)
+          : new Int64(value);
+    }
+
+    /** The key of a group encoded as a double, in the type of the keys of its field. */
+    Atomic ofDouble(final int g, final double value) {
+      return typesInDoubleSpace[g] == TYPE_DECIMAL
+          ? new Dec(new BigDecimal(Double.toString(value)))
+          : new Dbl(value);
     }
 
     void addDoubleImage(final int g, final double d) {
@@ -4900,7 +4969,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (o == null)
         return;
       complexKey |= o.complexKey;
+      keyOfFirstRecord |= o.keyOfFirstRecord;
       for (int g = 0; g < longEncoded.length; g++) {
+        typesInLongSpace[g] |= o.typesInLongSpace[g];
+        typesInDoubleSpace[g] |= o.typesInDoubleSpace[g];
+        textDependsOnType[g] |= o.textDependsOnType[g];
         longEncoded[g] |= o.longEncoded[g];
         largeIntegralDoubleImage[g] |= o.largeIntegralDoubleImage[g];
         inexactDecIntegralImage[g] |= o.inexactDecIntegralImage[g];
@@ -4918,8 +4991,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     /**
-     * Fail loudly on the mixtures whose interpreter grouping is order-dependent (non-transitive
-     * equality and/or first-tuple key rendering):
+     * Refuse the mixtures whose interpreter grouping is order-dependent (non-transitive equality and/or
+     * first-tuple key rendering):
      * <ol>
      * <li>long-encoded keys + an INTEGRAL double image at or above 2^53 — the plateau: one double is
      * atomicCmp-equal to several distinct longs;</li>
@@ -4934,7 +5007,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (complexKey) {
         throw new VectorizedRouteRefusedException("a group field holds an array or an object");
       }
+      if (keyOfFirstRecord) {
+        throw new VectorizedRouteRefusedException("a group key is -0.0 or a float");
+      }
       for (int g = 0; g < longEncoded.length; g++) {
+        if (textDependsOnType[g]
+            && (isDoubleAmongOthers(typesInLongSpace[g]) || isDoubleAmongOthers(typesInDoubleSpace[g]))) {
+          throw inconsistent(groupFields[g], "doubles with an exponent mixed with integers or decimals");
+        }
         if (longEncoded[g] && largeIntegralDoubleImage[g]) {
           throw inconsistent(groupFields[g], "integer keys mixed with integral doubles at or above 2^53");
         }
@@ -4953,12 +5033,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
     }
 
-    private static QueryException inconsistent(final String field, final String why) {
-      return new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
-          "Vectorized group-by over field '%s': %s — the generic pipeline's grouping is "
-              + "order-dependent here and a parallel scan cannot reproduce it; rewrite the "
-              + "query or disable vectorization",
-          field, why);
+    private static boolean isDoubleAmongOthers(final byte types) {
+      return (types & TYPE_DOUBLE) != 0 && types != TYPE_DOUBLE;
+    }
+
+    private static VectorizedRouteRefusedException inconsistent(final String field, final String why) {
+      return new VectorizedRouteRefusedException(
+          "the groups by '" + field + "' depend on the order of the records: " + why);
     }
   }
 
@@ -4979,15 +5060,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * encode in the double image space ({@code 'd'}); the rest keep the exact decimal encoding
    * ({@code 'D'}) canonicalized via {@code stripTrailingZeros} (so {@code 2.5} and {@code 2.50}
    * merge);</li>
-   * <li>a {@code -0.0} double key fails loudly: the interpreter merges it with {@code 0} (its
-   * grouping canonicalizes negative zero) but renders the FIRST tuple's lexical ({@code "-0"} vs
-   * {@code "0"}) — order-dependent and unreproducible by a parallel scan.</li>
+   * <li>a {@code -0.0} double key is refused: the interpreter merges it with {@code 0} but renders
+   * the FIRST tuple's lexical ({@code "-0"} vs {@code "0"}) — order-dependent and unreproducible by a
+   * parallel scan. So is a float, which merges by its value as a float.</li>
    * </ul>
    * {@code evidence} collects the fail-closed signals — see
    * {@link GroupKeyEvidence#requireConsistent}.
    */
-  private static void encodeTypedGroupKey(final TypedGroupScratch typed, final int[] groupIdxs,
-      final String[] groupFields, final StringBuilder out, final GroupKeyEvidence evidence) {
+  private static void encodeTypedGroupKey(final TypedGroupScratch typed, final int[] groupIdxs, final StringBuilder out,
+      final GroupKeyEvidence evidence) {
     for (int g = 0; g < groupIdxs.length; g++) {
       final int fi = groupIdxs[g];
       switch (typed.kind[fi]) {
@@ -5000,9 +5081,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         case TK_LONG -> {
           out.append('l').append(typed.lng[fi]).append('\u0000');
           evidence.longEncoded[g] = true;
+          evidence.typesInLongSpace[g] |= GroupKeyEvidence.TYPE_INTEGER;
         }
-        case TK_DBL -> encodeDoubleKey(typed.dbl[fi], g, groupFields, out, evidence);
+        case TK_DBL -> encodeDoubleKey(typed.dbl[fi], g, out, evidence);
         case TK_DECSTR -> encodeDecimalKey(typed.str[fi], g, out, evidence);
+        case TK_FLOAT -> {
+          out.append('f');
+          evidence.keyOfFirstRecord = true;
+        }
         case TK_STR -> {
           final String s = typed.str[fi];
           out.append('s').append(s.length()).append(':').append(s);
@@ -5017,24 +5103,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /** Double-key encoding — canonicalizes small integral doubles into the long key space. */
-  private static void encodeDoubleKey(final double d, final int g, final String[] groupFields, final StringBuilder out,
+  private static void encodeDoubleKey(final double d, final int g, final StringBuilder out,
       final GroupKeyEvidence evidence) {
     if (d == 0.0d && Double.doubleToRawLongBits(d) != 0L) {
-      // -0.0: the interpreter MERGES it with 0 but renders the group key as
-      // the first tuple's lexical ("-0" vs "0") — order-dependent.
-      throw new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
-          "Vectorized group-by over field '%s': a -0.0 group key merges with 0 in the generic "
-              + "pipeline but its rendered key depends on tuple order — rewrite the query or "
-              + "disable vectorization",
-          groupFields[g]);
+      evidence.keyOfFirstRecord = true;
     }
     final boolean integral = d == Math.rint(d) && !Double.isInfinite(d);
+    evidence.textDependsOnType[g] |= GroupKeyEvidence.hasExponent(d);
     if (integral && Math.abs(d) < TWO_POW_53) {
       // Unique-long zone: exactly one long equals this double — same bucket.
       out.append('l').append((long) d).append('\u0000');
       evidence.longEncoded[g] = true;
+      evidence.typesInLongSpace[g] |= GroupKeyEvidence.TYPE_DOUBLE;
       return;
     }
+    evidence.typesInDoubleSpace[g] |= GroupKeyEvidence.TYPE_DOUBLE;
     out.append('d').append(d).append('\u0000');
     evidence.addDoubleImage(g, d);
     if (integral) {
@@ -5054,6 +5137,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (strip.scale() <= 0 && inLongRange(strip)) {
       out.append('l').append(strip.longValueExact()).append('\u0000');
       evidence.longEncoded[g] = true;
+      evidence.typesInLongSpace[g] |= GroupKeyEvidence.TYPE_DECIMAL;
       return;
     }
     final double d = bd.doubleValue();
@@ -5064,6 +5148,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // an integral image beyond long range cannot round-trip toString.)
       out.append('d').append(d).append('\u0000');
       evidence.addDoubleImage(g, d);
+      evidence.typesInDoubleSpace[g] |= GroupKeyEvidence.TYPE_DECIMAL;
+      evidence.textDependsOnType[g] |= GroupKeyEvidence.hasExponent(d);
       return;
     }
     // Exact decimal key, canonical scale (2.5 == 2.50). toPlainString keeps
@@ -5297,6 +5383,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       kb.append('l').append(nh.tagMin[tag]).append('\u0000');
       counts.addTo(kb.toString(), n);
       evidence.longEncoded[0] = true;
+      evidence.typesInLongSpace[0] |= GroupKeyEvidence.TYPE_INTEGER;
       return GROUP_ARM_DONE;
     }
     final MemorySegment payload = kv.getNumberRegionPayload();
@@ -5311,7 +5398,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       kb.append('l').append(e.getLongKey()).append('\u0000');
       counts.addTo(kb.toString(), e.getLongValue());
     }
-    evidence.longEncoded[0] |= !pc.isEmpty();
+    if (!pc.isEmpty()) {
+      evidence.longEncoded[0] = true;
+      evidence.typesInLongSpace[0] |= GroupKeyEvidence.TYPE_INTEGER;
+    }
     return GROUP_ARM_DONE;
   }
 
@@ -5394,7 +5484,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       kb.append('l').append(e.getLongKey()).append('\u0000');
       counts.addTo(kb.toString(), e.getLongValue());
     }
-    evidence.longEncoded[0] |= !pc.isEmpty();
+    if (!pc.isEmpty()) {
+      evidence.longEncoded[0] = true;
+      evidence.typesInLongSpace[0] |= GroupKeyEvidence.TYPE_INTEGER;
+    }
     return true;
   }
 
@@ -5460,9 +5553,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         : Integer.MIN_VALUE;
   }
 
-  /** Decode the composite keys and emit {@code {out1: k1, ..., countName: n}} records. */
+  /**
+   * Decode the composite keys and emit {@code {out1: k1, ..., countName: n}} records.
+   *
+   * @param evidence the types of the numbers among the keys, or {@code null} if all are integers
+   */
   private Sequence buildTypedGroupRecords(final Object2LongOpenHashMap<String> merged, final String[] outNames,
-      final String countName) {
+      final String countName, final @Nullable GroupKeyEvidence evidence) {
     final ArrayList<Item> out = new ArrayList<>(merged.size());
     final ObjectIterator<Object2LongMap.Entry<String>> it = merged.object2LongEntrySet().fastIterator();
     while (it.hasNext()) {
@@ -5481,12 +5578,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
               : Bool.FALSE;
           case 'l' -> {
             final int end = enc.indexOf('\u0000', pos);
-            vals[g] = new Int64(Long.parseLong(enc.substring(pos, end)));
+            final long value = Long.parseLong(enc, pos, end, 10);
+            vals[g] = evidence == null
+                ? new Int64(value)
+                : evidence.ofLong(g, value);
             pos = end + 1;
           }
           case 'd' -> {
             final int end = enc.indexOf('\u0000', pos);
-            vals[g] = new Dbl(Double.parseDouble(enc.substring(pos, end)));
+            final double value = Double.parseDouble(enc.substring(pos, end));
+            vals[g] = evidence == null
+                ? new Dbl(value)
+                : evidence.ofDouble(g, value);
             pos = end + 1;
           }
           case 's', 'D' -> {
@@ -5991,6 +6094,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             case TK_LONG -> acc.addLong(typed.lng[aggFieldIdx]);
             case TK_DBL -> acc.addDouble(typed.dbl[aggFieldIdx]);
             case TK_DECSTR -> acc.addDecimal(new BigDecimal(typed.str[aggFieldIdx]));
+            case TK_FLOAT -> acc.floatCount++;
             default -> {
               /* Missing values contribute nothing; other non-numeric kinds are checked after the scan. */ }
           }
@@ -6034,6 +6138,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static void requireOrderIndependentAggregate(final MixedAgg values, final String function) {
     if (values.dblCount != 0 && ("sum".equals(function) || "avg".equals(function))) {
       throw new VectorizedRouteRefusedException("double sum/avg requires document-order evaluation");
+    }
+    if (values.floatCount != 0 && !"count".equals(function)) {
+      throw new VectorizedRouteRefusedException("an aggregated value is a float");
     }
   }
 
@@ -7321,18 +7428,17 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static final byte FK_DECIMAL = WhereRules.DECIMAL;
   private static final byte FK_NULL = WhereRules.NULL;
   private static final byte FK_COMPLEX = WhereRules.COMPLEX;
+  private static final byte FK_FLOAT = WhereRules.FLOAT;
 
   /**
    * Classify a document number for predicate evaluation: {@link #FK_LONG} for exact integers,
    * {@link #FK_DOUBLE} for doubles, {@link #FK_DECIMAL} for BigDecimal/BigInteger (kept EXACT — the
    * interpreter compares them in decimal space; the historical {@code Number#longValue()} coercion
-   * silently truncated them), and a LOUD failure for Float when the field is referenced by a
-   * predicate leaf. For fields NOT used by the predicate (appended group/aggregate fields)
-   * unsupported kinds stay out of the scratch ({@link #FK_MISSING}) — the typed view carries them for
-   * grouping/aggregation.
+   * silently truncated them), and {@link #FK_FLOAT} for a float, which no condition decides. For
+   * fields NOT used by the predicate (appended group/aggregate fields) unsupported kinds stay out of
+   * the scratch ({@link #FK_MISSING}) — the typed view carries them for grouping/aggregation.
    */
-  private static byte classifyNumberForPredicate(final Number n, final boolean usedInPredicate,
-      final String fieldName) {
+  private static byte classifyNumberForPredicate(final Number n, final boolean usedInPredicate) {
     if (n instanceof Long || n instanceof Integer || n instanceof Short || n instanceof Byte) {
       return FK_LONG;
     }
@@ -7347,14 +7453,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     if (!usedInPredicate) {
       return FK_MISSING;
     }
-    // Float is the remaining oddball: the interpreter compares xs:float
-    // operands in FLOAT space (Float.compare), which double-space evaluation
-    // cannot reproduce ((double) 0.1f != 0.1d). JSON ingestion has not
-    // produced floats since the alpha13 narrowing removal — fail loudly.
-    throw new IllegalStateException(
-        "Vectorized predicate over field '" + fieldName + "' hit a " + n.getClass().getSimpleName() + " value (" + n
-            + ") that cannot be compared exactly in the vectorized representation — "
-            + "failing loudly instead of silently truncating. Rewrite the query or disable vectorization.");
+    // A float. The interpreter compares it in the space of floats, where 0.1 is another number than
+    // the double 0.1, so the query is left to it (QRY-210).
+    return FK_FLOAT;
   }
 
   /** Exact decimal of a document number classified {@link #FK_DECIMAL}. */
@@ -8515,12 +8616,34 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return null;
 
     final ProjectionIndexScan.ColumnPredicate[] out = new ProjectionIndexScan.ColumnPredicate[predicateLeafCount];
+    int negativeZeros = 0;
     for (int i = 0; i < predicateLeafCount; i++) {
       out[i] = convertPredicateLeaf(cp, leaves[i], handle, segmentScopedServable);
       if (out[i] == null)
         return null;
+      if (keepsNegativeZero(out[i], handle)) {
+        negativeZeros++;
+      }
     }
-    return out;
+    return negativeZeros == 0
+        ? out
+        : withoutNegativeZeros(out, negativeZeros, handle);
+  }
+
+  /** The conjunction {@code predicates}, with a second condition behind each {@code ne 0}. */
+  private static ProjectionIndexScan.ColumnPredicate[] withoutNegativeZeros(
+      final ProjectionIndexScan.ColumnPredicate[] predicates, final int negativeZeros,
+      final ProjectionIndexRegistry.Handle handle) {
+    final ProjectionIndexScan.ColumnPredicate[] all =
+        new ProjectionIndexScan.ColumnPredicate[predicates.length + negativeZeros];
+    int at = 0;
+    for (final ProjectionIndexScan.ColumnPredicate predicate : predicates) {
+      all[at++] = predicate;
+      if (keepsNegativeZero(predicate, handle)) {
+        all[at++] = notNegativeZero(predicate.column);
+      }
+    }
+    return all;
   }
 
   /**
@@ -8639,6 +8762,41 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private ProjectionIndexScan.ColumnPredicate convertPredicateLeaf(final CompiledPredicate cp, final int n,
       final ProjectionIndexRegistry.Handle handle) {
     return convertPredicateLeaf(cp, n, handle, true);
+  }
+
+  /** The cells of the two zeros in a column of transformed doubles: neighbours, -0.0 first. */
+  private static final long NEGATIVE_ZERO_CELL = ProjectionDoubleEncoding.encode(-0.0d);
+  private static final long POSITIVE_ZERO_CELL = ProjectionDoubleEncoding.encode(0.0d);
+
+  /**
+   * {@code column op value} over a column of transformed doubles. Their order puts -0.0 below 0.0,
+   * the language has them equal (QRY-210), so a bound at zero takes the zero that includes or
+   * excludes both. {@code ne} excludes 0.0 only; {@link #keepsNegativeZero} tells the caller to add
+   * {@link #notNegativeZero}.
+   */
+  private static ProjectionIndexScan.ColumnPredicate doubleColumnPredicate(final int column,
+      final ProjectionIndexScan.Op op, final double value) {
+    if (value != 0.0d) {
+      return ProjectionIndexScan.ColumnPredicate.numeric(column, op, ProjectionDoubleEncoding.encode(value));
+    }
+    return switch (op) {
+      case EQ -> ProjectionIndexScan.ColumnPredicate.numericBetween(column, ProjectionIndexScan.Op.GE,
+          NEGATIVE_ZERO_CELL, ProjectionIndexScan.Op.LE, POSITIVE_ZERO_CELL);
+      case GE, LT -> ProjectionIndexScan.ColumnPredicate.numeric(column, op, NEGATIVE_ZERO_CELL);
+      default -> ProjectionIndexScan.ColumnPredicate.numeric(column, op, POSITIVE_ZERO_CELL);
+    };
+  }
+
+  /** Whether {@code predicate} is {@code ne 0} on a column of doubles and still admits -0.0. */
+  private static boolean keepsNegativeZero(final ProjectionIndexScan.ColumnPredicate predicate,
+      final ProjectionIndexRegistry.Handle handle) {
+    return predicate.op == ProjectionIndexScan.Op.NE && predicate.stringLitBytes == null
+        && predicate.longLit == POSITIVE_ZERO_CELL
+        && handle.columnKindOf(predicate.column) == ProjectionIndexRowGroupPage.COLUMN_KIND_NUMERIC_DOUBLE;
+  }
+
+  private static ProjectionIndexScan.ColumnPredicate notNegativeZero(final int column) {
+    return ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.NE, NEGATIVE_ZERO_CELL);
   }
 
   private static boolean hasLossyStringLiteral(final CompiledPredicate cp, final int n) {
@@ -8783,8 +8941,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final double asDouble = (double) cp.longLit[n];
             if ((long) asDouble != cp.longLit[n])
               return null; // literal beyond 2^53 — inexact
-            pred = ProjectionIndexScan.ColumnPredicate.numeric(column, translated,
-                ProjectionDoubleEncoding.encode(asDouble));
+            pred = doubleColumnPredicate(column, translated, asDouble);
           } else {
             // Comparisons evaluate against the column's TRUNCATED longs. When the
             // builder positively saw non-integral values in this column, decline —
@@ -8798,8 +8955,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         }
         case CompiledPredicate.OP_FP_CMP -> {
           if (doubleColumn) {
-            // Native double comparison: transform the literal, keep the operator — no
-            // threshold rewrite needed (the transform is order-isomorphic).
+            // Native double comparison: transform the literal — no threshold rewrite needed
+            // (the transform is order-isomorphic).
             if (!handle.numericColumnIsIntegral(column, fetcher))
               return null; // value-exact gate
             if (Double.isNaN(cp.dblLit[n]))
@@ -8807,8 +8964,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final ProjectionIndexScan.Op translated = translateCmpOp(cp.cmpOp[n]);
             if (translated == null)
               return null;
-            pred = ProjectionIndexScan.ColumnPredicate.numeric(column, translated,
-                ProjectionDoubleEncoding.encode(cp.dblLit[n]));
+            pred = doubleColumnPredicate(column, translated, cp.dblLit[n]);
           } else {
             // Double-threshold comparison on a NUMERIC_LONG column: only valid
             // when the column is PROVABLY integral (builder-tracked evidence —
@@ -8837,8 +8993,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             final double promoted = cp.decLit[n].doubleValue();
             if (Double.isNaN(promoted))
               return null;
-            pred = ProjectionIndexScan.ColumnPredicate.numeric(column, translatedDec,
-                ProjectionDoubleEncoding.encode(promoted));
+            pred = doubleColumnPredicate(column, translatedDec, promoted);
           } else {
             // Exact-decimal threshold on a NUMERIC_LONG column: the compile
             // step already collapsed the decimal comparison into a pure
@@ -9305,7 +9460,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private ProjectionIndexScan.PredicateTree extractPredicateTree(final CompiledPredicate cp,
       final ProjectionIndexRegistry.Handle handle) {
     final ArrayList<ProjectionIndexScan.ColumnPredicate> leaves = new ArrayList<>();
-    final byte[] program = new byte[2 * cp.ops.length];
+    // A leaf, its second condition and their conjunction; a combinator is one instruction.
+    final byte[] program = new byte[3 * cp.ops.length];
     final int[] pc = {0};
     if (!emitTreeNode(cp, 0, handle, leaves, program, pc) || leaves.isEmpty()) {
       return null;
@@ -9363,6 +9519,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       }
       program[pc[0]++] = (byte) leaves.size();
       leaves.add(leaf);
+      if (keepsNegativeZero(leaf, handle)) {
+        if (leaves.size() >= ProjectionIndexScan.PredicateTree.MAX_LEAVES) {
+          return false;
+        }
+        program[pc[0]++] = (byte) leaves.size();
+        leaves.add(notNegativeZero(leaf.column));
+        program[pc[0]++] = ProjectionIndexScan.PredicateTree.OP_AND;
+      }
       return true;
     }
     return false; // NOT / ALWAYS_* / unknown — generic pipeline handles it
@@ -9987,7 +10151,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * missing rows).
    */
   static ProjectionIndexScan.ColumnPredicate rewriteFpCmpForIntegralColumn(final int column, final int cmpOp,
-      final double d) {
+      final double threshold) {
+    // The sum turns -0.0 into 0.0, which it equals, and keeps every other number.
+    final double d = threshold + 0.0d;
     if (Double.isNaN(d)) {
       // NaN comparisons are always false (detection never emits them — defensive).
       return ProjectionIndexScan.ColumnPredicate.numeric(column, ProjectionIndexScan.Op.GT, Long.MAX_VALUE);
@@ -11303,7 +11469,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** Typed number load for the record-at-a-time scratch — see {@link #classifyNumberForPredicate}. */
   private static void loadNumberIntoScratch(final EvalScratch scratch, final CompiledPredicate cp, final int fi,
       final Number n) {
-    final byte kind = classifyNumberForPredicate(n, cp.fieldUsedInPredicate[fi], cp.fieldNames[fi]);
+    final byte kind = classifyNumberForPredicate(n, cp.fieldUsedInPredicate[fi]);
     switch (kind) {
       case FK_LONG -> {
         scratch.longVals[fi] = n.longValue();
@@ -11317,8 +11483,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         scratch.decVals[fi] = decimalOfNumber(n);
         scratch.fieldKind[fi] = FK_DECIMAL;
       }
+      case FK_FLOAT -> scratch.fieldKind[fi] = FK_FLOAT;
       default -> {
-        /* unsupported + unused by the predicate — stays missing in the scratch */ }
+        /* unused by the predicate — stays missing in the scratch */ }
     }
   }
 
@@ -11356,8 +11523,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       case CompiledPredicate.OP_NUM_CMP: {
         final int fi = cp.fieldIdx[nodeIdx];
         // Long rows compare exactly in long space; double rows promote the
-        // integer literal to double (the interpreter's Dbl#cmp:
-        // Double.compare(v, lit.doubleValue())); decimal rows compare
+        // integer literal to double (the interpreter's Dbl#cmp); decimal rows compare
         // EXACTLY in decimal space (Dec#cmp's DecNumeric branch).
         return switch (scratch.fieldKind[fi]) {
           case FK_LONG -> scalarEval(scratch.longVals[fi], cp.cmpOp[nodeIdx], cp.longLit[nodeIdx]);
@@ -11370,9 +11536,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       case CompiledPredicate.OP_FP_CMP: {
         final int fi = cp.fieldIdx[nodeIdx];
         // EVERY numeric row kind promotes to double against an xs:double
-        // literal — exactly the interpreter's DblNumeric dispatch
-        // (Double.compare(v.doubleValue(), lit)), including its precision
-        // loss for longs above 2^53.
+        // literal — exactly the interpreter's DblNumeric dispatch, including
+        // its precision loss for longs above 2^53.
         return switch (scratch.fieldKind[fi]) {
           case FK_LONG -> scalarEvalDbl((double) scratch.longVals[fi], cp.cmpOp[nodeIdx], cp.dblLit[nodeIdx]);
           case FK_DOUBLE -> scalarEvalDbl(scratch.dblVals[fi], cp.cmpOp[nodeIdx], cp.dblLit[nodeIdx]);
@@ -11960,7 +12125,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /** Typed number load for the column batch — see {@link #classifyNumberForPredicate}. */
   private static void loadNumberIntoBatch(final EvalBatch batch, final CompiledPredicate cp, final int fi,
       final int row, final Number n) {
-    final byte kind = classifyNumberForPredicate(n, cp.fieldUsedInPredicate[fi], cp.fieldNames[fi]);
+    final byte kind = classifyNumberForPredicate(n, cp.fieldUsedInPredicate[fi]);
     switch (kind) {
       case FK_LONG -> {
         batch.longCols[fi][row] = n.longValue();
@@ -11975,8 +12140,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         setKind(batch, cp, fi, row, FK_DECIMAL);
         batch.hasDecimalRows = true;
       }
+      case FK_FLOAT -> setKind(batch, cp, fi, row, FK_FLOAT);
       default -> {
-        /* unsupported + unused by the predicate — stays missing in the batch */ }
+        /* unused by the predicate — stays missing in the batch */ }
     }
   }
 
@@ -24421,6 +24587,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     double dblSum;
     double dblMin = Double.MAX_VALUE;
     double dblMax = -Double.MAX_VALUE;
+    boolean hasZero;
+    boolean hasNegativeZero;
+    /** Floats are only counted: the interpreter adds and compares them by rules of their own. */
+    long floatCount;
 
     void addLong(final long v) {
       longCount++;
@@ -24467,7 +24637,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     long count() {
-      return longCount + decCount + dblCount;
+      return longCount + decCount + dblCount + floatCount;
     }
 
     void addDecimal(final BigDecimal v) {
@@ -24486,6 +24656,13 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         dblMin = v;
       if (v > dblMax)
         dblMax = v;
+      if (v == 0.0d) {
+        if (Double.doubleToRawLongBits(v) == 0L) {
+          hasZero = true;
+        } else {
+          hasNegativeZero = true;
+        }
+      }
     }
 
     void merge(final MixedAgg o) {
@@ -24505,6 +24682,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         decMax = o.decMax;
       dblCount += o.dblCount;
       dblSum += o.dblSum;
+      hasZero |= o.hasZero;
+      hasNegativeZero |= o.hasNegativeZero;
+      floatCount += o.floatCount;
       if (o.dblMin < dblMin)
         dblMin = o.dblMin;
       if (o.dblMax > dblMax)
@@ -24538,60 +24718,73 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         // Mixed integer/decimal path — Int + Dec folds are exact; division delegates
         // to brackit's Dec#div so avg matches the interpreter digit-for-digit.
         final BigDecimal sum = decSum.add(longTotal());
-        final BigDecimal min = minBd(decMin, longCount > 0
-            ? BigDecimal.valueOf(longMin)
-            : null);
-        final BigDecimal max = maxBd(decMax, longCount > 0
-            ? BigDecimal.valueOf(longMax)
-            : null);
         return switch (func) {
           case "sum" -> new Dec(sum);
           case "avg" -> new Dec(sum).div(new Int64(count));
-          case "min" -> new Dec(min);
-          case "max" -> new Dec(max);
+          case "min", "max" -> extreme("min".equals(func));
           default -> null;
         };
       }
       // Double-bearing column — interpreter promotion makes the whole
-      // aggregate xs:double.
+      // sum or average xs:double.
       final double sum = dblSum + longTotal().doubleValue() + decSum.doubleValue();
-      double min = dblMin;
-      double max = dblMax;
-      if (longCount > 0) {
-        min = Math.min(min, (double) longMin);
-        max = Math.max(max, (double) longMax);
-      }
-      if (decCount > 0) {
-        min = Math.min(min, decMin.doubleValue());
-        max = Math.max(max, decMax.doubleValue());
-      }
       return switch (func) {
         case "sum" -> new Dbl(sum);
         case "avg" -> new Dbl(sum / count);
-        case "min" -> new Dbl(min);
-        case "max" -> new Dbl(max);
+        case "min", "max" -> extreme("min".equals(func));
         default -> null;
       };
     }
 
-    private static BigDecimal minBd(final BigDecimal a, final BigDecimal b) {
-      if (a == null)
-        return b;
-      if (b == null)
-        return a;
-      return a.compareTo(b) <= 0
-          ? a
-          : b;
+    /**
+     * The least or the greatest value as it is stored. Of several that are equal the interpreter gives
+     * the first one in the document. The scan does not know it, so it refuses if they differ in their
+     * type or in the sign of a zero (QRY-210).
+     */
+    private Numeric extreme(final boolean isMin) {
+      final Numeric ofLongs = longCount == 0
+          ? null
+          : new Int64(isMin
+              ? longMin
+              : longMax);
+      final Numeric ofDecimals = decCount == 0
+          ? null
+          : new Dec(isMin
+              ? decMin
+              : decMax);
+      final Numeric ofDoubles = dblCount == 0
+          ? null
+          : doubleExtreme(isMin);
+      return first(first(ofLongs, ofDecimals, isMin), ofDoubles, isMin);
     }
 
-    private static BigDecimal maxBd(final BigDecimal a, final BigDecimal b) {
-      if (a == null)
-        return b;
-      if (b == null)
-        return a;
-      return a.compareTo(b) >= 0
-          ? a
-          : b;
+    private Dbl doubleExtreme(final boolean isMin) {
+      final double value = isMin
+          ? dblMin
+          : dblMax;
+      if (value == 0.0d && hasNegativeZero) {
+        if (hasZero) {
+          throw new VectorizedRouteRefusedException("the extreme value is a zero of either sign");
+        }
+        return new Dbl(-0.0d);
+      }
+      return new Dbl(value);
+    }
+
+    private static @Nullable Numeric first(final @Nullable Numeric one, final @Nullable Numeric other,
+        final boolean isMin) {
+      if (one == null || other == null) {
+        return one == null
+            ? other
+            : one;
+      }
+      final int order = one.cmp(other);
+      if (order == 0) {
+        throw new VectorizedRouteRefusedException("the extreme value has several types");
+      }
+      return order < 0 == isMin
+          ? one
+          : other;
     }
   }
 
@@ -24769,6 +24962,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             acc.addDecimal(bd);
           } else if (n instanceof BigInteger bi) {
             acc.addDecimal(new BigDecimal(bi));
+          } else if (n instanceof Float) {
+            acc.floatCount++;
           } else {
             acc.addDouble(n.doubleValue());
           }
@@ -25098,13 +25293,21 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /**
-   * Double-space comparison via {@link Double#compare} — NOT raw operators: the interpreter's
-   * {@code Dbl#cmp}/{@code Int64#cmp} use {@code Double.compare}, whose total order distinguishes
-   * {@code -0.0 < 0.0} (raw {@code <}/{@code >} treat them equal). Document doubles come from JSON
-   * and are never NaN; literals are detection-gated finite.
+   * Compares two doubles as the interpreter does (QRY-210): the zeros are equal, and NaN holds for
+   * {@code ne} only. These are the operators of the language, not the order of
+   * {@link Double#compare}.
    */
   private static boolean scalarEvalDbl(final double v, final int op, final double t) {
-    return scalarEvalCmp(Double.compare(v, t), op);
+    return switch (op) {
+      case OP_GT -> v > t;
+      case OP_LT -> v < t;
+      case OP_GE -> v >= t;
+      case OP_LE -> v <= t;
+      case OP_EQ -> v == t;
+      case OP_NE -> v != t;
+      // Fail closed — see scalarEval.
+      default -> throw new IllegalStateException("unsupported comparison op: " + op);
+    };
   }
 
   /** Apply {@code op} to a three-way comparison result. */
@@ -31079,9 +31282,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static final ClassDesc CD_LONG_ARR = ClassDesc.ofDescriptor("[J");
   private static final ClassDesc CD_BYTE_ARR = ClassDesc.ofDescriptor("[B");
   private static final ClassDesc CD_BOOL_ARR = ClassDesc.ofDescriptor("[Z");
-  private static final ClassDesc CD_BOXED_DOUBLE = ClassDesc.ofDescriptor("Ljava/lang/Double;");
-  private static final MethodTypeDesc MTD_DOUBLE_COMPARE =
-      MethodTypeDesc.of(ClassDesc.ofDescriptor("I"), ClassDesc.ofDescriptor("D"), ClassDesc.ofDescriptor("D"));
 
   /**
    * Emit the generated class. Structure:
@@ -31549,23 +31749,22 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    *   for (int i = 0; i < size; i++) {
    *     final byte k = pk[i];
    *     if (k == 1) { if (vals[i] {cmp} lit) setBit; }
-   *     else if (k == 4) { if (Double.compare(dvals[i], (double) lit) {cmp} 0) setBit; }
+   *     else if (k == 4) { if (dvals[i] {cmp} (double) lit) setBit; }
    *   }
    * </pre>
    * 
-   * Long rows compare exactly; double rows promote the integer literal to double via
-   * {@link Double#compare} — the interpreter's numeric promotion (mixed int/double columns, e.g.
-   * rating 3 vs 3.7). Comparison is constant-folded in the emitted bytecode via the opcode selection
-   * below.
+   * Long rows compare exactly; double rows promote the integer literal to double, as the
+   * interpreter's numeric promotion does (mixed int/double columns, e.g. rating 3 vs 3.7). Comparison
+   * is constant-folded in the emitted bytecode via the opcode selection below.
    */
   private static void emitNumCmp(final CodeBuilder code, final int fieldIdx, final int cmpOp, final long lit) {
     emitNumericKernel(code, fieldIdx, cmpOp, lit, (double) lit, false);
   }
 
   /**
-   * Floating-point comparison kernel — both row kinds evaluate in double space via
-   * {@link Double#compare} (the {@link PredicateNode.FpCmp} semantics contract): long rows are
-   * promoted with {@code l2d}, double rows compare directly.
+   * Floating-point comparison kernel — both row kinds evaluate in double space (the
+   * {@link PredicateNode.FpCmp} semantics contract): long rows are promoted with {@code l2d}, double
+   * rows compare directly.
    */
   private static void emitFpCmp(final CodeBuilder code, final int fieldIdx, final int cmpOp, final double dLit) {
     emitNumericKernel(code, fieldIdx, cmpOp, 0L, dLit, true);
@@ -31574,8 +31773,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   /**
    * Shared numeric kernel emitter. {@code fp == false}: long rows compare in long space against
    * {@code lit}, double rows against {@code (double) lit}. {@code fp == true}: long rows are
-   * converted with {@code l2d} and both kinds compare against {@code dLit} via
-   * {@link Double#compare}.
+   * converted with {@code l2d} and both kinds compare against {@code dLit}.
    */
   private static void emitNumericKernel(final CodeBuilder code, final int fieldIdx, final int cmpOp, final long lit,
       final double dLit, final boolean fp) {
@@ -31624,10 +31822,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     code.iload(SLOT_I);
     code.laload();
     if (fp) {
-      // (double) vals[i] vs dLit via Double.compare — interpreter promotion.
+      // (double) vals[i] vs dLit — interpreter promotion.
       code.l2d();
       code.ldc(dLit);
-      code.invokestatic(CD_BOXED_DOUBLE, "compare", MTD_DOUBLE_COMPARE);
+      emitDoubleComparison(code, cmpOp);
     } else {
       code.ldc(lit);
       code.lcmp();
@@ -31644,7 +31842,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     code.iload(SLOT_I);
     code.daload();
     code.ldc(dLit);
-    code.invokestatic(CD_BOXED_DOUBLE, "compare", MTD_DOUBLE_COMPARE);
+    emitDoubleComparison(code, cmpOp);
     emitCmpBranch(code, cmpOp, skip);
 
     code.labelBinding(setBit);
@@ -31656,6 +31854,18 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     code.iload(SLOT_I);
     code.iload(SLOT_SIZE);
     code.if_icmplt(top);
+  }
+
+  /**
+   * Replaces two doubles on the stack by their order as an int. The zeros are equal. NaN is on the
+   * side on which the branch behind it skips the row, except for {@code ne} (QRY-210).
+   */
+  private static void emitDoubleComparison(final CodeBuilder code, final int cmpOp) {
+    if (cmpOp == OP_LT || cmpOp == OP_LE) {
+      code.dcmpg();
+    } else {
+      code.dcmpl();
+    }
   }
 
   /**

@@ -188,8 +188,8 @@ else falls back to the generic (always correct) pipeline.
   round-trip through `Double.toString`), under which the interpreted fallback provably
   accumulates in double space and types the result `xs:double`. Served sums/avgs use a
   seed-first document-order fold (bit-identical to the interpreter's pairwise fold,
-  including lone `-0.0` and ill-conditioned association-order cases) and served min/max use
-  `Double.compare` total order (`-0.0 < 0.0`, like the interpreter's comparator). Plain
+  including lone `-0.0` and ill-conditioned association-order cases) and served min/max take the
+  two zeros as equal and leave the query to the interpreter if both could be the answer. Plain
   JSON decimals (`1.25`) shred as `BigDecimal`, the fallback accumulates them
   decimal-exactly (`Dec`-typed), and those columns stay count-only — as do integer-fed
   double columns (exactness is not the bar; result TYPE parity is) and `Float`-fed ones
@@ -214,15 +214,10 @@ else falls back to the generic (always correct) pipeline.
   shortest double form encode in the double image space; remaining decimals are
   scale-canonicalized (`2.5` ≡ `2.50`). So `18`, `18.0` and `18.00` are ONE
   group, matching the generic pipeline's `hash(doubleValue)` + `atomicCmp`
-  equality. Mixtures whose interpreter grouping is ORDER-DEPENDENT fail
-  LOUDLY instead: long keys + integral doubles at/above 2^53 (one double is
-  `atomicCmp`-equal to several distinct longs — probe-verified order-dependent
-  merging), long keys + non-shortest-form decimals with small integral images,
-  and double keys image-colliding with non-shortest-form decimals (the
-  interpreter merges them but renders the FIRST tuple's lexical). A `-0.0`
-  double group key also fails loudly (interpreter merges it with `0` but
-  renders first-tuple lexical) — unreachable from JSON ingestion, which loses
-  the zero sign at shred time.
+  equality. Mixtures whose grouping depends on the order of the records are
+  left to the interpreter: long keys + integral doubles at/above 2^53, long keys +
+  non-shortest-form decimals with small integral images, double keys that collide with such
+  decimals, keys whose equal values have different texts, and a `-0.0` or float key.
 - **Negative-hash anchors now use the page-skip registry.** nameKeys are
   String hashes and may be negative (`active`, `amount`); the scheduler's
   publish/lookup guards exclude only the `-1` missing sentinel, so scans

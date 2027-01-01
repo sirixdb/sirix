@@ -3,6 +3,9 @@ package io.sirix.query;
 import io.brackit.query.Query;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.sirix.JsonTestHelper;
+import io.sirix.access.Databases;
+import io.sirix.api.Database;
+import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.projection.ProjectionIndexRegistry;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -18,18 +21,18 @@ import java.io.IOException;
 import java.io.PrintWriter;
 
 /**
- * The §11-8 pure-double-source lift, end to end
- * (docs/PROJECTION_INDEX_STORAGE_REDESIGN.md): double projection columns whose every cell
- * came from {@code Double}/{@code Float} sources SERVE sum/avg/min/max (as {@code xs:double},
- * digit-identical to the interpreted pipeline), while integer- or decimal-fed double columns
- * keep failing closed to the exact fallback — proven via
+ * The §11-8 pure-double-source lift, end to end (docs/PROJECTION_INDEX_STORAGE_REDESIGN.md): double
+ * projection columns whose every cell came from {@code Double}/{@code Float} sources SERVE
+ * sum/avg/min/max (as {@code xs:double}, digit-identical to the interpreted pipeline), while
+ * integer- or decimal-fed double columns keep failing closed to the exact fallback — proven via
  * {@link SirixVectorizedExecutor#doubleValueAggregatesServed()}, which counts value-aggregate
  * servings only (the catalog's {@code servedCount} increments on handle LOOKUPS and cannot
  * distinguish served from looked-up-then-declined).
  *
- * <p>Every assertion is differential: the expectation string is produced by running the SAME
- * query through the generic pipeline first, so serialization semantics are pinned by the
- * interpreter, never hand-written.
+ * <p>
+ * Every assertion is differential: the expectation string is produced by running the SAME query
+ * through the generic pipeline first, so serialization semantics are pinned by the interpreter,
+ * never hand-written.
  */
 public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest {
 
@@ -45,7 +48,7 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
     SequentialPipelineStrategy.setVectorizedExecutor(null);
   }
 
-  private static final String[] VALUE_FUNCS = { "sum", "avg", "min", "max" };
+  private static final String[] VALUE_FUNCS = {"sum", "avg", "min", "max"};
 
   @Test
   public void pureDoubleColumnServesValueAggregates() throws IOException {
@@ -71,18 +74,19 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
         """);
     ProjectionIndexRegistry.clear();
 
-    try (final BasicJsonDBStore store =
+    try (
+        final BasicJsonDBStore store =
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
-         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
-         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
       final JsonResourceSession session = collection.getDatabase().beginResourceSession("prices.jn");
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
       try {
         for (final String func : VALUE_FUNCS) {
-          final String queryStr = "let $doc := jn:doc('json-path1','prices.jn')\n"
-              + "return " + func + "(for $r in $doc[] return $r.p)";
+          final String queryStr =
+              "let $doc := jn:doc('json-path1','prices.jn')\n" + "return " + func + "(for $r in $doc[] return $r.p)";
           final String expected = evaluate(chain, ctx, queryStr);
           final long servedBefore = SirixVectorizedExecutor.doubleValueAggregatesServed();
           SequentialPipelineStrategy.setVectorizedExecutor(executor);
@@ -129,18 +133,19 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
         """);
     ProjectionIndexRegistry.clear();
 
-    try (final BasicJsonDBStore store =
+    try (
+        final BasicJsonDBStore store =
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
-         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
-         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
       final JsonResourceSession session = collection.getDatabase().beginResourceSession("mixed.jn");
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
       try {
         for (final String func : VALUE_FUNCS) {
-          final String queryStr = "let $doc := jn:doc('json-path1','mixed.jn')\n"
-              + "return " + func + "(for $r in $doc[] return $r.p)";
+          final String queryStr =
+              "let $doc := jn:doc('json-path1','mixed.jn')\n" + "return " + func + "(for $r in $doc[] return $r.p)";
           final String expected = evaluate(chain, ctx, queryStr);
           final long servedBefore = SirixVectorizedExecutor.doubleValueAggregatesServed();
           SequentialPipelineStrategy.setVectorizedExecutor(executor);
@@ -151,8 +156,8 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
               func + " over an integer-fed double column must NOT be value-served (fail closed)");
         }
         // count is exact and always servable regardless of purity.
-        final String countQuery = "let $doc := jn:doc('json-path1','mixed.jn')\n"
-            + "return count(for $r in $doc[] return $r.p)";
+        final String countQuery =
+            "let $doc := jn:doc('json-path1','mixed.jn')\n" + "return count(for $r in $doc[] return $r.p)";
         final String expected = evaluate(chain, ctx, countQuery);
         SequentialPipelineStrategy.setVectorizedExecutor(executor);
         final String actual = evaluate(chain, ctx, countQuery);
@@ -188,64 +193,75 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
     assertValueAggregatesServedAndIdentical("illcond.jn", "sum", "avg");
   }
 
+  /**
+   * The zeros -0.0 and 0.0 are equal (QRY-210), so the first one in document order is the smallest or
+   * greatest value: with both in the column the kernel leaves min and max to the interpreter, with
+   * one of them it serves them. A lone -0.0 keeps its sign in a sum, as the interpreter starts with
+   * the first value and not with 0.0.
+   */
   @Test
   public void negativeZeroEdgesMatchInterpreterExactly() throws IOException {
-    // -0.0 is where naive kernels diverge: IEEE < / > treat ±0.0 as equal (first-seen
-    // wins) while the interpreter's min/max compare via Double.compare (-0.0 < 0.0), and
-    // a 0.0-seeded sum absorbs a lone -0.0 while the interpreter's seed-first sum keeps
-    // it. Serving uses Double.compare in the kernel and brackit's own summation, so all
-    // three shapes must serialize identically to the fallback ("0" vs "-0" included).
-    query("""
-          jn:store('json-path1','negzero.jn','[
-            {"p": 0.0E0,  "q": -0.0E0},
-            {"p": -0.0E0, "q": 0.0E0}
-          ]')
-        """);
-    query("""
-          let $doc := jn:doc('json-path1','negzero.jn')
-          let $stats := jn:create-projection-index($doc, '/[]',
-              ('/[]/p', '/[]/q'), ('double', 'double'))
-          return {"revision": sdb:commit($doc)}
-        """);
-    ProjectionIndexRegistry.clear();
-    assertValueAggregatesServedAndIdentical("negzero.jn", "sum", "avg", "min", "max");
+    storeDoubles("both.jn", 0.0d, -0.0d);
+    assertValueAggregatesServedAndIdentical("both.jn", "sum", "avg");
+    assertValueAggregatesIdentical("both.jn", false, "min", "max");
+    storeDoubles("above.jn", 0.0d, -0.0d, 1.5d);
+    assertValueAggregatesIdentical("above.jn", false, "min");
+    assertValueAggregatesServedAndIdentical("above.jn", "sum", "avg", "max");
+    storeDoubles("below.jn", -0.0d, 0.0d, -1.5d);
+    assertValueAggregatesIdentical("below.jn", false, "max");
+    assertValueAggregatesServedAndIdentical("below.jn", "sum", "avg", "min");
+    storeDoubles("negative.jn", -0.0d);
+    assertValueAggregatesServedAndIdentical("negative.jn", "sum", "avg", "min", "max");
+    storeDoubles("positive.jn", 0.0d, 0.0d);
+    assertValueAggregatesServedAndIdentical("positive.jn", "sum", "avg", "min", "max");
+  }
 
-    // Lone -0.0: the discriminating case between a 0.0-seeded accumulator (absorbs the
-    // sign: 0.0 + -0.0 = +0.0 → "0") and the interpreter's seed-first pairwise fold
-    // (keeps it → "-0"). The serving fold is seed-first precisely for this.
-    query("""
-          jn:store('json-path1','negzero1.jn','[
-            {"p": -0.0E0}
-          ]')
-        """);
-    query("""
-          let $doc := jn:doc('json-path1','negzero1.jn')
-          let $stats := jn:create-projection-index($doc, '/[]', ('/[]/p'), ('double'))
-          return {"revision": sdb:commit($doc)}
-        """);
+  /** Stores the values themselves, as JSON text has no way to write -0.0, and projects them. */
+  private void storeDoubles(final String resource, final double... values) throws IOException {
+    query("jn:store('json-path1','" + resource + "','[" + "{\"p\": 7.25e0},".repeat(values.length - 1)
+        + "{\"p\": 7.25e0}]')");
+    try (
+        final Database<JsonResourceSession> database = Databases.openJsonDatabase(JsonTestHelper.PATHS.PATH1.getFile());
+        final JsonResourceSession session = database.beginResourceSession(resource);
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      int next = 0;
+      for (long key = 0; next < values.length; key++) {
+        if (writer.moveTo(key) && writer.isNumberValue()) {
+          writer.setNumberValue(values[next++]);
+        }
+      }
+      writer.commit();
+    }
+    query("let $doc := jn:doc('json-path1','" + resource + "') let $stats := jn:create-projection-index($doc, '/[]', "
+        + "('/[]/p'), ('double')) return {\"revision\": sdb:commit($doc)}");
     ProjectionIndexRegistry.clear();
-    assertValueAggregatesServedAndIdentical("negzero1.jn", "sum", "avg", "min", "max");
   }
 
   /**
-   * For each function: evaluate through the generic pipeline first (the oracle), then with
-   * the executor; assert byte-identical serialization AND that the served counter moved.
-   * Both columns (p, q) are checked when present.
+   * For each function: evaluate through the generic pipeline first (the oracle), then with the
+   * executor; assert byte-identical serialization AND that the served counter moved. Both columns (p,
+   * q) are checked when present.
    */
-  private void assertValueAggregatesServedAndIdentical(final String resource,
-      final String... funcs) throws IOException {
-    try (final BasicJsonDBStore store =
+  private void assertValueAggregatesServedAndIdentical(final String resource, final String... funcs)
+      throws IOException {
+    assertValueAggregatesIdentical(resource, true, funcs);
+  }
+
+  private void assertValueAggregatesIdentical(final String resource, final boolean isServed, final String... funcs)
+      throws IOException {
+    try (
+        final BasicJsonDBStore store =
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
-         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
-         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
       final JsonResourceSession session = collection.getDatabase().beginResourceSession(resource);
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
       try {
         for (final String func : funcs) {
-          final String queryStr = "let $doc := jn:doc('json-path1','" + resource + "')\n"
-              + "return " + func + "(for $r in $doc[] return $r.p)";
+          final String queryStr = "let $doc := jn:doc('json-path1','" + resource + "')\n" + "return " + func
+              + "(for $r in $doc[] return $r.p)";
           final String expected = evaluate(chain, ctx, queryStr);
           final long servedBefore = SirixVectorizedExecutor.doubleValueAggregatesServed();
           SequentialPipelineStrategy.setVectorizedExecutor(executor);
@@ -253,8 +269,8 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
           SequentialPipelineStrategy.setVectorizedExecutor(null);
           Assertions.assertEquals(expected, actual,
               func + "(" + resource + ") must be byte-identical to the interpreter");
-          Assertions.assertTrue(SirixVectorizedExecutor.doubleValueAggregatesServed() > servedBefore,
-              func + "(" + resource + ") must be SERVED");
+          Assertions.assertEquals(isServed, SirixVectorizedExecutor.doubleValueAggregatesServed() > servedBefore,
+              func + "(" + resource + ") served by the projection");
         }
       } finally {
         SequentialPipelineStrategy.setVectorizedExecutor(null);
@@ -283,17 +299,18 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
         """);
     ProjectionIndexRegistry.clear();
 
-    try (final BasicJsonDBStore store =
+    try (
+        final BasicJsonDBStore store =
             BasicJsonDBStore.newBuilder().location(JsonTestHelper.PATHS.PATH1.getFile().getParent()).build();
-         final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
-         final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
+        final SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        final SirixCompileChain chain = SirixCompileChain.createWithJsonStore(store)) {
       final JsonDBCollection collection = (JsonDBCollection) store.lookup("json-path1");
       final JsonResourceSession session = collection.getDatabase().beginResourceSession("decs.jn");
       final SirixVectorizedExecutor executor =
           new SirixVectorizedExecutor(session, session.getMostRecentRevisionNumber(), 2);
       try {
-        final String queryStr = "let $doc := jn:doc('json-path1','decs.jn')\n"
-            + "return sum(for $r in $doc[] return $r.p)";
+        final String queryStr =
+            "let $doc := jn:doc('json-path1','decs.jn')\n" + "return sum(for $r in $doc[] return $r.p)";
         final String expected = evaluate(chain, ctx, queryStr);
         final long servedBefore = SirixVectorizedExecutor.doubleValueAggregatesServed();
         SequentialPipelineStrategy.setVectorizedExecutor(executor);
@@ -309,10 +326,10 @@ public final class ProjectionDoubleAggregateServingTest extends AbstractJsonTest
     }
   }
 
-  private static String evaluate(final SirixCompileChain chain, final SirixQueryContext ctx,
-      final String queryStr) throws IOException {
+  private static String evaluate(final SirixCompileChain chain, final SirixQueryContext ctx, final String queryStr)
+      throws IOException {
     try (final ByteArrayOutputStream out = new ByteArrayOutputStream();
-         final PrintWriter printWriter = new PrintWriter(out)) {
+        final PrintWriter printWriter = new PrintWriter(out)) {
       new Query(chain, queryStr).serialize(ctx, printWriter);
       printWriter.flush();
       return out.toString();
