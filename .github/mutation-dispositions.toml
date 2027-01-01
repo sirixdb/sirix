@@ -1406,7 +1406,7 @@ mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMu
 indexes = [108]
 description = "changed conditional boundary"
 kind = "equivalent"
-checked_at = "2b988a51527929444948b66693e93d93b1a839e8"
+checked_at = "732bf85181cddfab049223b31c7932c44a1064e9"
 justification = """Boundary exception of CONV-201. The revision list is read through a
 storage reader opened at the resolved revision, so its last entry is never above it: the
 mutated test `revision <= mostRecent` differs from `revision < mostRecent` only at the
@@ -1414,7 +1414,8 @@ single boundary input revision == mostRecent. There the original answers
 itemIn(item, revision), or itemIn(item, revision - 1) when that revision does not hold the
 node. The mutant asks `exists` whether the revision holds the node and then answers
 itemIn(item, mostRecent), which is the same revision, or itemIn(item, revision - 1). Both
-answer the same node of the same revision with the same collection and hand out one reader;
+answer the same node of the same revision with the same collection, the same mark for a
+revision that was asked for (QRY-811), and hand out one reader;
 no error or persisted state differs. The only difference is one extra read-only transaction
 opened and closed at that one boundary input when the node is there, which reads the
 revision root and costs the same at any data size: one extra constant-time step."""

@@ -1487,3 +1487,48 @@ tests = ["io.sirix.query.StaleUpdateTest"]
 [[association]]
 class = "io.sirix.query.compiler.EvaluatedOnceModule"
 tests = ["io.sirix.query.UpdatingQueryEvaluationTest"]
+
+# QRY-811: each index function takes its writer through the admission its test overlaps.
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateCASIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateNameIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreatePathIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateProjectionIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateTemporalAggregateIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.drop.DropProjectionIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.drop.DropTemporalAggregateIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.drop.DropValidTimeIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.create.CreateCASIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.create.CreateNameIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.create.CreatePathIndex"
+tests = ["io.sirix.query.StaleUpdateTest"]
