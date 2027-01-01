@@ -32,6 +32,8 @@ final class Scenario {
 
   /** Keeps away from the listed findings, so that a history can go on behind them. */
   static final int READERS = Integer.getInteger("loss.readers", 0);
+  /** How many histories are written and read in one process at the same time. */
+  static final int THREADS = Integer.getInteger("loss.threads", 1);
   static final boolean AVOID = Boolean.parseBoolean(System.getProperty("loss.avoid", "true"));
 
   final long seed;
@@ -101,7 +103,7 @@ final class Scenario {
     childCount = flag("childCount", random.nextInt(4) != 0);
     counts = flag("counts", random.nextInt(3) != 0);
     dewey = flag("dewey", random.nextInt(4) == 0);
-    textCompression = flag("textCompression", random.nextInt(5) == 0);
+    textCompression = flag("textCompression", random.nextInt(5) == 0) && !(AVOID && (READERS > 0 || THREADS > 1));
     fsst = flag("fsst", random.nextInt(4) == 0);
     summary = flag("summary", random.nextInt(8) != 0);
     statistics = flag("statistics", random.nextInt(4) == 0) && summary;

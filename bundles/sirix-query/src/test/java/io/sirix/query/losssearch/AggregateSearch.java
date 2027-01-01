@@ -333,9 +333,8 @@ public final class AggregateSearch {
       final int target = committed.size() - 1 - random.nextInt(3);
       steps.add("truncate to " + target);
       both((writer, _) -> writer.rollback());
-      if (!lag) {
-        DerivedIndexTestSupport.await(sessions[0]);
-      }
+      // A truncation is refused while the derived index has not been told of every commit.
+      DerivedIndexTestSupport.await(sessions[0]);
       both((writer, _) -> writer.truncateTo(target));
       committed.subList(target, committed.size()).clear();
       close();

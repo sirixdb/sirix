@@ -5,6 +5,7 @@ package io.sirix.losssearch;
 
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonWriter;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.json.ParallelBulkJsonImporter;
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue;
@@ -216,7 +217,7 @@ final class JsonStory extends Story<JsonNodeReadOnlyTrx, JsonNodeTrx> {
 
   /** The bulk import takes neither hashes nor Dewey ids nor these two kinds of indexes. */
   private boolean bulk(final Random random) {
-    return BULK && random.nextInt(3) > 0 && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream()
+    return BULK && random.nextInt(3) > 0 && (plan.autoCommit == 0 || plan.after != AfterCommitState.KEEP_OPEN) && plan.hashes == HashType.NONE && !plan.dewey && model.indexes.stream()
         .noneMatch(index -> index.type().equals("PROJECTION") || index.type().equals("VALIDTIME"));
   }
 

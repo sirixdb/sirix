@@ -178,3 +178,11 @@ another process compares every revision with the model. Product code is not chan
 - An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
   there gives candidates outside of it when the index is read directly. Queries look at the values again
   and were right in 15 of 15 comparisons with and without the index.
+- A bulk import (`BasicJsonDBStore.createParallel`, `ParallelBulkJsonImporter`) ends with a
+  `NullPointerException` when the transaction commits by itself in the middle, that is with synchronous
+  auto-commits (`-Dsirix.import.asyncFlush=false`, not the default) and more nodes than
+  `numberOfNodesBeforeAutoCommit`. The import goes on with the writer of the closed epoch
+  (`NodeStorageEngineWriter.java:5997`). The store removes the new database, nothing wrong is stored.
+  Not checked on main.
+- A truncation while the derived index has not yet been told of every commit is refused with
+  `retry after delivery`.

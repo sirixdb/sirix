@@ -26,16 +26,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 /**
  * The search for lost or wrong data. {@code write <dir> <seed>...} lives through the histories of the
  * seeds, {@code live <dir> <seed>} lives one life of a writer that may be killed and that goes on where
  * the one before was interrupted, {@code settle <dir> <seed>} checks what is left of it, {@code power
- * <dir> <seed>} checks what power losses leave, {@code flip
+ * <dir> <seed>} checks what power losses leave, {@code beside <dir> <seed>…} runs
+ * {@code -Dloss.threads} histories at a time in one process, {@code flip
  * <dir> <seed>} turns single bits of a finished store, {@code verify <dir> <seed>...} reads them in another process, {@code both <dir> <seed>...}
  * does both in one, {@code shrink <dir> <seed>} looks for the steps a failure needs. See
  * {@code LOSS-SEARCH.md}.
@@ -48,12 +52,59 @@ public final class LossSearch {
 
   private LossSearch() {}
 
+  /** A store that is opened next has to be read from its files, unless other histories run beside it. */
+  private static void clearCaches() {
+    if (Scenario.THREADS == 1) {
+      Databases.clearGlobalCaches();
+    }
+  }
+
+  /** Whole histories beside each other, each in a database of its own. */
+  private static boolean beside(final Path directory, final List<Long> seeds) {
+    final ConcurrentLinkedQueue<Long> waiting = new ConcurrentLinkedQueue<>(seeds);
+    final AtomicBoolean failed = new AtomicBoolean();
+    final List<Thread> threads = new ArrayList<>();
+    for (int i = 0; i < Scenario.THREADS; i++) {
+      threads.add(Thread.ofPlatform().name("history-" + i).start(() -> {
+        for (Long seed = waiting.poll(); seed != null; seed = waiting.poll()) {
+          final Scenario plan = new Scenario(seed);
+          final Path store = directory.resolve("s" + seed);
+          final long start = System.nanoTime();
+          try {
+            delete(store);
+            final String counts = run(plan, store, null, true);
+            System.out.println("OK beside " + counts + " ms=" + (System.nanoTime() - start) / 1_000_000 + " | " + plan);
+          } catch (final Throwable e) {
+            failed.set(true);
+            final StringWriter trace = new StringWriter();
+            e.printStackTrace(new PrintWriter(trace));
+            System.out.println("FAILED beside | " + plan + '\n' + trace);
+          }
+        }
+      }));
+    }
+    for (final Thread thread : threads) {
+      try {
+        thread.join();
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    return failed.get();
+  }
+
   /** Runs a command line as the class comment says. */
   public static void main(final String[] args) throws IOException {
     if (args[0].equals("live") || args[0].equals("power")) {
       System.setProperty("loss.bulk", "false"); // its commit is not announced in the model file
     }
     final Path directory = Path.of(args[1]);
+    if (args[0].equals("beside")) {
+      final List<Long> seeds = Arrays.stream(args).skip(2).map(Long::valueOf).toList();
+      System.exit(beside(directory, seeds)
+          ? 1
+          : 0);
+    }
     boolean failed = false;
     for (int i = 2; i < args.length; i++) {
       final Scenario plan = new Scenario(Long.parseLong(args[i]));
@@ -190,7 +241,7 @@ public final class LossSearch {
           stories.forEach(Story::close);
           database.close();
           if (random.nextBoolean()) {
-            Databases.clearGlobalCaches();
+            clearCaches();
           }
           database = database(plan, store);
           for (final Story<?, ?> story : stories) {
@@ -265,7 +316,7 @@ public final class LossSearch {
   }
 
   private static String verify(final Scenario plan, final Path store) throws IOException {
-    Databases.clearGlobalCaches();
+    clearCaches();
     final StringBuilder counts = new StringBuilder();
     try (Database<?> database = database(plan, store)) {
       for (int i = 0; i < plan.resources; i++) {
@@ -342,9 +393,9 @@ public final class LossSearch {
       }
       losses.lose(random(plan, 1_000_000_000L + state));
       try {
-        Databases.clearGlobalCaches();
+        clearCaches();
         counts.append(live(plan, store)).append(' ');
-        Databases.clearGlobalCaches();
+        clearCaches();
         settle(plan, store, counts);
       } catch (final RuntimeException | Error e) {
         throw new IllegalStateException("state " + state + ' ' + losses.last, e);
