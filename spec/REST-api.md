@@ -648,6 +648,45 @@ elements are the envelope, not content. With the query parameter `prettyPrint`, 
 each of these answers is indented by JAPI-319's rule for pretty printing. The API description MUST
 name the parameter on every route that answers in XML.
 
+### REST-228 — The insert positions of an update
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [AbstractUpdateHandler.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/AbstractUpdateHandler.kt):`stageAt`; [XmlUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/xml/XmlUpdate.kt):`XmlInsertionMode`, `moveToTarget`; [JsonUpdate.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/json/JsonUpdate.kt):`JsonInsertionMode`; [JsonNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/JsonNodeTrxImpl.java):`validateSubtreePosition`; [openapi.yaml](../bundles/sirix-rest-api/src/main/resources/openapi.yaml):`updateOrQueryResource`
+- **Verified by:** [UpdateInsertPositionTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdateInsertPositionTest.kt) (every mode at every kind of node, for JSON with every kind of body, and at an empty document); [SecondRootElementRefusalTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/SecondRootElementRefusalTest.kt); [XmlRootElementUpdateTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/XmlRootElementUpdateTest.kt); [RefusedMutationTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RefusedMutationTest.java) (the refusals of the engine)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-rest-insert-positions.md). Partial until the tests have passed in a default CI lane. An object takes new members only as its first ones, by an object as the body: a member has no address beside another one.
+
+`POST /{database}/{resource}` inserts its body at the addressed node (REST-223 says which one that is
+without `nodeId`) where the table says yes. An XML body always holds one element.
+
+| XML node | `asFirstChild` | `asLeftSibling`, `asRightSibling` | `replace` |
+| --- | --- | --- | --- |
+| element below the root element | yes | yes | yes |
+| root element | yes | no: a second root element | yes |
+| text, comment, processing instruction below the root element | no: has no children | yes | yes |
+| comment, processing instruction beside the root element | no: has no children | no: a second root element | no: a second root element |
+| the same in a document without a root element | no: has no children | yes | yes |
+| attribute, namespace | no | no | no |
+| empty document | yes | no: has no siblings | no |
+
+| JSON node | `asFirstChild` | `asLeftSibling`, `asRightSibling` |
+| --- | --- | --- |
+| array | yes, every body | by its own place |
+| object | an object, whose members become its first ones | by its own place |
+| string, number, boolean, `null` | no | by its own place |
+| empty document | yes, every body | no |
+
+An element of an array has siblings, for every body. The value of an object member and the top-level value
+have none.
+
+Every other combination MUST be answered 400. The message MUST give the reason; where the engine refuses
+the place, it also names the mode, the node and the node's kind. The answer MUST NOT be a 500. A refused request
+MUST change nothing: it publishes no revision, and the next writer is let in. The order of checks is that of
+[REST-204](#rest-204--conditional-write-token-preconditions): an unknown mode, then the precondition (412),
+then the node (404), then the position.
+
 ### REST-301 — Diff-annotated read: request and envelope
 
 - **Level:** MUST
@@ -1809,6 +1848,7 @@ and before 1.0; this stage claims neither timed acceptance nor measured crossove
 | REST-224 | See [REST-224 verification](#rest-224--value-and-extent-of-a-json-resource-read). | partial |
 | REST-225 | See [REST-225 verification](#rest-225--valid-time-parameters-when-creating-an-xml-resource). | proposed |
 | REST-226 | See [REST-226 verification](#rest-226--a-querys-rights-are-decided-where-the-engine-writes). | partial |
+| REST-228 | See [REST-228 verification](#rest-228--the-insert-positions-of-an-update). | partial |
 | REST-227 | [XmlContentRestTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/xml/XmlContentRestTest.kt) | enforced |
 | REST-206 | [RevertHandlerTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/RevertHandlerTest.kt) | partial |
 | REST-207 | [SirixVerticleJsonTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleJsonTest.kt); [SirixVerticleXmlTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/SirixVerticleXmlTest.kt) **Planned:** RestHistoryConformance: newest-first, escaped metadata, limit/range boundary, missing paired bound, conflicting groups and pruned history. | partial |

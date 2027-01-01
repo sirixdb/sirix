@@ -9,9 +9,33 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.Path
 import java.time.Instant
 import io.sirix.api.NodeCursor
+import io.sirix.exception.SirixUsageException
 import io.sirix.api.WritePrecondition.InsertionSide
 import io.vertx.core.http.HttpHeaders
 
+/**
+ * REST-228: stages a change at the cursor. Whether the position exists at a node of this kind, and takes what
+ * the body holds, is decided by the engine; its refusal is a fault of the request.
+ *
+ * @param insert the insertion mode as the request writes it
+ * @throws IllegalArgumentException (400) naming the mode, the node and the reason, if the engine refuses the place
+ */
+internal inline fun stageAt(wtx: NodeCursor, insert: String, change: () -> Unit) {
+    // The cursor moves with the change.
+    val key = wtx.nodeKey
+    val kind = wtx.kind
+    try {
+        change()
+    } catch (refused: SirixUsageException) {
+        // A more special refusal, such as that of a value that cannot be stored, has an answer of its own.
+        if (refused.javaClass != SirixUsageException::class.java) {
+            throw refused
+        }
+        throw IllegalArgumentException(
+            "insert=$insert is not possible at node $key ($kind): ${refused.message?.trim()}", refused
+        )
+    }
+}
 
 abstract class AbstractUpdateHandler(protected val location: Path) {
     suspend fun handle(ctx: RoutingContext): Route {

@@ -994,6 +994,13 @@ paths:
           target is the root element, also when comments or processing
           instructions stand before it; a document without a root element
           offers its first node.
+
+        A position that the addressed node does not have is refused with 400
+        and the reason, and nothing is changed (REST-228). Only an element, an
+        object, an array and an empty document take a first child, and an
+        object takes the members of an object only. In JSON only the elements
+        of an array have siblings. An attribute and a namespace take nothing,
+        and a document takes no second root element.
           An update that would give the document a second root element is
           refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
