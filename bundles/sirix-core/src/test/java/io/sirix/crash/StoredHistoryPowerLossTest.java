@@ -10,6 +10,7 @@ import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredXmlHistory;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
+import io.sirix.index.name.CollidingNamesStore;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.io.IOException;
@@ -150,6 +152,17 @@ final class StoredHistoryPowerLossTest {
     });
   }
 
+  /** A path class has the names of its nodes in each revision, whichever write was the last one. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-504")
+  void collidingNamesAreWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-names");
+    record(recorded);
+    crash(versioning + ", colliding names", new CollidingNamesStore(versioning, recorded), recorded,
+        CollidingNamesStore.STEPS, true);
+  }
+
   private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)
       throws IOException {
     for (int i = 0; i < Math.max(1, COUNT); i++) {
@@ -166,30 +179,41 @@ final class StoredHistoryPowerLossTest {
         versioning, window, valuePage, Math.max(1, COUNT), SEED, STEPS, states);
   }
 
-  private void crash(final Plan plan, final boolean xml, final Path recorded) throws IOException {
+  /** Keeps every write and every force of the stores below {@code recorded} from now on. */
+  private void record(final Path recorded) {
     PowerLossRecordingStorage.install(recorded, resource -> recorders.computeIfAbsent(
         recorded.toAbsolutePath().normalize().relativize(resource.toAbsolutePath().normalize()), ignored -> {
           final PowerLossRecorder recorder = new PowerLossRecorder(sequence);
           recorder.setOpListener(op -> remember(recorded, op.seq));
           return recorder;
         }));
+  }
+
+  private void crash(final Plan plan, final boolean xml, final Path recorded) throws IOException {
+    record(recorded);
     final ModelledHistory history = xml
         ? new StoredXmlHistory(plan, plan.symbolTables(), recorded)
         : new StoredHistory(plan, recorded);
-    history.create();
-    for (int step = 1; step <= STEPS; step++) {
-      Databases.clearGlobalCaches();
-      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
-      final long start = sequence.get();
-      final String what = history.step();
-      if (COUNT > 0 || step == STEPS) {
-        crashDuring(plan + ", step " + step + ": " + what, start, before, history);
-      }
-    }
+    crash(plan.toString(), history, recorded, STEPS, COUNT > 0);
     if (plan.symbolTables()) {
       final Phrases.Use use = history.valuePageUse();
       assertTrue((xml || use.symbolTables() > 0) && use.valueKeys() > 0,
           plan + ": the store uses its value page, " + use);
+    }
+  }
+
+  /** Writes a history of {@code steps} steps and crashes the last of them, or every one. */
+  private void crash(final String plan, final ModelledHistory history, final Path recorded, final int steps,
+      final boolean every) throws IOException {
+    history.create();
+    for (int step = 1; step <= steps; step++) {
+      Databases.clearGlobalCaches();
+      final ModelledHistory before = history.continuedAt(recorded, history.newestRevision());
+      final long start = sequence.get();
+      final String what = history.step();
+      if (every || step == steps) {
+        crashDuring(plan + ", step " + step + ": " + what, start, before, history);
+      }
     }
   }
 

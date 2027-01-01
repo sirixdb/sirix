@@ -344,6 +344,24 @@ public final class Names {
   }
 
   /**
+   * Give {@code name} a key without counting an occurrence. A name without an entry gets one with the
+   * count 0, so that no other name can take the key before the first record with the name counts it.
+   *
+   * @param name the name, never {@code null}
+   * @param storageEngineWriter the writer for the two records of a new entry
+   * @return the key of the name
+   */
+  public int reserveName(final String name, final StorageEngineWriter storageEngineWriter) {
+    assert name != null;
+    assert storageEngineWriter != null;
+    final int key = probe(name, name.hashCode());
+    if (!nameMap.containsKey(key)) {
+      createEntry(key, name, 0, storageEngineWriter);
+    }
+    return key;
+  }
+
+  /**
    * Rebuild one occurrence in an import-owned name namespace. The explicit binding preserves
    * collision assignments used by persisted document hashes; ordinary inserts still use probing.
    * {@link #importKeptNames} has to follow for each revision, so that every walk reaches its name.

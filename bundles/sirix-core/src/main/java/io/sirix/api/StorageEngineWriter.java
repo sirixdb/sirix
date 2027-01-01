@@ -350,6 +350,20 @@ public interface StorageEngineWriter extends StorageEngineReader {
   int createNameKey(String name, NodeKind kind);
 
   /**
+   * The key of a name, for a record that carries it without being an occurrence of it: a path class
+   * (FMT-504). A name that is not in the dictionary enters it with the count 0. Its key is taken from
+   * then on, and the first node with the name counts it. The caller creates that node before the
+   * transaction commits.
+   *
+   * @param name the name
+   * @param kind kind of node, selecting the dictionary
+   * @return the key of the name
+   * @throws SirixIOException if the new entry cannot be stored
+   * @throws NullPointerException if {@code name} or {@code kind} is {@code null}
+   */
+  int reserveNameKey(String name, NodeKind kind);
+
+  /**
    * Resolve the name key {@code name} owns in the dictionary for {@code kind}, WITHOUT storing it or
    * counting an occurrence.
    *
@@ -359,8 +373,8 @@ public interface StorageEngineWriter extends StorageEngineReader {
    * that lost a hash collision resolves to its own slot rather than to the colliding name's.
    *
    * <p>
-   * Exists for the path summary, whose nodes carry a name key but are not records and must not
-   * inflate the per-name occurrence count that {@code getNameCount} reports.
+   * For the path class of a JSON field, which has one name and no record between this call and the
+   * one that counts the name; a path class with several names needs {@link #reserveNameKey}.
    *
    * @param name the name to resolve
    * @param kind kind of node, selecting the dictionary

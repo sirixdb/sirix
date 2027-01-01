@@ -1193,6 +1193,7 @@ import org.jspecify.annotations.Nullable;
 [internal] default void recordAsyncFlushForegroundNanos(long);
 [internal] default void releasePageForRead(@Nullable KeyValueLeafPage);
 [internal] void removeRecord(long, IndexType, int);
+[internal] int reserveNameKey(String, NodeKind);
 [internal] UberPage rollback();
 [internal] default void setStorageEpochSpilling(boolean);
 [internal] default void setWriteSingletonBinder(WriteSingletonBinder);

@@ -20,8 +20,6 @@ import io.sirix.api.StorageEngineReader.RecordPageGuard;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.IncludeSelf;
-import io.sirix.axis.filter.FilterAxis;
-import io.sirix.axis.filter.PathNameFilter;
 import io.sirix.axis.pathsummary.LevelOrderSettingInMemoryInstancesAxis;
 import io.sirix.cache.Cache;
 import io.sirix.cache.PathSummaryChildIndex;
@@ -396,8 +394,6 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
    * @param includeSelf if current node should be included or not
    * @return a set with bits set for each matching path node (its {@code pathNodeKey})
    */
-  // Sonar S4838: the axis hands out a Long, which is unboxed once, in the head of the loop.
-  @SuppressWarnings("java:S4838")
   public BitSet matchDescendants(final QNm name, final long pathNodeKey, final IncludeSelf includeSelf) {
     assertNotClosed();
     final Set<PathNode> set = qnmMapping.get(name);
@@ -406,8 +402,18 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     }
     moveTo(pathNodeKey);
     final BitSet matches = new BitSet();
-    for (final long nodeKey : new FilterAxis<>(new DescendantAxis(this, includeSelf), new PathNameFilter(this, name))) {
-      matches.set((int) nodeKey);
+    // The classes with this name, as in match(): an expanded name, not a prefix. The way up from each
+    // class is shorter than a walk through everything below the node.
+    for (final PathNode node : set) {
+      long ancestor = includeSelf == IncludeSelf.YES
+          ? node.getNodeKey()
+          : node.getParentKey();
+      while (ancestor != pathNodeKey && ancestor > Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+        ancestor = requireNonNull(getPathNodeForPathNodeKey(ancestor)).getParentKey();
+      }
+      if (ancestor == pathNodeKey) {
+        matches.set((int) node.getNodeKey());
+      }
     }
     return matches;
   }
@@ -996,9 +1002,10 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
     final ToStringHelper helper = ToStringHelper.of(this);
 
     if (currentNode instanceof PathNode node) {
-      helper.add("uri", storageEngineReader.getName(node.getURIKey(), node.getPathKind()));
-      helper.add("prefix", storageEngineReader.getName(node.getPrefixKey(), node.getPathKind()));
-      helper.add("localName", storageEngineReader.getName(node.getLocalNameKey(), node.getPathKind()));
+      final QNm name = nameOf(node);
+      helper.add("uri", name.getNamespaceURI());
+      helper.add("prefix", name.getPrefix());
+      helper.add("localName", name.getLocalName());
     }
 
     helper.add("node", currentNode);

@@ -437,7 +437,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryE
 # A decorator must expose the same acknowledged cleanup outcome as the real storage writer.
 [[association]]
 class = "io.sirix.access.trx.page.AbstractForwardingStorageEngineWriter"
-tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest"]
+tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.index.name.PathClassNamesTest", "io.sirix.index.name.CollidingNamesPropertyTest", "io.sirix.access.trx.page.ForwardingStorageEngineWriterTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -744,7 +744,7 @@ tests = ["io.sirix.access.trx.node.DeweyIdLengthLimitTest", "io.sirix.access.trx
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeFactoryImpl"
-tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest"]
+tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.index.name.PathClassNamesTest", "io.sirix.index.name.CollidingNamesPropertyTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeHashing"
@@ -784,7 +784,7 @@ tests = ["io.sirix.index.path.summary.PathSummaryRevisionContractTest", "io.siri
 
 [[association]]
 class = "io.sirix.index.path.summary.PathSummaryWriter"
-tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.index.path.summary.PathSummaryWriterTest", "io.sirix.index.path.summary.PathSummaryWriterLazyTest", "io.sirix.index.path.summary.PathSummaryRenameRemoveTest", "io.sirix.index.path.summary.PathSummaryMoveTest", "io.sirix.access.trx.node.json.BulkAssemblyEquivalenceOracleTest", "io.sirix.format.ReferenceCountPropertyTest"]
+tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.counts.DescendantCountExactnessConformanceTest", "io.sirix.budget.DescendantCountWorkBudgetTest", "io.sirix.index.path.summary.PathSummaryWriterTest", "io.sirix.index.path.summary.PathSummaryWriterLazyTest", "io.sirix.index.path.summary.PathSummaryRenameRemoveTest", "io.sirix.index.path.summary.PathSummaryMoveTest", "io.sirix.access.trx.node.json.BulkAssemblyEquivalenceOracleTest", "io.sirix.format.ReferenceCountPropertyTest", "io.sirix.index.name.RenamedPathClassTest"]
 
 [[association]]
 class = "io.sirix.node.AbstractDocumentRootNode"
