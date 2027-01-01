@@ -1,5 +1,6 @@
 package io.sirix.index.interval;
 
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkAccumulator;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import org.roaringbitmap.RelativeRangeConsumer;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
@@ -18,17 +19,13 @@ public final class PostingMask {
     if (references == null || !references.hasNodeKeys()) {
       return EMPTY;
     }
-    final long[] words = new long[1024];
     final long[] keys = references.sortedKeysOrNull();
     if (keys != null) {
-      for (final long key : keys) {
-        if ((key >>> 16) != 0) {
-          throw new IllegalArgumentException("Posting mask references must fit the unsigned-16-bit domain");
-        }
-        words[(int) (key >>> 6)] |= 1L << key;
-      }
+      final long[] words = new long[1024];
+      add(keys, keys.length, words);
       return new PostingMask(words);
     }
+    final long[] words = new long[1024];
     // Walk the bitmap's containers word-wise. A char iterator would do the same work per key through
     // a second iterator implementation, which costs the JIT its monomorphic dispatch elsewhere.
     final Roaring64Bitmap bitmap = references.getNodeKeys();
@@ -37,6 +34,29 @@ public final class PostingMask {
     }
     bitmap.forAllInRange(0L, 1 << 16, new WordFiller(words));
     return new PostingMask(words);
+  }
+
+  /** The mask of a chunk that was looked up. */
+  static PostingMask ofChunk(final ChunkAccumulator chunk) {
+    int count = chunk.nextRun();
+    if (count == 0) {
+      return EMPTY;
+    }
+    final long[] words = new long[1024];
+    for (; count != 0; count = chunk.nextRun()) {
+      add(chunk.run(), count, words);
+    }
+    return new PostingMask(words);
+  }
+
+  private static void add(final long[] keys, final int count, final long[] words) {
+    for (int i = 0; i < count; i++) {
+      final long key = keys[i];
+      if ((key >>> 16) != 0) {
+        throw new IllegalArgumentException("Posting mask references must fit the unsigned-16-bit domain");
+      }
+      words[(int) (key >>> 6)] |= 1L << key;
+    }
   }
 
   /** Sets present positions of one chunk into a word array; absent ranges are ignored. */

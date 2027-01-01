@@ -14,7 +14,6 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import java.nio.file.Path;
 
@@ -105,16 +104,16 @@ final class NamesReconstructionDifferentialTest {
       final var reader = rtx.getStorageEngineReader();
       final NamePage namePage = reader.getNamePage(reader.getActualRevisionRootPage());
       final long maxNodeKey = namePage.getMaxNodeKey(offset);
-      final Roaring64Bitmap liveKeys = namePage.getLiveEntryNodeKeysToSerialize(offset);
+      final LiveNameKeys liveKeys = namePage.getLiveEntryNodeKeysToSerialize(offset);
 
       final Names scanReconstructed = Names.fromStorage(reader, offset, maxNodeKey);
-      final Names bitmapReconstructed = Names.fromStorage(reader, offset, maxNodeKey, liveKeys);
+      final Names liveReconstructed = Names.fromStorage(reader, offset, maxNodeKey, liveKeys);
 
-      assertTrue(scanReconstructed.contentEquals(bitmapReconstructed),
-          "bitmap reconstruction must equal scan reconstruction at rev " + rev
-              + " (maxNodeKey=" + maxNodeKey + ", liveKeys=" + liveKeys.getLongCardinality() + ")");
+      assertTrue(scanReconstructed.contentEquals(liveReconstructed),
+          "reconstruction from the live keys must equal scan reconstruction at rev " + rev
+              + " (maxNodeKey=" + maxNodeKey + ", liveKeys=" + liveKeys.count() + ")");
       // Symmetry guard against a vacuous contentEquals.
-      assertTrue(bitmapReconstructed.contentEquals(scanReconstructed), "contentEquals must be symmetric");
+      assertTrue(liveReconstructed.contentEquals(scanReconstructed), "contentEquals must be symmetric");
     }
   }
 

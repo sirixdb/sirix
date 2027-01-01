@@ -5,7 +5,7 @@ from __future__ import annotations
 import hot
 import pages
 from pages import Page, Reference, require
-from roaring import roaring64
+from packed_gaps import long_list
 from wire import Cursor
 from xxh3 import xxh3_64
 
@@ -143,15 +143,11 @@ def postings(entries, side) -> dict:
 
 
 def node_references(value: bytes) -> set:
-    """FMT-235: 0, a count and up to 64 values of eight bytes, or ff and a Roaring64Bitmap."""
+    """FMT-235: 0, a count and up to 64 values of eight bytes, or one of the two long forms of FMT-269."""
     c = Cursor(value)
     form = c.u8()
     if form == 0:
         out = {int.from_bytes(c.take(8), "big") for _ in range(c.u8())}
         c.finish("a posting list")
         return out
-    require(form == 0xFF, f"posting form {form}")
-    out = roaring64(c)
-    c.finish("a posting list")
-    return out
-
+    return long_list(value)

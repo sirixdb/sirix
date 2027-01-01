@@ -470,7 +470,7 @@ class HOTProductionReadinessTest {
   }
 
   // ========================================================================================
-  // NodeReferencesSerializer.computeSerializedSize() pre-check
+  // NodeReferencesSerializer.bufferLength() pre-check
   // ========================================================================================
 
   @Nested
@@ -478,40 +478,38 @@ class HOTProductionReadinessTest {
   class SerializerSizePreCheck {
 
     @Test
-    @DisplayName("computeSerializedSize matches actual serialized size for small bitmap")
+    @DisplayName("bufferLength has room for a small set")
     void testComputeSizeSmallBitmap() {
       NodeReferences refs = new NodeReferences();
       refs.addNodeKey(1);
       refs.addNodeKey(2);
       refs.addNodeKey(100);
 
-      int predicted = NodeReferencesSerializer.computeSerializedSize(refs);
-      byte[] actual = NodeReferencesSerializer.serialize(refs);
-
-      assertEquals(actual.length, predicted, "Predicted size must match actual for small (packed) bitmap");
+      assertRoom(refs);
     }
 
     @Test
-    @DisplayName("computeSerializedSize matches actual serialized size for large bitmap")
+    @DisplayName("bufferLength has room for a large set")
     void testComputeSizeLargeBitmap() {
       NodeReferences refs = new NodeReferences();
-      // Add > 64 entries to trigger Roaring format
+      // More than 64 keys are a long list.
       for (long i = 0; i < 100; i++) {
-        refs.addNodeKey(i * 1000);
+        refs.addNodeKey(i * 600);
       }
 
-      int predicted = NodeReferencesSerializer.computeSerializedSize(refs);
-      byte[] actual = NodeReferencesSerializer.serialize(refs);
-
-      assertEquals(actual.length, predicted, "Predicted size must match actual for large (Roaring) bitmap");
+      assertRoom(refs);
     }
 
     @Test
-    @DisplayName("computeSerializedSize returns 1 for empty (tombstone) bitmap")
+    @DisplayName("bufferLength has room for a tombstone")
     void testComputeSizeTombstone() {
-      NodeReferences refs = new NodeReferences();
-      assertEquals(1, NodeReferencesSerializer.computeSerializedSize(refs),
-          "Empty bitmap should produce tombstone (1 byte)");
+      assertRoom(new NodeReferences());
+    }
+
+    private void assertRoom(final NodeReferences refs) {
+      final byte[] buffer = new byte[NodeReferencesSerializer.bufferLength(refs)];
+      final int written = NodeReferencesSerializer.serialize(refs, buffer, 0);
+      assertArrayEqualsHelper(NodeReferencesSerializer.serialize(refs), buffer, written, "the same bytes");
     }
 
     @Test
@@ -522,13 +520,13 @@ class HOTProductionReadinessTest {
         refs.addNodeKey(i);
       }
 
-      int size = NodeReferencesSerializer.computeSerializedSize(refs);
+      int size = NodeReferencesSerializer.bufferLength(refs);
       byte[] buf = new byte[size];
       int written = NodeReferencesSerializer.serialize(refs, buf, 0);
 
       byte[] direct = NodeReferencesSerializer.serialize(refs);
 
-      assertEquals(size, written, "Written bytes should match predicted size");
+      assertEquals(direct.length, written, "the same length");
       assertArrayEqualsHelper(direct, buf, written,
           "Buffer-based and allocating serialize must produce identical bytes");
     }

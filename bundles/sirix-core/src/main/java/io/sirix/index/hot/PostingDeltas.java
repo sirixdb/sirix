@@ -4,7 +4,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import java.util.Objects;
 
 /**
- * Append-only posting deltas for the chunked Roaring posting lists of CAS and VALIDTIME HOT indexes
+ * Append-only posting deltas for the chunked posting lists of CAS and VALIDTIME HOT indexes
  * (index-format extension, 2026-09-28). The stored layout and fold policy are specified in
  * docs/DISK_FORMAT.md, "CAS and VALIDTIME posting chunks".
  *

@@ -24,6 +24,6 @@ What it found, and where its knowledge comes from, is in
 | `store.py`, `pipeline.py`, `xxh3.py`, `wire.py` | superblock, root copies, revision records, frames, byte handlers, checksums, integers |
 | `pages.py`, `leaf.py`, `regions.py`, `codecs_page.py` | page kinds, record pages, their columns and codecs |
 | `tree.py`, `document.py`, `history.py` | revisions put together from fragments, documents as text, node histories |
-| `hot.py`, `indexes.py`, `roaring.py` | index trees and their postings |
+| `hot.py`, `indexes.py`, `packed_gaps.py` | index trees and their postings |
 | `projections.py`, `dictionary.py`, `aggregates.py`, `changelog.py` | projections, dictionaries of values, temporal aggregates |
 | `files.py`, `account.py` | the text files; what every byte is |

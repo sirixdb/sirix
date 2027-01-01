@@ -77,9 +77,12 @@ final class HOTStraddlingLeafSpliceTest {
   /**
    * Records registered under the one shared interval. Their postings have to spread over enough chunk
    * keys of several KiB each for the trie below them to come from byte-driven leaf splits: every
-   * scenario here needs 60,000 and none is reached with 40,000.
+   * scenario here is reached with 80,000 to 120,000 and none with 60,000.
    */
-  private static final int SHARED_INTERVAL_RECORDS = 60_000;
+  private static final int SHARED_INTERVAL_RECORDS = 90_000;
+
+  /** Odd, so that two nodes of a chunk keep two places. */
+  private static final long SPREAD = 40_503L;
 
   private static final Instant FIRST_DAY = Instant.parse("2024-01-01T00:00:00Z");
   private static final int HORIZON_DAYS = 366;
@@ -234,8 +237,13 @@ final class HOTStraddlingLeafSpliceTest {
     }
   }
 
+  /**
+   * The node of a record, moved to another place in its chunk. Nodes nine apart would make lists of equal gaps, which
+   * take a few bytes each (FMT-269) and fill no leaf.
+   */
   private static long recordKey(final int record) {
-    return FIRST_RECORD_KEY + RECORD_KEY_STRIDE * record;
+    final long nodeKey = FIRST_RECORD_KEY + RECORD_KEY_STRIDE * record;
+    return nodeKey & ~0xFFFFL | nodeKey * SPREAD & 0xFFFFL;
   }
 
   /** The relational-interval-tree key of the interval from the first day to {@code toDay}. */

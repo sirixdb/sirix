@@ -93,7 +93,7 @@ longer opened.
   `xml-sibling-key-columns` have one script with the same shapes in XML: 99 elements in each other, 2,500 empty elements in
   one, and groups of few and of 300 elements. Together they hold all seven forms; the default writer alone gives six of them, all
   but `0x01`. Both readers read them: 4 of 4 revisions each, and 13,136 records field by field.
-  All 70 members: 611 of 611 revisions.
+  All members: 611 of 611 revisions.
 
 ### M2. The body of a record page is specified nowhere
 
@@ -153,8 +153,9 @@ written as zero and be named reserved, so that a later release can use them.
 
 ### S3. Bytes that belong to the version of a library
 
-*Status: open, a decision of the maintainer. Compared and one form recommended in
-[S3, the proposal](#s3-the-proposal). Nothing is changed.*
+*Status: a candidate is built, in one commit that can be taken out again; the project owner decides on it. The forms are
+compared in [S3, the proposal](#s3-the-proposal), and the candidate is measured in the engine in
+[PACKED_GAPS.md](PACKED_GAPS.md).*
 
 The postings of an index above the plain form (tag `ff`) and the live keys of a name page are the
 *internal* serialization of `Roaring64Bitmap`, not the portable one. It contains a radix tree and
@@ -570,8 +571,8 @@ with `RecordPageTemplatesConformanceTest`.
 
 **What the checksum does and does not do.** It is computed over the stored bytes at every read from the store, before the decode, and
 is on by default. It proves that the bytes are the written ones. It cannot see a length that was wrong when the page was written. As the check stays at
-the read, no wrong length is read without a message, with one exception: the counts inside the bitmaps of live keys of a name page, which belong to
-the format of a library (see S3).
+the read, no wrong length is read without a message. The counts inside the bitmaps of live keys of a name page were an exception, as they belonged to
+the format of a library; with the candidate of S3 they are checked like the others (FMT-270).
 
 ## S4 to S6, the text
 
@@ -606,7 +607,8 @@ machine: their parameters are from the bytes and from the source of the library,
 
 ## S3, the proposal
 
-*A proposal only. No code, no requirement and no stored byte is changed.*
+*This is the proposal as it was accepted for a trial, with "today" for the form before the candidate. What was built differs in the directory, which
+the test for one key and the writer need; its numbers are in [PACKED_GAPS.md](PACKED_GAPS.md).*
 
 **What is stored today.** Every index cuts its lists into chunks of 65,536 node keys, so a stored list holds only values
 from 0 to 65,535.

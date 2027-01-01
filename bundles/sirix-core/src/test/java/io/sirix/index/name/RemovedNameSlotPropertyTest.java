@@ -175,7 +175,7 @@ final class RemovedNameSlotPropertyTest {
     names.removeName(2114, records.writer);
     assertEquals(0, records.stored.size());
     assertNull(names.getName(2112));
-    assertFalse(names.liveEntryNodeKeys().iterator().hasNext());
+    assertEquals(0, names.liveEntryNodeKeys().count());
   }
 
   /** A text of base-31 digits with this hash. */

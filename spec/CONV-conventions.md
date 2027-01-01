@@ -1044,6 +1044,7 @@ position among the measured windows follows compiler load and timing.
 | `sirix-core` `ValuePageAllocationBudgetTest` (FMT-277) | asking for the value page and the newest symbol table of a revision, and giving out keys for values | no top tier |
 | `sirix-core` `ChangeLogLookupAllocationBudgetTest` | looking up the flags of a record in the change log, found and not found, inside and outside the first part of a block | no top tier |
 | `sirix-core` `NarrowSubsetSearchAllocationTest` (CONV-310) | the search over the partial keys of an indirect HOT page on a processor without 256-bit vectors | no top tier |
+| `sirix-core` `LongPostingListAllocationBudgetTest` (FMT-269) | the test for one key, the read of all keys, the fold of changes, the count, the comparison with another list and the walk over its runs, for a long posting list in both forms | no top tier |
 | `sirix-core` `FrameReuseAllocationBudgetTest` | an optimistic read | drained top tier: the class's reuse budgets are bounded by handles the top tier scalar-replaces |
 | `sirix-core` `HOTCommitAllocationBudgetTest` | session workspace acquisition, clean-root and resident-dirty normalization, spine metadata propagation, a refused fold | drained top tier: the class's fold and publication budgets hold only in top-tier code |
 | `sirix-core` `HOTLeafLookupAllocationTest` | prepared cached lookups | drained top tier: the lookup's vectors exist only in top-tier code |

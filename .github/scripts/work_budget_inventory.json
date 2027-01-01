@@ -31,6 +31,7 @@
     "io.sirix.budget.HOTPostingFragmentMergeWorkBudgetTest",
     "io.sirix.index.hot.HOTStoredRouteWorkTest",
     "io.sirix.index.hot.HOTSubInsertAllocationTest",
+    "io.sirix.index.hot.LongPostingListAllocationBudgetTest",
     "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest",
     "io.sirix.budget.IndexCatalogueResolutionWorkBudgetTest",
     "io.sirix.budget.HeldRecordPagesAllocationBudgetTest",

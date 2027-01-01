@@ -232,9 +232,7 @@ final class HOTLeafPageSplitFaithfulTest {
     for (final long bit : bits) {
       references.getNodeKeys().add(bit);
     }
-    final byte[] out = new byte[NodeReferencesSerializer.computeSerializedSize(references)];
-    NodeReferencesSerializer.serialize(references, out, 0);
-    return out;
+    return NodeReferencesSerializer.serialize(references);
   }
 
   private static byte[] beKey(final long value) {

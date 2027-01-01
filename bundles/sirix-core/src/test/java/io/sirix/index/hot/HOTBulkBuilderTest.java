@@ -10,6 +10,7 @@ import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.interfaces.Page;
+import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -545,6 +546,57 @@ final class HOTBulkBuilderTest {
       }
     }
     return maximalFittingSubtrees(sortedUnsigned, lo, low - 1) + maximalFittingSubtrees(sortedUnsigned, low, hi);
+  }
+
+  /**
+   * A commit that changes one posting writes the leaf that holds it. Half a leaf of packed gaps holds about the keys
+   * of a leaf with two bytes for each; a full one would hold twice as many lists, and each commit would write them all.
+   */
+  @Test
+  @Verifies("FMT-269")
+  @DisplayName("a loaded leaf gives at most half its bytes to packed gaps")
+  void aLeafGivesHalfItsBytesToPackedGaps() {
+    for (final int keysOfAList : new int[] {65, 300, 1_500, 4_000, 8_000, 60_000}) {
+      final char[] keys = new char[keysOfAList];
+      for (int key = 0; key < keysOfAList; key++) {
+        keys[key] = (char) (65_535L * key / keysOfAList + (keysOfAList < 10_000 && key * 7 % 11 == 0
+            ? 1
+            : 0));
+      }
+      final byte[] buffer = new byte[NodeReferencesSerializer.chunkBufferLength(keysOfAList)];
+      final int length = NodeReferencesSerializer.serializeChunk(keys, keysOfAList, buffer);
+      final byte[] list = Arrays.copyOf(buffer, length);
+      for (final IndexType type : new IndexType[] {IndexType.PATH, IndexType.CAS, IndexType.NAME, IndexType.VALIDTIME}) {
+        final int room = Math.min(400, HOTLeafPage.DEFAULT_SIZE / Math.min(2 * length, 8_195));
+        final HOTBulkBuilder.BuildResult result = build(type, list, 400);
+        try {
+          final int most = leafStats(result.rootPage()).maxFill();
+          assertTrue(most <= room, most + " lists of " + keysOfAList + " keys in a leaf, room for " + room);
+          assertTrue(2 * most >= room, most + " lists in the fullest leaf, room for " + room);
+        } finally {
+          closeLeaves(result.rootPage());
+        }
+      }
+    }
+    // Opaque values and short lists are cut by their stored bytes alone.
+    final HOTBulkBuilder.BuildResult opaque = build(IndexType.PROJECTION, new byte[] {1, 2, 3}, 400);
+    final HOTBulkBuilder.BuildResult plain = build(IndexType.CAS, TOMBSTONE, 400);
+    try {
+      assertEquals(1, opaque.leafCount());
+      assertEquals(1, plain.leafCount());
+    } finally {
+      closeLeaves(opaque.rootPage());
+      closeLeaves(plain.rootPage());
+    }
+  }
+
+  private static HOTBulkBuilder.BuildResult build(final IndexType type, final byte[] value, final int count) {
+    final List<HOTBulkBuilder.Entry> entries = new ArrayList<>(count);
+    for (int index = 0; index < count; index++) {
+      entries.add(new HOTBulkBuilder.Entry(new byte[] {(byte) (index >>> 8), (byte) index}, value));
+    }
+    final AtomicLong pageKeys = new AtomicLong();
+    return HOTBulkBuilder.build(entries, 1, type, pageKeys::getAndIncrement);
   }
 
   /** Aggregated leaf geometry of a built subtree. */

@@ -5,7 +5,6 @@ package io.sirix.index.hot;
 
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.AbstractHOTIndexWriter.LeafLimit;
-import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
@@ -2733,11 +2732,10 @@ public final class HOTIncrementalInsert {
       NodeReferencesSerializer.requireValidChunkPayload(incoming, 0, incoming.length);
       return incoming;
     }
-    final NodeReferences merged = NodeReferencesSerializer.deserializeChunk(existing);
-    merged.getNodeKeys().or(NodeReferencesSerializer.deserializeChunk(incoming).getNodeKeys());
-    final byte[] out = new byte[NodeReferencesSerializer.computeSerializedSize(merged)];
-    NodeReferencesSerializer.serialize(merged, out, 0);
-    return out;
+    final byte[] union = NodeReferencesSerializer.union(existing, incoming, incoming.length);
+    return union == null
+        ? existing
+        : union;
   }
 
   /**

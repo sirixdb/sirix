@@ -191,7 +191,7 @@ final class PostingDeltaLongCasKeyTest {
               if (i != 0) {
                 json.append(',');
               }
-              json.append(objectJson(value(i)));
+              json.append(objectJson(i));
             }
             trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.append(']').toString()),
                 JsonNodeTrx.Commit.NO);
@@ -212,7 +212,7 @@ final class PostingDeltaLongCasKeyTest {
             trx.insertArrayAsFirstChild();
             session.getWtxIndexController(trx.getRevisionNumber()).createIndexes(Set.of(def), trx);
             for (int i = 0; i < valueKeys.length; i++) {
-              objectKeys[i] = insertObject(trx, value(i));
+              objectKeys[i] = insertObject(trx, i);
               assertTrue(trx.moveToFirstChild());
               valueKeys[i] = trx.getNodeKey();
             }
@@ -232,7 +232,7 @@ final class PostingDeltaLongCasKeyTest {
               valueKeys[REMOVED] = -1;
             }
             if (revision != 2) {
-              objectKeys[REMOVED] = insertObject(trx, value(REMOVED));
+              objectKeys[REMOVED] = insertObject(trx, REMOVED);
               assertTrue(trx.moveToFirstChild());
               valueKeys[REMOVED] = trx.getNodeKey();
             }
@@ -240,7 +240,7 @@ final class PostingDeltaLongCasKeyTest {
               for (int i = 0; i < PostingDeltas.FOLD_BOUND; i++) {
                 assertTrue(trx.moveTo(objectKeys[REMOVED]));
                 trx.remove();
-                objectKeys[REMOVED] = insertObject(trx, value(REMOVED));
+                objectKeys[REMOVED] = insertObject(trx, REMOVED);
                 assertTrue(trx.moveToFirstChild());
                 valueKeys[REMOVED] = trx.getNodeKey();
               }
@@ -267,10 +267,10 @@ final class PostingDeltaLongCasKeyTest {
     }
   }
 
-  private static long insertObject(final JsonNodeTrx trx, final String value) {
+  private static long insertObject(final JsonNodeTrx trx, final int index) {
     trx.moveToDocumentRoot();
     assertTrue(trx.moveToFirstChild());
-    trx.insertSubtreeAsLastChild(JsonShredder.createStringReader(objectJson(value)), JsonNodeTrx.Commit.NO);
+    trx.insertSubtreeAsLastChild(JsonShredder.createStringReader(objectJson(index)), JsonNodeTrx.Commit.NO);
     return trx.getNodeKey();
   }
 
@@ -403,7 +403,8 @@ final class PostingDeltaLongCasKeyTest {
     };
   }
 
-  private static String objectJson(final String value) {
-    return "{\"category\":" + new JsonPrimitive(value) + '}';
+  /** Objects of different length: gaps that differ make a list whose payload goes to a side page. */
+  private static String objectJson(final int index) {
+    return "{\"category\":" + new JsonPrimitive(value(index)) + ",\"others\":[0" + ",0".repeat(index * 31 % 97) + "]}";
   }
 }

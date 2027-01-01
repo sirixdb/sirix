@@ -44,7 +44,6 @@ import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.cache.Cache;
@@ -52,6 +51,7 @@ import io.sirix.cache.NamesCacheKey;
 import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.index.name.Names;
+import io.sirix.index.name.LiveNameKeys;
 import io.sirix.page.delegates.ReferencesPage4;
 import io.sirix.page.interfaces.Page;
 import io.sirix.page.interfaces.IndexRootPage;
@@ -230,7 +230,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * range. Carried forward across CoW; for a dictionary loaded (and possibly mutated) this
    * transaction the authoritative set is re-derived from its {@link Names} at serialize time.
    */
-  private final Int2ObjectMap<Roaring64Bitmap> liveEntryNodeKeys;
+  private final Int2ObjectMap<LiveNameKeys> liveEntryNodeKeys;
 
   /**
    * Whether this page is a private write copy and must never adopt a mutable shared Names-cache
@@ -284,7 +284,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    *
    * <p>
    * The copy is complete before this method returns: every structural reference, allocator map and
-   * live-entry bitmap is detached from {@code historicalPage}. A caller can therefore publish the
+   * live-entry map is detached from {@code historicalPage}. A caller can therefore publish the
    * result to its transaction-intent log only after this method succeeds, without any mutation having
    * leaked into the historical page while the copy was being built.
    * </p>
@@ -336,11 +336,8 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     this.maxNodeKeys = new Int2LongOpenHashMap(other.maxNodeKeys);
     this.maxHotPageKeys = new Int2LongOpenHashMap(other.maxHotPageKeys);
     this.currentMaxLevelsOfIndirectPages = new Int2IntOpenHashMap(other.currentMaxLevelsOfIndirectPages);
-    // Deep-copy the live-key bitmaps so a CoW write never mutates the historical revision's set.
-    this.liveEntryNodeKeys = new Int2ObjectOpenHashMap<>(other.liveEntryNodeKeys.size());
-    for (final var entry : other.liveEntryNodeKeys.int2ObjectEntrySet()) {
-      this.liveEntryNodeKeys.put(entry.getIntKey(), entry.getValue().clone());
-    }
+    // The lists themselves never change, so the revisions share them.
+    this.liveEntryNodeKeys = new Int2ObjectOpenHashMap<>(other.liveEntryNodeKeys);
     this.writeCopy = true;
     // Names are derived, mutable caches. Leaving them null makes materialization lazy and private to
     // this page; neither the source nor any of its already-loaded dictionaries is touched or shared.
@@ -418,7 +415,7 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
   private Names getNames(StorageEngineReader storageEngineReader, int offset) {
     final var maxNodeKey = maxNodeKeys.getOrDefault(offset, 0L);
     // Persisted live entry node-keys -> O(live) reconstruction; null falls back to the scan.
-    final Roaring64Bitmap liveKeys = liveEntryNodeKeys.get(offset);
+    final LiveNameKeys liveKeys = liveEntryNodeKeys.get(offset);
     // A detached write page must own every mutable Names instance it materializes. It may be read
     // through a read-only delegate before its first name mutation, so hasTrxIntentLog() alone is not
     // a sufficient ownership test: adopting the shared NamesCache value here would let that later
@@ -439,10 +436,10 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * deserialization). Package-private: only the page deserializer populates this.
    *
    * @param offset the dictionary offset
-   * @param bitmap the persisted live entry node-keys
+   * @param keys the persisted live entry node-keys
    */
-  void putLiveEntryNodeKeys(final int offset, final Roaring64Bitmap bitmap) {
-    liveEntryNodeKeys.put(offset, bitmap);
+  void putLiveEntryNodeKeys(final int offset, final LiveNameKeys keys) {
+    liveEntryNodeKeys.put(offset, keys);
   }
 
   /**
@@ -450,14 +447,14 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
    * (and possibly mutated) this transaction the authoritative set is re-derived from its
    * {@link Names} (O(live)); otherwise the set carried forward from deserialization is used. For
    * offset 0 the XML {@code attributes} and JSON {@code jsonObjectKeys} dictionaries are mutually
-   * exclusive within a resource, so OR-ing both loaded sets yields the active one.
+   * exclusive within a resource, so at most one of both has names.
    *
    * @param offset the dictionary offset
    * @return the live entry node-keys (never null; empty when the dictionary has no live names)
    */
-  public Roaring64Bitmap getLiveEntryNodeKeysToSerialize(final int offset) {
-    final Roaring64Bitmap derived = switch (offset) {
-      case JSON_OBJECT_KEY_REFERENCE_OFFSET -> orLiveKeys(jsonObjectKeys, attributes);
+  public LiveNameKeys getLiveEntryNodeKeysToSerialize(final int offset) {
+    final LiveNameKeys derived = switch (offset) {
+      case JSON_OBJECT_KEY_REFERENCE_OFFSET -> liveKeysOfEither(jsonObjectKeys, attributes);
       case ELEMENTS_REFERENCE_OFFSET -> elements == null
           ? null
           : elements.liveEntryNodeKeys();
@@ -472,24 +469,29 @@ public final class NamePage extends AbstractForwardingPage implements IndexRootP
     if (derived != null) {
       return derived; // a loaded dictionary is authoritative for this revision, even if now empty
     }
-    final Roaring64Bitmap carried = liveEntryNodeKeys.get(offset);
+    final LiveNameKeys carried = liveEntryNodeKeys.get(offset);
     return carried != null
         ? carried
-        : new Roaring64Bitmap();
+        : LiveNameKeys.NONE;
   }
 
-  private static Roaring64Bitmap orLiveKeys(final Names a, final Names b) {
-    if (a == null && b == null) {
-      return null;
+  private static @Nullable LiveNameKeys liveKeysOfEither(final @Nullable Names a, final @Nullable Names b) {
+    if (a == null) {
+      return b == null
+          ? null
+          : b.liveEntryNodeKeys();
     }
-    final Roaring64Bitmap bitmap = new Roaring64Bitmap();
-    if (a != null) {
-      bitmap.or(a.liveEntryNodeKeys());
+    final LiveNameKeys keys = a.liveEntryNodeKeys();
+    if (b == null) {
+      return keys;
     }
-    if (b != null) {
-      bitmap.or(b.liveEntryNodeKeys());
+    final LiveNameKeys others = b.liveEntryNodeKeys();
+    if (keys.count() != 0 && others.count() != 0) {
+      throw new IllegalStateException("a resource has names of attributes and of object fields");
     }
-    return bitmap;
+    return keys.count() != 0
+        ? keys
+        : others;
   }
 
   /**

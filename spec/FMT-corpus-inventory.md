@@ -449,8 +449,9 @@ long list.
 | `NameKeySerializer.TRUNCATION_MARKER` | `json-overlong-names` |
 | `NodeReferencesSerializer.PACKED_FORMAT` | `json-valid-time-index`, `xml-indexes` |
 | `NodeReferencesSerializer.REFERENCED_FORMAT` | `json-valid-time-index` |
-| `NodeReferencesSerializer.ROARING_FORMAT` | `json-value-index`, `xml-indexes` |
 | `NodeReferencesSerializer.TOMBSTONE_FORMAT` | `json-valid-time-index`, `xml-indexes` |
+| `PackedGaps.BITMAP_FORMAT` | `json-long-posting-lists` |
+| `PackedGaps.GAPS_FORMAT` | `json-value-index`, `xml-indexes` |
 | `PostingDeltas.DELTA_FLAG` | `json-valid-time-index` |
 | `VectorDistanceType.COSINE` | part of `IndexType.VECTOR`: named in the index definition; `json-vector-index` has an index for each |
 | `VectorDistanceType.INNER_PRODUCT` | part of `IndexType.VECTOR`: named in the index definition; `json-vector-index` has an index for each |

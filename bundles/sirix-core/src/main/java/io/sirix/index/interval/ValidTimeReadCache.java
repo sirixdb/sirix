@@ -5,8 +5,6 @@ import com.github.benmanes.caffeine.cache.Cache;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.cache.BufferManager;
 import io.sirix.index.hot.HOTIndexReader;
-import io.sirix.index.redblacktree.keyvalue.NodeReferences;
-import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
@@ -44,7 +42,7 @@ public final class ValidTimeReadCache {
    * Only immutable companion masks are memoized; no transaction or mutable candidate set is retained.
    */
   public static PostingMask mask(final HOTIndexReader<ValidTimeKey> reader, final byte store, final long fork,
-      final long endpoint, final long base, final Supplier<@Nullable NodeReferences> load) {
+      final long endpoint, final long base, final Supplier<PostingMask> load) {
     Objects.requireNonNull(reader);
     Objects.requireNonNull(load);
     final StorageEngineReader storage = reader.getStorageEngineReader();
@@ -54,7 +52,7 @@ public final class ValidTimeReadCache {
             ? null
             : storage.getResourceSession().getValidTimeReadCache();
     if (cache == null) {
-      return PostingMask.from(load.get());
+      return load.get();
     }
     final MaskKey key = new MaskKey(storage.getRevisionNumber(), reader.getIndexNumber(), store, fork, endpoint, base,
         buffers.getHOTLookupCache().generation());
@@ -65,7 +63,7 @@ public final class ValidTimeReadCache {
       }
       return hit;
     }
-    return cache.masks.get(key, _ -> PostingMask.from(load.get()));
+    return cache.masks.get(key, _ -> load.get());
   }
 
   public void clear() {

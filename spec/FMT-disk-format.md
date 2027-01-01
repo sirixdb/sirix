@@ -1319,7 +1319,7 @@ lookup, as before.
 - **Code:** [HOTLeafBody.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBody.java); [HOTLeafBodyWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/page/HOTLeafBodyWriter.java); [NodeReferencesSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java)
 - **Verified by:** [HOTLeafSectionsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafSectionsPropertyTest.java); [HOTLeafEnvelopeTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/HOTLeafEnvelopeTest.java); [HOTPackedPostingDeltaTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTPackedPostingDeltaTest.java); [PostingGroupBoundTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PostingGroupBoundTest.java)
 - **Evidence class:** code+test (source inspection)
-- **Gap/note:** Folded Roaring payloads and their side-page markers keep their bytes. The earlier frame-of-reference postings are removed (FMT-404).
+- **Gap/note:** Long lists and side-page markers keep their bytes. The earlier frame-of-reference postings are removed (FMT-404).
 
 **Form 0, opaque bytes** (PROJECTION, TEMPORAL_AGGREGATE, CHANGE_LOG).
 
@@ -1335,7 +1335,7 @@ An empty value is the tombstone of these kinds.
 **Form 1, postings** (PATH, CAS, NAME, VALIDTIME). An ordinary value is a *plain posting* when it is
 `00`, a count byte `c` from 1 to 64, and `c` ordinals as i64 BE that are strictly ascending and in
 `0..65535`. The value of one byte `fe` is the tombstone. Every other value is *carried as bytes*,
-among them the Roaring payload `ff` and the side-page marker `fd`.
+among them a list of more than 64 ordinals (`01` or `02`, [FMT-269](#fmt-269--long-posting-lists)) and the side-page marker `fd`.
 
 | Field | Width |
 |---|---|
@@ -1360,9 +1360,9 @@ begin is behind its end or whose end is behind the carried bytes, an entry with 
 ordinals and an ordinal above 65,535. It does not check that the whole carried list ascends: that
 would be work per entry while loading (FMT-236). The page checksum protects the list (FMT-202), and
 a disordered list can only give a wrong value, never a read outside the section. The
-index code still checks what a carried value means (posting tags, Roaring bounds, marker lengths).
+index code still checks what a carried value means (posting tags, FMT-269, marker lengths).
 
-**Acceptance criteria.** Round-trip random mixes of plain postings, tombstones, Roaring payloads,
+**Acceptance criteria.** Round-trip random mixes of plain postings, tombstones, long lists,
 markers, empty values and arbitrary bytes, near-misses of a plain posting included (count 0 and 65,
 a repeated or descending ordinal, ordinal 65,536, a missing or an extra byte). Pin ordinal widths 0
 to 16, base 0 and 65,535, 512 entries of 64 ordinals, a leaf of tombstones only and one of carried
@@ -2064,7 +2064,7 @@ and from the column read, while the other page stays readable in its own place.
 - **Code:** [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`readCount`; [StoredRecordLengths.java](../bundles/sirix-core/src/main/java/io/sirix/page/StoredRecordLengths.java); [StoredLength.java](../bundles/sirix-core/src/main/java/io/sirix/node/StoredLength.java); [PathSummaryReader.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryReader.java):`largestPathNumber`; [MemorySegmentBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/MemorySegmentBytesIn.java):`readUtf8`, `readBigInteger`; [ByteArrayBytesIn.java](../bundles/sirix-core/src/main/java/io/sirix/node/ByteArrayBytesIn.java):`readUtf8`, `readBigInteger`
 - **Verified by:** [MetadataPageLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/MetadataPageLengthsConformanceTest.java); [StoredLengthConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/node/StoredLengthConformanceTest.java); [StoredRecordLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/StoredRecordLengthsConformanceTest.java); [RecordLengthsInPageConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/RecordLengthsInPageConformanceTest.java); [PathStatsLengthsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/PathStatsLengthsConformanceTest.java); [LargestPathNumberConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/LargestPathNumberConformanceTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The counts inside a live-key bitmap of the name page belong to the format of the RoaringBitmap library, which allocates by them without a check; the checksum of the name page (FMT-202) is the only protection there. Node-history pages have the same rule in FMT-242.
+- **Gap/note:** Written on 2026-12-25 for finding S5 of the [format audit](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze). It changes no byte. The count inside a list of live names is compared by [FMT-270](#fmt-270--keys-of-the-live-names). Node-history pages have the same rule in FMT-242.
 
 A reader of a metadata page (revision root, name, path summary, path, CAS, DeweyID and vector page)
 MUST compare each stored length and each stored number of entries with the bytes that remain in the
@@ -2096,9 +2096,9 @@ path. A reader sizes tables by them, so it MUST refuse a largest path number tha
 levels cannot address, and a level below 1 or above the largest path number.
 
 **Acceptance criteria.** For the commit message, the user name, the maximum node keys, the levels, the
-number of live-key bitmaps and the size of one, require a refusal by name for the largest int32, for
+number of lists of live names and the size of one, require a refusal by name for the largest int32, for
 one byte more than remains, and for negative values. Overwrite every four consecutive bytes of each
-metadata page outside the live-key bitmaps with such values and require that no read ends with an
+metadata page with such values and require that no read ends with an
 out-of-memory error or a negative array size. For each length and number of a record, on a record page
 and alone, take the length that fills the record as accepted, and one more, the largest int32 and -1 as refused
 by name. Write such a page whole and in chunks, and require the refusal of the page or of the chunk, once and again at
@@ -3333,6 +3333,99 @@ FMT-257.
 **Acceptance criteria.** Read the table and require for every number from 0 to 63, in each of the four
 columns, that the constant is the one the code has for it, that a number without a constant is retired,
 reserved, taken or free as the code says, and that a reader refuses every number that is not a constant.
+
+### FMT-269 — Long posting lists
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [PackedGaps.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/PackedGaps.java); [NodeReferencesSerializer.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java); [HOTIndexWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/hot/HOTIndexWriter.java):`applyPostingDelta`
+- **Verified by:** [PackedGapsConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PackedGapsConformanceTest.java); [PackedGapsPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/PackedGapsPropertyTest.java); [ChunkLookupPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/ChunkLookupPropertyTest.java) (with deltas: count, runs, common ordinals); [LongPostingListHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/LongPostingListHistoryTest.java) (through the engine, with reverts, for each versioning type); [LongPostingListAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/LongPostingListAllocationBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** A candidate: the project owner decides on it. The form before was the serialized form of a class of the RoaringBitmap library, which no document describes. The numbers and the forms that were not taken are in [PACKED_GAPS.md](../docs/PACKED_GAPS.md).
+
+The postings of a key are cut into chunks of 65,536 node keys; a chunk holds the low 16 bits of its node keys, its
+*ordinals*. A chunk of more than 64 ordinals is a *long list*. It is the value of a leaf slot (FMT-235), or the payload of the side page that the marker `fd`
+of the slot names. All numbers are little-endian. It has one of two forms.
+
+**Packed gaps.** With `n` ordinals in `b` blocks:
+
+| Field | Width | Meaning and limits |
+|---|---|---|
+| tag | u8 | `01` |
+| count | u16 | `n − 1` |
+| last | u16 | the greatest ordinal |
+| directory | `b` × (u16, u16) | of each block its first ordinal and the distance of its first byte from the start of the directory |
+| blocks | | in order, without gaps, up to the end of the value |
+
+The first distance is `4 × b`, so it gives the number of blocks; there is at least one. A block holds 1 to 256 ordinals that follow one another:
+
+| Field | Width | Meaning and limits |
+|---|---|---|
+| gaps | u8 | ordinals of the block minus 1 |
+| width `w` | u8 | 0 to 16 |
+| least gap `g` | 1 to 3 bytes | unsigned LEB128 in its shortest form, 1 to 65,535; 0 if and only if the block has one ordinal |
+| packed | ⌈gaps × `w` ÷ 8⌉ bytes | for each gap `gap − g` in `w` bits, each byte filled from its lowest bit, each number with its lowest bit first |
+
+The first ordinal of a block is in the directory; each further one is the ordinal before it plus its gap. A writer
+MUST write 0 into bits of the last byte that no gap uses; a reader ignores them.
+
+**Bitmap.** The tag `02`, the count as `n − 1` in a u16, and 8,192 bytes: ordinal `o` is in the list if and only if bit `o mod 8`
+(the lowest is bit 0) of byte `o ÷ 8` is 1. The value has 8,195 bytes.
+
+A writer MUST store a chunk of up to 64 ordinals as a plain posting and a longer one in one of these two forms. A value
+MUST NOT be longer than 8,195 bytes. How many ordinals go into a block is left to the writer, and so a reader MUST NOT expect a certain number.
+The writer of 1.0 fills blocks of 128. A change touches the blocks that it falls into and copies the bytes of all others. Where the new gaps of such a block
+fit to its `g` and `w`, and its first ordinal stays, the block keeps both, and only the numbers of the new gaps and the place of those behind them change; else it is packed again. The writer cuts a block that has more
+than 256 ordinals after a change, and joins one that has less than 64 with the next. Where the bytes of a value decide how it is placed, on a side page or
+in which leaf of a load, packed gaps count twice, so that a commit writes no more lists again than with two bytes for each ordinal. It takes the bitmap when packed gaps are longer, and leaves it
+when 4,096 ordinals or fewer remain.
+
+Where a block is packed, `g` is its least gap and `w` the smallest width that holds all its numbers. A reader does not depend on that: it takes the value
+of a wider or lower form, of a block of one ordinal with a width, and of a long list of 64 ordinals or fewer.
+
+A reader that takes all ordinals MUST refuse, by name and without an answer: another tag than `01` and `02`; a value of more than 8,195 bytes; a value that ends inside a field; a first distance that is
+0 or no multiple of 4; a distance that is not the end of the block before it; a first ordinal that is not above the last one of the block before it; a width above 16; a least gap that is out of its limits
+or not in its shortest form; an ordinal above 65,535; ordinals of all blocks that are not `n`, or whose greatest is not
+*last*; bytes behind the last block; a bitmap of another length, or with another number of bits than `n`. A reader that looks for one ordinal reads the
+directory and one block, and MUST refuse a block that does not end inside the value. A reader that counts the ordinals MUST compare `n` with the sum over
+all blocks, or with the bits of the bitmap. One that looks for an ordinal that two lists share reads only blocks that can hold one. What a reader does
+not read it does not check; the page checksum (FMT-202) protects it.
+
+**Acceptance criteria.** Store lists with gaps of 1, of 1 to 15, of 1 to 1,000 and random ones, with 65, 100, 1,000, 10,000 and 65,536
+ordinals, and the ordinals 0 and 65,535; read them back whole and one by one. Over random histories of additions and removals, with returns to an
+earlier state, compare each state with a set that knows nothing of this form, and require that a change leaves the bytes of other blocks as they are.
+Pin the bytes of both forms. Damage every field and require the refusal. A decoder written from this text alone reads what the engine stores.
+
+### FMT-270 — Keys of the live names
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [LiveNameKeys.java](../bundles/sirix-core/src/main/java/io/sirix/index/name/LiveNameKeys.java); [PageKind.java](../bundles/sirix-core/src/main/java/io/sirix/page/PageKind.java):`NAMEPAGE`
+- **Verified by:** [LiveNameKeysConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/LiveNameKeysConformanceTest.java); [NamesReconstructionDifferentialTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/NamesReconstructionDifferentialTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** A candidate together with FMT-269, for the same reason.
+
+A name page ends with one list for each dictionary, in the order of their numbers: the number of lists as an i32, and for each list its length
+in bytes as an i32 and the list. A list holds the keys of the records that are the entries of live names, so that a reader need not
+try every key below the greatest. `varint` is an unsigned LEB128 number in its shortest form, at most 9 bytes.
+
+| Field | Width | Meaning and limits |
+|---|---|---|
+| count `n` | varint | the number of keys; a list without keys ends here |
+| first | varint | the least key |
+| blocks | | of 128 gaps each, the last one of the rest of the `n − 1` gaps |
+
+A block is the width `w` (u8, 0 to 63), the least gap `g` (varint, at least 1) and for each gap `gap − g` in `w` bits, packed as FMT-269 packs
+them, with the same rule for bits that no gap uses. One key has no block, and no block is empty. Keys ascend, and no key is above 2^63 − 1.
+
+A reader MUST refuse, when it loads the page, a list that ends inside a field, a width above 63, a least gap of 0, a key above the limit, a varint that is not in its
+shortest form or longer than 9 bytes, and bytes behind the last key. A page whose dictionary was not changed MUST keep the bytes of its list.
+
+**Acceptance criteria.** Store no key, one key, 2^63 − 1 alone, both 0 and 2^63 − 1, gaps above 2^32 and lists of 1 to 1,000 random keys;
+read them back. Damage each field and require the refusal. Reopen a store after names were added and removed and require the
+dictionary that a scan of all records gives.
 
 ### FMT-274 — Value page
 
@@ -4748,6 +4841,8 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-266 | See [FMT-266 evidence and remaining gaps](#fmt-266--byte-handlers-order-deflate-and-lz4). | partial |
 | FMT-267 | See [FMT-267 evidence and remaining gaps](#fmt-267--the-encrypted-stream). | partial |
 | FMT-268 | See [FMT-268 evidence and remaining gaps](#fmt-268--assigned-numbers). | partial |
+| FMT-269 | See [FMT-269 evidence and remaining gaps](#fmt-269--long-posting-lists). | partial |
+| FMT-270 | See [FMT-270 evidence and remaining gaps](#fmt-270--keys-of-the-live-names). | partial |
 | FMT-274 | See [FMT-274 evidence and remaining gaps](#fmt-274--value-page). | partial |
 | FMT-275 | See [FMT-275 evidence and remaining gaps](#fmt-275--life-of-the-value-page). | partial |
 | FMT-276 | See [FMT-276 evidence and remaining gaps](#fmt-276--recovery-export-page-tools-and-erasure-with-a-value-page). | partial |

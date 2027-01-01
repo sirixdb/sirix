@@ -35,6 +35,7 @@ import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
 import io.sirix.index.name.NameIndexRecheck;
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkScratch;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
@@ -313,8 +314,9 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
     private int keyLength;
     private int keyHash;
     private boolean baseExists;
+    /** The stored payload of the chunk. A question reads one block of it, and a fold the changed blocks. */
+    private byte[] base = new byte[0];
     private int baseLength;
-    private @Nullable Roaring64Bitmap bits;
     private byte[] baseReadBuffer = new byte[0];
     private long maximumBit;
     private int liveCount;
@@ -355,40 +357,59 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
         baseReadBuffer = new byte[Math.max(length, baseReadBuffer.length * 2)];
       }
       leaf.copyRefInto(ref, 0, baseReadBuffer, 0, length);
-      bits = NodeReferencesSerializer.deserializeChunk(baseReadBuffer, 0, length).getNodeKeys();
+      base = baseReadBuffer;
       baseLength = length;
       baseExists = true;
     }
 
+    /** Whether changes of the chunk are deltas: a long list always, however few bytes it takes. */
+    private boolean isHot(final int hotChunkBytes) {
+      return baseLength >= hotChunkBytes || baseLength > 0 && PackedGaps.isLong(base[0]);
+    }
+
     private void readBase(final byte[] payload) {
-      bits = NodeReferencesSerializer.deserializeChunk(payload).getNodeKeys();
+      base = payload;
       baseLength = payload.length;
       baseExists = true;
     }
 
-    /** Apply only after every leaf batch validated; a torn scan must not change membership. */
+    /** A bound of the postings; a removed maximum stays, it only costs a look into the last block. */
     private void finishRead() {
-      final Roaring64Bitmap membership = requireNonNull(bits);
+      if (PackedGaps.isLong(base[0])) {
+        // A block is compared with its list when it is read; the others are only copied.
+        PackedGaps.requireDirectory(base, 0, baseLength);
+      } else {
+        NodeReferencesSerializer.requireValidChunkPayload(base, 0, baseLength);
+      }
+      maximumBit = NodeReferencesSerializer.chunkLast(base, 0, baseLength);
       for (int i = 0; i < liveCount; i++) {
-        if (liveRemove[i]) {
-          membership.removeLong(liveBit[i]);
-        } else {
-          membership.addLong(liveBit[i]);
+        if (!liveRemove[i]) {
+          maximumBit = Math.max(maximumBit, liveBit[i]);
         }
       }
-      maximumBit = membership.isEmpty()
-          ? -1
-          : membership.last();
     }
 
-    private void apply(final long bit16, final boolean remove) {
-      final Roaring64Bitmap membership = requireNonNull(bits);
-      if (remove) {
-        membership.removeLong(bit16);
-      } else {
-        membership.addLong(bit16);
-        maximumBit = Math.max(maximumBit, bit16);
+    /** Whether the postings have a bit: what its last delta says, or else the base. */
+    private boolean contains(final long bit16) {
+      if (bit16 > maximumBit) {
+        return false;
       }
+      for (int i = liveCount - 1; i >= 0; i--) {
+        if (liveBit[i] == bit16) {
+          return !liveRemove[i];
+        }
+      }
+      return NodeReferencesSerializer.chunkContains(base, 0, baseLength, (int) bit16);
+    }
+
+    /** The base with all deltas and one more change, in the scratch arrays of the thread. */
+    private int fold(final ChunkScratch scratch, final long bit16, final boolean remove) {
+      scratch.clear();
+      for (int i = 0; i < liveCount; i++) {
+        scratch.change((int) liveBit[i], liveRemove[i]);
+      }
+      scratch.change((int) bit16, remove);
+      return scratch.apply(base, 0, baseLength);
     }
 
     private void addLive(final int seq, final boolean remove, final long bit16) {
@@ -399,6 +420,9 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
       liveRemove[liveCount] = remove;
       liveBit[liveCount] = bit16;
       liveCount++;
+      if (!remove) {
+        maximumBit = Math.max(maximumBit, bit16);
+      }
     }
   }
 
@@ -419,7 +443,7 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
       return cached;
     }
     final ChunkView view = loadChunkView(probe, keyBuf, compLen);
-    if (view.baseExists && (view.baseLength >= hotChunkBytes || view.liveCount > 0)) {
+    if (view.baseExists && (view.isHot(hotChunkBytes) || view.liveCount > 0)) {
       view.finishRead();
       if (views.size() >= MAX_CACHED_POSTING_CHUNKS) {
         views.clear();
@@ -461,7 +485,7 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
             storageEngineWriter.getResourceSession().getResourceConfig().verifyChecksumsOnRead,
             storageEngineWriter::readSideOverflowPage));
       } else {
-        if (length < hotChunkBytes) {
+        if (length < hotChunkBytes && !PackedGaps.isLong(baseLeaf.refByteAt(ref, 0))) {
           return view; // A cold base cannot have live deltas: only a fold changes the base.
         }
         view.readBase(baseLeaf, ref, length);
@@ -584,13 +608,10 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
 
   private int applyPostingDeltaChecked(final byte[] keyBuf, final int compLen, final long bit16, final boolean remove) {
     final ChunkView view = readChunkView(keyBuf, compLen);
-    if (!view.baseExists || (view.liveCount == 0 && view.baseLength < hotChunkBytes)) {
+    if (!view.baseExists || (view.liveCount == 0 && !view.isHot(hotChunkBytes))) {
       return DELTA_NOT_APPLICABLE;
     }
-    // The high-water mark includes every current posting. A larger append is provably new;
-    // duplicates, removals and re-additions below it still consult the decoded membership.
-    final boolean present = bit16 <= view.maximumBit && requireNonNull(view.bits).contains(bit16);
-    if (remove != present) {
+    if (remove != view.contains(bit16)) {
       return DELTA_SKIPPED; // adding a present key or removing an absent one changes nothing
     }
     if (view.liveCount + 1 >= foldBound) {
@@ -606,7 +627,6 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
     serializeSingleBit(bit16);
     doIndex(keyBuf, deltaLen, lastSerializedValueBuf, lastSerializedValueLen);
     view.addLive(view.liveCount, remove, bit16);
-    view.apply(bit16, remove);
     if (VersioningType.hotMergeDiagEnabled()) {
       DELTA_WRITES.incrementAndGet();
     }
@@ -620,12 +640,11 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
   private void foldPostingDeltas(final byte[] keyBuf, final int compLen, final ChunkView view, final long bit16,
       final boolean remove) {
     final byte[] baseKey = Arrays.copyOf(keyBuf, compLen);
-    // The cached membership already includes every validated pending delta.
-    view.apply(bit16, remove);
-    final Roaring64Bitmap folded = requireNonNull(view.bits);
-    serializeValueInto(NodeReferences.owning(folded));
-    doReplacePostingChunk(baseKey, compLen, lastSerializedValueBuf, lastSerializedValueLen,
-        lastSerializedValueLen >= hotChunkBytes);
+    final ChunkScratch scratch = ChunkScratch.ofThread();
+    final int foldedLength = view.fold(scratch, bit16, remove);
+    final byte[] folded = scratch.result();
+    doReplacePostingChunk(baseKey, compLen, folded, foldedLength,
+        PackedGaps.weight(folded, foldedLength) >= hotChunkBytes);
     final byte[] deltaKey = Arrays.copyOf(baseKey, compLen + PostingDeltas.SUFFIX_BYTES);
     HOTLeafPage writableLeaf = null;
     for (int i = 0; i < view.liveCount; i++) {

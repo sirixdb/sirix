@@ -325,9 +325,7 @@ final class HOTDescentAnalysisTest {
   private static byte[] nodeRef(final long bit) {
     final NodeReferences references = new NodeReferences();
     references.getNodeKeys().add(bit);
-    final byte[] out = new byte[NodeReferencesSerializer.computeSerializedSize(references)];
-    NodeReferencesSerializer.serialize(references, out, 0);
-    return out;
+    return NodeReferencesSerializer.serialize(references);
   }
 
   private static byte[] beKey(final long value) {

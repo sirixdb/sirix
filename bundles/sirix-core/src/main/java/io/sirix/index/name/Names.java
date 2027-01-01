@@ -14,8 +14,6 @@ import it.unimi.dsi.fastutil.ints.Int2LongMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import org.roaringbitmap.longlong.LongIterator;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -139,19 +137,19 @@ public final class Names {
    * @param liveEntryNodeKeys the live entry node-keys (not null)
    */
   private Names(final StorageEngineReader storageEngineReader, final int indexNumber, final long maxNodeKey,
-      final Roaring64Bitmap liveEntryNodeKeys) {
+      final LiveNameKeys liveEntryNodeKeys) {
     this.indexNumber = indexNumber;
     this.maxNodeKey = maxNodeKey;
     countNodeMap = new Int2LongOpenHashMap();
     nameMap = new Int2ObjectOpenHashMap<>();
     countNameMapping = new Int2LongOpenHashMap();
 
-    final LongIterator it = liveEntryNodeKeys.getLongIterator();
-    while (it.hasNext()) {
-      final long entryNodeKey = it.next();
+    final LiveNameKeys.Cursor cursor = liveEntryNodeKeys.cursor();
+    while (cursor.next()) {
+      final long entryNodeKey = cursor.key();
       final var nameNode = storageEngineReader.getRecord(entryNodeKey, IndexType.NAME, indexNumber);
-      // Defensive: a live-set bit must resolve to a live HashEntryNode; skipping a stale bit keeps
-      // reconstruction correct (the differential test asserts the bitmap equals the scan's live set).
+      // Defensive: a live key must resolve to a live HashEntryNode; skipping a stale one keeps
+      // reconstruction correct (the differential test asserts the list equals the scan's live set).
       if (nameNode == null || nameNode.getKind() == NodeKind.DELETE) {
         continue;
       }
@@ -176,21 +174,21 @@ public final class Names {
    * {@code countNodeKey - 1}. O(live). The {@link io.sirix.page.NamePage} persists this so a later
    * revision reconstructs in O(live) rather than scanning {@code 1..maxNodeKey}.
    *
-   * @return a fresh bitmap of the live entry node-keys
+   * @return the live entry node-keys in their stored form
    */
-  public Roaring64Bitmap liveEntryNodeKeys() {
-    final Roaring64Bitmap bitmap = new Roaring64Bitmap();
+  public LiveNameKeys liveEntryNodeKeys() {
+    final long[] keys = new long[countNodeMap.size()];
     final var values = countNodeMap.values().iterator();
-    while (values.hasNext()) {
-      bitmap.add(values.nextLong() - 1L);
+    for (int i = 0; i < keys.length; i++) {
+      keys[i] = values.nextLong() - 1L;
     }
-    return bitmap;
+    return LiveNameKeys.of(keys);
   }
 
   /**
    * Content equality of the live dictionary — the {@code (key -> name)}, {@code (key -> count)} and
    * {@code (key -> countNodeKey)} mappings. Used by the reconstruction differential test to assert
-   * the bitmap-driven reconstruction produces an identical dictionary to the {@code 1..maxNodeKey}
+   * the reconstruction from the live keys produces an identical dictionary to the {@code 1..maxNodeKey}
    * scan. ({@code byte[]} names are compared by value, not identity.)
    *
    * @param other the dictionary to compare against
@@ -511,7 +509,7 @@ public final class Names {
    * @return the reconstructed dictionary
    */
   public static Names fromStorage(final StorageEngineReader readOnlyPageTrx, final int indexNumber,
-      final long maxNodeKey, final @Nullable Roaring64Bitmap liveEntryNodeKeys) {
+      final long maxNodeKey, final @Nullable LiveNameKeys liveEntryNodeKeys) {
     if (liveEntryNodeKeys == null) {
       return new Names(readOnlyPageTrx, indexNumber, maxNodeKey);
     }

@@ -40,10 +40,8 @@ import org.jspecify.annotations.Nullable;
 import org.roaringbitmap.longlong.LongIterator;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
-import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
-import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.Function;
 
@@ -57,14 +55,14 @@ import static java.util.Objects.requireNonNull;
  * </p>
  * <ul>
  * <li><b>Small sets (up to 64 entries):</b> Packed format - more compact, lower overhead</li>
- * <li><b>Large sets:</b> Roaring64Bitmap native serialization - compressed, efficient</li>
+ * <li><b>Large sets of a chunk:</b> packed gaps or a bitmap, see {@link PackedGaps}</li>
  * </ul>
  *
  * <h2>Inline payload formats</h2>
  * 
  * <pre>
  * Packed format:  [0x00][count:1][nodeKey0:8][nodeKey1:8]...[nodeKeyN:8]
- * Roaring format: [0xFF][roaring bitmap bytes...]
+ * Long formats:   [0x01][packed gaps...] or [0x02][bitmap...]
  * Tombstone:      [0xFE] (empty bitmap, marks deletion)
  * </pre>
  *
@@ -79,11 +77,6 @@ public final class NodeReferencesSerializer {
    * Format marker for packed representation.
    */
   private static final byte PACKED_FORMAT = 0x00;
-
-  /**
-   * Format marker for Roaring bitmap representation.
-   */
-  private static final byte ROARING_FORMAT = (byte) 0xFF;
 
   /**
    * Format marker for tombstone (deleted entry).
@@ -229,13 +222,8 @@ public final class NodeReferencesSerializer {
   }
 
   /**
-   * Threshold for switching from packed to Roaring format.
-   *
-   * <p>
-   * Packed format stores each node key as 8 raw bytes: total = 2 + count*8. At 64 entries, packed =
-   * 514 bytes while Roaring typically compresses to 200-400 bytes. Below this threshold packed is
-   * more compact; above it Roaring wins.
-   * </p>
+   * The most keys of the packed format. A stored leaf keeps such a list in its column of ordinals; a
+   * longer one is a {@link PackedGaps} list of its own.
    */
   private static final int PACKED_THRESHOLD = 64;
 
@@ -262,64 +250,266 @@ public final class NodeReferencesSerializer {
 
     if (cardinality <= PACKED_THRESHOLD) {
       return serializePacked(bitmap, (int) cardinality);
-    } else {
-      return serializeRoaring(bitmap);
+    }
+    final byte[] buffer = new byte[PackedGaps.bufferLength((int) cardinality)];
+    return Arrays.copyOf(buffer, serializeLong(bitmap, (int) cardinality, buffer, 0));
+  }
+
+  /**
+   * Serialize ascending keys of one chunk, with the bytes that {@link #serialize(NodeReferences)} gives
+   * for the same set. The bulk build and every change of a stored chunk come here, without a set object
+   * in between.
+   *
+   * @param keys the keys
+   * @param count how many, 0 for a tombstone
+   * @param dest receives the payload at its start, {@link #chunkBufferLength} bytes
+   * @return the length of the payload
+   */
+  public static int serializeChunk(final char[] keys, final int count, final byte[] dest) {
+    if (count == 0) {
+      dest[0] = TOMBSTONE_FORMAT;
+      return 1;
+    }
+    if (count > PACKED_THRESHOLD) {
+      return PackedGaps.write(keys, 0, count, dest, 0);
+    }
+    dest[0] = PACKED_FORMAT;
+    dest[1] = (byte) count;
+    for (int i = 0; i < count; i++) {
+      writeKeyBE(dest, 2 + i * Long.BYTES, keys[i]);
+    }
+    return 2 + count * Long.BYTES;
+  }
+
+  /** The bytes that a chunk of {@code count} keys may take while it is written. */
+  public static int chunkBufferLength(final long count) {
+    return count <= PACKED_THRESHOLD
+        ? MAX_PACKED_PAYLOAD_LENGTH
+        : PackedGaps.bufferLength((int) Math.min(count, CHUNK_KEYS));
+  }
+
+  /** The number of node keys that a chunk can hold. */
+  public static final int CHUNK_KEYS = 1 << 16;
+
+  /**
+   * The ascending keys of a chunk payload in any of its forms.
+   *
+   * @param bytes holds the payload
+   * @param offset where it begins
+   * @param length its length
+   * @param keys receives the keys at its start, {@link #chunkCount} of them
+   * @return the number of keys, 0 for a tombstone
+   * @throws IllegalArgumentException if the payload is malformed
+   */
+  public static int readChunk(final byte[] bytes, final int offset, final int length, final char[] keys) {
+    if (length > 0 && PackedGaps.isLong(bytes[offset])) {
+      return PackedGaps.read(bytes, offset, length, keys, 0);
+    }
+    requireValidChunkPayload(bytes, offset, length);
+    final int count = chunkCount(bytes, offset, length);
+    for (int i = 0; i < count; i++) {
+      keys[i] = (char) readKeyBE(bytes, offset + 2 + i * Long.BYTES);
+    }
+    return count;
+  }
+
+  /** The number of keys that a chunk payload says it has. */
+  public static int chunkCount(final byte[] bytes, final int offset, final int length) {
+    if (length < 2) {
+      return 0;
+    }
+    return PackedGaps.isLong(bytes[offset])
+        ? PackedGaps.count(bytes, offset)
+        : bytes[offset + 1] & 0xFF;
+  }
+
+  /** Whether a chunk payload has a key. A long list is read in one block only. */
+  static boolean chunkContains(final byte[] bytes, final int offset, final int length, final int key) {
+    if (PackedGaps.isLong(bytes[offset])) {
+      return PackedGaps.contains(bytes, offset, length, key);
+    }
+    int low = 0;
+    int high = chunkCount(bytes, offset, length) - 1;
+    while (low <= high) {
+      final int middle = (low + high) >>> 1;
+      final long found = readKeyBE(bytes, offset + 2 + middle * Long.BYTES);
+      if (found == key) {
+        return true;
+      }
+      if (found < key) {
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return false;
+  }
+
+  /** The greatest key of a chunk payload, -1 if it has none. */
+  static int chunkLast(final byte[] bytes, final int offset, final int length) {
+    if (PackedGaps.isLong(bytes[offset])) {
+      return PackedGaps.last(bytes, offset);
+    }
+    final int count = chunkCount(bytes, offset, length);
+    return count == 0
+        ? -1
+        : (int) readKeyBE(bytes, offset + 2 + (count - 1) * Long.BYTES);
+  }
+
+  /**
+   * The union of two chunk payloads.
+   *
+   * @param existing the stored payload
+   * @param incoming holds the payload that is added
+   * @param incomingLength its length
+   * @return the payload of the union, or {@code null} if {@code incoming} adds nothing
+   */
+  public static byte @Nullable [] union(final byte[] existing, final byte[] incoming, final int incomingLength) {
+    final ChunkScratch scratch = ChunkScratch.ofThread();
+    final int length = scratch.unite(existing, existing.length, incoming, incomingLength);
+    return length < 0
+        ? null
+        : Arrays.copyOf(scratch.result(), length);
+  }
+
+  /** Changes of a chunk. They allocate nothing once the arrays have their size. */
+  private static class ChunkChanges {
+    /** The changed keys, strictly ascending, and for each of them whether it is removed. */
+    char[] changes = new char[PACKED_THRESHOLD];
+    boolean[] removals = new boolean[PACKED_THRESHOLD];
+    int changed;
+
+    final void forget() {
+      changed = 0;
+    }
+
+    /** Add a change. A later one of the same key takes the place of an earlier one. */
+    final void change(final int key, final boolean remove) {
+      int place = changed;
+      while (place > 0 && changes[place - 1] > key) {
+        place--;
+      }
+      if (place == 0 || changes[place - 1] != key) {
+        if (changed == changes.length) {
+          changes = Arrays.copyOf(changes, changed * 2);
+          removals = Arrays.copyOf(removals, changed * 2);
+        }
+        System.arraycopy(changes, place, changes, place + 1, changed - place);
+        System.arraycopy(removals, place, removals, place + 1, changed - place);
+        changed++;
+        place++;
+      }
+      changes[place - 1] = (char) key;
+      removals[place - 1] = remove;
+    }
+
+    final boolean removes(final int key) {
+      for (int index = 0; index < changed; index++) {
+        if (changes[index] >= key) {
+          return changes[index] == key && removals[index];
+        }
+      }
+      return false;
     }
   }
 
   /**
-   * Serializes an already-sorted, duplicate-free run of node keys, without materialising a
-   * {@link NodeReferences} or (below {@link #PACKED_THRESHOLD}) a {@link Roaring64Bitmap}.
-   *
-   * <p>
-   * For the bulk index build this is the difference between a handful of objects per indexed value
-   * and none: the builder already has the run sorted ascending in a reusable array, which is exactly
-   * what the packed format wants, so the bitmap round-trip {@code add-all → iterate → write} buys
-   * nothing. The output is byte-identical to {@link #serialize(NodeReferences)} over a bitmap holding
-   * the same keys.
-   * </p>
-   *
-   * @param nodeKeys the backing array
-   * @param from index of the first key, inclusive
-   * @param to index one past the last key, exclusive
-   * @param scratch a bitmap the method may clear and reuse for runs above the packed threshold; never
-   *        retained
-   * @return the serialized payload
-   * @throws IllegalArgumentException if the run is empty
+   * Arrays for a change of a chunk. One thread uses an instance at a time; a change allocates nothing
+   * once they have their size.
    */
-  public static byte[] serializeAscendingRun(final long[] nodeKeys, final int from, final int to,
-      final Roaring64Bitmap scratch) {
-    requireNonNull(nodeKeys, "nodeKeys cannot be null");
-    requireNonNull(scratch, "scratch cannot be null");
-    final int count = to - from;
-    if (count <= 0) {
-      throw new IllegalArgumentException("run must be non-empty: from=" + from + ", to=" + to);
+  static final class ChunkScratch extends ChunkChanges {
+    private static final ThreadLocal<ChunkScratch> OF_THREAD = ThreadLocal.withInitial(ChunkScratch::new);
+
+    private char[] keys = new char[PackedGaps.scratchLength(PACKED_THRESHOLD)];
+    private final byte[] result = new byte[PackedGaps.BUFFER_LENGTH];
+
+    static ChunkScratch ofThread() {
+      return OF_THREAD.get();
     }
 
-    if (count <= PACKED_THRESHOLD) {
-      final byte[] buf = new byte[2 + count * 8];
-      buf[0] = PACKED_FORMAT;
-      buf[1] = (byte) count;
-      int pos = 2;
-      for (int i = from; i < to; i++) {
-        writeKeyBE(buf, pos, nodeKeys[i]);
-        pos += 8;
+    /** Forget the changes of the last use. */
+    ChunkScratch clear() {
+      forget();
+      return this;
+    }
+
+    /** The payload that {@link #apply} or {@link #unite} has made. */
+    byte[] result() {
+      return result;
+    }
+
+    private char[] keys(final int count) {
+      if (keys.length < count) {
+        keys = new char[Math.min(CHUNK_KEYS, Math.max(count, keys.length * 2))];
       }
-      return buf;
+      return keys;
     }
 
-    scratch.clear();
-    for (int i = from; i < to; i++) {
-      scratch.add(nodeKeys[i]);
+    /**
+     * Apply the changes to a chunk payload.
+     *
+     * @return the length of the new payload in {@link #result}; a tombstone if no key is left
+     */
+    int apply(final byte[] bytes, final int offset, final int length) {
+      if (length > 0 && PackedGaps.isLong(bytes[offset])) {
+        final int changedLength = PackedGaps.change(bytes, offset, length, changes, removals, changed, result,
+            keys(PackedGaps.scratchLength(changed)), PACKED_THRESHOLD);
+        if (changedLength > 0) {
+          return changedLength;
+        }
+      }
+      final int count = chunkCount(bytes, offset, length);
+      final char[] all = keys(count + changed);
+      // The keys are read behind the free places, so that the merge never writes over an unread one.
+      final int read = PackedGaps.isLong(bytes[offset])
+          ? PackedGaps.read(bytes, offset, length, all, changed)
+          : readPacked(bytes, offset, length, all, changed);
+      return serializeChunk(all, PackedGaps.merge(all, 0, changed, read, changes, removals, 0, changed), result);
     }
-    return serializeRoaring(scratch);
+
+    private static int readPacked(final byte[] bytes, final int offset, final int length, final char[] keys,
+        final int from) {
+      requireValidChunkPayload(bytes, offset, length);
+      final int count = chunkCount(bytes, offset, length);
+      for (int i = 0; i < count; i++) {
+        keys[from + i] = (char) readKeyBE(bytes, offset + 2 + i * Long.BYTES);
+      }
+      return count;
+    }
+
+    /**
+     * Unite two chunk payloads.
+     *
+     * @return the length of the union in {@link #result}, or -1 if {@code incoming} adds nothing
+     */
+    int unite(final byte[] existing, final int existingLength, final byte[] incoming, final int incomingLength) {
+      final int before = chunkCount(existing, 0, existingLength);
+      final int more = chunkCount(incoming, 0, incomingLength);
+      if (more > PACKED_THRESHOLD) {
+        final char[] added = new char[more];
+        readChunk(incoming, 0, incomingLength, added);
+        changes = added;
+        removals = new boolean[more];
+        changed = more;
+      } else {
+        clear();
+        readPacked(incoming, 0, incomingLength, keys(more), 0);
+        for (int i = 0; i < more; i++) {
+          change(keys[i], false);
+        }
+      }
+      final int length = apply(existing, 0, existingLength);
+      return chunkCount(result, 0, length) == before
+          ? -1
+          : length;
+    }
   }
 
   /**
    * Serializes to a caller-provided buffer, returning bytes written.
    *
    * @param refs the node references to serialize
-   * @param dest destination buffer
+   * @param dest destination buffer with {@link #bufferLength} bytes
    * @param offset offset to write at
    * @return number of bytes written
    */
@@ -335,11 +525,9 @@ public final class NodeReferencesSerializer {
 
     long cardinality = bitmap.getLongCardinality();
 
-    if (cardinality <= PACKED_THRESHOLD) {
-      return serializePacked(bitmap, (int) cardinality, dest, offset);
-    } else {
-      return serializeRoaring(bitmap, dest, offset);
-    }
+    return cardinality <= PACKED_THRESHOLD
+        ? serializePacked(bitmap, (int) cardinality, dest, offset)
+        : serializeLong(bitmap, (int) cardinality, dest, offset);
   }
 
   /**
@@ -385,8 +573,14 @@ public final class NodeReferencesSerializer {
       return new NodeReferences();
     } else if (format == PACKED_FORMAT) {
       return deserializePacked(bytes, offset + 1, length - 1);
-    } else if (format == ROARING_FORMAT) {
-      return deserializeRoaring(bytes, offset + 1, length - 1);
+    } else if (PackedGaps.isLong(format)) {
+      final char[] keys = new char[chunkCount(bytes, offset, length)];
+      final int count = PackedGaps.read(bytes, offset, length, keys, 0);
+      final long[] nodeKeys = new long[count];
+      for (int i = 0; i < count; i++) {
+        nodeKeys[i] = keys[i];
+      }
+      return NodeReferences.ofSortedArray(nodeKeys);
     } else if (format == REFERENCED_FORMAT) {
       throw new IllegalStateException("Resolve referenced posting payloads through their side pages before decoding");
 
@@ -444,9 +638,8 @@ public final class NodeReferencesSerializer {
    * <p>
    * This is for pass-through paths such as resurrection over a tombstone: they retain the incoming
    * bytes unchanged, but still must not publish malformed chunk-local values. Packed and tombstone
-   * payloads are checked directly in the caller's array with no copy or allocation; Roaring payloads
-   * use {@link #deserializeChunk(byte[], int, int)} because validating their compressed container
-   * structure necessarily requires decoding it.
+   * payloads are checked directly in the caller's array with no copy or allocation. A long list is
+   * decoded block by block into scratch of the thread.
    * </p>
    *
    * @param bytes serialized payload backing array
@@ -467,8 +660,12 @@ public final class NodeReferencesSerializer {
       }
       return;
     }
+    if (PackedGaps.isLong(format)) {
+      PackedGaps.requireWhole(bytes, offset, length, ChunkScratch.ofThread().keys);
+      return;
+    }
     if (format != PACKED_FORMAT) {
-      // Also supplies the canonical unknown/Roaring error handling; this is the cold representation.
+      // Also supplies the error for an unknown format.
       deserializeChunk(bytes, offset, length);
       return;
     }
@@ -499,24 +696,9 @@ public final class NodeReferencesSerializer {
     }
   }
 
-  /**
-   * Computes the exact number of bytes needed to serialize the given NodeReferences, without actually
-   * writing any data.
-   *
-   * @param refs the node references
-   * @return number of bytes needed
-   */
-  public static int computeSerializedSize(NodeReferences refs) {
-    requireNonNull(refs, "refs cannot be null");
-    final Roaring64Bitmap bitmap = refs.getNodeKeys();
-    if (bitmap.isEmpty()) {
-      return 1; // tombstone
-    }
-    final long cardinality = bitmap.getLongCardinality();
-    if (cardinality <= PACKED_THRESHOLD) {
-      return 2 + (int) cardinality * 8; // format + count + keys
-    }
-    return 1 + (int) bitmap.serializedSizeInBytes(); // format + roaring bytes
+  /** The bytes that {@link #serialize(NodeReferences, byte[], int)} needs for the given references. */
+  public static int bufferLength(final NodeReferences refs) {
+    return chunkBufferLength(requireNonNull(refs, "refs cannot be null").cardinality());
   }
 
   /**
@@ -632,7 +814,8 @@ public final class NodeReferencesSerializer {
         merged.addLong(nodeKey);
       }
     } else {
-      final Roaring64Bitmap chunkBitmap = deserializeChunk(chunkBytes).getNodeKeys();
+      final char[] keys = new char[chunkCount(chunkBytes, 0, chunkBytes.length)];
+      final int count = readChunk(chunkBytes, 0, chunkBytes.length, keys);
       if (merged == null) {
         merged = new Roaring64Bitmap();
       }
@@ -640,9 +823,8 @@ public final class NodeReferencesSerializer {
       // reader-side call sites do. Sign-extending here would make the writer's same-transaction
       // view reconstruct a different node key than the reader for the very same stored chunk.
       final long high = trailer << 16;
-      final LongIterator bIt = chunkBitmap.getLongIterator();
-      while (bIt.hasNext()) {
-        merged.add(high | bIt.next());
+      for (int i = 0; i < count; i++) {
+        merged.addLong(high | keys[i]);
       }
     }
     return merged;
@@ -651,9 +833,8 @@ public final class NodeReferencesSerializer {
   /**
    * Accumulates a lookup's chunk payloads into the cheapest sufficient representation: a sorted
    * {@code long[]} for small packed chunks (the average CAS posting list holds one or two node keys),
-   * spilling to a {@link Roaring64Bitmap} past {@link #COMPACT_LIMIT}. Chunk-local callers may retain
-   * an owned Roaring payload directly through {@link #forChunkLookup()}, avoiding enumeration for
-   * cardinality without changing the general lookup's compact-result contract. The emitted
+   * spilling to a {@link Roaring64Bitmap} past {@link #COMPACT_LIMIT}. Callers that read
+   * one chunk at a time take {@link #forChunkLookup()}, which never spills. The emitted
    * {@link NodeReferences#ofSortedArray} result costs one right-sized array + one wrapper instead of
    * a bitmap container tree per lookup — the single largest allocation the read path had left.
    *
@@ -666,19 +847,21 @@ public final class NodeReferencesSerializer {
   public static final class ChunkAccumulator {
 
     private static final int COMPACT_LIMIT = 512;
-    private final boolean retainRoaringChunks;
+    /** The keys of a run: as many as fill half of a cache of 32 KiB. */
+    private static final int RUN = 2_048;
+    private final int compactLimit;
 
     public ChunkAccumulator() {
-      this(false);
+      this(COMPACT_LIMIT);
     }
 
-    private ChunkAccumulator(final boolean retainRoaringChunks) {
-      this.retainRoaringChunks = retainRoaringChunks;
+    private ChunkAccumulator(final int compactLimit) {
+      this.compactLimit = compactLimit;
     }
 
-    /** Chunk-local reads retain decoded bitmaps instead of enumerating their bits for a count. */
+    /** For one chunk at a time: all keys a chunk can have stay a run that is read in place. */
     public static ChunkAccumulator forChunkLookup() {
-      return new ChunkAccumulator(true);
+      return new ChunkAccumulator(CHUNK_KEYS);
     }
 
     private long[] keys = new long[8];
@@ -686,11 +869,252 @@ public final class NodeReferencesSerializer {
     /** Last appended key, kept as a scalar so the ordering guard needs no bounds-checked array read. */
     private long lastKey;
     private @Nullable Roaring64Bitmap bitmap;
+    /** A long list as it is stored, and its keys. Both keep the size of the longest one seen. */
+    private byte[] payload = new byte[0];
+    private char[] chunkKeys = new char[0];
+    /**
+     * The long list of a chunk lookup, which is not read before its keys are asked for, and the deltas to it. While it
+     * is there, the run above is empty.
+     */
+    private byte @Nullable [] list;
+    private int listLength;
+    /** How far {@link #nextRun} has read: parts, keys, the last of them, and the deltas that went in. */
+    private int runPart;
+    private int runRead;
+    private int runLast;
+    private int runDelta;
+    private long listHigh;
+    private final ChunkChanges deltas = new ChunkChanges();
+    /** The keys of the part of a list that {@link #nextPart} read. */
+    private char[] part = new char[0];
+    private int partCount;
 
     /** Drop all accumulated state (also called implicitly by {@link #toNodeReferencesAndReset}). */
     public void reset() {
       count = 0;
       bitmap = null;
+      list = null;
+    }
+
+    /** Turns a long list that was kept as it is stored into the run of its keys. */
+    private void readList() {
+      final byte[] stored = list;
+      if (stored != null) {
+        list = null;
+        final int changed = deltas.changed;
+        final int all = PackedGaps.count(stored, 0) + changed;
+        ensureChunkKeys(all);
+        final char[] decoded = chunkKeys;
+        // The keys are read behind the free places, so that the merge never writes over an unread one.
+        int merged = PackedGaps.read(stored, 0, listLength, decoded, changed);
+        if (changed > 0) {
+          merged = PackedGaps.merge(decoded, 0, changed, merged, deltas.changes, deltas.removals, 0, changed);
+        }
+        append(decoded, merged, listHigh);
+      }
+    }
+
+    private void ensureChunkKeys(final int size) {
+      if (chunkKeys.length < size) {
+        chunkKeys = new char[Math.max(size, Math.min(CHUNK_KEYS, chunkKeys.length * 2))];
+      }
+    }
+
+    /**
+     * Read the next keys of a chunk lookup into {@link #run()}. A long list comes in runs of about {@link #RUN} keys, so
+     * that what was decoded is still in the nearest cache when it is used; a shorter one comes as one run.
+     *
+     * @return the number of keys, 0 behind the last one
+     */
+    public int nextRun() {
+      final byte[] stored = list;
+      if (stored == null) {
+        final int all = count;
+        count = 0;
+        return all;
+      }
+      final int changed = deltas.changed;
+      ensureChunkKeys(changed + RUN + PackedGaps.MAX_BLOCK);
+      final char[] decoded = chunkKeys;
+      final int parts = PackedGaps.parts(stored, listLength);
+      while (runPart < parts) {
+        int end = changed;
+        do {
+          PackedGaps.requireNext(stored, listLength, runPart, runRead, runLast);
+          final int read = PackedGaps.readPart(stored, listLength, runPart++, decoded, end);
+          if (read > 0) {
+            end += read;
+            runRead += read;
+            runLast = decoded[end - 1];
+          }
+        } while (runPart < parts && end < changed + RUN);
+        final boolean last = runPart == parts;
+        if (last) {
+          PackedGaps.requireNext(stored, listLength, parts, runRead, runLast);
+        }
+        int until = runDelta;
+        while (until < changed && (last || deltas.changes[until] <= runLast)) {
+          until++;
+        }
+        int from = changed;
+        int size = end - changed;
+        if (until > runDelta) {
+          size = PackedGaps.merge(decoded, 0, changed, size, deltas.changes, deltas.removals, runDelta, until);
+          from = 0;
+          runDelta = until;
+        }
+        if (size > 0) {
+          if (keys.length < size) {
+            keys = new long[RUN + PackedGaps.MAX_BLOCK + changed];
+          }
+          final long[] target = keys;
+          final long high = listHigh;
+          for (int index = 0; index < size; index++) {
+            target[index] = high | decoded[from + index];
+          }
+          return size;
+        }
+      }
+      return 0;
+    }
+
+    /** The ascending keys that {@link #nextRun} read, until its next call. They are not to be kept. */
+    public long[] run() {
+      return keys;
+    }
+
+    /** The number of keys of a chunk lookup. A long list is counted without reading its keys. */
+    public int size() {
+      final byte[] stored = list;
+      if (stored == null) {
+        return count;
+      }
+      int size = PackedGaps.size(stored, listLength);
+      for (int index = 0; index < deltas.changed; index++) {
+        final boolean removal = deltas.removals[index];
+        if (PackedGaps.contains(stored, 0, listLength, deltas.changes[index]) == removal) {
+          size += removal
+              ? -1
+              : 1;
+        }
+      }
+      return size;
+    }
+
+    /**
+     * Whether two lookups of the same chunk have a key in common. Of a long list only those blocks are read that the
+     * directory shows to reach a key of the other one.
+     */
+    public boolean intersects(final ChunkAccumulator other) {
+      return addsKeyOf(other) || other.addsKeyOf(this) || sharesStored(other);
+    }
+
+    /** Whether one of the deltas adds a key that the other chunk has. */
+    private boolean addsKeyOf(final ChunkAccumulator other) {
+      if (list != null) {
+        for (int index = 0; index < deltas.changed; index++) {
+          if (!deltas.removals[index] && other.has(deltas.changes[index])) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    private boolean has(final int key) {
+      final byte[] stored = list;
+      if (stored == null) {
+        for (int index = 0; index < count; index++) {
+          if ((char) keys[index] == key) {
+            return true;
+          }
+        }
+        return false;
+      }
+      for (int index = 0; index < deltas.changed; index++) {
+        if (deltas.changes[index] == key) {
+          return !deltas.removals[index];
+        }
+      }
+      return PackedGaps.contains(stored, 0, listLength, key);
+    }
+
+    /** Whether the lists without what the deltas add have a key in common. */
+    private boolean sharesStored(final ChunkAccumulator other) {
+      int part = nextPart(-1, 0);
+      int otherPart = other.nextPart(-1, 0);
+      final char[] keysOfPart = this.part;
+      final char[] otherKeys = other.part;
+      int count = partCount;
+      int otherCount = other.partCount;
+      int at = 0;
+      int otherAt = 0;
+      while (part >= 0 && otherPart >= 0) {
+        int key = keysOfPart[at];
+        int otherKey = otherKeys[otherAt];
+        // One step for each key that is passed, without a look at the parts.
+        while (key != otherKey) {
+          if (key < otherKey) {
+            if (++at == count) {
+              break;
+            }
+            key = keysOfPart[at];
+          } else {
+            if (++otherAt == otherCount) {
+              break;
+            }
+            otherKey = otherKeys[otherAt];
+          }
+        }
+        if (at == count) {
+          part = nextPart(part, otherKey);
+          count = partCount;
+          at = 0;
+        } else if (otherAt == otherCount) {
+          otherPart = other.nextPart(otherPart, key);
+          otherCount = other.partCount;
+          otherAt = 0;
+        } else if (!(list != null && deltas.removes(key)) && !(other.list != null && other.deltas.removes(key))) {
+          return true;
+        } else if (++at == count) {
+          part = nextPart(part, otherKey + 1);
+          count = partCount;
+          at = 0;
+        }
+      }
+      return false;
+    }
+
+    /**
+     * Read the next part behind one that has a key, and leave out those that end below a key from which on all are
+     * wanted.
+     *
+     * @return the part, or -1 if there is none
+     */
+    private int nextPart(final int before, final int from) {
+      final char[] part = partKeys();
+      final byte[] stored = list;
+      if (stored == null) {
+        // The run of a short list: all of it is at most a few parts.
+        final int start = (before + 1) * PackedGaps.MAX_BLOCK;
+        partCount = Math.min(PackedGaps.MAX_BLOCK, count - start);
+        for (int index = 0; index < partCount; index++) {
+          part[index] = (char) keys[start + index];
+        }
+        return partCount > 0
+            ? before + 1
+            : -1;
+      }
+      final int parts = PackedGaps.parts(stored, listLength);
+      for (int next = before + 1; next < parts; next++) {
+        if (next + 1 == parts || PackedGaps.firstOf(stored, next + 1) > from) {
+          partCount = PackedGaps.readPart(stored, listLength, next, part, 0);
+          if (partCount > 0) {
+            return next;
+          }
+        }
+      }
+      return -1;
     }
 
     private void add(final long key) {
@@ -710,7 +1134,7 @@ public final class NodeReferencesSerializer {
         return;
       }
       if (count == keys.length) {
-        if (count >= COMPACT_LIMIT) {
+        if (count >= compactLimit) {
           spillToBitmap().add(key);
           return;
         }
@@ -730,7 +1154,7 @@ public final class NodeReferencesSerializer {
         add(high | leaf.firstPostingOrdinal(ref));
         return;
       }
-      if (bitmap == null && count + ordinals > COMPACT_LIMIT) {
+      if (bitmap == null && count + ordinals > compactLimit) {
         spillToBitmap();
       }
       final int from = count;
@@ -776,7 +1200,7 @@ public final class NodeReferencesSerializer {
         }
       }
       if (count == keys.length) {
-        if (count >= COMPACT_LIMIT) {
+        if (count >= compactLimit) {
           spillToBitmap().add(key);
           return;
         }
@@ -861,7 +1285,9 @@ public final class NodeReferencesSerializer {
         final long bit = readDeltaBit(leaf, ref);
         if (bit >= 0) {
           final long key = (chunkIdx << 16) | bit;
-          if (PostingDeltas.isRemove(suffix)) {
+          if (list != null) {
+            deltas.change((int) bit, PostingDeltas.isRemove(suffix));
+          } else if (PostingDeltas.isRemove(suffix)) {
             remove(key);
           } else {
             addDelta(key);
@@ -907,6 +1333,7 @@ public final class NodeReferencesSerializer {
     @SuppressWarnings("java:S3776")
     private boolean addChunkFromSlot(final HOTLeafPage leaf, final long ref, final long high,
         final @Nullable HOTTrieReader trie) {
+      readList();
       final int length = HOTLeafPage.refLength(ref);
       if (length < 0) {
         throw new IllegalStateException("Chunk slot does not address a readable value");
@@ -959,38 +1386,15 @@ public final class NodeReferencesSerializer {
         }
         return true;
       }
-      if (format == ROARING_FORMAT) {
-        if (length < 2) {
-          // Same treatment as a packed payload whose declared count overruns the slot: a Roaring
-          // marker with no bitmap behind it is storage corruption, not an empty posting list.
-          throw new IllegalArgumentException("Roaring payload of " + length + " byte(s) carries no bitmap");
+      if (PackedGaps.isLong(format)) {
+        if (payload.length < length) {
+          payload = new byte[Math.max(length, payload.length * 2)];
         }
-        final byte[] bytes = new byte[length - 1];
-        leaf.copyRefInto(ref, 1, bytes, 0, length - 1);
+        leaf.copyRefInto(ref, 0, payload, 0, length);
         if (trie != null && !trie.validateCurrentLeaf()) {
-          // Torn copy — never hand it to the Roaring deserializer, whose failure modes on garbage
-          // include huge container allocations, not just exceptions.
-          return false;
+          return false; // a torn copy says nothing about the list
         }
-        final Roaring64Bitmap chunkBitmap = new Roaring64Bitmap();
-        try {
-          chunkBitmap.deserialize(ByteBuffer.wrap(bytes));
-        } catch (IOException e) {
-          throw new IllegalStateException("Unexpected I/O error during in-memory Roaring64Bitmap deserialization", e);
-        }
-        if (!chunkBitmap.isEmpty()) {
-          requireChunkBit16(chunkBitmap.last());
-        }
-        if (retainRoaringChunks && high == 0 && count == 0 && bitmap == null) {
-          // Deserialization owns this bitmap. Keep it directly for a chunk-local lookup,
-          // so cardinality does not enumerate and rebuild its bits.
-          bitmap = chunkBitmap;
-          return true;
-        }
-        final LongIterator it = chunkBitmap.getLongIterator();
-        while (it.hasNext()) {
-          add(high | it.next());
-        }
+        addLong(payload, length, high);
         return true;
       }
       if (format == REFERENCED_FORMAT) {
@@ -1028,30 +1432,90 @@ public final class NodeReferencesSerializer {
       if (format == PACKED_FORMAT) {
         return addPackedChunkFromBytes(bytes, high);
       }
-      if (format == ROARING_FORMAT) {
-        if (bytes.length < 2) {
-          throw new IllegalArgumentException("Referenced Roaring payload carries no bitmap");
-        }
-        final Roaring64Bitmap chunkBitmap = new Roaring64Bitmap();
-        try {
-          chunkBitmap.deserialize(ByteBuffer.wrap(bytes, 1, bytes.length - 1));
-        } catch (IOException e) {
-          throw new IllegalStateException("Unexpected I/O error during in-memory Roaring64Bitmap deserialization", e);
-        }
-        if (!chunkBitmap.isEmpty()) {
-          requireChunkBit16(chunkBitmap.last());
-        }
-        if (retainRoaringChunks && high == 0 && count == 0 && bitmap == null) {
-          bitmap = chunkBitmap;
-          return true;
-        }
-        final LongIterator it = chunkBitmap.getLongIterator();
-        while (it.hasNext()) {
-          add(high | it.next());
-        }
+      if (PackedGaps.isLong(format)) {
+        addLong(bytes, bytes.length, high);
         return true;
       }
       throw new IllegalArgumentException("Unknown NodeReferences format in a referenced payload: " + format);
+    }
+
+    /** Add a long list. A chunk lookup keeps it as it is stored until its keys are asked for. */
+    private void addLong(final byte[] bytes, final int length, final long high) {
+      if (compactLimit == CHUNK_KEYS && count == 0 && bitmap == null) {
+        list = bytes;
+        listLength = length;
+        listHigh = high;
+        deltas.forget();
+        runPart = 0;
+        runRead = 0;
+        runLast = -1;
+        runDelta = 0;
+        return;
+      }
+      final int stored = PackedGaps.count(bytes, 0);
+      if (bitmap != null || count + stored > compactLimit) {
+        addToBitmap(bytes, length, high, bitmap != null
+            ? bitmap
+            : spillToBitmap());
+        return;
+      }
+      ensureChunkKeys(stored);
+      append(chunkKeys, PackedGaps.read(bytes, 0, length, chunkKeys, 0), high);
+    }
+
+    /** Block by block, so that the keys of a block are still in the nearest cache when they are added. */
+    private void addToBitmap(final byte[] bytes, final int length, final long high, final Roaring64Bitmap target) {
+      final char[] decoded = partKeys();
+      final int parts = PackedGaps.parts(bytes, length);
+      int read = 0;
+      int last = -1;
+      for (int next = 0; next < parts; next++) {
+        PackedGaps.requireNext(bytes, length, next, read, last);
+        final int size = PackedGaps.readPart(bytes, length, next, decoded, 0);
+        for (int index = 0; index < size; index++) {
+          target.addLong(high | decoded[index]);
+        }
+        if (size > 0) {
+          last = decoded[size - 1];
+          read += size;
+        }
+      }
+      PackedGaps.requireNext(bytes, length, parts, read, last);
+    }
+
+    private char[] partKeys() {
+      if (part.length == 0) {
+        part = new char[PackedGaps.MAX_BLOCK];
+      }
+      return part;
+    }
+
+    /** Append the keys of a long list: behind the compact run where they fit, or else to the bitmap. */
+    private void append(final char[] decoded, final int stored, final long high) {
+      if (stored == 0) {
+        return;
+      }
+      Roaring64Bitmap spilled = bitmap;
+      if (spilled == null
+          && (count + stored > compactLimit || count > 0 && Long.compareUnsigned(high | decoded[0], lastKey) <= 0)) {
+        spilled = spillToBitmap();
+      }
+      if (spilled != null) {
+        for (int i = 0; i < stored; i++) {
+          spilled.addLong(high | decoded[i]);
+        }
+        return;
+      }
+      if (keys.length < count + stored) {
+        keys = Arrays.copyOf(keys, Integer.highestOneBit(count + stored - 1) << 1);
+      }
+      final long[] target = keys;
+      final int from = count;
+      for (int i = 0; i < stored; i++) {
+        target[from + i] = high | decoded[i];
+      }
+      count = from + stored;
+      lastKey = target[count - 1];
     }
 
     private boolean addPackedChunkFromBytes(final byte[] bytes, final long high) {
@@ -1077,11 +1541,13 @@ public final class NodeReferencesSerializer {
 
     /** Whether the accumulated chunk is still a compact ascending run rather than a spilled bitmap. */
     public boolean isCompact() {
+      readList();
       return bitmap == null;
     }
 
     /** Number of keys in the compact run; meaningful only while {@link #isCompact()}. */
     public int compactCount() {
+      readList();
       return count;
     }
 
@@ -1092,6 +1558,7 @@ public final class NodeReferencesSerializer {
      * retain the array.
      */
     public long[] compactKeys() {
+      readList();
       return keys;
     }
 
@@ -1100,6 +1567,7 @@ public final class NodeReferencesSerializer {
      * for reuse. {@code null} when nothing live was accumulated.
      */
     public @Nullable NodeReferences toNodeReferencesAndReset() {
+      readList();
       final Roaring64Bitmap spilled = bitmap;
       if (spilled != null) {
         reset();
@@ -1464,6 +1932,11 @@ public final class NodeReferencesSerializer {
 
   /** Validate a deserialized chunk by its maximum unsigned value, without an iterator or copy. */
   private static NodeReferences requireChunkReferences16(final NodeReferences references) {
+    final long[] keys = references.sortedKeysOrNull();
+    if (keys != null) {
+      requireChunkBit16(keys[keys.length - 1]);
+      return references;
+    }
     final Roaring64Bitmap bitmap = references.getNodeKeys();
     if (!bitmap.isEmpty()) {
       requireChunkBit16(bitmap.last());
@@ -1538,27 +2011,15 @@ public final class NodeReferencesSerializer {
     return offset - start;
   }
 
-  private static byte[] serializeRoaring(Roaring64Bitmap bitmap) {
-    final int size = (int) bitmap.serializedSizeInBytes();
-    final byte[] buf = new byte[1 + size];
-    buf[0] = ROARING_FORMAT;
-    try {
-      bitmap.serialize(ByteBuffer.wrap(buf, 1, size));
-    } catch (IOException e) {
-      throw new IllegalStateException("Unexpected I/O error during in-memory Roaring64Bitmap serialization", e);
+  private static int serializeLong(final Roaring64Bitmap bitmap, final int count, final byte[] dest,
+      final int offset) {
+    requireChunkBit16(bitmap.last());
+    final char[] keys = new char[count];
+    final LongIterator iterator = bitmap.getLongIterator();
+    for (int i = 0; i < count; i++) {
+      keys[i] = (char) iterator.next();
     }
-    return buf;
-  }
-
-  private static int serializeRoaring(Roaring64Bitmap bitmap, byte[] dest, int offset) {
-    dest[offset] = ROARING_FORMAT;
-    final int size = (int) bitmap.serializedSizeInBytes();
-    try {
-      bitmap.serialize(ByteBuffer.wrap(dest, offset + 1, size));
-    } catch (IOException e) {
-      throw new IllegalStateException("Unexpected I/O error during in-memory Roaring64Bitmap serialization", e);
-    }
-    return 1 + size;
+    return PackedGaps.write(keys, 0, count, dest, offset);
   }
 
   private static NodeReferences deserializePacked(byte[] bytes, int offset, int length) {
@@ -1593,16 +2054,6 @@ public final class NodeReferencesSerializer {
       pos += 8;
     }
 
-    return NodeReferences.owning(bitmap);
-  }
-
-  private static NodeReferences deserializeRoaring(byte[] bytes, int offset, int length) {
-    final Roaring64Bitmap bitmap = new Roaring64Bitmap();
-    try {
-      bitmap.deserialize(ByteBuffer.wrap(bytes, offset, length));
-    } catch (IOException e) {
-      throw new IllegalStateException("Unexpected I/O error during in-memory Roaring64Bitmap deserialization", e);
-    }
     return NodeReferences.owning(bitmap);
   }
 }

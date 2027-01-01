@@ -16,8 +16,6 @@ import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.page.PageReference;
 import org.jspecify.annotations.Nullable;
-import org.roaringbitmap.longlong.LongIterator;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import java.util.Arrays;
 import java.util.concurrent.atomic.LongAdder;
@@ -91,6 +89,8 @@ public final class HotOrderedStore implements OrderedStore {
    * bound to one transaction and used sequentially, exactly like the reader it wraps.
    */
   private @Nullable HOTTrieReader trie;
+  /** The keys of the chunk read last. They are consumed in place, and like the reader above reused. */
+  private final ChunkAccumulator keys = ChunkAccumulator.forChunkLookup();
 
   /**
    * @param store the interval or evidence discriminator defined by {@link ValidTimeKey}
@@ -214,31 +214,17 @@ public final class HotOrderedStore implements OrderedStore {
     final byte[] to = new byte[from.length];
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(lower, 0, from, 0);
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(upper, -1, to, 0);
-    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), root, from, to)) {
+    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), keys, root, from, to)) {
       while (chunks.hasNext()) {
         chunks.load(false);
         final boolean verifyOnly = exclusiveEnd >= 0 && chunks.endpoint() == exclusiveEnd;
-        if (chunks.isCompact()) {
-          // The common shape: a run of at most 512 ascending chunk-local keys handed over in place.
-          final int count = chunks.compactCount();
-          if (count == 0) {
-            continue;
-          }
+        // Runs of ascending chunk-local keys, handed over in place.
+        for (int count = keys.nextRun(); count != 0; count = keys.nextRun()) {
           if (SCAN_DIAGNOSTICS) {
             countEmitted(count);
           }
-          out.acceptSorted(chunks.chunkBase(), chunks.compactKeys(), count, verifyOnly);
-          chunks.resetAccumulator();
-          continue;
+          out.acceptSorted(chunks.chunkBase(), keys.run(), count, verifyOnly);
         }
-        final NodeReferences refs = chunks.takeReferences();
-        if (refs == null) {
-          continue;
-        }
-        if (SCAN_DIAGNOSTICS) {
-          countEmitted(refs.cardinality());
-        }
-        out.accept(chunks.chunkBase(), refs, verifyOnly);
       }
     }
   }
@@ -259,22 +245,26 @@ public final class HotOrderedStore implements OrderedStore {
     if (SCAN_DIAGNOSTICS) {
       POSTING_LOOKUPS.increment();
     }
-    return readChunk(forkNode, endpoint, ref);
+    final ChunkAccumulator chunk = readChunk(forkNode, endpoint, ref);
+    return chunk.toNodeReferencesAndReset();
   }
 
-  private @Nullable NodeReferences readChunk(final long forkNode, final long endpoint, final long ref) {
+  /** The keys of one chunk, none if it does not exist, until the next read of this store. */
+  private ChunkAccumulator readChunk(final long forkNode, final long endpoint, final long ref) {
     final HOTIndexReader<ValidTimeKey> r = requireNonNull(reader);
     final byte[] key = new byte[ValidTimeKeySerializer.KEY_BYTES + HOTKeySerializer.CHUNK_IDX_BYTES];
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(new ValidTimeKey(store, forkNode, endpoint),
         (int) (ref >>> 16), key, 0);
     final var root = r.getRootReference();
+    keys.reset();
     if (root == null) {
-      return null;
+      return keys;
     }
-    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), root, key, key)) {
-      return chunks.hasNext()
-          ? chunks.next(true)
-          : null;
+    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), keys, root, key, key)) {
+      if (chunks.hasNext()) {
+        chunks.load(true);
+      }
+      return keys;
     }
   }
 
@@ -287,7 +277,7 @@ public final class HotOrderedStore implements OrderedStore {
       POSTING_LOOKUPS.increment();
     }
     return ValidTimeReadCache.mask(requireNonNull(reader), store, forkNode, endpoint, ref & ~0xFFFFL,
-        () -> readChunk(forkNode, endpoint, ref));
+        () -> PostingMask.ofChunk(readChunk(forkNode, endpoint, ref)));
   }
 
   public long cardinality(final long forkNode, final long endpoint) {
@@ -300,7 +290,9 @@ public final class HotOrderedStore implements OrderedStore {
 
   public boolean intersects(final long forkNode, final long endpoint, final HotOrderedStore other,
       final long otherForkNode, final long otherEndpoint) {
-    requireNonNull(other);
+    if (other == this) {
+      throw new IllegalArgumentException("a store reads one list at a time; intersect two stores");
+    }
     final HOTIndexReader<ValidTimeKey> r = requireNonNull(reader);
     if (SCAN_DIAGNOSTICS) {
       POSTING_LOOKUPS.increment();
@@ -314,14 +306,13 @@ public final class HotOrderedStore implements OrderedStore {
     final byte[] to = new byte[from.length];
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(key, 0, from, 0);
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(key, -1, to, 0);
-    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), root, from, to)) {
+    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), keys, root, from, to)) {
       while (chunks.hasNext()) {
-        final NodeReferences refs = chunks.next(true);
-        if (refs == null) {
-          continue;
+        chunks.load(true);
+        if (SCAN_DIAGNOSTICS) {
+          POSTING_LOOKUPS.increment();
         }
-        final NodeReferences otherRefs = other.chunk(otherForkNode, otherEndpoint, chunks.chunkBase());
-        if (otherRefs != null && Roaring64Bitmap.intersects(refs.getNodeKeys(), otherRefs.getNodeKeys())) {
+        if (keys.intersects(other.readChunk(otherForkNode, otherEndpoint, chunks.chunkBase()))) {
           return true;
         }
       }
@@ -344,12 +335,10 @@ public final class HotOrderedStore implements OrderedStore {
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(key, 0, from, 0);
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(key, -1, to, 0);
     long count = 0;
-    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), root, from, to)) {
+    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), keys, root, from, to)) {
       while (chunks.hasNext()) {
-        final NodeReferences refs = chunks.next(true);
-        if (refs != null) {
-          count += refs.cardinality();
-        }
+        chunks.load(true);
+        count += keys.size();
         if (stopAtFirst && count != 0) {
           break;
         }
@@ -368,11 +357,13 @@ public final class HotOrderedStore implements OrderedStore {
     private final HOTTrieReader trie;
     private final HOTRangeCursor cursor;
     private final byte[] composite;
-    private final ChunkAccumulator accumulator = ChunkAccumulator.forChunkLookup();
+    private final ChunkAccumulator accumulator;
     private long chunkBase;
 
-    private PostingChunkCursor(final HOTTrieReader trie, final PageReference root, final byte[] from, final byte[] to) {
+    private PostingChunkCursor(final HOTTrieReader trie, final ChunkAccumulator accumulator, final PageReference root,
+        final byte[] from, final byte[] to) {
       this.trie = trie;
+      this.accumulator = accumulator;
       composite = Arrays.copyOf(from, COMPOSITE_BYTES);
       // A point bound ending at the base excludes every suffix delta. Include the complete
       // suffix domain of the last chunk without admitting the next chunk or logical key.
@@ -399,34 +390,9 @@ public final class HotOrderedStore implements OrderedStore {
       return ValidTimeKeySerializer.getSignFlippedLong(composite, 1 + Long.BYTES);
     }
 
-    private @Nullable NodeReferences next(final boolean countPostingChunk) {
-      load(countPostingChunk);
-      return takeReferences();
-    }
-
-    /** Whether the loaded chunk is a compact ascending run readable through {@link #compactKeys()}. */
-    private boolean isCompact() {
-      return accumulator.isCompact();
-    }
-
-    private int compactCount() {
-      return accumulator.compactCount();
-    }
-
-    private long[] compactKeys() {
-      return accumulator.compactKeys();
-    }
-
-    private void resetAccumulator() {
-      accumulator.reset();
-    }
-
-    private @Nullable NodeReferences takeReferences() {
-      return accumulator.toNodeReferencesAndReset();
-    }
-
     /** Position at the next chunk and accumulate its base slot, deltas and side payload. */
     private void load(final boolean countPostingChunk) {
+      accumulator.reset();
       positionAtChunk();
       merge: for (int attempt = 0;; attempt++) {
         checkRetries(attempt);
@@ -550,36 +516,18 @@ public final class HotOrderedStore implements OrderedStore {
     final byte[] last = new byte[first.length];
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(from, 0, first, 0);
     ValidTimeKeySerializer.INSTANCE.serializeWithChunkIdx(to, -1, last, 0);
-    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), root, first, last)) {
+    try (final PostingChunkCursor chunks = new PostingChunkCursor(trie(r), keys, root, first, last)) {
       while (chunks.hasNext()) {
         chunks.load(false);
         final long chunkBase = chunks.chunkBase();
-        if (chunks.isCompact()) {
-          final int count = chunks.compactCount();
-          final long[] keys = chunks.compactKeys();
+        for (int count = keys.nextRun(); count != 0; count = keys.nextRun()) {
           if (SCAN_DIAGNOSTICS) {
             countEmitted(count);
           }
+          final long[] run = keys.run();
           for (int index = 0; index < count; index++) {
-            out.accept(chunkBase | keys[index]);
+            out.accept(chunkBase | run[index]);
           }
-          chunks.resetAccumulator();
-          continue;
-        }
-        final NodeReferences refs = chunks.takeReferences();
-        if (refs == null) {
-          continue;
-        }
-        final LongIterator iterator = refs.getNodeKeys().getLongIterator();
-        while (iterator.hasNext()) {
-          if (SCAN_DIAGNOSTICS) {
-            if (store == ValidTimeKey.STORE_LOWER || store == ValidTimeKey.STORE_UPPER) {
-              INTERVAL_REFS_EMITTED.increment();
-            } else {
-              POSTING_REFS_EMITTED.increment();
-            }
-          }
-          out.accept(chunkBase | iterator.next());
         }
       }
     }

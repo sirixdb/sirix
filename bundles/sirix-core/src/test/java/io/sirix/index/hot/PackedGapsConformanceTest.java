@@ -1,0 +1,308 @@
+package io.sirix.index.hot;
+
+import io.sirix.spec.Verifies;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.HexFormat;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-269: the bytes of a long posting list, its limits and its refusals. */
+@Verifies("FMT-269")
+final class PackedGapsConformanceTest {
+
+  private static final HexFormat HEX = HexFormat.of();
+
+  /** Three blocks: 0, 2, 4, 7 with gaps of 2 and 3; 1,000 alone; 2,000 and 65,535 with a gap of 63,535. */
+  private static final String PINNED = "01" + "0600" + "ffff" // tag, 7 ordinals, last
+      + "00000c00" + "e8031000" + "d0071300" // first ordinals and distances
+      + "03010204" // 3 gaps, width 1, least 2, bits 0 0 1
+      + "000000" // one ordinal
+      + "0100aff003"; // 1 gap, width 0, least 63,535
+
+  private static final char[] PINNED_KEYS = {0, 2, 4, 7, 1_000, 2_000, 65_535};
+
+  private static byte[] stored(final char... keys) {
+    final byte[] target = new byte[PackedGaps.bufferLength(keys.length)];
+    return Arrays.copyOf(target, PackedGaps.write(keys, 0, keys.length, target, 0));
+  }
+
+  private static char[] every(final int gap, final int count) {
+    final char[] keys = new char[count];
+    for (int i = 0; i < count; i++) {
+      keys[i] = (char) (i * gap);
+    }
+    return keys;
+  }
+
+  private static char[] read(final byte[] list) {
+    final char[] keys = new char[PackedGaps.count(list, 0)];
+    assertEquals(keys.length, PackedGaps.read(list, 0, list.length, keys, 0));
+    return keys;
+  }
+
+  @Test
+  @DisplayName("FMT-269: the pinned bytes of packed gaps, with blocks that this writer would not cut")
+  void readsThePinnedBytes() {
+    final byte[] list = HEX.parseHex(PINNED);
+    assertArrayEquals(PINNED_KEYS, read(list));
+    assertEquals(65_535, PackedGaps.last(list, 0));
+    int next = 0;
+    for (int key = 0; key < 1 << 16; key++) {
+      final boolean there = next < PINNED_KEYS.length && PINNED_KEYS[next] == key;
+      assertEquals(there, PackedGaps.contains(list, 0, list.length, key), "ordinal " + key);
+      if (there) {
+        next++;
+      }
+    }
+    PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]);
+    PackedGaps.requireDirectory(list, 0, list.length);
+  }
+
+  @Test
+  @DisplayName("FMT-269: the writer stores 65 ordinals with one gap in 12 bytes")
+  void writesThePinnedBytes() {
+    assertEquals("01" + "4000" + "c000" + "00000400" + "400003", HEX.formatHex(stored(every(3, 65))));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a second block begins after 128 ordinals")
+  void writerFillsBlocksOf128() {
+    assertEquals("01" + "8000" + "8000" + "00000800" + "80000b00" + "7f0001" + "000000",
+        HEX.formatHex(stored(every(1, 129))));
+  }
+
+  @Test
+  @DisplayName("FMT-269: the bitmap where packed gaps are longer")
+  void writesABitmap() {
+    // Gaps of 1 and 200 in turn cost a byte each; only all 65,536 gaps together pass the bitmap, so they are mixed.
+    final char[] keys = new char[40_000];
+    int key = 1;
+    for (int i = 0; i < keys.length; i++) {
+      keys[i] = (char) key;
+      key += i % 3 == 0
+          ? 2
+          : i % 128 == 64
+              ? 9
+              : 1;
+    }
+    final byte[] list = stored(keys);
+    assertEquals(PackedGaps.MAX_LENGTH, list.length);
+    assertEquals(PackedGaps.BITMAP_FORMAT, list[0]);
+    assertEquals("3f9c", HEX.formatHex(list, 1, 3));
+    for (final char present : keys) {
+      assertEquals(1, list[3 + present / 8] >>> present % 8 & 1);
+    }
+    assertArrayEquals(keys, read(list));
+    assertEquals(keys[keys.length - 1], PackedGaps.last(list, 0));
+  }
+
+  @ParameterizedTest(name = "FMT-269: {1} ordinals with a gap of {0}")
+  @CsvSource({"1, 65", "1, 1000", "1, 65536", "2, 32768", "15, 4369", "65535, 2", "1009, 65"})
+  void limitsAreStoredAndRead(final int gap, final int count) {
+    final char[] keys = every(gap, count);
+    final byte[] list = stored(keys);
+    assertTrue(list.length <= PackedGaps.MAX_LENGTH);
+    assertArrayEquals(keys, read(list));
+  }
+
+  /** Where a part of {@link #PINNED} is damaged, and the byte that is put there. */
+  @ParameterizedTest(name = "FMT-269: refuse byte {0} = {1}: {2}")
+  @CsvSource({"0, 3, an unknown tag", "0, 0, the tag of a plain posting", "1, 5, a count below the ordinals",
+      "1, 7, a count above the ordinals", "2, 1, a count far above the ordinals", "3, 254, another last ordinal",
+      "7, 0, no block", "7, 13, a distance that is no multiple of an entry", "7, 8, a directory that is too short",
+      "7, 16, a directory that is too long", "14, 3, a first ordinal below the block before", "11, 17, a distance behind the end of the block before",
+      "11, 15, a distance in front of the end of the block before", "17, 4, more gaps than the block has",
+      "18, 17, a width above 16", "18, -1, a negative width", "18, 16, a block behind the value",
+      "19, 0, a least gap of 0", "19, -128, a least gap that goes on into the bits", "23, 1, a least gap without a gap",
+      "21, 1, a gap that the block has no bytes for", "26, -80, an ordinal above 65,535",
+      "28, 4, a least gap above 65,535", "28, 0, a least gap that is not in its shortest form",
+      "28, -125, a least gap behind the value"})
+  void damagedFieldsAreRefused(final int at, final int value, final String what) {
+    final byte[] list = HEX.parseHex(PINNED);
+    list[at] = (byte) value;
+    assertRefused(list, what);
+  }
+
+  @Test
+  @DisplayName("FMT-269: a first ordinal is above the last one of the block before")
+  void blocksAscend() {
+    final byte[] list = HEX.parseHex(PINNED);
+    list[10] = 0;
+    list[9] = 8;
+    assertEquals(8, read(list)[4]);
+    list[9] = 7;
+    assertRefused(list, "the last ordinal of the block before");
+    list[9] = 6;
+    assertRefused(list, "an ordinal below it");
+  }
+
+  @Test
+  @DisplayName("FMT-269: a list longer than a bitmap is refused before a block is read")
+  void aListHasALargestLength() {
+    // 129 blocks of 32 gaps of two bytes each: every part of it agrees with the others.
+    final int blocks = 129;
+    final int blockBytes = 2 + 1 + 64;
+    final byte[] list = new byte[5 + blocks * (4 + blockBytes)];
+    final ByteBuffer fields = ByteBuffer.wrap(list).order(ByteOrder.LITTLE_ENDIAN);
+    fields.put(PackedGaps.GAPS_FORMAT).putShort((short) (blocks * 33 - 1)).putShort((short) (blocks * 33 - 1));
+    for (int block = 0; block < blocks; block++) {
+      fields.putShort((short) (block * 33)).putShort((short) (blocks * 4 + block * blockBytes));
+    }
+    for (int block = 0; block < blocks; block++) {
+      fields.put((byte) 32).put((byte) 16).put((byte) 1).position(fields.position() + 64);
+    }
+    assertEquals(0, fields.remaining());
+    assertRefused(list, "a list of " + list.length + " bytes");
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(list, 0, list.length, 0));
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(list, 0, list.length));
+  }
+
+  private static void assertRefused(final byte[] list, final String what) {
+    final var read = assertThrows(IllegalArgumentException.class,
+        () -> PackedGaps.read(list, 0, list.length, new char[1 << 16], 0), what);
+    assertTrue(read.getMessage().startsWith("Malformed list of packed gaps: "), read::getMessage);
+    assertThrows(IllegalArgumentException.class,
+        () -> PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]), what);
+  }
+
+  @Test
+  @DisplayName("FMT-269: a list that ends early and one with bytes behind it are refused")
+  void everyOtherLengthIsRefused() {
+    final byte[] list = HEX.parseHex(PINNED);
+    for (int length = 0; length < list.length; length++) {
+      final int cut = length;
+      assertThrows(IllegalArgumentException.class, () -> PackedGaps.read(list, 0, cut, new char[256], 0),
+          "length " + length);
+    }
+    assertRefused(Arrays.copyOf(list, list.length + 1), "a byte behind the last block");
+  }
+
+  @ParameterizedTest(name = "FMT-269: a bitmap of {0} bytes more is refused")
+  @ValueSource(ints = {-1, 1, -8_190})
+  void aBitmapHasOneLength(final int more) {
+    final byte[] list = new byte[PackedGaps.MAX_LENGTH + more];
+    list[0] = PackedGaps.BITMAP_FORMAT;
+    list[3] = 1;
+    assertRefused(list, "a bitmap of another length");
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(list, 0, list.length, 0));
+  }
+
+  @ParameterizedTest(name = "FMT-269: a bitmap of 65 bits that says {0}")
+  @ValueSource(ints = {64, 66, 1, 65_536})
+  void aBitmapHasAsManyBitsAsItSays(final int count) {
+    final byte[] list = new byte[PackedGaps.MAX_LENGTH];
+    list[0] = PackedGaps.BITMAP_FORMAT;
+    Arrays.fill(list, 100, 108, (byte) 0xFF);
+    list[8_194] = (byte) 0x80;
+    list[1] = 64;
+    assertEquals(65, PackedGaps.read(list, 0, list.length, new char[65], 0));
+    assertEquals(65_535, PackedGaps.last(list, 0));
+    list[1] = (byte) (count - 1);
+    list[2] = (byte) (count - 1 >>> 8);
+    assertRefused(list, "another number of bits");
+  }
+
+  @Test
+  @DisplayName("FMT-269: a test of one ordinal refuses a block that does not end in the value")
+  void aTestRefusesABlockBehindTheEnd() {
+    final byte[] width = HEX.parseHex(PINNED);
+    width[18] = 16;
+    width[17] = 100;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(width, 0, width.length, 5));
+    assertTrue(PackedGaps.contains(width, 0, width.length, 1_000), "another block is not read");
+    final byte[] distance = HEX.parseHex(PINNED);
+    distance[16] = 1;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(distance, 0, distance.length, 2_001));
+    final byte[] inDirectory = HEX.parseHex(PINNED);
+    inDirectory[15] = 4;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(inDirectory, 0, inDirectory.length, 2_001));
+    final byte[] shortList = HEX.parseHex(PINNED);
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(shortList, 0, 16, 5));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a directory that does not ascend is refused without reading a block")
+  void aDirectoryAscends() {
+    final byte[] first = HEX.parseHex(PINNED);
+    first[14] = 3; // 976, below the 1,000 of the block before
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(first, 0, first.length));
+    final byte[] distance = HEX.parseHex(PINNED);
+    distance[15] = 16;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(distance, 0, distance.length));
+    final byte[] behind = HEX.parseHex(PINNED);
+    behind[15] = (byte) (behind.length - 5);
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(behind, 0, behind.length));
+    final byte[] last = HEX.parseHex(PINNED);
+    last[4] = 1;
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(last, 0, last.length));
+    final byte[] bitmap = new byte[PackedGaps.MAX_LENGTH];
+    bitmap[0] = PackedGaps.BITMAP_FORMAT;
+    PackedGaps.requireDirectory(bitmap, 0, bitmap.length);
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(bitmap, 0, bitmap.length - 1));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a change copies the bytes of the blocks that it does not fall into")
+  void aChangeLeavesOtherBlocks() {
+    final char[] keys = every(7, 1_000);
+    final byte[] before = stored(keys);
+    final byte[] after = new byte[PackedGaps.BUFFER_LENGTH];
+    final int length = PackedGaps.change(before, 0, before.length, new char[] {3_000}, new boolean[] {false}, 1, after,
+        new char[PackedGaps.scratchLength(1)], 64);
+    final char[] expected = Arrays.copyOf(keys, 1_001);
+    expected[1_000] = 3_000;
+    Arrays.sort(expected);
+    assertArrayEquals(expected, read(Arrays.copyOf(after, length)));
+    final int changedBlock = 3_000 / 7 / 128;
+    assertEquals(before[7], after[7], "the same number of blocks");
+    for (int block = 0; block < 8; block++) {
+      final byte[] old = block(before, before.length, block);
+      final byte[] now = block(after, length, block);
+      assertEquals(block != changedBlock, Arrays.equals(old, now), "block " + block);
+    }
+  }
+
+  private static byte[] block(final byte[] list, final int length, final int block) {
+    final int blocks = (list[7] & 0xFF) / 4;
+    final int from = distance(list, block);
+    return Arrays.copyOfRange(list, 5 + from, block + 1 == blocks
+        ? length
+        : 5 + distance(list, block + 1));
+  }
+
+  private static int distance(final byte[] list, final int block) {
+    return list[7 + 4 * block] & 0xFF | (list[8 + 4 * block] & 0xFF) << 8;
+  }
+
+  @Test
+  @DisplayName("FMT-269: a change whose rest is short enough for a plain posting writes nothing")
+  void aShortRestIsLeftToTheCaller() {
+    final byte[] list = stored(every(3, 66));
+    final char[] scratch = new char[PackedGaps.scratchLength(2)];
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    final boolean[] removals = {true, true};
+    assertTrue(PackedGaps.change(list, 0, list.length, new char[] {0, 3}, removals, 1, target, scratch, 64) > 0);
+    assertEquals(-1, PackedGaps.change(list, 0, list.length, new char[] {0, 3}, removals, 2, target, scratch, 64));
+  }
+
+  @Test
+  @DisplayName("FMT-269: only 01 and 02 are long lists")
+  void tags() {
+    for (int tag = 0; tag < 256; tag++) {
+      assertEquals(tag == 1 || tag == 2, PackedGaps.isLong((byte) tag));
+    }
+    assertFalse(PackedGaps.isLong((byte) 0xFF));
+  }
+}

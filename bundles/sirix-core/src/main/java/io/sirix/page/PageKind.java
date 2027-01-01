@@ -48,6 +48,7 @@ import io.sirix.cache.CompactImagePool;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.io.IOStorage;
 import io.sirix.index.IndexType;
+import io.sirix.index.name.LiveNameKeys;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import io.sirix.io.HashAlgorithm;
 import io.sirix.io.bytepipe.ByteHandler;
@@ -99,11 +100,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import org.jspecify.annotations.Nullable;
 import java.util.Arrays;
 import java.util.BitSet;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -5500,19 +5499,13 @@ public enum PageKind {
 
           final NamePage namePage =
               new NamePage(delegate, maxNodeKeys, maxHotPageKeys, currentMaxLevelsOfIndirectPages);
-          // Approach B: per-dictionary live entry node-keys (Roaring) for O(live) reconstruction.
-          final int liveEntryNodeKeySize = readCount(source, Integer.BYTES, "live-key bitmaps");
+          // Per-dictionary live entry node-keys for O(live) reconstruction.
+          final int liveEntryNodeKeySize = readCount(source, Integer.BYTES, "live-key lists");
           for (int i = 0; i < liveEntryNodeKeySize; i++) {
-            final int sizeInBytes = readCount(source, Byte.BYTES, "live-key bitmap");
+            final int sizeInBytes = readCount(source, Byte.BYTES, "live-key list");
             final byte[] buf = new byte[sizeInBytes];
             source.read(buf, 0, sizeInBytes);
-            final Roaring64Bitmap bitmap = new Roaring64Bitmap();
-            try {
-              bitmap.deserialize(ByteBuffer.wrap(buf));
-            } catch (final IOException | RuntimeException e) {
-              throw new IllegalStateException("NamePage live-key bitmap deserialization failed", e);
-            }
-            namePage.putLiveEntryNodeKeys(i, bitmap);
+            namePage.putLiveEntryNodeKeys(i, LiveNameKeys.read(buf));
           }
           requireFullyConsumed(source);
           return namePage;
@@ -5551,20 +5544,13 @@ public enum PageKind {
         sink.writeByte((byte) namePage.getCurrentMaxLevelOfIndirectPages(i));
       }
 
-      // Approach B: per-dictionary live entry node-keys (Roaring) for O(live) reconstruction.
+      // Per-dictionary live entry node-keys for O(live) reconstruction.
       final int liveEntryNodeKeySize = namePage.getDictionaryOffsetCount();
       sink.writeInt(liveEntryNodeKeySize);
       for (int i = 0; i < liveEntryNodeKeySize; i++) {
-        final Roaring64Bitmap bitmap = namePage.getLiveEntryNodeKeysToSerialize(i);
-        final int sizeInBytes = (int) bitmap.serializedSizeInBytes();
-        final byte[] buf = new byte[sizeInBytes];
-        try {
-          bitmap.serialize(ByteBuffer.wrap(buf));
-        } catch (final IOException e) {
-          throw new IllegalStateException("NamePage live-key bitmap serialization failed", e);
-        }
-        sink.writeInt(sizeInBytes);
-        sink.write(buf);
+        final byte[] stored = namePage.getLiveEntryNodeKeysToSerialize(i).stored();
+        sink.writeInt(stored.length);
+        sink.write(stored);
       }
     }
   },

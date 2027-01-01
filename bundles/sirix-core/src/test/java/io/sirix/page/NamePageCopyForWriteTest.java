@@ -14,15 +14,13 @@ import io.sirix.page.delegates.ReferencesPage4;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
 import org.junit.jupiter.api.Test;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
+import io.sirix.index.name.LiveNameKeys;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -34,13 +32,12 @@ final class NamePageCopyForWriteTest {
   private static final int SECONDARY_INDEX_OFFSET = PageConstants.JSON_NAME_INDEX_OFFSET;
 
   @Test
-  void copyDetachesReferencesAllocatorMapsAndLiveKeyBitmaps() {
+  void copyDetachesReferencesAllocatorMapsAndLiveKeys() {
     final NamePage historical = historicalPage(2L);
     historical.incrementAndGetMaxHotPageKey(SECONDARY_INDEX_OFFSET);
     historical.incrementAndGetCurrentMaxLevelOfIndirectPages(DICTIONARY_OFFSET);
     historical.setOrCreateReference(SECONDARY_INDEX_OFFSET, new PageReference().setKey(41L));
-    final Roaring64Bitmap historicalLiveKeys = new Roaring64Bitmap();
-    historicalLiveKeys.add(1L);
+    final LiveNameKeys historicalLiveKeys = LiveNameKeys.of(new long[] {1L});
     historical.putLiveEntryNodeKeys(DICTIONARY_OFFSET, historicalLiveKeys);
 
     final NamePage copy = NamePage.copyForWrite(historical);
@@ -58,17 +55,17 @@ final class NamePageCopyForWriteTest {
     assertEquals(3L, copy.incrementAndGetMaxNodeKey(DICTIONARY_OFFSET));
     assertEquals(2L, historical.getMaxNodeKey(DICTIONARY_OFFSET));
 
-    final Roaring64Bitmap copiedLiveKeys = copy.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET);
-    copiedLiveKeys.add(3L);
-    assertTrue(copiedLiveKeys.contains(3L));
-    assertFalse(historical.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET).contains(3L));
+    assertEquals(historicalLiveKeys, copy.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET));
+    final LiveNameKeys copiedLiveKeys = LiveNameKeys.of(new long[] {1L, 3L});
+    copy.putLiveEntryNodeKeys(DICTIONARY_OFFSET, copiedLiveKeys);
+    assertEquals(copiedLiveKeys, copy.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET));
+    assertEquals(historicalLiveKeys, historical.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET));
   }
 
   @Test
   void copyNeverLoadsNamesOrTouchesItsSource() {
     final NamePage historical = historicalPage(2L);
-    final Roaring64Bitmap historicalLiveKeys = new Roaring64Bitmap();
-    historicalLiveKeys.add(1L);
+    final LiveNameKeys historicalLiveKeys = LiveNameKeys.of(new long[] {1L});
     historical.putLiveEntryNodeKeys(DICTIONARY_OFFSET, historicalLiveKeys);
     final StorageEngineReader reader = mock(StorageEngineReader.class);
 
@@ -77,7 +74,7 @@ final class NamePageCopyForWriteTest {
 
     verifyNoInteractions(reader);
     assertEquals(2L, historical.getMaxNodeKey(DICTIONARY_OFFSET));
-    assertTrue(historical.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET).contains(1L));
+    assertEquals(historicalLiveKeys, historical.getLiveEntryNodeKeysToSerialize(DICTIONARY_OFFSET));
     assertEquals(2L, copy.getMaxNodeKey(DICTIONARY_OFFSET));
   }
 
@@ -86,8 +83,7 @@ final class NamePageCopyForWriteTest {
     final String persistedName = "persisted-name";
     final int persistedKey = persistedName.hashCode();
     final NamePage historical = historicalPage(2L);
-    final Roaring64Bitmap historicalLiveKeys = new Roaring64Bitmap();
-    historicalLiveKeys.add(1L);
+    final LiveNameKeys historicalLiveKeys = LiveNameKeys.of(new long[] {1L});
     historical.putLiveEntryNodeKeys(DICTIONARY_OFFSET, historicalLiveKeys);
     final StorageEngineWriter writer = writerWithPersistedName(persistedName, persistedKey);
 

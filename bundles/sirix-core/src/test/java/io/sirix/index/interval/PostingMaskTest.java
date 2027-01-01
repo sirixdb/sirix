@@ -1,5 +1,9 @@
 package io.sirix.index.interval;
 
+import io.sirix.index.IndexType;
+import io.sirix.index.hot.NodeReferencesSerializer;
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkAccumulator;
+import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import org.junit.jupiter.api.Test;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
@@ -49,6 +53,30 @@ final class PostingMaskTest {
         actual[word] = mask.word(word);
       }
       assertArrayEquals(expected, actual);
+    }
+  }
+
+  /** FMT-269: a long list is read in several runs, and all of them go into the mask. */
+  @Test
+  void aLookedUpChunkOfSeveralRunsSetsAllItsBits() {
+    assertTrue(PostingMask.ofChunk(ChunkAccumulator.forChunkLookup()).isEmpty());
+    final long[] expected = new long[1024];
+    final long[] keys = new long[9_000];
+    for (int i = 0; i < keys.length; i++) {
+      keys[i] = 7L * i + 11;
+      expected[(int) (keys[i] >>> 6)] |= 1L << keys[i];
+    }
+    final ChunkAccumulator chunk = ChunkAccumulator.forChunkLookup();
+    final HOTLeafPage leaf = new HOTLeafPage(1L, 1, IndexType.VALIDTIME);
+    try {
+      assertTrue(leaf.put(new byte[] {1}, NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(keys))));
+      chunk.addChunk(leaf, leaf.valueRef(0), 0);
+    } finally {
+      leaf.close();
+    }
+    final PostingMask mask = PostingMask.ofChunk(chunk);
+    for (int word = 0; word < 1024; word++) {
+      assertEquals(expected[word], mask.word(word));
     }
   }
 

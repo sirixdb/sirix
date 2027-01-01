@@ -1,0 +1,227 @@
+# Packed gaps: a candidate form for long posting lists
+
+A candidate for the 1.0 format. It is **not decided**: the project owner decides on it. It is one commit of its own, so that it can be taken out again. What is stored is
+specified in [FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists) and [FMT-270](../spec/FMT-disk-format.md#fmt-270--keys-of-the-live-names);
+this document says what was compared, what was measured and what was rejected.
+
+- [What changes](#what-changes)
+- [The four forms](#the-four-forms)
+- [Bytes](#bytes)
+- [Reads](#reads)
+- [The writer](#the-writer)
+- [Time](#time)
+- [How it is checked](#how-it-is-checked)
+- [Choices and their price](#choices-and-their-price)
+
+## What changes
+
+An index keeps for each key the list of its node keys, cut into chunks of 65,536. A chunk of up to 64 node keys is stored as it was. A longer
+one was the serialized form of the Java class `Roaring64Bitmap`; now it is *packed gaps* (blocks of 128 distances, each in as few bits as the largest of the block
+needs, behind a directory with the first key and the place of each block), or a bitmap of 8,192 bytes where that is shorter. A name page keeps the
+keys of its live names in the same kind of blocks.
+
+What does not change: the keys of an index, the deltas that a writer appends to a long list and folds at the sixteenth, the side pages, the
+chunks, every other page.
+
+## The four forms
+
+| | Form | Who owns it | Documented |
+|---|---|---|---|
+| (a) | today: `ff` and `Roaring64Bitmap#serialize` of RoaringBitmap 1.6.14 | the library, internal | no |
+| (b1) | the portable 64-bit form | the library's authors | [RoaringFormatSpec](https://github.com/RoaringBitmap/RoaringFormatSpec) |
+| (b2) | the portable 32-bit form for each chunk, with runs | the same | the same |
+| (c) | packed gaps, the candidate | this project | FMT-269, FMT-270 |
+
+(a) cannot be frozen in good faith: no text describes it and a later version of the library may write other bytes. (b1) spends twelve bytes of each list on
+high bits that are always 0 in a chunk; it is (b2) with more bytes, so only (b2) was measured further.
+
+## Bytes
+
+Bytes of one list as it is stored, all chunks together. "Random" are keys drawn from 2^40: no chunk has more than 64 of them, so no long list exists and
+all forms are equal.
+
+| Keys | Gaps | Today | Portable 32 bit | Packed gaps |
+|---:|---|---:|---:|---:|
+| 65 | 1 | 189 | 15 | 12 |
+| 65 | 1 to 15 | 189 | 146 | 44 |
+| 65 | 1 to 1,000 | 189 | 146 | 92 |
+| 65 | random | 650 | 650 | 650 |
+| 100 | 1 | 259 | 15 | 12 |
+| 100 | 1 to 15 | 259 | 216 | 62 |
+| 100 | 1 to 1,000 | 259 | 216 | 136 |
+| 100 | random | 1,000 | 1,000 | 1,000 |
+| 1,000 | 1 | 2,059 | 15 | 61 |
+| 1,000 | 1 to 15 | 2,059 | 2,016 | 561 |
+| 1,000 | 1 to 1,000 | 2,472 | 2,128 | 1,363 |
+| 1,000 | random | 10,000 | 10,000 | 10,000 |
+| 10,000 | 1 | 8,251 | 15 | 558 |
+| 10,000 | 1 to 15 | 11,986 | 11,900 | 5,563 |
+| 10,000 | 1 to 1,000 | 24,762 | 21,494 | 13,944 |
+| 10,000 | random | 99,998 | 99,998 | 99,998 |
+| 100,000 | 1 | 16,502 | 30 | 5,484 |
+| 100,000 | 1 to 15 | 102,311 | 101,752 | 55,564 |
+| 100,000 | 1 to 1,000 | 245,318 | 212,466 | 136,701 |
+| 100,000 | random | 999,372 | 999,372 | 999,372 |
+
+Only for keys without any gap is the portable form shorter, because it stores a run as its two ends.
+
+
+**Whole stores.** The 71 databases of the format corpus take 10,315,729 bytes instead of 10,428,180 (−1.1 %); 69 are smaller, none is larger. Few lists there are long: 151 of 7,268.
+
+| Corpus | Today | Portable 64 bit | Portable 32 bit | Packed gaps |
+|---|---:|---:|---:|---:|
+| the 151 long lists | 103,473 | 98,792 | 96,980 | 16,630 |
+| the keys of live names | 29,012 | 16,410 | 11,394 | 2,744 |
+
+**Revisions.** Bytes that one commit writes which adds one key to one list, the mean of 48 commits after 60 others:
+
+| Keys, gaps | Sliding snapshot | Full | Incremental | Differential |
+|---|---:|---:|---:|---:|
+| 1,000, 1 to 15 | 575 → 437 | 592 → 454 | 567 → 429 | 568 → 430 |
+| 1,000, 1 to 1,000 | 688 → 668 | 1,116 → 1,091 | 717 → 699 | 719 → 701 |
+| 10,000, 1 to 15 | 821 → 645 | 897 → 720 | 819 → 643 | 820 → 644 |
+| 100,000, 1 to 15 | 844 → 645 | 1,574 → 976 | 852 → 653 | 1,022 → 723 |
+
+Most of such a commit is the pages above the list, which do not change. A list itself is written again only at every sixteenth change of a chunk.
+
+## Reads
+
+Counted with cachegrind in a compiled steady state: instructions, bytes allocated, misses of a first-level cache of 32 KiB. "Today → packed gaps"; the portable 32-bit form was
+measured where the library reads it as it is stored, without the engine around it.
+
+**One key** (packed gaps allocate nothing):
+
+| Keys, gaps | Instructions | Allocated today | Cache misses | Portable 32 bit, instructions |
+|---|---:|---:|---:|---:|
+| 65, 1 to 15 | 1,298 → 415 | 688 | 12 → 1.2 | 356 |
+| 65, 1 to 1,000 | 1,299 → 570 | 688 | 12 → 1.3 | 359 |
+| 1,000, 1 to 15 | 1,692 → 598 | 2,552 | 41 → 1.3 | 433 |
+| 1,000, 1 to 1,000 | 1,311 → 826 | 805 | 14 → 1.3 | 376 |
+| 10,000, 1 to 15 | 2,361 → 641 | 6,512 | 120 → 1.3 | 356 |
+| 10,000, 1 to 1,000 | 1,633 → 1,062 | 870 | 27 → 3.5 | 377 |
+| 100,000, 1 to 15 | 3,304 → 676 | 8,447 | 274 → 2.7 | 375 |
+| 100,000, 1 to 1,000 | 1,363 → 1,072 | 844 | 24 → 6.6 | |
+
+The test reads the directory and one block.
+
+**All keys, intersection and union** of two lists, as the indexes read them into one set:
+
+| Gaps 1 to 15 | Instructions | Allocated | Cache misses |
+|---|---:|---:|---:|
+| all of 65 | 7,938 → 2,453 | 1,672 → 552 | 27 → 11 |
+| all of 1,000 | 487,851 → 357,353 | 84,096 → 79,008 | 2,679 → 1,300 |
+| all of 10,000 | 5,740,071 → 4,604,091 | 809,288 → 783,392 | 17,703 → 14,203 |
+| all of 100,000 | 78.4 M → 68.07 M | 10.42 M → 10.20 M | 221,765 → 211,615 |
+| intersection, 65 | 55,731 → 44,538 | 14,288 → 12,048 | 225 → 192 |
+| intersection, 1,000 | 775,741 → 623,222 | 167,720 → 157,776 | 3,132 → 2,644 |
+| intersection, 10,000 | 10.26 M → 7.73 M | 1.62 M → 1.57 M | 40,092 → 28,452 |
+| union, 65 | 57,053 → 45,858 | 14,616 → 12,376 | 230 → 197 |
+| union, 1,000 | 806,839 → 642,441 | 171,576 → 161,816 | 3,281 → 2,692 |
+| union, 10,000 | 9.61 M → 7.74 M | 1.63 M → 1.57 M | 31,688 → 28,551 |
+
+This table is the work of the whole read, which spends most of it in building a set of 64-bit keys from either form. The portable form can be combined as it is stored, container by container, without that set. Measured so,
+chunk by chunk and without the engine, both forms are far below the table, and the portable one is ahead:
+
+| Two lists, gaps 1 to 15, chunk by chunk | Portable 32 bit: instructions, allocated | Packed gaps |
+|---|---:|---:|
+| intersection, 65 | 3,375, 896 | 5,768, 0 |
+| intersection, 1,000 | 32,589, 4,624 | 90,661, 0 |
+| union, 65 | 4,618, 1,176 | 6,131, 0 |
+| union, 1,000 | 57,114, 8,640 | 95,181, 0 |
+
+No index reads that way today, and none does with the candidate.
+
+**The valid-time index**, which reads chunk by chunk:
+
+| | Instructions | Allocated | Cache misses |
+|---|---:|---:|---:|
+| walk over 65 keys | 10,035 → 5,057 | 1,632 → 376 | 31.6 → 11.8 |
+| walk over 1,000 | 83,459 → 32,060 | 5,384 → 376 | 132 → 12.5 |
+| walk over 1,000, gaps to 1,000 | 113,555 → 54,731 | 11,464 → 376 | 192 → 12.6 |
+| walk over 100,000 | 10.61 M → 2,986,006 | 217,720 → 376 | 16,985 → 12,874 |
+| count of 65 | 3,896 → 2,518 | 1,320 → 248 | 26.7 → 9.7 |
+| count of 1,000 | 4,551 → 2,670 | 5,056 → 248 | 85 → 9.8 |
+| count of 100,000 | 85,506 → 45,958 | 213,184 → 248 | 5,331 → 1,111 |
+| a common key of two lists of 65 | 9,474 → 8,130 | 2,872 → 456 | 50.9 → 13.5 |
+| of two of 1,000 | 10,793 → 10,701 | 10,344 → 456 | 169 → 13.9 |
+| **of two of 1,000, gaps to 1,000** | **10,840 → 12,419** | 3,392 → 456 | 59.6 → 14.2 |
+| of two of 100,000 | 71,098 → 43,467 | 35,736 → 568 | 3,788 → 1,996 |
+
+The row in bold is the one read that takes more instructions than today. It misses the cache a quarter as often and allocates a seventh. Its time is given under [Time](#time).
+
+**Keys of the live names** (reading the list of one dictionary when it is opened): 20 names 2,724 → 1,407 instructions, 200 names 12,854 → 7,767, 2,000 names 112,456 → 71,344;
+allocated 816 → 144, 1,176 → 144, 4,776 → 144.
+
+## The writer
+
+A writer appends each change of a long list as a delta, as before, and packs the list again at the sixteenth.
+It then decodes only the block that a change falls into; the bytes of the others are copied. Where the new gap fits into the width of the block, the block is
+not decoded either: the numbers behind the change are shifted.
+
+| One key, mean over whole cycles of 16 | Instructions | Allocated | Cache misses |
+|---|---:|---:|---:|
+| add to 1,000, gaps 1 to 15 | 11,948 → 11,218 | 1,397 → 511 | 71 → 21.8 |
+| add to 1,000, gaps to 1,000 | 32,426 → 27,846 | 2,439 → 787 | 119 → 85.4 |
+| add to 100,000, gaps 1 to 15 | 64,674 → 60,356 | 4,945 → 780 | 814 → 681 |
+| remove from 1,000, gaps 1 to 15 | 11,621 → 11,021 | 1,048 → 511 | 63 → 21.8 |
+| remove from 1,000, gaps to 1,000 | 33,520 → 29,023 | 2,438 → 793 | 125 → 89.3 |
+| remove from 100,000, gaps 1 to 15 | 26,200 → 21,762 | 5,835 → 908 | 263 → 106 |
+
+What is allocated belongs to the pages that the writer changes; the change of the list itself allocates nothing.
+
+| A commit that changes 100 lists of 1,000 | Instructions | Allocated | Bytes written | Cache misses |
+|---|---:|---:|---:|---:|
+| add, gaps 1 to 15 | 18.24 M → 8.29 M | 1,378,788 → 435,142 | 21,246 → 8,929 | 225,389 → 87,280 |
+| add, gaps to 1,000 | 36.89 M → 36.71 M | 1,323,500 → 1,071,244 | 36,955 → 34,993 | 199,113 → 194,736 |
+| remove, gaps 1 to 15 | 83.28 M → 70.33 M | 891,029 → 437,996 | 16,325 → 8,517 | 1,150,296 → 921,814 |
+| remove, gaps to 1,000 | 165.40 M → 166.62 M | 839,785 → 677,321 | 87,200 → 57,193 | 2,140,155 → 2,143,708 |
+
+Writing the keys of 20, 200 and 2,000 live names takes 2,638, 36,568 and 603,890 instructions instead of 8,733, 103,463 and 1,338,385, and 200, 1,640 and 16,072
+bytes instead of 1,976, 16,400 and 165,416.
+
+## Time
+
+Nanoseconds on a shared machine with four cores, so only a check that no count misleads; the time is to be measured on a quiet one.
+
+| | Today | Packed gaps |
+|---|---:|---:|
+| add to 1,000, gaps 1 to 15 | 2,139 | 1,261 |
+| add to 1,000, gaps to 1,000 | 3,259 | 2,446 |
+| add to 100,000, gaps 1 to 15 | 6,518 | 6,160 |
+| remove from 1,000, gaps 1 to 15 | 1,426 | 1,290 |
+| remove from 1,000, gaps to 1,000 | 3,830 | 2,581 |
+| a common key of two lists of 1,000, gaps to 1,000 | 842 to 1,014 | 1,017 to 1,036 |
+| a commit that changes 100 lists of 1,000, gaps to 1,000, mean of 1,200 | 6.93 ms | 6.83 ms |
+
+## How it is checked
+
+- **Against a model.** Random chunks of every kind, whole, key by key, in runs, counted and intersected; random histories of additions, removals and returns to an
+  earlier state, compared with a set that knows nothing of the form, for the list alone and through the engine with reverts, for each versioning type and after the store
+  was opened again. After each change all blocks but the changed ones have the bytes they had.
+- **By a second reader.** [tools/format-reader](../tools/format-reader/README.md) has a decoder written from the text of FMT-269 and FMT-270 alone. It reads every long list and every list of live names of the
+  corpus, and gave the same keys as the engine for 1,000 random lists.
+- **Damaged bytes.** Every field of both forms is changed to values outside its limits, each length is cut, and random bytes are changed: the list is refused with the name of what
+  is wrong, or it is another list that is well formed. Such a list can only come from a writer, because the checksum of the page is compared before.
+- **Limits.**
+
+| Case | What is stored |
+|---|---|
+| gaps above 2^32 | cannot be in one list: the keys lie in different chunks. In the keys of live names the width goes up to 63 bits |
+| the greatest node key | the chunk is in the key of the slot; the list has its low 16 bits, 65,535 |
+| an empty list | no list: the slot gets the mark of a removal, as before |
+| 65 keys | the shortest long list: 12 to 92 bytes instead of 189. With 64 it becomes a plain posting again |
+| a full chunk | all gaps are 1: packed gaps with the width 0, 3,589 bytes |
+| half a chunk, at random | the bitmap, 8,195 bytes, the greatest length there is |
+| live names | no key: one byte; one key: two to ten; keys 0 and 2^63 − 1 together are tested |
+
+## Choices and their price
+
+| Choice taken | Other choice | Its price |
+|---|---|---|
+| A form of our own | portable 32 bit (b2) | about 80,000 bytes more for the long lists of the corpus: 54 to 59 % more than packed gaps for gaps up to 1,000, and 1.8 to 3.6 times as many for gaps up to 15. The test of one key would take 35 to 86 % of the instructions, and other tools could read a list once they know the page around it. Each change would rewrite the chunk, as today |
+| Blocks of 128, and a directory | blocks of 64 | 4 bytes of directory for 64 keys instead of 128, for half the work in the last step of a test. Readers take any size up to 256, so it can be changed later without a new format |
+| Packed gaps count twice where the place of a list is chosen | their own length | more lists in a page, so that a commit that changes one writes the others again. Measured: more bytes per commit than today. It can be changed later; readers do not depend on it |
+| A changed block keeps its width and its least gap while they fit | pack it anew each time | a few bytes less after removals, and more instructions than today for a removal |
+| A bitmap where packed gaps are longer | packed gaps only | half of the keys of a chunk at random would take about 10,000 bytes instead of 8,195 |
+| No form for runs | a third form with the two ends of each run | 15 bytes instead of 558 for 10,000 keys without any gap, as an array of equal values gives them; one more form to specify, to change in place and to test |
+| The same blocks for live names | the list of names left out, and found by trying each number | 2,744 bytes less in the corpus, and a walk over all numbers ever given to open a dictionary |

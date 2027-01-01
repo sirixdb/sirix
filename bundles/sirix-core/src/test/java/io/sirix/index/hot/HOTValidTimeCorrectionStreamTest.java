@@ -107,6 +107,8 @@ final class HOTValidTimeCorrectionStreamTest {
   /** One record is nine nodes apart from the next, as in an array of eight-field objects. */
   private static final long FIRST_RECORD_KEY = 2L;
   private static final long RECORD_KEY_STRIDE = 9L;
+  /** Odd, so that two nodes of a chunk keep two places. */
+  private static final long SPREAD = 40_503L;
 
   private static final IntervalDomain DOMAIN = new IntervalDomain();
 
@@ -142,7 +144,8 @@ final class HOTValidTimeCorrectionStreamTest {
   @MethodSource("deltaGeometries")
   void correctionStreamAcrossDeltaGeometries(final VersioningType versioningType, final int hotChunkBytes,
       final int foldBound) {
-    final boolean capturedGeometry = hotChunkBytes == 256 && foldBound == 64;
+    // The recorded load had 256 bytes. Packed gaps count twice, and its leaves split alike at 512.
+    final boolean capturedGeometry = hotChunkBytes == 512 && foldBound == 64;
     final long foldsBefore = HOTIndexWriter.postingDeltaFolds();
     final long delegatedBefore = AbstractHOTIndexWriter.BRANCH_SPINE_ORDER_DELEGATED.get();
     final long deltasBefore = HOTIndexWriter.postingDeltaWrites();
@@ -410,14 +413,22 @@ final class HOTValidTimeCorrectionStreamTest {
       return null;
     }
 
+    /**
+     * The posting of a span: its node, moved to another place in its chunk. Nodes nine apart make lists of equal gaps,
+     * which take so few bytes that no leaf splits as it did in the load.
+     */
+    private static long posting(final Segment segment) {
+      return segment.nodeKey & ~0xFFFFL | segment.nodeKey * SPREAD & 0xFFFFL;
+    }
+
     private static void register(final Registrations sink, final Segment segment) {
-      sink.add(key(ValidTimeKey.STORE_LOWER, segment), segment.nodeKey);
-      sink.add(key(ValidTimeKey.STORE_UPPER, segment), segment.nodeKey);
+      sink.add(key(ValidTimeKey.STORE_LOWER, segment), posting(segment));
+      sink.add(key(ValidTimeKey.STORE_UPPER, segment), posting(segment));
     }
 
     private static void unregister(final Registrations sink, final Segment segment) {
-      sink.remove(key(ValidTimeKey.STORE_LOWER, segment), segment.nodeKey);
-      sink.remove(key(ValidTimeKey.STORE_UPPER, segment), segment.nodeKey);
+      sink.remove(key(ValidTimeKey.STORE_LOWER, segment), posting(segment));
+      sink.remove(key(ValidTimeKey.STORE_UPPER, segment), posting(segment));
     }
 
     /** What the index has to hold once every publication is in: each interval's nodes, per store. */
@@ -426,9 +437,9 @@ final class HOTValidTimeCorrectionStreamTest {
       for (int record = 1; record <= records; record++) {
         for (final Segment segment : segments[record]) {
           postings.computeIfAbsent(key(ValidTimeKey.STORE_LOWER, segment), ignored -> new LongArrayList())
-                  .add(segment.nodeKey);
+                  .add(posting(segment));
           postings.computeIfAbsent(key(ValidTimeKey.STORE_UPPER, segment), ignored -> new LongArrayList())
-                  .add(segment.nodeKey);
+                  .add(posting(segment));
         }
       }
       return postings;

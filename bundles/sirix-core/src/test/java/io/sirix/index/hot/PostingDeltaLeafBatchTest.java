@@ -62,7 +62,7 @@ final class PostingDeltaLeafBatchTest {
       clearInvocations(fixture.storage);
       for (int i = 0; i < 10; i++) {
         fixture.writer.indexNodeKey(KEY, 1001);
-        fixture.writer.indexNodeKey(KEY, 2);
+        fixture.writer.indexNodeKey(KEY, 222);
         assertFalse(fixture.writer.remove(KEY, 65000));
       }
       verify(fixture.storage, never()).loadHOTPage(any(PageReference.class));
@@ -141,7 +141,8 @@ final class PostingDeltaLeafBatchTest {
       HOTKeySerializer.writeChunkIdxBE(composite, ValidTimeKeySerializer.KEY_BYTES, 0);
       final NodeReferences base = new NodeReferences();
       for (int i = 0; i < 400; i++) {
-        base.getNodeKeys().addLong(2L * i);
+        // Gaps that differ, so that the list is long enough for a side page.
+        base.getNodeKeys().addLong(160L * i + 2L * (i * 31 % 67));
       }
       final byte[] payload = NodeReferencesSerializer.serialize(base);
       assertTrue(payload.length >= PostingDeltas.HOT_CHUNK_BYTES);

@@ -49,7 +49,6 @@ import io.sirix.index.hot.PostingDeltas;
 import io.sirix.cache.FrameSlotAllocator;
 import io.sirix.cache.MemorySegmentAllocator;
 import io.sirix.index.IndexType;
-import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.node.interfaces.DataRecord;
 import io.sirix.page.interfaces.KeyValuePage;
 import io.sirix.settings.DiagnosticSettings;
@@ -3632,16 +3631,13 @@ public final class HOTLeafPage implements KeyValuePage<DataRecord>, CacheablePag
           ? value
           : Arrays.copyOf(value, valueLen);
     }
-    final NodeReferences existingRefs = NodeReferencesSerializer.deserializeChunk(existingValue);
-    final NodeReferences newRefs = NodeReferencesSerializer.deserializeChunk(value, 0, valueLen);
-    if (!newRefs.hasNodeKeys()) {
+    if (NodeReferencesSerializer.isTombstone(value, 0, valueLen)) {
       return new byte[] {(byte) 0xFE}; // TOMBSTONE_FORMAT
     }
-    final long existingCount = existingRefs.getNodeKeys().getLongCardinality();
-    NodeReferencesSerializer.merge(existingRefs, newRefs);
-    return existingRefs.getNodeKeys().getLongCardinality() == existingCount
+    final byte[] union = NodeReferencesSerializer.union(existingValue, value, valueLen);
+    return union == null
         ? POSTING_UNION_UNCHANGED
-        : NodeReferencesSerializer.serialize(existingRefs);
+        : union;
   }
 
   /**

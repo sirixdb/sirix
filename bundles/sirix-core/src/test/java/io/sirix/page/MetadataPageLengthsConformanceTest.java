@@ -120,18 +120,18 @@ final class MetadataPageLengthsConformanceTest {
     final int[] fields = namePageLengths(image);
     final int maxNodeKeys = fields[0];
     final int levels = fields[1];
-    final int bitmaps = fields[2];
-    final int firstBitmap = fields[3];
+    final int lists = fields[2];
+    final int firstList = fields[3];
 
     assertLengthRefused(PageKind.NAMEPAGE, image, maxNodeKeys, "maximum node keys");
     assertLengthRefused(PageKind.NAMEPAGE, image, levels, "levels of indirect pages");
-    assertLengthRefused(PageKind.NAMEPAGE, image, bitmaps, "live-key bitmaps");
-    assertLengthRefused(PageKind.NAMEPAGE, image, firstBitmap, "live-key bitmap");
+    assertLengthRefused(PageKind.NAMEPAGE, image, lists, "live-key lists");
+    assertLengthRefused(PageKind.NAMEPAGE, image, firstList, "live-key list");
   }
 
   /**
    * Where the length fields of a name page stand: maximum node keys, levels, number of live-key
-   * bitmaps and, from there on, the size of each bitmap.
+   * lists and, from there on, the size of each list.
    */
   private static int[] namePageLengths(final byte[] image) {
     final BytesIn<?> walk = input(image);
@@ -142,29 +142,17 @@ final class MetadataPageLengthsConformanceTest {
     walk.skip((long) walk.readInt() * (Integer.BYTES + Long.BYTES));
     final int levels = (int) walk.position();
     walk.skip(walk.readInt());
-    final int bitmaps = (int) walk.position();
+    final int lists = (int) walk.position();
     final int[] fields = new int[3 + walk.readInt()];
     fields[0] = maxNodeKeys;
     fields[1] = levels;
-    fields[2] = bitmaps;
+    fields[2] = lists;
     for (int i = 3; i < fields.length; i++) {
       fields[i] = (int) walk.position();
       walk.skip(walk.readInt());
     }
     assertEquals(0, walk.remaining());
     return fields;
-  }
-
-  /** The bytes of a live-key bitmap belong to the format of its library, which FMT-246 leaves out. */
-  private static boolean touchesABitmap(final int[] lengths, final byte[] image, final int offset) {
-    for (int i = 3; i < lengths.length; i++) {
-      final int begin = lengths[i] + Integer.BYTES;
-      final int end = begin + ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN).getInt(lengths[i]);
-      if (offset + Integer.BYTES > begin && offset < end) {
-        return true;
-      }
-    }
-    return false;
   }
 
   @Test
@@ -180,13 +168,7 @@ final class MetadataPageLengthsConformanceTest {
     for (final Page page : pages) {
       final PageKind kind = PageKind.getKind(page.getClass());
       final byte[] image = image(kind, page);
-      final int[] lengths = kind == PageKind.NAMEPAGE
-          ? namePageLengths(image)
-          : new int[0];
       for (int offset = 1; offset <= image.length - Integer.BYTES; offset++) {
-        if (touchesABitmap(lengths, image, offset)) {
-          continue;
-        }
         for (final int value : IMPOSSIBLE) {
           final byte[] changed = with(image, offset, value);
           try {

@@ -6,9 +6,12 @@ import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.StorageEngineWriter;
 import io.sirix.exception.UnsupportedStoreFeatureException;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.NodeReferencesSerializer;
+import io.sirix.index.name.LiveNameKeys;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.projection.RowGroupDescriptor;
+import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.io.IOStorage;
 import io.sirix.io.Superblock;
 import io.sirix.io.bytepipe.FFILz4Compressor;
@@ -42,10 +45,7 @@ import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
@@ -112,10 +112,11 @@ public final class GoldenFormatTest {
   private static final String GOLDEN_UBER_PAGE = "03000001000000";
   private static final String GOLDEN_REVISION_REFERENCES_NODE = "230003000000030000000700000004010000";
   private static final String GOLDEN_VARINTS = "0001fe01d804808080808040ffffffffffffffff7f0300959aef3a";
-  private static final String GOLDEN_ROARING64 =
-      "01020000000000000000020002000000000100040000000000000000000000000000000000040000"
-          + "00000001000000010000000000000001000000fe02000000010202000000010064000102010000000"
-          + "00002000000000000000000000001000000";
+  private static final String GOLDEN_LONG_POSTINGS =
+      "014100e80301000400410a02000000000000000000000000000000000000000000000000000000000000"
+          + "000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          + "00000000000000006503";
+  private static final String GOLDEN_LIVE_NAMES = "03012863000000000039ffffffff";
   private static final String GOLDEN_EMPTY_CAS_PAGE = "080000000000000000";
   private static final String GOLDEN_EMPTY_PATH_PAGE = "0a0000000000000000";
   private static final String GOLDEN_EMPTY_PROJECTION_PAGE = "100000000000000000";
@@ -198,17 +199,15 @@ public final class GoldenFormatTest {
   }
 
   @Test
-  public void roaring64SerializationIsPinned() throws IOException {
-    // Third-party format coupling: NamePage and node-reference sets embed Roaring64Bitmap's
-    // portable serialization. If the library ever changes its wire format, this fails.
-    final Roaring64Bitmap bitmap = new Roaring64Bitmap();
-    bitmap.addLong(1L);
-    bitmap.addLong(100L);
-    bitmap.addLong(1L << 40);
-    bitmap.runOptimize();
-    final ByteArrayOutputStream bos = new ByteArrayOutputStream();
-    bitmap.serialize(new DataOutputStream(bos));
-    assertGolden("roaring64", GOLDEN_ROARING64, hex(bos.toByteArray()));
+  public void longPostingListsArePinned() {
+    // FMT-269: 65 odd ordinals from 1 on and then 1,000, and FMT-270: the keys of the live names 1, 100 and 2^40.
+    final NodeReferences references = new NodeReferences();
+    for (long ordinal = 1; ordinal < 1 + 2 * 65; ordinal += 2) {
+      references.addNodeKey(ordinal);
+    }
+    references.addNodeKey(1_000);
+    assertGolden("long posting list", GOLDEN_LONG_POSTINGS, hex(NodeReferencesSerializer.serialize(references)));
+    assertGolden("live names", GOLDEN_LIVE_NAMES, hex(LiveNameKeys.of(new long[] {1, 100, 1L << 40}).stored()));
   }
 
   @Test

@@ -56,18 +56,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>
  * The stream is the load's captured valid-time registrations of the contracts resource, reduced by
  * delta debugging to the transactions and operations the failure needs, replayed at index level
- * with the load's own commit cadence — one transaction per event — because the shape needs it: the
- * same operations batched into one or a few hundred commits do not reach it, and neither do
- * prefixes of fewer than ≈63,000 of its one-event base inserts, although those touch another
- * subtree (a leaf reconstructed from sliding-snapshot fragments splits differently from one grown
- * in memory). Only the captured sliding-snapshot, 64-change-window case needs that cadence. The
+ * with a commit cadence close to the load's own, one transaction for every four events, because the
+ * shape needs it: the same operations batched into one or a few hundred commits do not reach it (a
+ * leaf reconstructed from sliding-snapshot fragments splits differently from one grown in memory).
+ * The load had one transaction per event, and its lists took more bytes; with the packed lists of
+ * FMT-269 its leaves split elsewhere at that cadence, and at four events they meet the same case.
+ * Only the captured sliding-snapshot, 64-change-window case needs that cadence. The
  * other versionings and the production fold policy replay every operation in batches, stopping at
  * the same validation checkpoints. All cases validate invariants and exact postings live and after
  * a cold reopen. The reach assertion comes last so that a broken writer is reported as the defect
  * it is.
  */
 @Tag("heavy")
-@DisplayName("HOT branch spine-order guard (per-operation t100k stream)")
+@DisplayName("HOT branch spine-order guard (t100k stream in small transactions)")
 final class HOTBranchSpineOrderTest {
 
   private static final String RESOURCE = "branch-spine-order";
@@ -97,7 +98,7 @@ final class HOTBranchSpineOrderTest {
 
     // The recorded guard-triggering layout used a 64-change window.
     replay(versioningType, 256, 64, versioningType == VersioningType.SLIDING_SNAPSHOT
-        ? 1
+        ? 4
         : EVENTS_PER_BATCH);
 
     // Last, so that a broken writer is reported as the defect it is and not as a stream that no longer

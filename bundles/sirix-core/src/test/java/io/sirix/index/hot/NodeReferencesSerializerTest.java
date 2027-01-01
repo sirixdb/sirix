@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
  * Tests for {@link NodeReferencesSerializer}.
  * 
  * <p>
- * Verifies packed format for small sets and Roaring format for large sets.
+ * Verifies packed format for small sets and packed gaps for large sets.
  * </p>
  */
 class NodeReferencesSerializerTest {
@@ -98,15 +98,15 @@ class NodeReferencesSerializerTest {
   }
 
   @Test
-  void testRoaringFormatForLargeSets() {
-    // Over 64 entries should use Roaring format
+  void longListForLargeSets() {
+    // Over 64 entries are a long list
     NodeReferences refs = new NodeReferences();
     for (int i = 0; i < 100; i++) {
       refs.addNodeKey(i);
     }
 
     byte[] bytes = NodeReferencesSerializer.serialize(refs);
-    assertEquals((byte) 0xFF, bytes[0]); // Roaring format marker
+    assertEquals(PackedGaps.GAPS_FORMAT, bytes[0]);
 
     NodeReferences result = NodeReferencesSerializer.deserialize(bytes);
     assertEquals(100, result.getNodeKeys().getLongCardinality());
@@ -183,13 +183,13 @@ class NodeReferencesSerializerTest {
     byte[] bytes64 = NodeReferencesSerializer.serialize(refs64);
     assertEquals(0x00, bytes64[0]); // Packed format
 
-    // 65 entries should use Roaring format
+    // 65 entries are a long list
     NodeReferences refs65 = new NodeReferences();
     for (int i = 0; i < 65; i++) {
       refs65.addNodeKey(i);
     }
     byte[] bytes65 = NodeReferencesSerializer.serialize(refs65);
-    assertEquals((byte) 0xFF, bytes65[0]); // Roaring format
+    assertEquals(PackedGaps.GAPS_FORMAT, bytes65[0]);
   }
 
   // ==================== packed-payload fixtures ====================
@@ -206,16 +206,17 @@ class NodeReferencesSerializerTest {
     return packedOf(key); // a one-entry set serializes to [0x00][0x01][key:8]
   }
 
-  private static byte[] roaringChunk(final boolean includeOutOfRangeValue) {
+  /** 65 ordinals up to 65,535; with the flag each is one more, so that the last one leaves the chunk. */
+  private static byte[] longChunk(final boolean includeOutOfRangeValue) {
     final NodeReferences references = new NodeReferences();
-    for (long bit16 = 0; bit16 <= 64; bit16++) {
+    for (long bit16 = 65_471; bit16 <= 65_535; bit16++) {
       references.addNodeKey(bit16);
     }
-    if (includeOutOfRangeValue) {
-      references.addNodeKey(1L << 16);
-    }
     final byte[] payload = NodeReferencesSerializer.serialize(references);
-    assertEquals((byte) 0xFF, payload[0]);
+    assertEquals(PackedGaps.GAPS_FORMAT, payload[0]);
+    if (includeOutOfRangeValue) {
+      payload[5]++; // the first ordinal of the only block
+    }
     return payload;
   }
 
@@ -270,7 +271,7 @@ class NodeReferencesSerializerTest {
   }
 
   @Test
-  void packedSingleBitMerge_bailsWhenBucketWouldOverflowToRoaring() {
+  void packedSingleBitMerge_bailsWhenBucketWouldOverflowToALongList() {
     final long[] keys = new long[64];
     for (int i = 0; i < 64; i++) {
       keys[i] = i;
@@ -282,13 +283,13 @@ class NodeReferencesSerializerTest {
   }
 
   @Test
-  void packedSingleBitMerge_bailsOnRoaringExisting() {
+  void packedSingleBitMerge_bailsOnALongListExisting() {
     final long[] keys = new long[65];
     for (int i = 0; i < 65; i++) {
       keys[i] = i;
     }
-    final byte[] existing = packedOf(keys); // 65 entries -> Roaring format
-    assertEquals((byte) 0xFF, existing[0]);
+    final byte[] existing = packedOf(keys); // 65 entries -> a long list
+    assertEquals(PackedGaps.GAPS_FORMAT, existing[0]);
     final byte[] nv = singleBit(1000L);
     assertNull(mergeFromSlot(existing, nv, 0, nv.length));
   }
@@ -459,16 +460,16 @@ class NodeReferencesSerializerTest {
 
   @Test
   void packedSingleBitMerge_fromSlot_rejectsNonQualifyingShapes() {
-    // Roaring-format existing payload: > PACKED_THRESHOLD entries.
+    // A long list as existing payload: > PACKED_THRESHOLD entries.
     final NodeReferences big = new NodeReferences();
     for (int i = 0; i < 100; i++) {
       big.addNodeKey(i);
     }
     final byte[] nv = singleBit(7L);
-    final HOTLeafPage roaringLeaf = leafWithValue(NodeReferencesSerializer.serialize(big));
+    final HOTLeafPage longLeaf = leafWithValue(NodeReferencesSerializer.serialize(big));
     assertNull(
-        NodeReferencesSerializer.mergePackedSingleBitFromSlot(roaringLeaf, roaringLeaf.valueRef(0), nv, 0, nv.length));
-    roaringLeaf.close();
+        NodeReferencesSerializer.mergePackedSingleBitFromSlot(longLeaf, longLeaf.valueRef(0), nv, 0, nv.length));
+    longLeaf.close();
 
     // Multi-entry new payload does not qualify as a single-bit merge.
     final byte[] twoKeys = packedOf(1L, 2L);
@@ -544,12 +545,12 @@ class NodeReferencesSerializerTest {
     for (int i = 0; i < 65; i++) {
       refs.addNodeKey(i);
     }
-    final HOTLeafPage roaring = leafWithValue(NodeReferencesSerializer.serialize(refs));
+    final HOTLeafPage longList = leafWithValue(NodeReferencesSerializer.serialize(refs));
     try {
       assertEquals(NodeReferencesSerializer.PACKED_REMOVE_NOT_APPLICABLE,
-          NodeReferencesSerializer.removePackedSingleBitFromSlot(roaring, roaring.valueRef(0), 7L, new byte[1], 0));
+          NodeReferencesSerializer.removePackedSingleBitFromSlot(longList, longList.valueRef(0), 7L, new byte[1], 0));
     } finally {
-      roaring.close();
+      longList.close();
     }
   }
 
@@ -640,35 +641,35 @@ class NodeReferencesSerializerTest {
   }
 
   @Test
-  void chunkDeserializerRejectsPackedAndRoaringValuesOutsideUnsigned16BitDomain() {
+  void chunkDeserializerRejectsPackedAndLongListValuesOutsideUnsigned16BitDomain() {
     assertThrows(IllegalArgumentException.class, () -> NodeReferencesSerializer.deserializeChunk(new byte[0]));
     assertTrue(NodeReferencesSerializer.deserializeChunk(singleBit(0xFFFFL)).contains(0xFFFFL));
     assertThrows(IllegalArgumentException.class, () -> NodeReferencesSerializer.deserializeChunk(singleBit(1L << 16)));
-    assertThrows(IllegalArgumentException.class, () -> NodeReferencesSerializer.deserializeChunk(roaringChunk(true)));
+    assertThrows(IllegalArgumentException.class, () -> NodeReferencesSerializer.deserializeChunk(longChunk(true)));
   }
 
   @Test
   void coldBitmapMergeFallbacksRejectOutOfRangeValuesWithoutMutatingTheLeaf() {
-    final byte[] malformedRoaring = roaringChunk(true);
-    final byte[] validRoaring = roaringChunk(false);
+    final byte[] malformedLong = longChunk(true);
+    final byte[] validLong = longChunk(false);
     final byte[] incoming = singleBit(7L);
-    final HOTLeafPage malformedExisting = leafWithValue(malformedRoaring);
-    final HOTLeafPage validExisting = leafWithValue(validRoaring);
+    final HOTLeafPage malformedExisting = leafWithValue(malformedLong);
+    final HOTLeafPage validExisting = leafWithValue(validLong);
     try {
       assertThrows(IllegalArgumentException.class,
           () -> malformedExisting.mergeWithNodeRefs("k".getBytes(StandardCharsets.UTF_8), 1, incoming,
               incoming.length));
-      assertArrayEquals(malformedRoaring, malformedExisting.getValue(0));
+      assertArrayEquals(malformedLong, malformedExisting.getValue(0));
 
       assertThrows(IllegalArgumentException.class,
-          () -> validExisting.mergeWithNodeRefs("k".getBytes(StandardCharsets.UTF_8), 1, malformedRoaring,
-              malformedRoaring.length));
-      assertArrayEquals(validRoaring, validExisting.getValue(0));
+          () -> validExisting.mergeWithNodeRefs("k".getBytes(StandardCharsets.UTF_8), 1, malformedLong,
+              malformedLong.length));
+      assertArrayEquals(validLong, validExisting.getValue(0));
 
       assertThrows(IllegalArgumentException.class,
-          () -> HOTIncrementalInsert.mergeIndexValues(malformedRoaring, incoming));
+          () -> HOTIncrementalInsert.mergeIndexValues(malformedLong, incoming));
       assertThrows(IllegalArgumentException.class,
-          () -> HOTIncrementalInsert.mergeIndexValues(validRoaring, malformedRoaring));
+          () -> HOTIncrementalInsert.mergeIndexValues(validLong, malformedLong));
     } finally {
       malformedExisting.close();
       validExisting.close();
@@ -723,7 +724,7 @@ class NodeReferencesSerializerTest {
     // 65,536 to bit zero and manufacture a false posting.
     assertAccumulatorRejects(packedOf(1L << 16));
 
-    assertAccumulatorRejects(roaringChunk(true));
+    assertAccumulatorRejects(longChunk(true));
   }
 
   @Test
@@ -741,7 +742,7 @@ class NodeReferencesSerializerTest {
   void rangeMergeRejectsChunkValuesOutsideTheUnsigned16BitDomain() {
     assertRangeMergeRejects(packedOf(1L << 16));
 
-    assertRangeMergeRejects(roaringChunk(true));
+    assertRangeMergeRejects(longChunk(true));
   }
 
   @Test
@@ -764,7 +765,7 @@ class NodeReferencesSerializerTest {
   }
 
   @Test
-  void decodedRoaringChunkOwnershipSurvivesExpansionAndAccumulatorReuse() {
+  void decodedLongChunkOwnershipSurvivesExpansionAndAccumulatorReuse() {
     final NodeReferences source = new NodeReferences();
     for (int i = 0; i < 700; i++) {
       source.addNodeKey(i * 3L);

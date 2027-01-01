@@ -148,7 +148,7 @@ final class HOTSharedMutationRouteTest {
             "primitive writer remove must enter the shared operation-coded route");
         assertPosting(pathWriter.get(PATH_KEY, SearchMode.EQUAL), 11L, (2L << 16) + 3L);
 
-        // 65 entries use Roaring while 64 use the packed representation. The replacement grows even
+        // 65 entries use packed gaps while 64 use the packed representation. The replacement grows even
         // though a bit was removed; this used to ignore updateValue(false) and report a delete that
         // never happened. Both public writers must take the shared growth-safe replacement arm.
         assertTrue(nameWriter.remove(GROWTH_NAME_KEY, 1_000L));
@@ -267,13 +267,13 @@ final class HOTSharedMutationRouteTest {
     assertMalformedPostingPoisonsTransaction(
         NodeReferencesSerializer.serialize(NodeReferences.ofSortedArray(new long[] {1L << 16})), "out-of-range-packed");
 
-    final NodeReferences outOfRangeRoaring = new NodeReferences();
+    final NodeReferences longList = new NodeReferences();
     for (long bit16 = 0; bit16 <= 64; bit16++) {
-      outOfRangeRoaring.addNodeKey(bit16);
+      longList.addNodeKey(bit16);
     }
-    outOfRangeRoaring.addNodeKey(1L << 16);
-    assertMalformedPostingPoisonsTransaction(NodeReferencesSerializer.serialize(outOfRangeRoaring),
-        "out-of-range-roaring");
+    final byte[] wrongLast = NodeReferencesSerializer.serialize(longList);
+    wrongLast[3]++;
+    assertMalformedPostingPoisonsTransaction(wrongLast, "long-list-with-another-last-ordinal");
   }
 
   private void assertMalformedPostingPoisonsTransaction(final byte[] malformedPayload, final String caseName)

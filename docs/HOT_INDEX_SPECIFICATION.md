@@ -247,7 +247,8 @@ nodeKey      = ((chunkIdx & 0xFFFFFFFF) << 16) | bit16
 
 Inline payload encodings are owned by
 [`NodeReferencesSerializer`](../bundles/sirix-core/src/main/java/io/sirix/index/hot/NodeReferencesSerializer.java)
-and its validation methods. Referenced bases must be resolved before decoding; a marker is not an inline bitmap.
+and its validation methods; the form of a chunk of more than 64 postings by
+[`PackedGaps`](../bundles/sirix-core/src/main/java/io/sirix/index/hot/PackedGaps.java). Referenced bases must be resolved before decoding; a marker is not an inline list.
 A reader accumulates base postings in a sorted `long[]` up to `COMPACT_LIMIT = 512`, spilling on
 capacity or a non-ascending base append. Chronological deltas use bounded sorted insertion and
 removal, so out-of-order delta additions alone need not allocate a bitmap
@@ -2087,8 +2088,8 @@ side reference.
 
 1. read-only guarded descent first; if the key or bit is absent return false **without copy-on-write**
    (`#removePostingBit`, `#preparePostingBitRemovalUnderGuard`);
-2. compute the new chunk: packed payloads in place in scratch, Roaring payloads by
-   deserialize-remove-serialize (`#preparePostingBitRemoval`);
+2. compute the new chunk: plain payloads in place in scratch, a long list
+   ([FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists)) by recoding the block that holds the bit (`#preparePostingBitRemoval`);
 3. copy-on-write descent; an empty chunk becomes a tombstone (`deleteAt`); otherwise update in place,
    or append a larger value, or tombstone and re-insert the payload (`#removePostingBit` ("final HOTLeafPage writableLeaf = navResult.leaf();"));
 4. any failure makes the transaction rollback-only.
@@ -2106,7 +2107,9 @@ insert-driven consolidation of §4.5.1.
    (`#buildR`, `#msdb`, zero-padding bit semantics).
 3. **Phase 2** `bulk(r)` (`#BulkContext.bulk`): if the group has ≤ 512 entries and
    `Σ(4 + keyLen + valueLen) ≤ 64 KiB`, emit a leaf (`#BulkContext.fitsLeafPage`, `#BulkContext.tryBuildLeaf`); a single entry that does not fit
-   throws; otherwise `buildIndirect`.
+   throws. Long posting lists ([FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists)) count twice, up to the size of a
+   bitmap, in a second sum with the same limit (`#BulkContext.longListsFitLeafPage`): a commit that changes one posting
+   writes the whole leaf, so a leaf gives at most half its bytes to packed gaps; otherwise `buildIndirect`.
 4. `buildIndirect` (`#BulkContext.buildIndirect`): start the frontier with the root's two children; repeatedly expand
    the **largest** expandable frontier node (one whose group does not fit a leaf) until 32 children
    or nothing is expandable; D = union of the expanded BiNodes' bits; sparse partial keys from the
@@ -2123,7 +2126,7 @@ node and all built pages are resident until the splice (`docs/HOT_BULK_BUILD.md#
   `HOTLongBulkIndexLoader` for PATH): `add` serializes `key ‖ chunkIdx` into 1 MiB blocks with index
   arrays doubling from 1024 (`hot/AbstractHOTBulkIndexLoader.java#BLOCK_BYTES`, `#INITIAL_ENTRIES`); `flush` sorts a permutation
   by (key, nodeKey) with `IntArrays.parallelQuickSort`, groups equal keys, deduplicates, writes each run
-  with `serializeAscendingRun` (byte-identical to `serialize`, `hot/NodeReferencesSerializer.java#serializeAscendingRun`)
+  with `serializeChunk` (byte-identical to `serialize`, `hot/NodeReferencesSerializer.java#serializeChunk`)
   and calls `spliceBulkBuiltRoot` (`hot/AbstractHOTBulkIndexLoader.java#flush`, `#compareKeys`, `#toEntry` of the loader). Memory ≈ n × (key bytes + 20); not streaming (the loader's class Javadoc, "A bulk load is not streaming").
 - `HOTBulkSlotLoader` (projection, last writer wins): `tryAdd` returns false at the entry or arena cap
   or for a payload > 65 535 bytes (`hot/HOTBulkSlotLoader.java#MAX_PAYLOAD_BYTES`, `#tryAdd`); the projection storage

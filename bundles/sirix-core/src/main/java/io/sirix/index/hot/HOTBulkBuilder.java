@@ -272,6 +272,7 @@ public final class HOTBulkBuilder {
     private int leafCount;
     private int indirectCount;
     private final LongSupplier indirectPageKeyAllocator;
+    private final boolean storesPostings;
 
     BulkContext(final byte[][] keys, final byte[][] values, final int revision, final IndexType indexType,
         final LongSupplier pageKeyAllocator) {
@@ -280,6 +281,10 @@ public final class HOTBulkBuilder {
       this.revision = revision;
       this.indexType = indexType;
       this.pageKeyAllocator = pageKeyAllocator;
+      storesPostings = switch (indexType) {
+        case PATH, CAS, NAME, VALIDTIME -> true;
+        default -> false;
+      };
       indirectPageKeyAllocator = () -> {
         final long pageKey = pageKeyAllocator.getAsLong();
         indirectCount++;
@@ -297,7 +302,7 @@ public final class HOTBulkBuilder {
       // Try to cut a leaf here. A single-entry RLeaf must fit (a key set is materializable);
       // a larger group is attempted speculatively and, on overflow, recursed (it is an
       // RBranch because size > 1).
-      if (size <= MAX_LEAF_ENTRIES) {
+      if (size <= MAX_LEAF_ENTRIES && (size == 1 || longListsFitLeafPage(r.lo(), r.hi()))) {
         final HOTLeafPage leaf = tryBuildLeaf(r.lo(), r.hi());
         if (leaf != null) {
           return leaf;
@@ -337,6 +342,28 @@ public final class HOTBulkBuilder {
         bytes += 4 + keys[i].length + values[i].length;
         if (bytes > HOTLeafPage.DEFAULT_SIZE) {
           return false;
+        }
+      }
+      return longListsFitLeafPage(lo, hi);
+    }
+
+    /**
+     * Whether the long posting lists of {@code keys[lo..hi]} may share a leaf page (FMT-269). A commit that changes
+     * one posting writes the whole leaf, so a leaf filled by {@link PackedGaps#weight} holds no more lists than their
+     * keys in two bytes each would leave room for.
+     */
+    private boolean longListsFitLeafPage(final int lo, final int hi) {
+      if (!storesPostings) {
+        return true;
+      }
+      int bytes = 0;
+      for (int i = lo; i <= hi; i++) {
+        final byte[] value = values[i];
+        if (value.length > 0 && PackedGaps.isLong(value[0])) {
+          bytes += PackedGaps.weight(value, value.length);
+          if (bytes > HOTLeafPage.DEFAULT_SIZE) {
+            return false;
+          }
         }
       }
       return true;

@@ -2,6 +2,10 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [FMT-269](FMT-disk-format.md#fmt-269--long-posting-lists) and
+  [FMT-270](FMT-disk-format.md#fmt-270--keys-of-the-live-names), a candidate that the project owner decides on: a posting list of more
+  than 64 node keys and the keys of the live names of a dictionary are stored as packed gaps, no longer in the
+  internal form of a library. FMT-235 and FMT-246 name them. The design is in [PACKED_GAPS.md](../docs/PACKED_GAPS.md).
 - Amend CONF-102: `hashFunction` is the exact text `XX3`, and every other one is refused by name.
 - Amend [FMT-253](FMT-disk-format.md#fmt-253--slot-directory-templates-and-heap): a template number that the page does not
   have, offsets of a template out of order and the bit of a left out hash on a kind without one are refused.

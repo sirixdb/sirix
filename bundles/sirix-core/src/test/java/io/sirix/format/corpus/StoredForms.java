@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.index.IndexType;
+import io.sirix.index.hot.PackedGaps;
 import io.sirix.index.hot.PostingDeltas;
 import io.sirix.index.hot.page.HOTIndirectPage;
 import io.sirix.index.hot.page.HOTLeafPage;
@@ -858,7 +859,9 @@ final class StoredForms {
   }
 
   private void posting(final byte[] value) {
-    add(declared.named("NodeReferencesSerializer.", value[0]));
+    add(declared.named(PackedGaps.isLong(value[0])
+        ? "PackedGaps."
+        : "NodeReferencesSerializer.", value[0]));
   }
 
   /** The self-describing blocks of an index: each begins with a magic number of its own. */

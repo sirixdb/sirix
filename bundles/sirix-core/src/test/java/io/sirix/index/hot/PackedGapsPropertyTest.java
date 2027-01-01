@@ -1,0 +1,358 @@
+package io.sirix.index.hot;
+
+import io.sirix.spec.Verifies;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Combinators;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Label;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import net.jqwik.api.constraints.IntRange;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Random;
+import java.util.stream.IntStream;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** FMT-269 against a bit set that knows nothing of the stored form. */
+@Verifies("FMT-269")
+final class PackedGapsPropertyTest {
+
+  private static final int ORDINALS = 1 << 16;
+  private static final int SHORTEST = 64;
+
+  /** How a list is made: runs of ordinals, each with gaps up to its own limit. */
+  private record Shape(long seed, int ordinals, int greatestGap, int longJumps) {
+    BitSet keys() {
+      final Random random = new Random(seed);
+      final BitSet keys = new BitSet(ORDINALS);
+      int key = random.nextInt(Math.min(ORDINALS, greatestGap + 1));
+      for (int i = 0; i < ordinals && key < ORDINALS; i++) {
+        keys.set(key);
+        key += 1 + random.nextInt(greatestGap);
+        if (longJumps > 0 && random.nextInt(longJumps) == 0) {
+          key += random.nextInt(20_000);
+        }
+      }
+      return keys;
+    }
+  }
+
+  @Provide
+  Arbitrary<Shape> shapes() {
+    return Combinators.combine(Arbitraries.longs(), Arbitraries.of(65, 66, 128, 129, 256, 257, 1_000, 10_000, ORDINALS),
+        Arbitraries.of(1, 2, 3, 15, 40, 1_000), Arbitraries.of(0, 3, 200, 5_000)).as(Shape::new);
+  }
+
+  private static byte[] stored(final BitSet keys) {
+    final char[] ordinals = new char[keys.cardinality()];
+    int next = 0;
+    for (int key = keys.nextSetBit(0); key >= 0; key = keys.nextSetBit(key + 1)) {
+      ordinals[next++] = (char) key;
+    }
+    final byte[] target = new byte[PackedGaps.bufferLength(next) + 3];
+    Arrays.fill(target, (byte) 0x5A);
+    final int length = PackedGaps.write(ordinals, 0, next, target, 3);
+    return Arrays.copyOfRange(target, 3, 3 + length);
+  }
+
+  private static BitSet read(final byte[] list, final int length) {
+    final char[] keys = new char[PackedGaps.count(list, 0)];
+    PackedGaps.read(list, 0, length, keys, 0);
+    final BitSet read = new BitSet(ORDINALS);
+    int before = -1;
+    for (final char key : keys) {
+      assertTrue(key > before, "ordinals ascend");
+      read.set(key);
+      before = key;
+    }
+    assertEquals(before, PackedGaps.last(list, 0));
+    return read;
+  }
+
+  /** The length that FMT-269 gives for this content in blocks of 128, worked out from the text. */
+  private static int lengthOfPackedGaps(final BitSet keys) {
+    int length = 5;
+    int inBlock = 0;
+    int least = 0;
+    int greatest = 0;
+    int before = -1;
+    for (int key = keys.nextSetBit(0);; key = keys.nextSetBit(key + 1)) {
+      if (inBlock == 128 || key < 0) {
+        final int width = greatest == least
+            ? 0
+            : 32 - Integer.numberOfLeadingZeros(greatest - least);
+        length += 4 + 2 + (least < 128
+            ? 1
+            : least < 16_384
+                ? 2
+                : 3) + ((inBlock - 1) * width + 7) / 8;
+        inBlock = 0;
+        if (key < 0) {
+          return length;
+        }
+      }
+      if (inBlock == 0) {
+        least = 0;
+        greatest = 0;
+      } else {
+        final int gap = key - before;
+        least = inBlock == 1
+            ? gap
+            : Math.min(least, gap);
+        greatest = Math.max(greatest, gap);
+      }
+      inBlock++;
+      before = key;
+    }
+  }
+
+  @Property(tries = 400)
+  @Label("FMT-269: a list is read as it was written, whole and one by one, in the shorter form")
+  void roundTrip(@ForAll("shapes") final Shape shape) {
+    final BitSet keys = shape.keys();
+    if (keys.cardinality() <= SHORTEST) {
+      return;
+    }
+    final byte[] list = stored(keys);
+    assertEquals(keys, read(list, list.length));
+    assertEquals(keys.cardinality(), PackedGaps.count(list, 0));
+    final int packed = lengthOfPackedGaps(keys);
+    assertEquals(Math.min(packed, 8_195), list.length);
+    assertEquals(packed > 8_195
+        ? 2
+        : 1, list[0]);
+    for (int key = 0; key < ORDINALS; key++) {
+      if (keys.get(key) != PackedGaps.contains(list, 0, list.length, key)) {
+        throw new AssertionError("ordinal " + key);
+      }
+    }
+    PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]);
+    PackedGaps.requireDirectory(list, 0, list.length);
+  }
+
+  @Property(tries = 250)
+  @Label("FMT-269: every state of a history of changes, with returns to earlier states")
+  void histories(@ForAll("shapes") final Shape shape, @ForAll final long seed,
+      @ForAll @IntRange(min = 1, max = 400) final int mostChanges) {
+    final Random random = new Random(seed);
+    BitSet keys = shape.keys();
+    if (keys.cardinality() <= SHORTEST) {
+      return;
+    }
+    byte[] list = stored(keys);
+    final BitSet firstKeys = (BitSet) keys.clone();
+    final byte[] firstList = list.clone();
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    for (int step = 0; step < 25; step++) {
+      if (random.nextInt(8) == 0) {
+        keys = (BitSet) firstKeys.clone();
+        list = firstList.clone();
+      }
+      final BitSet changedKeys = new BitSet(ORDINALS);
+      final int near = random.nextInt(ORDINALS);
+      final int spread = 1 + random.nextInt(random.nextBoolean()
+          ? 300
+          : ORDINALS);
+      final int changes = 1 + random.nextInt(mostChanges);
+      for (int i = 0; i < changes; i++) {
+        changedKeys.set((near + random.nextInt(spread)) % ORDINALS);
+      }
+      final int percentRemoved = random.nextInt(4) * 33;
+      final char[] changed = new char[changedKeys.cardinality()];
+      final boolean[] removals = new boolean[changed.length];
+      final BitSet after = (BitSet) keys.clone();
+      int next = 0;
+      for (int key = changedKeys.nextSetBit(0); key >= 0; key = changedKeys.nextSetBit(key + 1)) {
+        changed[next] = (char) key;
+        removals[next] = random.nextInt(100) < percentRemoved;
+        after.set(key, !removals[next]);
+        next++;
+      }
+      final byte[] unchanged = list.clone();
+      final int length = PackedGaps.change(list, 0, list.length, changed, removals, next, target,
+          new char[PackedGaps.scratchLength(next)], SHORTEST);
+      assertTrue(Arrays.equals(unchanged, list), "the old list stays as it is");
+      if (after.cardinality() <= SHORTEST) {
+        assertEquals(-1, length);
+        return;
+      }
+      assertTrue(length <= PackedGaps.MAX_LENGTH);
+      assertEquals(after, read(target, length));
+      if (target[0] == PackedGaps.BITMAP_FORMAT) {
+        assertTrue(after.cardinality() > 4_096, "a bitmap of few ordinals");
+      } else {
+        assertBlocksAreFilled(target);
+        assertUnusedBitsAreZero(target, length);
+      }
+      keys = after;
+      list = Arrays.copyOf(target, length);
+    }
+  }
+
+  private static void assertUnusedBitsAreZero(final byte[] list, final int length) {
+    final int directory = list[7] & 0xFF | (list[8] & 0xFF) << 8;
+    for (int entry = 0; entry < directory; entry += 4) {
+      final int block = 5 + (list[7 + entry] & 0xFF | (list[8 + entry] & 0xFF) << 8);
+      final int end = entry + 4 == directory
+          ? length
+          : 5 + (list[11 + entry] & 0xFF | (list[12 + entry] & 0xFF) << 8);
+      final int used = (list[block] & 0xFF) * list[block + 1] & 7;
+      assertTrue(used == 0 || (list[end - 1] & 0xFF) >>> used == 0, "unused bits of block " + entry / 4);
+    }
+  }
+
+  /** A block as the text of FMT-269 describes it, packed bit by bit with a given least gap and width. */
+  private static byte[] block(final int[] keys, final int least, final int width) {
+    final ByteArrayOutputStream block = new ByteArrayOutputStream();
+    block.write(keys.length - 1);
+    block.write(width);
+    int rest = least;
+    for (; rest > 127; rest >>>= 7) {
+      block.write(rest & 127 | 128);
+    }
+    block.write(rest);
+    final BitSet bits = new BitSet();
+    for (int gap = 1; gap < keys.length; gap++) {
+      for (int bit = 0; bit < width; bit++) {
+        bits.set((gap - 1) * width + bit, (keys[gap] - keys[gap - 1] - least >> bit & 1) == 1);
+      }
+    }
+    block.writeBytes(Arrays.copyOf(bits.toByteArray(), ((keys.length - 1) * width + 7) / 8));
+    return block.toByteArray();
+  }
+
+  @Property(tries = 1_500)
+  @Label("FMT-269: one change keeps the least gap and the width of its block where its gaps fit, and packs the block again elsewhere")
+  void oneChangeOfABlock(@ForAll @IntRange(min = 65, max = 255) final int count,
+      @ForAll @IntRange(min = 0, max = 15) final int widthOfNumbers, @ForAll @IntRange(min = 1, max = 200) final int least,
+      @ForAll final long seed) {
+    final Random random = new Random(seed);
+    final int greatest = Math.min(least + (1 << widthOfNumbers) - 1, 40_000);
+    final int[] keys = new int[count];
+    keys[0] = 1 + random.nextInt(50);
+    int size = 1;
+    for (; size < count; size++) {
+      // Most gaps are small, so that wide ones fit in as well.
+      final int gap = random.nextInt(40) == 0
+          ? random.nextInt(least, greatest + 1)
+          : random.nextInt(least, Math.min(greatest, least + 90) + 1);
+      if (keys[size - 1] + gap >= ORDINALS - 1) {
+        break;
+      }
+      keys[size] = keys[size - 1] + gap;
+    }
+    if (size <= SHORTEST + 1) {
+      return;
+    }
+    final int[] old = Arrays.copyOf(keys, size);
+    final int storedLeast = gaps(old).min().getAsInt();
+    final int storedWidth = widthFor(old, storedLeast);
+    final byte[] stored = block(old, storedLeast, storedWidth);
+    final byte[] list = list(old, stored);
+
+    final boolean remove = random.nextBoolean();
+    final int key = switch (random.nextInt(4)) {
+      case 0 -> old[random.nextInt(size)];
+      case 1 -> Math.min(ORDINALS - 1, old[size - 1] + random.nextInt(2 * greatest));
+      default -> random.nextInt(old[size - 1] + 1);
+    };
+    final BitSet after = new BitSet(ORDINALS);
+    Arrays.stream(old).forEach(after::set);
+    after.set(key, !remove);
+    final int[] changed = after.stream().toArray();
+
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    Arrays.fill(target, (byte) 0xA5);
+    final int length = PackedGaps.change(list, 0, list.length, new char[] {(char) key}, new boolean[] {remove}, 1, target,
+        new char[PackedGaps.scratchLength(1)], SHORTEST);
+
+    final boolean fits = storedWidth > 0 && changed[0] == old[0] && gaps(changed).allMatch(
+        gap -> gap >= storedLeast && gap - storedLeast < 1 << storedWidth);
+    final int newLeast = fits
+        ? storedLeast
+        : gaps(changed).min().getAsInt();
+    final byte[] expected = list(changed, block(changed, newLeast, fits
+        ? storedWidth
+        : widthFor(changed, newLeast)));
+    assertArrayEquals(expected, Arrays.copyOf(target, length));
+  }
+
+  private static IntStream gaps(final int[] keys) {
+    return IntStream.range(1, keys.length).map(key -> keys[key] - keys[key - 1]);
+  }
+
+  private static int widthFor(final int[] keys, final int least) {
+    return 32 - Integer.numberOfLeadingZeros(gaps(keys).max().getAsInt() - least);
+  }
+
+  /** A list of one block. */
+  private static byte[] list(final int[] keys, final byte[] block) {
+    return ByteBuffer.allocate(9 + block.length)
+                     .order(ByteOrder.LITTLE_ENDIAN)
+                     .put((byte) 1)
+                     .putShort((short) (keys.length - 1))
+                     .putShort((short) keys[keys.length - 1])
+                     .putShort((short) keys[0])
+                     .putShort((short) 4)
+                     .put(block)
+                     .array();
+  }
+
+  /** No block but the last has less than 64 ordinals, so that small changes cannot fill a list with heads of blocks. */
+  private static void assertBlocksAreFilled(final byte[] list) {
+    final int directory = list[7] & 0xFF | (list[8] & 0xFF) << 8;
+    for (int entry = 0; entry < directory - 4; entry += 4) {
+      final int distance = list[7 + entry] & 0xFF | (list[8 + entry] & 0xFF) << 8;
+      assertTrue((list[5 + distance] & 0xFF) + 1 >= 64, "block " + entry / 4);
+    }
+  }
+
+  @Property(tries = 300)
+  @Label("FMT-269: a changed bit is refused or read as one well-formed list, and never ends in another error")
+  void damageIsRefusedOrWellFormed(@ForAll("shapes") final Shape shape, @ForAll final long seed) {
+    final BitSet keys = shape.keys();
+    if (keys.cardinality() <= SHORTEST) {
+      return;
+    }
+    final byte[] list = stored(keys);
+    final Random random = new Random(seed);
+    for (int i = 0; i < 40; i++) {
+      final byte[] damaged = list.clone();
+      final int at = random.nextInt(random.nextBoolean()
+          ? Math.min(40, list.length)
+          : list.length);
+      damaged[at] ^= (byte) (1 << random.nextInt(8));
+      final char[] all = new char[ORDINALS];
+      int count = -1;
+      try {
+        count = PackedGaps.read(damaged, 0, damaged.length, all, 0);
+      } catch (final IllegalArgumentException refused) {
+        final char[] scratch = new char[PackedGaps.MAX_BLOCK];
+        assertThrows(IllegalArgumentException.class,
+            () -> PackedGaps.requireWhole(damaged, 0, damaged.length, scratch));
+      }
+      for (int key = 1; key < count; key++) {
+        assertTrue(all[key - 1] < all[key], "ordinals ascend");
+      }
+      if (damaged[0] == PackedGaps.BITMAP_FORMAT && count >= 0) {
+        assertFalse(at > 2, "a bit more or less is another number of bits");
+      }
+      try {
+        PackedGaps.contains(damaged, 0, damaged.length, random.nextInt(ORDINALS));
+      } catch (final IllegalArgumentException refused) {
+        // A test refuses by name too, and reads no byte outside of the list.
+      }
+    }
+  }
+}

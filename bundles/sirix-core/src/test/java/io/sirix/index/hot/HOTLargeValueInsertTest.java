@@ -15,10 +15,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
+import java.util.Random;
 
 import static io.sirix.index.hot.HOTRawTrie.LARGEST_VALUE;
 import static io.sirix.index.hot.HOTRawTrie.key;
 import static io.sirix.index.hot.HOTRawTrie.value;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -219,27 +221,32 @@ final class HOTLargeValueInsertTest {
     }
   }
 
-  /** Postings are united with the ones which are there. What a page has to hold is the union. */
+  /**
+   * Postings are united with the ones which are there. What a page has to hold is the union, and FMT-269 bounds it:
+   * no union of two lists of a chunk is longer than a bitmap of 8,195 bytes, which any page holds.
+   */
   @ParameterizedTest
   @EnumSource(value = IndexType.class, names = {"PATH", "CAS", "NAME"})
-  void postingsWhoseUnionNeedsMoreThanAPageAreRefusedAndNothingChanges(final IndexType kind) {
+  void theUnionOfPostingsAlwaysFitsAPage(final IndexType kind) {
     try (HOTRawTrie trie = new HOTRawTrie(directory.resolve("database"), kind, VersioningType.FULL)) {
-      trie.put(key("40"), scatteredPostings(0));
+      final byte[] first = scatteredPostings(40_000, 1);
+      final byte[] second = scatteredPostings(40_000, 2);
+      assertEquals(8_195, first.length);
+      trie.put(key("40"), first);
       trie.check();
-      trie.refuse(key("40"), scatteredPostings(5));
+      trie.put(key("40"), second);
+      trie.check();
       trie.commit();
-      trie.refuse(key("40"), scatteredPostings(5));
+      trie.put(key("40"), scatteredPostings(40_000, 3));
       trie.commit();
       trie.reopen();
     }
   }
 
-  /** Every second node key of five ranges of 65,536, about 40,000 bytes. */
-  private static byte[] scatteredPostings(final int firstRange) {
+  /** Random ordinals of one chunk. */
+  private static byte[] scatteredPostings(final int count, final long seed) {
     final NodeReferences references = new NodeReferences();
-    for (long nodeKey = firstRange * 65_536L; nodeKey < (firstRange + 5) * 65_536L; nodeKey += 2) {
-      references.addNodeKey(nodeKey);
-    }
+    new Random(seed).ints(0, 1 << 16).distinct().limit(count).forEach(references::addNodeKey);
     return NodeReferencesSerializer.serialize(references);
   }
 }

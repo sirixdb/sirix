@@ -5,7 +5,6 @@ package io.sirix.index.hot;
 
 import it.unimi.dsi.fastutil.ints.IntArrays;
 import it.unimi.dsi.fastutil.ints.IntComparator;
-import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -257,8 +256,8 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
     }
 
     final List<HOTBulkBuilder.Entry> entries = new ArrayList<>(distinct);
-    final Roaring64Bitmap payloadScratch = new Roaring64Bitmap();
-    long[] runScratch = new long[64];
+    char[] runScratch = new char[64];
+    byte[] payloadScratch = new byte[NodeReferencesSerializer.chunkBufferLength(runScratch.length)];
     int groupStart = 0;
     while (groupStart < count) {
       int groupEnd = groupStart + 1;
@@ -266,7 +265,8 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
         groupEnd++;
       }
       if (groupEnd - groupStart > runScratch.length) {
-        runScratch = new long[Math.max(runScratch.length << 1, groupEnd - groupStart)];
+        runScratch = new char[Math.max(runScratch.length << 1, groupEnd - groupStart)];
+        payloadScratch = new byte[NodeReferencesSerializer.chunkBufferLength(runScratch.length)];
       }
       entries.add(toEntry(order, groupStart, groupEnd, runScratch, payloadScratch));
       groupStart = groupEnd;
@@ -300,8 +300,8 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
    * identical key.
    * </p>
    */
-  private HOTBulkBuilder.Entry toEntry(final int[] order, final int from, final int to, final long[] runScratch,
-      final Roaring64Bitmap payloadScratch) {
+  private HOTBulkBuilder.Entry toEntry(final int[] order, final int from, final int to, final char[] runScratch,
+      final byte[] payloadScratch) {
     final int representative = order[from];
     final long pos = keyPos[representative];
     final byte[] block = blocks[(int) (pos >>> BLOCK_SHIFT)];
@@ -310,13 +310,13 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
 
     int run = 0;
     for (int i = from; i < to; i++) {
-      final long bit16 = nodeKeys[order[i]] & 0xFFFFL;
+      final char bit16 = (char) nodeKeys[order[i]];
       if (run == 0 || runScratch[run - 1] != bit16) {
         runScratch[run++] = bit16;
       }
     }
     return new HOTBulkBuilder.Entry(key,
-        NodeReferencesSerializer.serializeAscendingRun(runScratch, 0, run, payloadScratch));
+        Arrays.copyOf(payloadScratch, NodeReferencesSerializer.serializeChunk(runScratch, run, payloadScratch)));
   }
 
   /** Drop the accumulation buffers — a spent loader must not pin an index-sized key arena. */

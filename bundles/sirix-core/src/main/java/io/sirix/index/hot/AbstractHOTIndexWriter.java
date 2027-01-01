@@ -35,6 +35,7 @@ import io.sirix.exception.SirixLeafRetiredException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.index.IndexType;
 import io.sirix.index.projection.ProjectionIndexColumnSegmentCodec;
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkScratch;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.page.CASPage;
 import io.sirix.index.hot.page.HOTIndirectPage;
@@ -2657,14 +2658,10 @@ public abstract class AbstractHOTIndexWriter<K> {
       final int valueLen) {
     HOTLeafPage leaf = route.leaf;
     final long refKey = NodeReferencesSerializer.referencedKey(leaf, leaf.valueRef(index));
-    final NodeReferences existing = NodeReferencesSerializer.deserializeChunk(referencedPayloadForWrite(leaf, index));
-    final NodeReferences incoming = NodeReferencesSerializer.deserializeChunk(valueBuf, 0, valueLen);
-    final long cardinality = existing.getNodeKeys().getLongCardinality();
-    NodeReferencesSerializer.merge(existing, incoming);
-    if (existing.getNodeKeys().getLongCardinality() == cardinality) {
+    final byte[] merged = NodeReferencesSerializer.union(referencedPayloadForWrite(leaf, index), valueBuf, valueLen);
+    if (merged == null) {
       return;
     }
-    final byte[] merged = NodeReferencesSerializer.serialize(existing);
     ownLeaf(route);
     leaf = route.leaf;
     if (!leaf.updateValue(index, NodeReferencesSerializer.encodeReferenced(refKey, merged.length,
@@ -2911,7 +2908,7 @@ public abstract class AbstractHOTIndexWriter<K> {
         throw new IllegalStateException("Referenced posting marker could not be replaced in place");
       }
 
-      // A remove can grow only when its representation changes (notably a 65-entry Roaring chunk
+      // A remove can grow only when its representation changes (notably a 65-entry long chunk
       // becoming a 64-entry packed chunk). updateValueRange handles ordinary growth and compaction
       // directly; a false result means the compacted replacement still cannot fit. Preserve an exact
       // payload only for the rare tombstone + re-entry through the SAME structural dispatcher, whose
@@ -2961,8 +2958,8 @@ public abstract class AbstractHOTIndexWriter<K> {
    *
    * <p>
    * Packed chunks use the slot-native primitive and the writer's thread-local scratch: the dominant
-   * delete path neither copies the old slot nor materializes a bitmap. Roaring is the cold arm and
-   * remains bounded to one 16-bit chunk, never the full logical posting list.
+   * delete path neither copies the old slot nor materializes a bitmap. A long list recodes the block
+   * of the key.
    * </p>
    *
    * @return {@link NodeReferencesSerializer#PACKED_REMOVE_ABSENT},
@@ -3002,25 +2999,28 @@ public abstract class AbstractHOTIndexWriter<K> {
     final byte[] payload = referenced
         ? referencedPayloadForWrite(leaf, index)
         : valueBytes;
-    final NodeReferences chunkReferences = NodeReferencesSerializer.deserializeChunk(payload);
-    if (!chunkReferences.removeNodeKey(bit16)) {
+    if (!NodeReferencesSerializer.chunkContains(payload, 0, payload.length, (int) bit16)) {
       return NodeReferencesSerializer.PACKED_REMOVE_ABSENT;
     }
+    final ChunkScratch changed = ChunkScratch.ofThread().clear();
+    changed.change((int) bit16, true);
+    final int changedLength = changed.apply(payload, 0, payload.length);
     if (referenced) {
       pendingReferencedKey = NodeReferencesSerializer.referencedKey(valueBytes, 0);
     }
-    if (!chunkReferences.hasNodeKeys()) {
+    if (NodeReferencesSerializer.isTombstone(changed.result(), 0, changedLength)) {
       return NodeReferencesSerializer.PACKED_REMOVE_EMPTY;
     }
     if (referenced) {
-      pendingReferencedPayload = NodeReferencesSerializer.serialize(chunkReferences);
+      pendingReferencedPayload = Arrays.copyOf(changed.result(), changedLength);
       lastSerializedValueBuf = NodeReferencesSerializer.encodeReferenced(pendingReferencedKey,
           pendingReferencedPayload.length, ProjectionIndexColumnSegmentCodec.contentHash(pendingReferencedPayload));
       lastSerializedValueLen = lastSerializedValueBuf.length;
       return lastSerializedValueLen;
     }
-    serializeValueInto(chunkReferences);
-    return lastSerializedValueLen;
+    lastSerializedValueBuf = changed.result();
+    lastSerializedValueLen = changedLength;
+    return changedLength;
   }
 
   // ===== I8-onset localizer helpers (diagnostic; see field declarations). =====
@@ -9856,7 +9856,7 @@ public abstract class AbstractHOTIndexWriter<K> {
    */
   protected void serializeValueInto(NodeReferences value) {
     byte[] valueBuf = VALUE_BUFFER.get();
-    final int requiredSize = NodeReferencesSerializer.computeSerializedSize(value);
+    final int requiredSize = NodeReferencesSerializer.bufferLength(value);
     if (requiredSize > valueBuf.length) {
       valueBuf = new byte[requiredSize];
       VALUE_BUFFER.set(valueBuf);

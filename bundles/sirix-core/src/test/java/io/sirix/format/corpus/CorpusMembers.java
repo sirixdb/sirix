@@ -529,6 +529,16 @@ final class CorpusMembers {
              .commit();
       changeTyped(history);
     }));
+    members.add(json("json-long-posting-lists", settings -> settings, history -> {
+      // Both values are spread at random: the gaps of one list need more bytes than a bit for each node of a chunk.
+      final SplittableRandom random = new SplittableRandom(SEED);
+      final JsonArray flags = new JsonArray(45_000);
+      for (int i = 0; i < 45_000; i++) {
+        flags.add(random.nextBoolean());
+      }
+      history.load(flags).index(IndexDefs.createCASIdxDef(false, Type.BOOL, Set.of(path("/[]")), 0, JSON)).commit();
+      history.remove(20_000).remove(7).commit();
+    }));
     members.add(json("json-valid-time-index", settings -> settings.validTimePaths("validFrom", "validTo"), history -> {
       history.load(typedRecords(300))
              .index(IndexDefs.createValidTimeIdxDef(Set.of(path("/[]/validFrom"), path("/[]/validTo")), 0, JSON))

@@ -301,11 +301,11 @@ tests = ["io.sirix.index.hot.SubsetSearchPropertyTest"]
 
 [[association]]
 class = "io.sirix.index.hot.AbstractHOTIndexWriter"
-tests = ["io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranchSplitOverlapTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest"]
+tests = ["io.sirix.index.hot.LongPostingListHistoryTest", "io.sirix.index.hot.HOTOrderingGuardTest", "io.sirix.index.hot.HOTBranchSplitOverlapTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTBranchRouteGuardTest", "io.sirix.index.hot.HOTDirectionOneSplitHalfAtomicityTest", "io.sirix.index.hot.HOTTraversalResolutionTest", "io.sirix.index.hot.HOTConstructedShapeIntegrationTest", "io.sirix.format.OlderFragmentChecksumsConformanceTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest"]
 
 [[association]]
 class = "io.sirix.index.hot.HOTIncrementalInsert"
-tests = ["io.sirix.index.hot.HOTDescentAnalysisTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.index.hot.HOTLeafLimitSizeTest"]
+tests = ["io.sirix.index.hot.LongPostingListHistoryTest", "io.sirix.index.hot.HOTDescentAnalysisTest", "io.sirix.index.hot.HOTLeafLimitConsolidationTest", "io.sirix.index.hot.HOTLeafLimitSizeTest"]
 
 [[association]]
 class = "io.sirix.index.hot.NameKeySerializer"
@@ -321,7 +321,7 @@ tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest"]
 
 [[association]]
 class = "io.sirix.index.hot.HOTIndexWriter"
-tests = ["io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTSharedMutationRouteTest"]
+tests = ["io.sirix.index.hot.LongPostingListHistoryTest", "io.sirix.index.hot.PostingDeltaRollbackTest", "io.sirix.index.name.NameIndexLongSharedPrefixRoutingTest", "io.sirix.index.hot.HOTSharedMutationRouteTest"]
 
 # §4.4.2: which walk schedules the sibling read-ahead window. The name-matched bound suites read
 # answers, and an answer is the same with or without a hint; only this one observes the hint.
@@ -1415,7 +1415,7 @@ tests = ["io.sirix.index.hot.HOTLeafPageTest", "io.sirix.index.hot.HOTLeafPageSp
 # FMT-235 posting sections reach the delta reader through stored-leaf posting tests.
 [[association]]
 class = "io.sirix.index.hot.NodeReferencesSerializer"
-tests = ["io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest", "io.sirix.page.HOTLeafSectionsPropertyTest"]
+tests = ["io.sirix.index.hot.ChunkLookupPropertyTest", "io.sirix.index.hot.PackedGapsConformanceTest", "io.sirix.index.hot.PackedGapsPropertyTest", "io.sirix.index.hot.LongPostingListHistoryTest", "io.sirix.index.hot.HOTPackedPostingDeltaTest", "io.sirix.index.hot.PostingDeltaLeafBatchTest", "io.sirix.page.HOTLeafSectionsPropertyTest"]
 
 # Range bounds over posting groups of several chunks and change slots.
 [[association]]
@@ -1430,7 +1430,7 @@ tests = ["io.sirix.index.hot.page.HOTProjectionImageTest", "io.sirix.index.hot.p
 # TXN-616: directory crash-model and platform barrier behaviour tests.
 [[association]]
 class = "io.sirix.index.interval.HotOrderedStore"
-tests = ["io.sirix.index.interval.HotOrderedStorePostingTest", "io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest", "io.sirix.index.interval.ValidTimeScanWorkTest"]
+tests = ["io.sirix.index.hot.LongPostingListHistoryTest", "io.sirix.index.interval.HotOrderedStorePostingTest", "io.sirix.index.interval.HotOrderedStoreRangeTest", "io.sirix.index.interval.RelationalIntervalTreeTest", "io.sirix.index.interval.ValidTimeScanWorkTest"]
 
 [[association]]
 class = "io.sirix.page.SerializationType"
@@ -1649,3 +1649,16 @@ tests = ["io.sirix.query.QueryCommitTimestampTest", "io.sirix.query.SirixQueryCo
 [[association]]
 class = "io.sirix.page.StoredRecordLengths"
 tests = ["io.sirix.page.RecordLengthsInPageConformanceTest", "io.sirix.page.RecordPageTemplatesConformanceTest"]
+
+# FMT-269 and FMT-270: long posting lists and the keys of live names.
+[[association]]
+class = "io.sirix.index.hot.PackedGaps"
+tests = ["io.sirix.index.hot.ChunkLookupPropertyTest", "io.sirix.index.hot.PackedGapsConformanceTest", "io.sirix.index.hot.PackedGapsPropertyTest", "io.sirix.index.hot.NodeReferencesSerializerTest"]
+
+[[association]]
+class = "io.sirix.index.name.LiveNameKeys"
+tests = ["io.sirix.index.name.LiveNameKeysConformanceTest", "io.sirix.index.name.NamesReconstructionDifferentialTest"]
+
+[[association]]
+class = "io.sirix.index.hot.AbstractHOTBulkIndexLoader"
+tests = ["io.sirix.index.hot.LongPostingListHistoryTest"]

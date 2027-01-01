@@ -463,6 +463,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.access.ResourceSettingsReadAllocationBudgetTest'
         includeTestsMatching 'io.sirix.index.hot.NarrowSubsetSearchAllocationTest'
         includeTestsMatching 'io.sirix.index.hot.HOTSubInsertAllocationTest'
+        includeTestsMatching 'io.sirix.index.hot.LongPostingListAllocationBudgetTest'
     }
 }
 
@@ -847,6 +848,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/index/hot/page/HOTNodeLookupAllocationTest*.class'
     exclude 'io/sirix/index/hot/NarrowSubsetSearchAllocationTest*.class'
     exclude 'io/sirix/index/hot/HOTSubInsertAllocationTest*.class'
+    exclude 'io/sirix/index/hot/LongPostingListAllocationBudgetTest*.class'
     exclude 'io/sirix/io/bytepipe/JavaLz4BlockDecoderAllocationTest*.class'
     exclude 'io/sirix/budget/LifecycleLockAllocationBudgetTest*.class'
     exclude 'io/sirix/budget/NodeHistoryReadAllocationBudgetTest*.class'
