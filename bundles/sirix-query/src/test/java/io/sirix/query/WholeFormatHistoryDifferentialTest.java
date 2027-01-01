@@ -17,6 +17,7 @@ import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.access.DatabaseType;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.durability.Phrases;
 import io.sirix.format.corpus.FormsOfResource;
@@ -29,10 +30,12 @@ import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.index.changelog.ChangeLogSlab;
 import io.sirix.index.changelog.ChangeLogStorage;
 import io.sirix.index.path.json.JsonPCRCollector;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.index.vector.VectorIndex;
 import io.sirix.index.vector.VectorSearchResult;
 import io.sirix.index.vector.json.JsonVectorIndexImpl;
+import io.sirix.node.NodeKind;
 import io.sirix.page.PageConstants;
 import io.sirix.query.compiler.translator.TemporalAggregateRoute;
 import io.sirix.query.json.BasicJsonDBStore;
@@ -75,7 +78,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * All page forms of the 1.0 format in one store: a random history of edits, large and small
- * commits, empty commits, rollbacks, reverts, truncates and reopened databases is written with
+ * commits, changed names, empty commits, rollbacks, reverts, truncates and reopened databases is written with
  * every index kind declared, and every revision is compared with a plain model of it. The model
  * knows records and values only, no page. The writer chooses every form by its own rule, and at the
  * end the stored bytes say whether the store has the forms that the history is there for.
@@ -95,12 +98,14 @@ final class WholeFormatHistoryDifferentialTest {
   private static final int HI = 5;
   /** Fields that no index has. Their values are of the kinds that the columns of a page pack (FMT-278), or leave the page. */
   private static final List<String> MORE =
-      List.of("digest", "account", "steps", "amount", "group", "branch", "rate", "note");
+      List.of("digest", "account", "steps", "amount", "group", "branch", "rate", "note", "area");
   private static final String LONGER = " \u00e4\u4e16\ud83d\ude00";
   private static final int AMOUNT = 3;
   private static final int RATE = 6;
   private static final int BRANCH = 5;
   private static final int NOTE = 7;
+  /** The zone of a record whose field has this name instead, so that no index finds it. Few records have it. */
+  private static final int AREA = 8;
   /** A text that has no room in its page. One record of the first revision has it, so that every history has such a text. */
   private static final String LARGE_NOTE = "note" + LONGER.repeat(1_200);
   /** What every history has to have stored, whatever its versioning. */
@@ -116,14 +121,15 @@ final class WholeFormatHistoryDifferentialTest {
   File directory;
 
   /** One record as the model sees it: the node keys and the values of its fields. */
-  private record Rec(long[] keys, long id, @Nullable String zone, long hits, long price, long lo, long hi, String[] more) {
+  private record Rec(long[] keys, long id, @Nullable String zone, long hits, long price, long lo, long hi,
+      @Nullable String[] more) {
     Rec {
       keys = keys.clone();
       more = more.clone();
     }
 
     Rec with(final int field, final String value) {
-      final String[] others = more.clone();
+      final @Nullable String[] others = more.clone();
       others[field] = value;
       return new Rec(keys, id, zone, hits, price, lo, hi, others);
     }
@@ -212,6 +218,9 @@ final class WholeFormatHistoryDifferentialTest {
       }
       queries(random);
     }
+    assertTrue(
+        history.stream().anyMatch(state -> state.records.values().stream().anyMatch(rec -> rec.more[AREA] != null)),
+        "a history without a changed name proves nothing about names");
     final Set<String> missing = new TreeSet<>(FORMS);
     if (!orders) {
       missing.addAll(FORMS_OF_ROWS); // a row has no place for the order label of a record (FMT-265)
@@ -340,9 +349,10 @@ final class WholeFormatHistoryDifferentialTest {
       final List<Long> keys = new ArrayList<>(state.records.keySet());
       final long key = keys.get(random.nextInt(keys.size()));
       final Rec rec = state.records.get(key);
-      switch (random.nextInt(15)) {
+      switch (random.nextInt(17)) {
+        case 15, 16 -> state.records.put(key, rename(writer, rec));
         case 12, 13, 14 -> {
-          final int field = random.nextInt(MORE.size());
+          final int field = random.nextInt(AREA);
           final String value = more(field, random);
           writer.moveTo(rec.keys[FIELDS.size() + field]);
           if (isNumber(field)) {
@@ -386,6 +396,31 @@ final class WholeFormatHistoryDifferentialTest {
     }
   }
 
+  /** Gives the field with the zone its other name. A record that has both fields, or none, stays as it is. */
+  private static Rec rename(final JsonNodeTrx writer, final Rec rec) {
+    final int area = FIELDS.size() + AREA;
+    final boolean isZone = rec.zone != null;
+    if (isZone == (rec.more[AREA] != null)) {
+      return rec;
+    }
+    final long[] keys = rec.keys.clone();
+    writer.moveTo(keys[isZone
+        ? ZONE
+        : area]);
+    writer.setObjectKeyName(isZone
+        ? "area"
+        : "zone");
+    keys[isZone
+        ? area
+        : ZONE] = writer.getNodeKey();
+    keys[isZone
+        ? ZONE
+        : area] = -1;
+    final @Nullable String[] more = rec.more.clone();
+    more[AREA] = rec.zone;
+    return new Rec(keys, rec.id, rec.more[AREA], rec.hits, rec.price, rec.lo, rec.hi, more);
+  }
+
   /** Changes the zone of a record; removes the field, or inserts it where it is absent. */
   private static Rec zone(final JsonNodeTrx writer, final long key, final Rec rec, final SplittableRandom random) {
     final long[] keys = rec.keys.clone();
@@ -417,8 +452,10 @@ final class WholeFormatHistoryDifferentialTest {
 
   private Rec value(final SplittableRandom random) {
     final long lo = START + random.nextLong(VALID_SPAN);
-    final String[] more = new String[MORE.size()];
-    Arrays.setAll(more, field -> more(field, random));
+    final @Nullable String[] more = new String[MORE.size()];
+    for (int field = 0; field < AREA; field++) {
+      more[field] = more(field, random);
+    }
     return new Rec(new long[FIELDS.size() + MORE.size()], ++unique, random.nextInt(8) == 0
         ? null
         : zoneName(random), ++unique, random.nextLong(-40, 40), lo, lo + 1 + random.nextLong(VALID_SPAN), more);
@@ -456,9 +493,9 @@ final class WholeFormatHistoryDifferentialTest {
         + time(value.lo) + "\",\"hi\":\"" + time(value.hi) + '"' + jsonOfMore(value.more) + '}';
   }
 
-  private static String jsonOfMore(final String[] more) {
+  private static String jsonOfMore(final @Nullable String[] more) {
     final StringBuilder json = new StringBuilder();
-    for (int field = 0; field < more.length; field++) {
+    for (int field = 0; field < AREA; field++) {
       final String quote = isNumber(field)
           ? ""
           : "\"";
@@ -495,6 +532,7 @@ final class WholeFormatHistoryDifferentialTest {
           document(reader, state, at);
           indexes(session.getRtxIndexController(revision), reader, state, at);
           nodeHistory(reader, revision, at);
+          paths(session, state, revision, at);
           for (final Map.Entry<Long, float[]> vector : state.vectors.entrySet()) {
             final VectorSearchResult nearest =
                 vectors.searchKnn(reader.getStorageEngineReader(), vectorDefinition, vector.getValue(), 1);
@@ -528,6 +566,9 @@ final class WholeFormatHistoryDifferentialTest {
         assertEquals(rec.zone, reader.getValue(), at);
       }
       for (int field = 0; field < MORE.size(); field++) {
+        if (rec.more[field] == null) {
+          continue;
+        }
         reader.moveTo(rec.keys[FIELDS.size() + field]);
         assertEquals(rec.more[field], isNumber(field)
             ? reader.getNumberValue().toString()
@@ -538,6 +579,31 @@ final class WholeFormatHistoryDifferentialTest {
     }
   }
 
+  /** The path summary counts the fields by the name that they have in this revision. */
+  private static void paths(final JsonResourceSession session, final State state, final int revision, final String at) {
+    final Map<String, Long> expected = new TreeMap<>();
+    for (final Rec rec : state.records.values()) {
+      for (int field = 0; field < rec.keys.length; field++) {
+        if (rec.keys[field] >= 0) {
+          expected.merge(field < FIELDS.size()
+              ? FIELDS.get(field)
+              : MORE.get(field - FIELDS.size()), 1L, Long::sum);
+        }
+      }
+    }
+    final Map<String, Long> stored = new TreeMap<>();
+    try (PathSummaryReader summary = session.openPathSummary(revision)) {
+      summary.moveToDocumentRoot();
+      for (final var axis = new DescendantAxis(summary); axis.hasNext();) {
+        axis.nextLong();
+        if (summary.getPathKind() != NodeKind.ARRAY) {
+          stored.merge(summary.getName().getLocalName(), (long) summary.getReferences(), Long::sum);
+        }
+      }
+    }
+    assertEquals(expected, stored, at + ", the path summary");
+  }
+
   private void indexes(final JsonIndexController controller, final JsonNodeReadOnlyTrx reader, final State state,
       final String at) throws Exception {
     final StorageEngineReader storage = reader.getStorageEngineReader();
@@ -546,6 +612,10 @@ final class WholeFormatHistoryDifferentialTest {
     final IndexDef values = controller.getIndexes().getIndexDef(priceIndex, IndexType.CAS);
     assertEquals(keys(state, ZONE, rec -> rec.zone != null),
         collect(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("zone")))), at);
+    assertEquals(keys(state, FIELDS.size() + AREA, rec -> rec.more[AREA] != null),
+        collect(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("area")))), at);
+    assertEquals(keys(state, ZONE, rec -> rec.zone != null),
+        collect(controller.openPathIndex(storage, paths, controller.createPathFilter(Set.of("/[]/zone"), reader))), at);
     assertEquals(keys(state, HITS, rec -> true),
         collect(controller.openNameIndex(storage, names, controller.createNameFilter(Set.of("hits")))), at);
     assertEquals(keys(state, PRICE, rec -> true),
@@ -671,11 +741,14 @@ final class WholeFormatHistoryDifferentialTest {
     final List<Rec> records = List.copyOf(state.records.values());
     final Rec one = records.get(random.nextInt(records.size()));
     for (int field = 0; field < MORE.size(); field++) {
+      if (one.more[field] == null) {
+        continue;
+      }
       final int asked = field;
       final String literal = isNumber(field)
           ? one.more[field]
           : "'" + one.more[field] + "'";
-      assertEquals(ids(records, rec -> rec.more[asked].equals(one.more[asked])), numbers(run(chain, context,
+      assertEquals(ids(records, rec -> Objects.equals(rec.more[asked], one.more[asked])), numbers(run(chain, context,
           "for $r in " + document + " where $r." + MORE.get(field) + " eq " + literal + " return $r.id")),
           at + ", " + MORE.get(field));
     }

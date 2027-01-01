@@ -23,6 +23,7 @@ import io.sirix.io.fault.InterceptingProvider;
 import io.sirix.page.KeyValueLeafPage;
 import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
+import io.sirix.page.interfaces.Page;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -391,7 +392,7 @@ final class TruncationAgainstOpeningReaderTest {
       assertEquals(REISSUED, session.getMostRecentRevisionNumber());
     }
     InterceptingProvider.install(StorageType.FILE_CHANNEL, (_, _, result) -> {
-      if (pauseAfter.test(result) && armed.compareAndSet(true, false)) {
+      if (isReadOfAPageToStopAt(result) && armed.compareAndSet(true, false)) {
         loaded.countDown();
         goOn.await();
       }
@@ -399,6 +400,13 @@ final class TruncationAgainstOpeningReaderTest {
     }, (_, _, result) -> result);
     Databases.clearGlobalCaches();
     return store;
+  }
+
+  /** A reader gets a page alone or together with its neighbours. */
+  private boolean isReadOfAPageToStopAt(final Object result) {
+    return result instanceof final Page[] pages
+        ? Stream.of(pages).anyMatch(pauseAfter)
+        : pauseAfter.test(result);
   }
 
   private void truncateUnderTheLateReader(final ResourceSession<?, ?> session) throws Exception {
