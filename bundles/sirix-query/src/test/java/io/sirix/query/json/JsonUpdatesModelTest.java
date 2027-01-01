@@ -3,7 +3,6 @@
  */
 package io.sirix.query.json;
 
-import io.brackit.query.ErrorCode;
 import io.brackit.query.Query;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.QNm;
@@ -201,12 +200,12 @@ final class JsonUpdatesModelTest {
     }
     for (final Update update : updates) {
       if (update.kind() == Kind.REPLACE && count(updates, update) > 1) {
-        return Set.of(ErrorCode.JSON_UPDATE_DUPLICATE_REPLACE);
+        return Set.of(code("JNUP0009"));
       }
     }
     for (final Update update : updates) {
       if (update.kind() == Kind.RENAME && count(updates, update) > 1) {
-        return Set.of(ErrorCode.JSON_UPDATE_DUPLICATE_RENAME);
+        return Set.of(code("JNUP0010"));
       }
     }
     final Set<QNm> errors = new HashSet<>();
@@ -228,11 +227,11 @@ final class JsonUpdatesModelTest {
           }
         }
         if (Set.copyOf(inserted).size() < inserted.size()) {
-          errors.add(ErrorCode.JSON_UPDATE_DUPLICATE_INSERT);
+          errors.add(code("JNUP0005"));
         }
         names.addAll(Set.copyOf(inserted));
         if (Set.copyOf(names).size() < names.size()) {
-          errors.add(ErrorCode.JSON_UPDATE_DUPLICATE_KEY);
+          errors.add(code("JNUP0006"));
         }
       }
     }
@@ -249,23 +248,23 @@ final class JsonUpdatesModelTest {
   private static @Nullable QNm error(final Update update) {
     if (update.target() instanceof Map<?, ?> object) {
       if (update.kind() == Kind.APPEND) {
-        return ErrorCode.JSON_UPDATE_TARGET_NOT_AN_OBJECT_OR_ARRAY;
+        return code("JNUP0008");
       }
       if (update.kind() == Kind.INSERT) {
         return update.content() instanceof Map<?, ?>
             ? null
-            : ErrorCode.JSON_UPDATE_CONTENT_NOT_AN_OBJECT;
+            : code("JNUP0019");
       }
       return object.containsKey(update.selector())
           ? null
-          : ErrorCode.JSON_UPDATE_SELECTOR_NOT_RESOLVED;
+          : code("JNUP0016");
     }
     if (update.target() instanceof List<?> array) {
       return update.selector() instanceof Integer position && position >= array.size()
-          ? ErrorCode.JSON_UPDATE_SELECTOR_NOT_RESOLVED
+          ? code("JNUP0016")
           : null;
     }
-    return ErrorCode.JSON_UPDATE_TARGET_NOT_AN_OBJECT_OR_ARRAY;
+    return code("JNUP0008");
   }
 
   // ==== the generator
@@ -325,6 +324,11 @@ final class JsonUpdatesModelTest {
             "replace json value of " + to + "." + key + " with " + content.text());
       }
     };
+  }
+
+  /** An error of an update as the JSONiq Update Facility names it. */
+  private static QNm code(final String name) {
+    return new QNm("http://jsoniq.org/errors", "jerr", name);
   }
 
   /** An object is inserted into an object member by member. */
