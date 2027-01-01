@@ -190,8 +190,9 @@ Declining is a routing decision, not a corruption signal — the index stays val
 serving everything else.
 
 Uncommitted state is servable too: an executor constructed over an open write transaction
-(`new SirixVectorizedExecutor(wtx, threads)`) answers unpredicated aggregates, group-bys and
-count-distinct from the transaction's own state — pending maintenance is applied on read
+(`new SirixVectorizedExecutor(wtx, threads)`) serves eligible queries under the
+[live-writer contract in TXN-914](../spec/TXN-transactions-durability.md#txn-914--json-array-projection-membership-and-maintenance),
+and otherwise uses document execution over that transaction. Pending maintenance is applied on read
 (read-your-writes) and the leaves are read through the transaction log, uncached, so
 committed readers keep their isolated snapshots.
 
