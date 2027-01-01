@@ -88,12 +88,15 @@ final class RevertRevisionsTest {
     assertEquals(List.of(21, 20, 18, 16, 14, 12, 10, 8, 6, 4), rootsRead);
   }
 
-  /** The newest revision is 6 when the walk begins and 9 from its second step on. */
+  /**
+   * The newest revision is 6 when the walk begins and 9 from its second step on. The axis asks for it
+   * when it is created and at each step.
+   */
   @Test
   void aWalkFollowsTheRevertsCommittedWhileItRuns() {
     final int[] asked = new int[1];
     final List<Integer> rootsRead = new ArrayList<>();
-    assertEquals(List.of(5, 7, 9), future(3, () -> asked[0]++ == 0
+    assertEquals(List.of(5, 7, 9), future(3, () -> asked[0]++ < 2
         ? 6
         : 9, rootsRead));
     // The first bound names the revert of revision 5; the greater one adds those above revision 6.
