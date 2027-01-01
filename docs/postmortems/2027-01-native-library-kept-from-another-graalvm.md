@@ -23,3 +23,7 @@ one after the other in one directory with `:sirix-native:nativeSharedLibrary`:
 
 `compileNativeEngineProbe`, which uses the `javac` of the GraalVM, does the same. Without a GraalVM the other
 tasks of the module still run, and the two end with the message that names `GRAALVM_HOME`.
+
+With the real tools `:sirix-native:verifyNativeLibrary` ran in one directory with GraalVM CE 25.6.5.1 and then
+with Oracle GraalVM 25.6.5.1. The second run built the library again, and the manifest names the GraalVM of
+each run.
