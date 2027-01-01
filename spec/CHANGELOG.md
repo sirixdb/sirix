@@ -53,6 +53,8 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- Add [QRY-807](QRY-query-execution.md#qry-807--the-shell-loads-its-default-document-as-the-type-the-caller-names):
+  the shell loads its default document as XML or JSON, as the caller names it, from a path or a URI.
 - Amend [TXN-401](TXN-transactions-durability.md#txn-401--rollback-state): where the cursor stands after
   each call that puts a write transaction back on a retained revision. Inserting a subtree with the
   cursor on no node fails at once. No stored byte changes.
