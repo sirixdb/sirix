@@ -112,6 +112,54 @@ final class FailedPageWriteRetryTest {
     }
   }
 
+  /** The pages that the first attempt wrote are not prepared again, and nobody holds their memory. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @DisplayName("a commit repeated without a rollback stores the same changes and keeps no page in memory")
+  void theSameCommitSucceedsTheSecondTime(final VersioningType versioning) {
+    final Path path = directory.resolve("repeated");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    Databases.clearGlobalCaches();
+    final long framesBefore = HeldFrames.bytes();
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      database.createResource(resource(versioning));
+      final List<Integer> model = new ArrayList<>();
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx wtx = session.beginNodeTrx()) {
+        wtx.insertArrayAsFirstChild();
+        for (int i = 0; i < NODES; i++) {
+          prepend(wtx, model, i);
+        }
+        wtx.commit();
+
+        int failures = 0;
+        boolean failed = true;
+        for (int write = 1; failed; write++) {
+          failed = false;
+          for (final Point point : List.of(Point.BEFORE_WRITE, Point.AFTER_WRITE)) {
+            final int before = session.getMostRecentRevisionNumber();
+            changeAll(wtx, model, write);
+            if (commitFails(wtx::commit, point, write)) {
+              failed = true;
+              failures++;
+              assertEquals(before, session.getMostRecentRevisionNumber());
+              wtx.commit();
+            }
+            assertEquals(before + 1, session.getMostRecentRevisionNumber());
+            assertEquals(model, values(session, before + 1), point + " " + write);
+          }
+        }
+        assertTrue(failures >= 6, "a commit of so few page writes shows nothing: " + failures);
+      }
+      Databases.clearGlobalCaches();
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE)) {
+        assertEquals(model, values(session, session.getMostRecentRevisionNumber()));
+      }
+    }
+    Databases.clearGlobalCaches();
+    assertEquals(framesBefore, HeldFrames.bytes(), "page frames that nobody returns");
+  }
+
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   @DisplayName("an XML transaction goes on after each page write of a commit has failed")

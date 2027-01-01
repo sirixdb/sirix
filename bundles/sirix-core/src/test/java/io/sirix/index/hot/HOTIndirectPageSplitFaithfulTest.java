@@ -170,6 +170,7 @@ final class HOTIndirectPageSplitFaithfulTest {
             ? split.right()
             : split.left();
         if (!(targetRef.getPage() instanceof HOTIndirectPage target)) {
+          closeLeavesOf(built.rootPage());
           continue;
         }
         if (target.getLayoutType() == HOTIndirectPage.LayoutType.MULTI_MASK) {
@@ -228,6 +229,7 @@ final class HOTIndirectPageSplitFaithfulTest {
           ? split.right()
           : split.left();
       if (!(targetRef.getPage() instanceof HOTIndirectPage target)) {
+        closeLeavesOf(built.rootPage());
         continue;
       }
       final int slot = firstMultiEntryLeafSlot(target);
@@ -725,6 +727,7 @@ final class HOTIndirectPageSplitFaithfulTest {
             ? split.right()
             : split.left();
         if (!(targetRef.getPage() instanceof HOTIndirectPage target)) {
+          closeLeavesOf(built.rootPage());
           continue;
         }
         final int slot = firstMultiEntryLeafSlot(target);

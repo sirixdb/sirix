@@ -3,6 +3,7 @@
  */
 package io.sirix.access.trx.page;
 
+import io.sirix.ClosingExtension;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.RevisionEpochTracker;
 import io.sirix.access.trx.RevisionEpochTracker.Ticket;
@@ -28,6 +29,7 @@ import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.lang.foreign.Arena;
 import java.nio.file.Path;
@@ -53,6 +55,9 @@ import static org.mockito.Mockito.when;
  * hands out the instances it stores keeps them: the same failures leave its pages open.
  */
 final class DurableBatchReadFailureReleaseTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   private static final byte[] KEY = {5, 7, 11};
 
@@ -235,7 +240,8 @@ final class DurableBatchReadFailureReleaseTest {
     try {
       // The store keeps the page's encoding, not the writer's instance: the pages the failed reads
       // decoded were the caller's to release, and the committed page decodes again intact.
-      final HOTLeafPage reread = assertInstanceOf(HOTLeafPage.class, ram.createReader().read(leafReference, ramConfig));
+      final HOTLeafPage reread =
+          OWNED.own(assertInstanceOf(HOTLeafPage.class, ram.createReader().read(leafReference, ramConfig)));
       assertNotSame(stored, reread);
       assertFalse(reread.isClosed(), "an in-memory store's committed page must survive a failed read");
       assertFalse(stored.isClosed(), "a failed read must not release the writer's own instance");

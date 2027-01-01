@@ -876,9 +876,7 @@ public final class ParallelBulkJsonImporter {
           } finally {
             chunkBytes.release();
           }
-          drainIndexTuples(builder.indexTuples());
-          drainPathStats(builder.pathStatsBatch());
-          stitchAndAdopt(builtPages, lastKey);
+          drainAndAdopt(builder, builtPages, lastKey);
         } else {
           final long submittedLastKey = lastKey;
           final ChunkBuild build = new ChunkBuild(chunkBytes, () -> {
@@ -1045,19 +1043,29 @@ public final class ParallelBulkJsonImporter {
       final long lastKey, final long rootArrayKey, final long rootArrayPcr, final long leftBoundaryKey,
       final long trailingSiblingKey, final Long2ObjectOpenHashMap<Object2LongOpenHashMap<String>> memoSnapshot)
       throws IOException {
-    // Stream UTF-8 directly from the fixed-size slab chain. BulkJsonScanner owns a 64 Ki-char
-    // refill buffer, so decode never needs a chunk-sized char[] and the worker still avoids a
-    // String or full-chunk copy.
-    final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(
-        builder, null, buildPathSummary, new BulkJsonScanner(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)),
-            BulkJsonScanner.defaultBufferChars(), sharedNames),
-        firstKey, true, rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
-    building.prefillPcrMemo(memoSnapshot);
-    if (builder.pathStatsBatch() != null) {
-      building.collectPathStatsInto(builder.pathStatsBatch());
+    boolean built = false;
+    try {
+      // Stream UTF-8 directly from the fixed-size slab chain. BulkJsonScanner owns a 64 Ki-char
+      // refill buffer, so decode never needs a chunk-sized char[] and the worker still avoids a
+      // String or full-chunk copy.
+      final BulkJsonTreeAssembler building = new BulkJsonTreeAssembler(builder, null, buildPathSummary,
+          new BulkJsonScanner(Utf8.reader(chunkBytes.prepareRead(chunkByteLength)),
+              BulkJsonScanner.defaultBufferChars(), sharedNames),
+          firstKey, true, rootArrayKey, rootArrayPcr, leftBoundaryKey, trailingSiblingKey);
+      building.prefillPcrMemo(memoSnapshot);
+      if (builder.pathStatsBatch() != null) {
+        building.collectPathStatsInto(builder.pathStatsBatch());
+      }
+      building.run();
+      final List<KeyValueLeafPage> pages = builder.finish(lastKey);
+      built = true;
+      return pages;
+    } finally {
+      if (!built) {
+        // Text that cannot be stored, malformed input: only this build knows its pages.
+        builder.abandon();
+      }
     }
-    building.run();
-    return builder.finish(lastKey);
   }
 
   /**
@@ -1110,9 +1118,7 @@ public final class ParallelBulkJsonImporter {
     try {
       final List<KeyValueLeafPage> builtPages = next.pages().get();
       inFlight.removeFirst();
-      drainIndexTuples(next.builder().indexTuples());
-      drainPathStats(next.builder().pathStatsBatch());
-      stitchAndAdopt(builtPages, next.lastKey());
+      drainAndAdopt(next.builder(), builtPages, next.lastKey());
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("interrupted while awaiting a chunk build", e);
@@ -1229,6 +1235,29 @@ public final class ParallelBulkJsonImporter {
   }
 
   // ==== stitch + adopt =========================================================================
+
+  private void drainAndAdopt(final WorkerPageBuilder builder, final List<KeyValueLeafPage> pages, final long lastKey) {
+    drainOrRetire(pages, () -> {
+      drainIndexTuples(builder.indexTuples());
+      drainPathStats(builder.pathStatsBatch());
+    });
+    stitchAndAdopt(pages, lastKey);
+  }
+
+  /**
+   * Runs {@code drain}, which comes before anyone else owns {@code pages}; if it fails, they go back.
+   */
+  static void drainOrRetire(final List<KeyValueLeafPage> pages, final Runnable drain) {
+    boolean drained = false;
+    try {
+      drain.run();
+      drained = true;
+    } finally {
+      if (!drained) {
+        WorkerPageBuilder.retireAll(pages);
+      }
+    }
+  }
 
   private void stitchAndAdopt(final List<KeyValueLeafPage> pages, final long lastKey) {
     currentChunkLastKey = lastKey;

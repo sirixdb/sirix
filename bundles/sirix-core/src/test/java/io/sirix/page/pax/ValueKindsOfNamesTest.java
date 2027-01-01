@@ -3,9 +3,11 @@
  */
 package io.sirix.page.pax;
 
+import io.sirix.ClosingExtension;
 import io.sirix.node.NodeKind;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -24,6 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @Verifies("QRY-208")
 final class ValueKindsOfNamesTest {
+
+  @RegisterExtension
+  static final ClosingExtension OWNED = new ClosingExtension();
 
   private static final int NAME = 7;
   private static final int OTHER = 9;
@@ -44,7 +49,7 @@ final class ValueKindsOfNamesTest {
     for (int i = 0; i < slots.length; i++) {
       slots[i] = i;
     }
-    final RegionTable table = new RegionTable();
+    final RegionTable table = OWNED.own(new RegionTable());
     table.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, ObjectKeyNameKeyRegion.encode(names, slots, names.length));
     return table;
   }
@@ -113,12 +118,12 @@ final class ValueKindsOfNamesTest {
     assertFalse(named(NAME).knowsValueKinds());
     assertFalse(named(NAME).holdsOnlyTextOrNull(NAME));
 
-    final RegionTable withoutNames = new RegionTable();
+    final RegionTable withoutNames = OWNED.own(new RegionTable());
     withoutNames.noteValueKinds(directory(NodeKind.OBJECT_NAMED_STRING), 1);
     assertFalse(withoutNames.knowsValueKinds());
     assertFalse(withoutNames.holdsOnlyTextOrNull(NAME));
 
-    final RegionTable emptyNames = new RegionTable();
+    final RegionTable emptyNames = OWNED.own(new RegionTable());
     emptyNames.set(RegionTable.KIND_OBJECT_KEY_NAMEKEY, new byte[0]);
     emptyNames.noteValueKinds(directory(NodeKind.OBJECT_NAMED_STRING), 1);
     assertFalse(emptyNames.knowsValueKinds());

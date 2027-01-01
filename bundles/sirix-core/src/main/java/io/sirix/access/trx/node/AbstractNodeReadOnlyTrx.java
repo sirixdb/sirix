@@ -123,10 +123,11 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
    * of the close body (so {@code assertNotClosed} stays quiet during cleanup), which used to let a
    * concurrent or reentrant second close pass the {@code !isClosed} check and close the underlying
    * {@code StorageEngineReader} twice — double-deregistering its epoch-tracker ticket (issue #1102).
-   * CASed 0 → 1 on entry; losers return immediately.
+   * Compared and set on entry; losers return immediately. A boolean, like the other flags: a query
+   * opens a reader for each resource and revision, and the flags share the space of one word.
    */
   @SuppressWarnings("unused")
-  private volatile int closeInitiated;
+  private volatile boolean closeInitiated;
 
   private static final VarHandle CLOSE_INITIATED_VH;
   private static final VarHandle CURRENT_PAGE_GUARD_VH;
@@ -134,7 +135,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   static {
     try {
       CLOSE_INITIATED_VH =
-          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", int.class);
+          MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "closeInitiated", boolean.class);
       CURRENT_PAGE_GUARD_VH =
           MethodHandles.lookup().findVarHandle(AbstractNodeReadOnlyTrx.class, "currentPageGuard", PageGuard.class);
     } catch (final ReflectiveOperationException e) {
@@ -1513,7 +1514,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
     if (previous != null) {
       previous.close();
     }
-    if (closeInitiated != 0) {
+    if (closeInitiated) {
       releaseCurrentPageGuard();
       throw new IllegalStateException("Transaction is already closed.");
     }
@@ -2004,7 +2005,7 @@ public abstract class AbstractNodeReadOnlyTrx<T extends NodeCursor & NodeReadOnl
   // Retain Error until independent cleanup/worker fencing is complete, then propagate it.
   @SuppressWarnings("java:S1181")
   public void close() {
-    if (!CLOSE_INITIATED_VH.compareAndSet(this, 0, 1)) {
+    if (!CLOSE_INITIATED_VH.compareAndSet(this, false, true)) {
       return;
     }
     Throwable failure = null;

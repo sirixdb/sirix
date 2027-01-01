@@ -21,7 +21,7 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,21 +82,17 @@ final class RevertRevisionsTest {
   @Test
   void aWalkOverManyGapsReadsTheRootOfEachRevertOnce() {
     final List<Integer> rootsRead = new ArrayList<>();
-    assertEquals(List.of(3, 5, 7, 9, 11, 13, 15, 17, 19, 21), future(1, () -> HEAD, rootsRead));
+    assertEquals(List.of(3, 5, 7, 9, 11, 13, 15, 17, 19, 21), future(1, _ -> HEAD, rootsRead));
     // The root of the bound names the newest revert; the root before each revert names the next one.
     // Below the revert of revision 3 no revert can follow revision 1, so the root of 2 is not read.
     assertEquals(List.of(21, 20, 18, 16, 14, 12, 10, 8, 6, 4), rootsRead);
   }
 
-  /**
-   * The newest revision is 6 when the walk begins and 9 from its second step on. The axis asks for it
-   * when it is created and at each step.
-   */
+  /** The newest revision is 6 until the walk has opened its first revision, and 9 from then on. */
   @Test
   void aWalkFollowsTheRevertsCommittedWhileItRuns() {
-    final int[] asked = new int[1];
     final List<Integer> rootsRead = new ArrayList<>();
-    assertEquals(List.of(5, 7, 9), future(3, () -> asked[0]++ < 2
+    assertEquals(List.of(5, 7, 9), future(3, opened -> opened == 0
         ? 6
         : 9, rootsRead));
     // The first bound names the revert of revision 5; the greater one adds those above revision 6.
@@ -128,24 +124,27 @@ final class RevertRevisionsTest {
 
   @Test
   void aWalkEndsAtItsBoundAlthoughARevertFollows() {
-    assertEquals(List.of(5), future(3, () -> 6, new ArrayList<>()));
+    assertEquals(List.of(5), future(3, _ -> 6, new ArrayList<>()));
   }
 
   /**
    * The revisions a future axis yields for the member from {@code start} on.
    *
-   * @param newest the newest revision, asked as the axis asks for it
+   * @param newest the newest revision once the axis has opened so many revisions
    * @param rootsRead takes every revision root the axis loads besides those of the revisions it opens
    */
-  private List<Integer> future(final int start, final IntSupplier newest, final List<Integer> rootsRead) {
+  private List<Integer> future(final int start, final IntUnaryOperator newest, final List<Integer> rootsRead) {
+    final int[] opened = new int[1];
     final JsonResourceSession observed = proxy(JsonResourceSession.class, session, (method, arguments) -> {
       if ("getMostRecentRevisionNumber".equals(method.getName())) {
-        return newest.getAsInt();
+        return newest.applyAsInt(opened[0]);
       }
       final Object result = method.invoke(session, arguments);
-      return "beginNodeReadOnlyTrx".equals(method.getName())
-          ? noting((JsonNodeReadOnlyTrx) result, rootsRead)
-          : result;
+      if ("beginNodeReadOnlyTrx".equals(method.getName())) {
+        opened[0]++;
+        return noting((JsonNodeReadOnlyTrx) result, rootsRead);
+      }
+      return result;
     });
     final List<Integer> yielded = new ArrayList<>();
     try (final JsonNodeReadOnlyTrx at = session.beginNodeReadOnlyTrx(start)) {

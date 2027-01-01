@@ -5497,8 +5497,17 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
    * page they promoted or deferred, or that never entered one, reaches its bytes here and nowhere
    * else. A branch that prepared without reporting would leave those pages outstanding forever.
    * </p>
+   *
+   * <p>
+   * A closed page was prepared, reported and written by an attempt of this commit that failed later
+   * (TXN-305). {@link #commit(PageReference)} takes its place in the file. Preparing it again would
+   * give it an empty frame that nobody returns, because the page is closed already.
+   * </p>
    */
   private void prepareAndNoteKeyValuePage(final ResourceConfiguration resourceConfig, final Page page) {
+    if (page.isClosed()) {
+      return;
+    }
     prepareFinalCommitKeyValuePage(resourceConfig, page);
     noteDocumentPageEncoded((KeyValueLeafPage) page);
   }
