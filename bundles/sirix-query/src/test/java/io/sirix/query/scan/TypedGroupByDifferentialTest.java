@@ -13,6 +13,8 @@ import io.sirix.query.json.BasicJsonDBStore;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -947,32 +949,50 @@ public final class TypedGroupByDifferentialTest {
         "zero-family group keys must merge identically");
   }
 
-  @Test
-  void plateauLongDoubleMixFailsLoud() throws Exception {
-    // Above 2^53 one double is atomicCmp-equal to SEVERAL distinct longs —
-    // the interpreter's grouping is order-dependent there (verified by probe:
-    // the same values group differently depending on arrival order).
-    shredExtraResource("plateau.jn",
-        "[{\"v\":9007199254740993},{\"v\":9007199254740992.0e0},{\"v\":9007199254740992}]");
-    final var ex =
-        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> run2On("plateau.jn", "for $u in jn:doc('"
-            + DB + "','plateau.jn')[] let $v := $u.v group by $v " + "return {\"v\": $v, \"n\": count($u)}", true));
-    org.junit.jupiter.api.Assertions.assertTrue(String.valueOf(ex.getMessage()).contains("2^53"),
-        "loud error should explain the plateau hazard, got: " + ex.getMessage());
+  /**
+   * QRY-944. Some numbers are equal to two numbers that are not equal to each other, and equal
+   * numbers can be printed differently. Then the groups depend on the order of the records, which
+   * only the interpreter keeps.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"9007199254740993, 9007199254740992.0e0, 9007199254740992",
+      "9007199254740992, 9007199254740992.0e0, 9007199254740993", "1e21, 0, 1", "0, 1e21, 1e21",
+      "0.1e0, 0.1000000000000000055511151231257827021181583404541015625",
+      "2, 2.00000000000000000000000000000000001, 2.0e0"})
+  void groupsThatDependOnTheOrderAreThoseOfTheInterpreter(final String numbers) throws Exception {
+    shredExtraResource("order.jn", "[{\"v\":" + numbers.replace(", ", "},{\"v\":") + "}]");
+    assertGroupsAreThoseOfTheInterpreter();
   }
 
-  @Test
-  void inexactDecimalImageCollisionFailsLoud() throws Exception {
-    // A decimal that is NOT the shortest double form but whose double image
-    // collides with a present double key: the interpreter merges them while
-    // their lexical renderings differ — order-dependent rendering.
-    shredExtraResource("inexact.jn",
-        "[{\"v\":0.1e0},{\"v\":0.1000000000000000055511151231257827021181583404541015625}]");
-    final var ex =
-        org.junit.jupiter.api.Assertions.assertThrows(Exception.class, () -> run2On("inexact.jn", "for $u in jn:doc('"
-            + DB + "','inexact.jn')[] let $v := $u.v group by $v " + "return {\"v\": $v, \"n\": count($u)}", true));
-    org.junit.jupiter.api.Assertions.assertTrue(String.valueOf(ex.getMessage()).contains("decimal"),
-        "loud error should explain the decimal-image hazard, got: " + ex.getMessage());
+  /** The text of a document has no -0.0; a transaction can store one. */
+  @ParameterizedTest
+  @ValueSource(ints = {0, 1, 2})
+  void negativeZeroIsInTheGroupOfZero(final int at) throws Exception {
+    shredExtraResource("order.jn", "[{\"v\":0},{\"v\":0},{\"v\":0}]");
+    try (var database = Databases.openJsonDatabase(dbDir.resolve(DB));
+        var session = database.beginResourceSession("order.jn");
+        var writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.moveToFirstChild();
+      for (int i = 0; i < at; i++) {
+        writer.moveToRightSibling();
+      }
+      writer.moveToFirstChild();
+      writer.setNumberValue(-0.0d);
+      writer.commit();
+    }
+    assertGroupsAreThoseOfTheInterpreter();
+  }
+
+  private void assertGroupsAreThoseOfTheInterpreter() throws Exception {
+    final String groups = "for $u in jn:doc('" + DB + "','order.jn')[] let $v := $u.v group by $v ";
+    for (final String query : new String[] {groups + "return {\"v\": $v, \"n\": count($u)}",
+        groups.replace(" let", " where $u.v ge 0 let") + "return {\"v\": $v, \"n\": count($u)}",
+        "count(" + groups + "return $v)",
+        "count(distinct-values(for $u in jn:doc('" + DB + "','order.jn')[] return $u.v))"}) {
+      assertEquals(normalize(run2On("order.jn", query, false)), normalize(run2On("order.jn", query, true)), query);
+    }
   }
 
   @Test

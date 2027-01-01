@@ -4352,7 +4352,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
             if (!evalCompiled(cp, 0, scratch))
               continue;
             keyBuf.setLength(0);
-            encodeTypedGroupKey(typed, groupIdxs, groupFields, keyBuf, evidence);
+            encodeTypedGroupKey(typed, groupIdxs, keyBuf, evidence);
             local.addTo(keyBuf.toString(), 1L);
           }
         }
@@ -4523,7 +4523,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       // single-key 'm' synthesis above.
       final TypedGroupScratch allMissing = new TypedGroupScratch(cp.fieldNames.length);
       final StringBuilder keyBuf = new StringBuilder(groupCount);
-      encodeTypedGroupKey(allMissing, groupIdxs, groupFields, keyBuf, mergedEvidence);
+      encodeTypedGroupKey(allMissing, groupIdxs, keyBuf, mergedEvidence);
       merged.addTo(keyBuf.toString(), recordCount - visited);
     }
     // The extra passes contributed keys the first consistency check never saw.
@@ -4578,7 +4578,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       return;
     }
     keyBuf.setLength(0);
-    encodeTypedGroupKey(typed, groupIdxs, groupFields, keyBuf, evidence);
+    encodeTypedGroupKey(typed, groupIdxs, keyBuf, evidence);
     local.addTo(keyBuf.toString(), 1L);
   }
 
@@ -4862,14 +4862,15 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * interpreter's grouping equality is {@code hash(doubleValue bits)} + {@code atomicCmp} —
    * NON-TRANSITIVE when values of different numeric types share a double image without being exactly
    * equal (the >=2^53 long plateau; non-shortest-form decimals), and the merged group's RENDERED key
-   * is the first tuple's lexical form. Both are unreproducible by an unordered parallel scan, so such
-   * mixtures fail LOUDLY instead of silently grouping differently. One instance per worker;
-   * {@link #mergeFrom} folds them post-scan.
+   * is the first tuple's lexical form. Both are unreproducible by an unordered parallel scan, so the
+   * route leaves such mixtures to the interpreter. One instance per worker; {@link #mergeFrom} folds
+   * them post-scan.
    */
   private static final class GroupKeyEvidence {
     final boolean[] longEncoded;
     final boolean[] largeIntegralDoubleImage;
     final boolean[] inexactDecIntegralImage;
+    final boolean[] negativeZero;
     final it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[] doubleImages;
     final it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[] inexactDecImages;
 
@@ -4880,6 +4881,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       longEncoded = new boolean[nGroupFields];
       largeIntegralDoubleImage = new boolean[nGroupFields];
       inexactDecIntegralImage = new boolean[nGroupFields];
+      negativeZero = new boolean[nGroupFields];
       doubleImages = new it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[nGroupFields];
       inexactDecImages = new it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet[nGroupFields];
     }
@@ -4904,6 +4906,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         longEncoded[g] |= o.longEncoded[g];
         largeIntegralDoubleImage[g] |= o.largeIntegralDoubleImage[g];
         inexactDecIntegralImage[g] |= o.inexactDecIntegralImage[g];
+        negativeZero[g] |= o.negativeZero[g];
         if (o.doubleImages[g] != null) {
           if (doubleImages[g] == null)
             doubleImages[g] = new it.unimi.dsi.fastutil.doubles.DoubleOpenHashSet(8);
@@ -4918,8 +4921,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     }
 
     /**
-     * Fail loudly on the mixtures whose interpreter grouping is order-dependent (non-transitive
-     * equality and/or first-tuple key rendering):
+     * Refuse the mixtures whose interpreter grouping is order-dependent (non-transitive equality and/or
+     * first-tuple key rendering):
      * <ol>
      * <li>long-encoded keys + an INTEGRAL double image at or above 2^53 — the plateau: one double is
      * atomicCmp-equal to several distinct longs;</li>
@@ -4927,7 +4930,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
      * with image-equal doubles (which canonicalize into the long space) but not with the equal longs
      * themselves;</li>
      * <li>a double image colliding with a non-shortest-form decimal's image — they merge in the
-     * interpreter while their lexical renderings differ.</li>
+     * interpreter while their lexical renderings differ;</li>
+     * <li>0 and -0.0, which are one group with the key of the first.</li>
      * </ol>
      */
     void requireConsistent(final String[] groupFields) {
@@ -4935,30 +4939,29 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         throw new VectorizedRouteRefusedException("a group field holds an array or an object");
       }
       for (int g = 0; g < longEncoded.length; g++) {
+        if (negativeZero[g]) {
+          throw orderDependent(groupFields[g], "-0.0 is equal to 0 and printed differently");
+        }
         if (longEncoded[g] && largeIntegralDoubleImage[g]) {
-          throw inconsistent(groupFields[g], "integer keys mixed with integral doubles at or above 2^53");
+          throw orderDependent(groupFields[g], "integer keys mixed with integral doubles at or above 2^53");
         }
         if (longEncoded[g] && inexactDecIntegralImage[g]) {
-          throw inconsistent(groupFields[g],
+          throw orderDependent(groupFields[g],
               "integer keys mixed with non-shortest-form decimals carrying an integral double image");
         }
         if (doubleImages[g] != null && inexactDecImages[g] != null) {
           final var it = inexactDecImages[g].iterator();
           while (it.hasNext()) {
             if (doubleImages[g].contains(it.nextDouble())) {
-              throw inconsistent(groupFields[g], "double keys image-colliding with non-shortest-form decimal keys");
+              throw orderDependent(groupFields[g], "double keys image-colliding with non-shortest-form decimal keys");
             }
           }
         }
       }
     }
 
-    private static QueryException inconsistent(final String field, final String why) {
-      return new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
-          "Vectorized group-by over field '%s': %s — the generic pipeline's grouping is "
-              + "order-dependent here and a parallel scan cannot reproduce it; rewrite the "
-              + "query or disable vectorization",
-          field, why);
+    private static VectorizedRouteRefusedException orderDependent(final String field, final String why) {
+      return new VectorizedRouteRefusedException("the groups of field '" + field + "' depend on the order: " + why);
     }
   }
 
@@ -4986,8 +4989,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    * {@code evidence} collects the fail-closed signals — see
    * {@link GroupKeyEvidence#requireConsistent}.
    */
-  private static void encodeTypedGroupKey(final TypedGroupScratch typed, final int[] groupIdxs,
-      final String[] groupFields, final StringBuilder out, final GroupKeyEvidence evidence) {
+  private static void encodeTypedGroupKey(final TypedGroupScratch typed, final int[] groupIdxs, final StringBuilder out,
+      final GroupKeyEvidence evidence) {
     for (int g = 0; g < groupIdxs.length; g++) {
       final int fi = groupIdxs[g];
       switch (typed.kind[fi]) {
@@ -5001,7 +5004,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           out.append('l').append(typed.lng[fi]).append('\u0000');
           evidence.longEncoded[g] = true;
         }
-        case TK_DBL -> encodeDoubleKey(typed.dbl[fi], g, groupFields, out, evidence);
+        case TK_DBL -> encodeDoubleKey(typed.dbl[fi], g, out, evidence);
         case TK_DECSTR -> encodeDecimalKey(typed.str[fi], g, out, evidence);
         case TK_STR -> {
           final String s = typed.str[fi];
@@ -5017,16 +5020,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   }
 
   /** Double-key encoding — canonicalizes small integral doubles into the long key space. */
-  private static void encodeDoubleKey(final double d, final int g, final String[] groupFields, final StringBuilder out,
+  private static void encodeDoubleKey(final double d, final int g, final StringBuilder out,
       final GroupKeyEvidence evidence) {
     if (d == 0.0d && Double.doubleToRawLongBits(d) != 0L) {
-      // -0.0: the interpreter MERGES it with 0 but renders the group key as
-      // the first tuple's lexical ("-0" vs "0") — order-dependent.
-      throw new QueryException(ErrorCode.BIT_DYN_INT_ERROR,
-          "Vectorized group-by over field '%s': a -0.0 group key merges with 0 in the generic "
-              + "pipeline but its rendered key depends on tuple order — rewrite the query or "
-              + "disable vectorization",
-          groupFields[g]);
+      // -0.0 is in the group of 0, whose key is printed as the first of them: "-0" or "0".
+      evidence.negativeZero[g] = true;
     }
     final boolean integral = d == Math.rint(d) && !Double.isInfinite(d);
     if (integral && Math.abs(d) < TWO_POW_53) {
