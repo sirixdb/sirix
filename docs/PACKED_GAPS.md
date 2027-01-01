@@ -195,17 +195,38 @@ bytes instead of 1,976, 16,400 and 165,416.
 
 ## Time
 
-Nanoseconds on a shared machine with four cores, so only a check that no count misleads; the time is to be measured on a quiet one.
+Nanoseconds, the middle one of three runs, on a shared virtual machine with four cores on which nothing else of this work ran. They show that no count misleads; the time that decides is
+to be measured on a quiet machine of one's own.
 
-| | Today | Packed gaps |
-|---|---:|---:|
-| add to 1,000, gaps 1 to 15 | 2,139 | 1,261 |
-| add to 1,000, gaps to 1,000 | 3,259 | 2,446 |
-| add to 100,000, gaps 1 to 15 | 6,518 | 6,160 |
-| remove from 1,000, gaps 1 to 15 | 1,426 | 1,290 |
-| remove from 1,000, gaps to 1,000 | 3,830 | 2,581 |
-| a common key of two lists of 1,000, gaps to 1,000 | 842 to 1,014 | 1,017 to 1,036 |
-| a commit that changes 100 lists of 1,000, gaps to 1,000, mean of 1,200 | 6.93 ms | 6.83 ms |
+| | Today | Packed gaps | Portable 32 bit, without the engine |
+|---|---:|---:|---:|
+| one key of 65, gaps 1 to 15 | 131 | 39 | 31 |
+| of 1,000 | 446 | 75 | 78 |
+| of 1,000, gaps to 1,000 | 174 | 74 | 41 |
+| of 10,000 | 991 | 99 | 52 |
+| of 100,000 | 1,322 | 114 | 33 |
+| all of 65 | 644 | 294 | |
+| all of 1,000 | 33,742 | 28,951 | |
+| all of 100,000 | 6.74 ms | 5.82 ms | |
+| intersection of two of 1,000 | 61,408 | 49,395 | |
+| union of two of 1,000 | 61,424 | 50,557 | |
+| walk over 1,000, valid time | 5,118 | 2,338 | |
+| walk over 100,000 | 741,677 | 214,407 | |
+| count of 1,000 | 828 | 197 | |
+| a common key of two lists of 65 | 890 | 631 | |
+| of two of 1,000 | 2,021 | 783 | |
+| of two of 1,000, gaps to 1,000 | 1,041 | 767 | |
+| add to 1,000, gaps 1 to 15 | 1,496 | 1,270 | |
+| add to 1,000, gaps to 1,000 | 3,396 | 2,518 | |
+| add to 100,000, gaps 1 to 15 | 2,997 | 2,092 | |
+| remove from 1,000, gaps 1 to 15 | 1,450 | 1,219 | |
+| remove from 1,000, gaps to 1,000 | 3,623 | 2,608 | |
+| remove from 100,000, gaps 1 to 15 | 3,388 | 2,458 | |
+| a commit that adds to 100 lists of 1,000, gaps to 1,000, middle of seven runs of 960 commits | 5.68 ms | 5.07 ms | |
+| the same, removing | 6.10 ms | 5.62 ms | |
+
+Single runs of the commits scatter by a fifth and more, because each one writes to the disk. Over only 288 commits after 240 others the middle of three runs was 7.06 ms today and 7.61 ms with
+packed gaps for adding, and 7.06 and 8.19 ms for removing.
 
 ## How it is checked
 
