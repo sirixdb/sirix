@@ -19,7 +19,8 @@
   The place of the dictionary number inside the body is free again. Value class 16 and bit 1 of a text
   descriptor are reserved. No image changes.
 - Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits): a row page may take what the slotted form counts for and need not
-  save a tenth, and a page whose first rows share no shape gets the slotted form at once. The bytes of both forms are the same as before.
+  save a tenth, and a page whose first rows share no shape gets the slotted form at once: after 64 records if it knows none of their shapes, after 256 if it knows fewer than one in eight.
+  The bytes of both forms are the same as before.
 - Amend [FMT-265](FMT-disk-format.md#fmt-265--choice-of-the-form-and-limits), FMT-267 and FMT-271: when a page is asked for
   its form, for every way that writes pages; what is compared; what becomes of a row page that changes; and that a page
   in the spill file of a transaction adds no shape before it is stored. A

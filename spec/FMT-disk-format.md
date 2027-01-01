@@ -2643,15 +2643,18 @@ slotted form. Two processes that write the same history can therefore store diff
 hash allows, of the first of equal ones, and a shape that is pushed out begins again.
 
 *Rows that share no shape.* Where nearly every object has fields of its own, no shape ever pays for itself, and a page would be made in
-both forms to find that out. The writer therefore looks at the rows that end within the first 256 records of a page, in the order of their
-keys. If there are at least eight, and for fewer than one in eight of them its shape is known, the page MUST get the slotted form, and no more of its row
-form is made. A shape is known if a row in front of it on the page has it, if the table has it, or if there is an account for it. Every shape of these rows that has no
-account and is not in the table gets one of a single byte, so that it is known when it comes again. A page that is being spilled is not looked at in this way.
+both forms to find that out. The writer therefore looks at the first rows of a page, in the order of their keys, in two steps:
+
+1. at the rows that end within the first 64 records. If there are at least eight, and the shape of none of them is known, the page MUST get the slotted form;
+2. otherwise at the rows that end within the first 256 records. If there are at least eight, and for fewer than one in eight of them its shape is known, the page MUST get the slotted form.
+
+No more of the row form of such a page is made, and none of its records behind the step that decides is read. A shape is known if a row in front of it on the page has it, if the table has it, or if there is an account
+for it. Every shape of the rows of that step that has no account and is not in the table gets one of a single byte, so that it is known when it comes again. A page that is being spilled is not looked at in this way.
 
 **Acceptance criteria.** For each row of the table build the page on both sides of the limit. Require
 the choice for a row page of exactly the bytes that the slotted form counts for and one byte more, by either of the two numbers, and for a page that is smaller only without its
-shapes. For the rows of the first 256 records require it with seven and eight rows, and with a share of known shapes of one in eight and one row fewer, for each of the three ways in which a shape is
-known; and that such a page is asked in full when its shapes come again. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
+shapes. For the rows of the first 64 and of the first 256 records require it with seven and eight rows; for the first 64 with no known shape and with one; for the first 256 with a share of known shapes of one in eight
+and one row fewer, for each of the three ways in which a shape is known; and that such a page is asked in full when its shapes come again. Repeat a page that saves d, whose shape takes b bytes, and require the row form with the ceil(b / d)-th,
 also over several commits. Require that a page that saves nothing without its shapes puts nothing on an
 account, and that a store without a repeated shape gets no shape. In a store of objects with 105 fields
 require the row form for all but the first pages. For arbitrary pages compare form, image, shapes and accounts

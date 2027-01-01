@@ -22,7 +22,9 @@ public final class RowPageEncoder {
   /** Nearly every row of the page has a shape of its own, which nobody has seen before. */
   public static final String NO_SHAPE_SHARED = "the rows of the page share no shape";
 
-  /** The rows that end within so many records are looked at in front of the others. */
+  /** The rows that end within so many records are looked at first: none of them may have a known shape. */
+  private static final int FIRST_PROBED_RECORDS = 64;
+  /** If one has, or there are too few, the rows that end within so many are looked at. */
   private static final int PROBED_RECORDS = 256;
   /** Fewer rows say nothing. */
   private static final int LEAST_PROBED_ROWS = 8;
@@ -106,11 +108,13 @@ public final class RowPageEncoder {
     records.start(page, pageKey, symbols);
     try {
       if (shapes != null) {
-        if (!records.readUpTo(PROBED_RECORDS)) {
-          return RowRecords.NOT_EXACT;
+        // No more than one row ends with each record, so one of so many is any at all.
+        String reason = look(shapes, FIRST_PROBED_RECORDS, FIRST_PROBED_RECORDS);
+        if (reason == null) {
+          reason = look(shapes, PROBED_RECORDS, ROWS_FOR_A_KNOWN_SHAPE);
         }
-        if (!shareShapes(shapes)) {
-          return NO_SHAPE_SHARED;
+        if (reason != null) {
+          return reason;
         }
       }
       return records.readUpTo(RowRecords.SLOTS)
@@ -121,8 +125,18 @@ public final class RowPageEncoder {
     }
   }
 
+  /** Read so many records, and say why the page has no row form if their rows show it. */
+  private @Nullable String look(final ShapeAppender shapes, final int upTo, final int rowsForAKnownShape) {
+    if (!records.readUpTo(upTo)) {
+      return RowRecords.NOT_EXACT;
+    }
+    return shareShapes(shapes, rowsForAKnownShape)
+        ? null
+        : NO_SHAPE_SHARED;
+  }
+
   /** Whether enough of the rows that were read so far have a shape that is known, or there are too few of them. */
-  private boolean shareShapes(final ShapeAppender shapes) {
+  private boolean shareShapes(final ShapeAppender shapes, final int rowsForAKnownShape) {
     final RowSplitter rows = encoder.rows;
     final int ended = rows.startProbe(records);
     if (ended < LEAST_PROBED_ROWS) {
@@ -132,7 +146,7 @@ public final class RowPageEncoder {
     for (int row = 0; row < ended; row++) {
       if (rows.hasShapeInFront(records, row) || shapes.isKnown(rows.shapes, rows.shapes.size - 1)) {
         known++;
-        if (known * ROWS_FOR_A_KNOWN_SHAPE >= ended) {
+        if (known * rowsForAKnownShape >= ended) {
           return true;
         }
       }

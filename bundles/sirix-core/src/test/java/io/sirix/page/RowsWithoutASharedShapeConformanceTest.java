@@ -15,6 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -35,9 +36,15 @@ final class RowsWithoutASharedShapeConformanceTest {
 
   /** Every page pays for its shapes with so many bytes, so that only the look at its first rows can decline it. */
   private static final long MUCH = 1L << 40;
+  private static final String NOT_EXACT = "a record is not in the form that the row form gives back";
 
   /** Objects one behind the other, each with the names of its fields. The shape of its row is these names. */
   private static KeyValueLeafPage page(final List<List<Integer>> rows) {
+    return page(rows, -1);
+  }
+
+  /** As {@link #page(List)}, where the value of one field, the record at {@code damaged}, has no row form. */
+  private static KeyValueLeafPage page(final List<List<Integer>> rows, final int damaged) {
     final List<RowRecordFixture> records = new ArrayList<>();
     int slot = 1;
     for (final List<Integer> names : rows) {
@@ -50,7 +57,9 @@ final class RowsWithoutASharedShapeConformanceTest {
             ? slot + 1
             : -1, field == 0
                 ? -1
-                : slot - 1, -1, -1}, 0, 0, names.get(field), names.get(field), -1, 1, new byte[] {1}));
+                : slot - 1, -1, -1}, 0, 0, names.get(field), names.get(field), -1, 1, new byte[] {records.size() == damaged
+                    ? (byte) 9
+                    : 1}));
       }
     }
     return RowPageFixture.page(0, 1, records);
@@ -116,7 +125,7 @@ final class RowsWithoutASharedShapeConformanceTest {
     }
     try (final KeyValueLeafPage page = RowPageFixture.page(0, 1, records)) {
       final String reason = write(page, new ShapeAppender(ShapeTable.EMPTY));
-      assertEquals("a record is not in the form that the row form gives back", reason);
+      assertEquals(NOT_EXACT, reason);
     }
   }
 
@@ -136,10 +145,9 @@ final class RowsWithoutASharedShapeConformanceTest {
     final List<Integer> known = List.of(7, 8, 9);
     for (final int rows : new int[] {8, 9, 15, 16, 17, 24, 25}) {
       for (int repeated = 0; repeated <= 4; repeated++) {
-        final List<List<Integer>> page = new ArrayList<>(different(rows - repeated, 6, 1_000));
-        for (int row = 0; row < repeated; row++) {
-          page.add(known);
-        }
+        // In front, so that one of them is among the first 64 records.
+        final List<List<Integer>> page = new ArrayList<>(Collections.nCopies(repeated, known));
+        page.addAll(different(rows - repeated, 6, 1_000));
         final ShapeAppender inTable = new ShapeAppender(ShapeTable.EMPTY);
         assertNull(outcomeOf(List.of(known), inTable));
         final boolean enough = repeated * 8 >= rows;
@@ -148,6 +156,49 @@ final class RowsWithoutASharedShapeConformanceTest {
         assertEquals((repeated - 1) * 8 >= rows, outcomeOf(page, new ShapeAppender(ShapeTable.EMPTY)) == null,
             rows + " rows, " + repeated + " equal ones");
       }
+    }
+  }
+
+  /**
+   * Eight new shapes that end within 64 records decide, whatever stands behind them. A row has ended when the
+   * next one has begun, so the eighth row of 8 records has not, and one of 8 behind eight of 7 has not either.
+   */
+  @Test
+  void eightNewShapesWithinTheFirst64RecordsDecide() {
+    final List<Integer> known = List.of(1, 2, 3, 4, 5, 6, 7);
+    for (final int recordsOfRow : new int[] {2, 7, 8, 9}) {
+      for (int place = 0; place <= 8; place++) {
+        final List<List<Integer>> rows = new ArrayList<>(different(place, recordsOfRow, 1_000));
+        rows.addAll(Collections.nCopies(40, known));
+        final ShapeAppender inTable = new ShapeAppender(ShapeTable.EMPTY);
+        assertNull(outcomeOf(List.of(known), inTable));
+        final boolean declined = place == 8 && recordsOfRow == 7;
+        assertEquals(declined
+            ? RowPageEncoder.NO_SHAPE_SHARED
+            : null, outcomeOf(rows, inTable), place + " new shapes of " + recordsOfRow + " records");
+      }
+    }
+  }
+
+  /** No record behind the step that decides is read: one without a row form would be the reason. */
+  @Test
+  void aPageIsReadNoFurtherThanTheStepThatDecides() {
+    assertEquals(RowPageEncoder.NO_SHAPE_SHARED, outcomeWithADamagedRecord(0, 64));
+    assertEquals(RowPageEncoder.NO_SHAPE_SHARED, outcomeWithADamagedRecord(1, 256));
+    assertEquals(NOT_EXACT, outcomeWithADamagedRecord(0, 62));
+    assertEquals(NOT_EXACT, outcomeWithADamagedRecord(1, 255));
+    assertEquals(NOT_EXACT, outcomeWithADamagedRecord(1, 64));
+  }
+
+  /** The reason of a page of objects of seven records, of which so many have a known shape. */
+  private static String outcomeWithADamagedRecord(final int known, final int damaged) {
+    final ShapeAppender shapes = new ShapeAppender(ShapeTable.EMPTY);
+    final List<List<Integer>> rows = different(45, 7, 1_000);
+    for (final List<Integer> row : rows.subList(0, known)) {
+      assertNull(outcomeOf(List.of(row), shapes));
+    }
+    try (final KeyValueLeafPage page = page(rows, damaged)) {
+      return write(page, shapes);
     }
   }
 
@@ -179,6 +230,28 @@ final class RowsWithoutASharedShapeConformanceTest {
     }
   }
 
+  /** How many rows of a page with so many records end within the first {@code most} of them. */
+  private static int endedWithin(final int most, final List<List<Integer>> rows, final int records) {
+    int begun = 0;
+    for (int first = 0; begun < rows.size() && first < most; begun++) {
+      first += 1 + rows.get(begun).size();
+    }
+    return records > most
+        ? begun - 1
+        : begun;
+  }
+
+  private static int knownOf(final List<List<Integer>> rows, final Set<List<Integer>> known,
+      final Set<List<Integer>> seen) {
+    int share = 0;
+    for (final List<Integer> row : rows) {
+      share += !seen.add(row) || known.contains(row)
+          ? 1
+          : 0;
+    }
+    return share;
+  }
+
   /** Pages of random objects beside a plain model of the rule. */
   @Test
   void theFirstRowsDecideAsTheRuleSays() {
@@ -200,23 +273,16 @@ final class RowsWithoutASharedShapeConformanceTest {
           rows.add(row);
           records += 1 + row.size();
         }
-        final int all = records;
-        int begun = 0;
-        int ended = 0;
-        for (int first = 0; begun < rows.size() && first < 256; begun++) {
-          first += 1 + rows.get(begun).size();
-        }
-        ended = all > 256
-            ? begun - 1
-            : begun;
         final Set<List<Integer>> seen = new HashSet<>();
-        int share = 0;
-        for (final List<Integer> row : rows.subList(0, ended)) {
-          share += !seen.add(row) || known.contains(row)
-              ? 1
-              : 0;
+        int ended = endedWithin(64, rows, records);
+        int share = knownOf(rows.subList(0, ended), known, seen);
+        final boolean atOnce = ended >= 8 && share == 0;
+        if (!atOnce) {
+          ended = endedWithin(256, rows, records);
+          seen.clear();
+          share = knownOf(rows.subList(0, ended), known, seen);
         }
-        final boolean declined = ended >= 8 && share * 8 < ended;
+        final boolean declined = atOnce || ended >= 8 && share * 8 < ended;
         assertEquals(declined
             ? RowPageEncoder.NO_SHAPE_SHARED
             : null, outcomeOf(rows, shapes), "seed " + seed + ", page " + number + ": " + share + " of " + ended);
@@ -224,7 +290,9 @@ final class RowsWithoutASharedShapeConformanceTest {
             ? seen
             : rows);
         met.merge(declined
-            ? "declined"
+            ? atOnce
+                ? "declined at once"
+                : "declined"
             : ended < 8
                 ? "too few rows"
                 : "known", 1, Integer::sum);
@@ -233,7 +301,7 @@ final class RowsWithoutASharedShapeConformanceTest {
         }
       }
     }
-    assertEquals(4, met.size(), met::toString);
+    assertEquals(5, met.size(), met::toString);
     assertTrue(met.values().stream().allMatch(count -> count >= 50), met::toString);
   }
 }
