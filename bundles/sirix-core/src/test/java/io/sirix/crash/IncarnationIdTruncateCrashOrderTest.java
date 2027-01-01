@@ -205,7 +205,8 @@ final class IncarnationIdTruncateCrashOrderTest {
               }
             });
             try {
-              writer.truncateTo(1);
+              // The engine alone: NodeTrx.truncateTo goes on with a new writer, when diffs are admitted again.
+              writer.getStorageEngineWriter().truncateTo(1);
             } finally {
               recorder.setOpListener(null);
             }

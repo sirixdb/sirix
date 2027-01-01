@@ -394,12 +394,20 @@ It follows that a page which changes between every two flushes of an import stan
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`rollback`
-- **Verified by:** [RollbackStateTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RollbackStateTest.java); [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMatrixConformance: JSON/XML, all versioning types, sync/async failure, compare serialization, indexes and diff after retry.
+- **Code:** [AbstractNodeTrxImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/AbstractNodeTrxImpl.java):`rollback`, `truncateTo`, `requireNodeAtCursor`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`rollback`
+- **Verified by:** [RollbackCursorConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/RollbackCursorConformanceTest.java) (the cursor); [RollbackStateTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/node/json/RollbackStateTest.java); [AsyncFlushFailurePathTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/AsyncFlushFailurePathTest.java) **Planned:** RollbackMatrixConformance: JSON/XML, all versioning types, sync/async failure, compare serialization, indexes and diff after retry.
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** Source/test mapping inspected; execution and full conformance remain to be established.
 
 Successful rollback MUST discard uncommitted node changes, diff tuples, pending side batches and load-time index state, and reconstruct the writer on its last committed lineage. Later commits MUST NOT include discarded work.
+
+After every call that puts a write transaction of a JSON or an XML resource back on a retained revision, its cursor MUST stand on a node of that revision, and every accessor MUST answer from it:
+
+1. `rollback()`, and the rollback of a `Transaction` over several resources, leave the cursor on the node it stood on if the restored revision has a node with that key, and on the document node otherwise. It makes no difference what came before: uncommitted changes, a commit that failed, with or without a message, an automatic commit that failed, by count or by time, or an operation that left the transaction rollback-only.
+2. `revertTo(r)` leaves the cursor on the document node.
+3. `NodeTrx.truncateTo(r)` is a rollback as well: when it returns, the transaction works on revision r, its uncommitted changes are discarded, the cursor stands as after `rollback()`, and the next commit appends r+1. A truncation through the `StorageEngineWriter` of a transaction, which is an internal call, does not do this; its caller MUST roll the transaction back before it uses it again.
+
+Every `insertSubtreeAs…` and `insertLdjsonAs…` call MUST check once, before it changes anything, that the cursor stands on a node. Without one it MUST fail with an `IllegalStateException` that names the node key. It MUST NOT search for a place, and it MUST NOT run without end.
 
 ### TXN-402 — Rollback failure
 
@@ -1258,6 +1266,9 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    `CommitOutcomeUnknownException`. A refused operation leaves the files as they are, and the
    revisions published before the truncation stay published and readable, for later sessions of the
    instance too; neither the close nor the rollback of the writer publishes what the beacons say.
+   The way back that ends a `NodeTrx.truncateTo` (TXN-401 clause 3) forces the shortened files. A
+   barrier that fails there is a barrier of the truncation, but the removal has happened: the
+   resource shows the retained revisions and no others.
 4. **Close.** Closing the failed writer, its session or the database MUST succeed without a
    force, without a rollback and without removing the recovery marker (TXN-603). It discards the
    writer's in-memory work, including edits made after a pipelined commit, which are known not to

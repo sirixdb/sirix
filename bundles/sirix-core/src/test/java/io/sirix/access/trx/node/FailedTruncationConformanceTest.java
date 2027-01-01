@@ -199,6 +199,10 @@ final class FailedTruncationConformanceTest {
         } else {
           assertThrows(RuntimeException.class, () -> wtx.truncateTo(TARGET), when);
           assertTrue(faults.fired(), when);
+          if (faults.closeBarriers().contains(barrier)) {
+            // TXN-705 clause 3: the way back forces the files that are shortened already.
+            contents.subList(TARGET, contents.size()).clear();
+          }
           final int modifications = faults.modifications();
           assertTheNextWriterIsRefused(store, session, wtx, next, contents);
           assertEquals(modifications, faults.modifications(), when);
@@ -404,7 +408,7 @@ final class FailedTruncationConformanceTest {
     final Path data = session.getResourceConfig().getResource().resolve(ResourcePaths.DATA.getPath());
     final Map<String, Integer> before = bytesOf(data);
     if (next == Next.SAME_WRITER) {
-      assertThrows(SirixIOException.class, () -> FaultedStore.insert(failed, 100));
+      assertThrows(SirixIOException.class, () -> FaultedStore.mutateInPlace(failed));
       assertThrows(SirixIOException.class, failed::commit);
       assertThrows(SirixIOException.class, failed::rollback);
       assertThrows(SirixIOException.class, () -> failed.truncateTo(1));

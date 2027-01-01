@@ -1802,7 +1802,10 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       updateOperationsUnordered.clear();
 
       // Re-read the current node from the new page transaction (FlyweightNode binding is stale).
-      nodeReadOnlyTrx.moveTo(rollbackNodeKey);
+      // TXN-401: a node that the discarded revision alone had is gone, the document node never is.
+      if (!nodeReadOnlyTrx.moveTo(rollbackNodeKey)) {
+        moveToDocumentRoot();
+      }
       mutationSequence++;
       markStructuralMutation();
       afterRollback();
@@ -1820,6 +1823,20 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
   }
 
   protected void afterRollback() {}
+
+  /**
+   * TXN-401: asked once by every insertion of a whole subtree, before it changes anything. Such an
+   * insertion walks from the cursor; from a node that does not exist the walk would not end.
+   *
+   * @throws IllegalStateException if the cursor stands on no node
+   */
+  protected final void requireNodeAtCursor() {
+    final long nodeKey = nodeReadOnlyTrx.getNodeKey();
+    if (storageEngineWriter.getRecord(nodeKey, IndexType.DOCUMENT, -1) == null) {
+      throw new IllegalStateException("The cursor stands on no node: revision " + getRevisionNumber() + " has no node "
+          + nodeKey + ". Move it to a node before inserting a subtree.");
+    }
+  }
 
   private void removeCommitFile() {
     try {
@@ -1942,15 +1959,22 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       checkArgument(revision >= 0 && revision < currentRevision, "revision %s must be in [0, current revision %s).",
           revision, currentRevision);
       storageEngineWriter.truncateTo(revision);
-    });
+    }, true);
     return self();
   }
 
-  // An Error of a truncation leaves the history in doubt as an exception does; it is rethrown.
-  @SuppressWarnings("java:S1181")
   @Override
   public final void runStorageMaintenance(final Runnable maintenance) {
-    requireNonNull(maintenance);
+    runStorageMaintenance(requireNonNull(maintenance), false);
+  }
+
+  /**
+   * @param rollsBack whether the transaction goes on from the retained history afterwards, in the
+   *        same scope: a commit by time in between would work on a removed revision
+   */
+  // An Error of a truncation leaves the history in doubt as an exception does; it is rethrown.
+  @SuppressWarnings("java:S1181")
+  private void runStorageMaintenance(final Runnable maintenance, final boolean rollsBack) {
     resourceSession.assertCanRetire();
     lockForLifecycle();
     try {
@@ -1960,7 +1984,16 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       final @Nullable InternalNodeTrx<?> previous = resourceSession.enterHistoryRetirement(this);
       try {
         maintenance.run();
+        if (rollsBack) {
+          // spec: TXN-401
+          rollbackInMemory();
+        }
       } catch (final RuntimeException | Error failure) {
+        if (rollsBack) {
+          // spec: TXN-705 clause 1 -- ending the old page transaction forces the shortened files. That
+          // barrier belongs to the truncation too.
+          resourceSession.leaveHistoryInDoubtIfBarrierFailed();
+        }
         if (resourceSession.isHistoryInDoubt()) {
           // spec: TXN-705 clause 3 -- this writer refuses every write from here on; its close still ends it.
           postDurableFailureTerminal = true;

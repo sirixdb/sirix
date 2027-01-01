@@ -1,7 +1,6 @@
 package io.sirix.api;
 
 import io.sirix.access.User;
-import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
@@ -130,6 +129,12 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * a closed transaction is rejected before recovery handling. Lifecycle calls from this database's
    * commit hooks/listeners are rejected with IllegalStateException before locking.
    *
+   * <p>
+   * The cursor stays on the node it stands on if the last committed revision has a node with that
+   * key. Otherwise it is moved to the document node. This holds whatever came before the call:
+   * uncommitted changes, a failed {@link #commit()} or {@link #commit(String)}, a failed automatic
+   * commit, or an operation that left the transaction rollback-only ({@code spec: TXN-401}).
+   *
    * @return NodeTrx return current instance
    * @throws SirixException if the changes in this revision couldn't be rollbacked
    */
@@ -145,8 +150,8 @@ public interface NodeTrx extends NodeReadOnlyTrx {
   void markRollbackOnly(Throwable cause);
 
   /**
-   * Reverting all changes to the revision defined. This command has to be finalized with a commit. A
-   * revert is always bound to a {@link XmlNodeReadOnlyTrx#moveToDocumentRoot()}.
+   * Reverting all changes to the revision defined. This command has to be finalized with a commit.
+   * Afterwards the cursor stands on the document node, wherever it stood before.
    *
    * @param revision revert to the revision
    * @return NodeTrx return current instance
@@ -219,8 +224,14 @@ public interface NodeTrx extends NodeReadOnlyTrx {
    * rejection without changing history; retry after delivery. Notification delivery pauses while
    * history is invalidated. Calls from commit hooks/listeners of the same database are rejected
    * before locking, including through another user session. Invoke outside an enclosing
-   * {@link #runLocked(Runnable)} scope. The cursor still refers to the truncated revision afterwards;
-   * close or roll back the transaction without committing through it.
+   * {@link #runLocked(Runnable)} scope.
+   *
+   * <p>
+   * When this call returns, the transaction has been rolled back to {@code revision}: its uncommitted
+   * changes are discarded, the next commit appends {@code revision + 1}, and the cursor stays on the
+   * node it stands on if {@code revision} has a node with that key, and is on the document node
+   * otherwise. A truncation through {@link #getStorageEngineWriter()} does not do this; call
+   * {@link #rollback()} after it ({@code spec: TXN-401}).
    *
    * <p>
    * If a durability barrier fails, close and reopen the database before retrying. The published

@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-401](TXN-transactions-durability.md#txn-401--rollback-state): where the cursor stands after
+  each call that puts a write transaction back on a retained revision, and `NodeTrx.truncateTo` as such a
+  call. Inserting a subtree with the cursor on no node fails at once. No stored byte changes.
 - Add [FMT-505](FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource): the name `xs:untyped`, the type of
   every XML node, is entered once per resource, with the count 1 in each of the four name dictionaries,
   where each commit counted it once more. Stored counts change, the form of a record does not. An XML

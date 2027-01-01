@@ -202,7 +202,8 @@ final class UnknownCommitOutcomeRecoveryTest {
   @EnumSource(value = StorageType.class, names = {"FILE_CHANNEL", "MEMORY_MAPPED"})
   void aFailedRecoveryOfATruncationKeepsTheHistoryOnTheDevice(final StorageType storage) throws IOException {
     assumeFalse(storage == StorageType.MEMORY_MAPPED && OS.isWindows(), "recovery cannot truncate a mapped file");
-    final int lastBarrier = truncate(workRoot.resolve("reference"), storage, 0, Loss.KEPT);
+    truncate(workRoot.resolve("reference"), storage, 0, Loss.KEPT);
+    final int lastBarrier = barriersBeforeRemoval;
     FaultedStore.create(database, Flavor.JSON, storage);
     final List<String> contents = new ArrayList<>();
     try (final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, Flavor.JSON);
@@ -245,6 +246,9 @@ final class UnknownCommitOutcomeRecoveryTest {
     }
   }
 
+  /** The barriers of the last {@link #truncate} that make the beacons durable. */
+  private int barriersBeforeRemoval;
+
   private int truncate(final Path store, final StorageType storage, final int barrier, final Loss loss) {
     FaultedStore.create(store, Flavor.JSON, storage);
     try {
@@ -268,6 +272,8 @@ final class UnknownCommitOutcomeRecoveryTest {
           assertTrue(faults.fired());
         }
         barriers = faults.barriers();
+        // The way back ends the old page transaction; that forces the files that are shortened already.
+        barriersBeforeRemoval = barriers - faults.closeBarriers().size();
         try {
           wtx.close();
         } catch (final RuntimeException reported) {
