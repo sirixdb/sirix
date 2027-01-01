@@ -309,8 +309,11 @@ public final class HistoryExport {
       lines.memberUnless("children", path.childCount(), 0)
            .memberUnless("descendants", path.descendantCount(), 0)
            .memberUnless("level", path.level(), 0)
-           .memberUnless("references", path.references(), 0)
-           .memberUnless("previous", path.previousRevision(), -1)
+           .memberUnless("references", path.references(), 0);
+      if (path.nameRepeated()) {
+        lines.member("nameRepeated").value(true);
+      }
+      lines.memberUnless("previous", path.previousRevision(), -1)
            .memberUnless("modified", path.lastModifiedRevision(), -1)
            .end();
     }

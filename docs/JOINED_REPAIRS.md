@@ -2,8 +2,8 @@
 
 Eight finished branches on the [storage base](STORAGE_BASE.md) at `0e82d80411` are one line of commits now. This page says how they were joined,
 which way stayed where two of them solved one problem, what was found while they met, what the result costs, and which commits belong to which
-older pull request. Nothing changes on disk; two repairs of the XML branch that would change stored bytes [wait for a decision](#two-changes-of-stored-bytes).
-Everything is counted; no time was measured.
+older pull request. The repairs themselves change nothing on disk, but for three decided ones; the joined page format (#1740) is in as well, and
+[one list](#what-changes-a-stored-byte-against-main) names everything that changes a stored byte against `main`. Everything is counted; no time was measured.
 
 ## Branches
 
@@ -35,6 +35,16 @@ Two of the branches went on after their merge. These heads are in:
 | `0a05230bf` | `claude/sirixdb-rest-rollback-zl4b3p`, `7597f4e7a3` | An update never drops a revision that it has not seen: it is refused, and the server tries it again (QRY-814, REST-231). An updating query is evaluated once (QRY-813). The automatic commit saves every resource that a query changed (QRY-812). A failed request saves nothing that it has not committed (REST-230), and says so when it has committed something (REST-232) |
 | `b3bbee1cb` | `claude/sirixdb-1-0-faults-ssyveq`, `651d7c183e` (the message of the merge has a wrong last digit) | A failed parallel import and a repeated commit return their page frames (TXN-709, TXN-305) |
 | the merge behind it | the same branch, `5d9ef52337` | Thirteen test classes give back the pages that they make |
+
+After the first join was accepted:
+
+| Merge | Branch and head | What it adds |
+|---|---|---|
+| `51b992dd2` | #1740, `9a5a1a7d03` | The joined page format. It is not in `main` yet |
+| the merge of it | `claude/sirixdb-rest-rollback-zl4b3p`, `8f472a48de` | A store or load that fails leaves nothing behind (TXN-407); the writers of several resources are taken in one order (QRY-815); a failed automatic commit leaves no writer (QRY-816) |
+| the merge of it | `claude/sirixdb-1-0-faults-ssyveq`, `a7d0957ff6` | The flag of a repeated member name (FMT-506, TXN-914), which lets the vectorized routes answer from the first member or step aside |
+
+Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506.
 
 One more is `claude/sirixdb-xml-dtd-import-buxeg6`: XML content, one reading of document types on every way of an import, the difference import, and import and replacement as one
 change (#1679). The merge `188d9f188` takes it up to `e3eabfc9f`. Its later commits came one by one, because two of them change stored bytes:
@@ -97,6 +107,9 @@ With them the branch is in up to its end, `5e0e2af072`, but for the [two changes
 | A reader that only names its revision (QRY-930, QRY-814) | `getTrxUnpositioned`, of the query branch, in the places that the other branch added, too | A move of the cursor for each of them |
 | A load that fails (TXN-315) while another writer commits (QRY-814, REST-231) | Both rules. The failure is the answer; nothing is saved, the change of the other writer stays and the writer is free (`FailedLoadDuringOverlapTest`, `HeldWriterUpdateTest`) | Nothing |
 | Windows of `TruncatedHistoryReadPropertyTest` | 1, 3 and 8 for all versioning types | The writer branch had left out 1 for two types |
+| Identity of a resource (`ResourceId`, QRY-815) | Database number, resource number, then the incarnation: the first two are the order in which writers are taken, the third tells a restored backup from its original | The incarnation alone, which has another order, and the two numbers alone, which a backup shares with its original |
+| A resource that needs recovery while a store still makes it (TXN-705, TXN-407) | The refusal says where the resource is | Its internal name, which the caller never gave |
+| Export and the flag of a repeated name (FMT-701, FMT-506) | A `path` line has `nameRepeated` where the class has the flag | A copy without the flag: the vectorized routes would have read one member of two, without an error. Nothing in the content of a revision says that a removed member once repeated a name |
 
 **Renumbered.** TXN-911 had clauses 5 and 6 more than once. Clause 5 is about indexes after a rename, clause 6 about the names a path node needs
 (#1711), clauses 7 and 8 about the loads of a path summary (#1687). REST-226 was used three
@@ -336,6 +349,51 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 | A request that fails behind its own commit has the status of the error and the member `commitOutcome` (REST-232) | A 500 for each: clients and proxies that repeat after a 5xx would repeat the change |
 | The order of the locks is a clause of TXN-506 | A comment in the code: no test or model is bound to it |
 
+## What changes a stored byte against main
+
+Against `main` at `aa29328a93`. 1.0 has one format: no reader for earlier bytes, no migration. Sizes of the joined format are in [its own document](FORMAT_INTEGRATION.md#bytes).
+
+**From the joined page format (#1740)**
+
+| What | Requirement | Bytes |
+|---|---|---|
+| Leaves of HOT indexes: key and value sections instead of a slot directory | FMT-210, FMT-211, FMT-233 to FMT-236 | fewer |
+| Change log: columns, flag blocks, integer lanes; slab format 5 | FMT-237 to FMT-239 | fewer |
+| Projection columns: integer forms | FMT-240 | fewer |
+| Temporal aggregates: narrow columns, slot keys, part chunks; format 6 | FMT-601 to FMT-605 | fewer |
+| Node history: a page kind of its own, with joined lists | FMT-241 to FMT-244 | fewer |
+| Child references: a compact block instead of fixed width | FMT-228 to FMT-230 | fewer |
+| Checksums for the children of HOT nodes, older fragments and overflow pages | FMT-249 | more: 8 per HOT child and, once for each stored page, 8 per older fragment |
+| Routable key bound: positions count from the leading bit; keys for the empty name and for names with U+0000 | FMT-305 | 0 per node, fewer nodes for long keys |
+| Counts of paths and names: variable length instead of four bytes | FMT-502 | 0 to 3 fewer each |
+| The entry of a removed name stays while the next key is in use | FMT-503 | 4 and the name, only for colliding names |
+| Revision root and name page without retired slots and counters | FMT-224 | 27 and 4 fewer, and one record page per store |
+| Settings name formats, not Java classes or places | CONF-113 | fewer |
+| A checksum at the end of settings files and index catalogues; a version in a catalogue | CONF-114, CONF-115 | 30 per file, 12 per catalogue |
+
+**From the storage base**
+
+| What | Requirement | Bytes |
+|---|---|---|
+| The value page in slot 15 of the revision root: symbol tables and whole values of projections leave the name page; the first NAME index gets a lower number | FMT-274 to FMT-277 | [its counts](VALUE_PAGE.md) |
+| A reference to an overflow page: CRC32C in four bytes and frame numbers of a shared width, hash form 4 | FMT-249 | fewer than in #1740 alone |
+| A value that has no exact form is refused. JSON stored `?` for half a surrogate pair | TXN-921 | 0 |
+
+**From the branches joined here**
+
+| What | Requirement | Bytes |
+|---|---|---|
+| The names of a path class in an XML resource: −1 for a part that is not there, and the key from the dictionary | [FMT-504](#two-changes-of-stored-bytes) | 0: other numbers in the same fields |
+| `xs:untyped` is entered once, when the resource is made | [FMT-505](#two-changes-of-stored-bytes) | fewer: five pages less for each commit of an XML resource that changes no name |
+| Bit 7 in the kind byte of a path class whose name an object has twice | [FMT-506](FORMAT_INTEGRATION.md#the-flag-of-a-repeated-member-name) | 0: `b4` instead of `34` |
+
+**The same format, but other pages or records for the same call.** They need no reader of their own, yet a comparison of two stores byte for byte finds them: a commit stores no index page that did
+not change (TXN-313, already in `main`) and a flush writes fewer pages twice (TXN-314); the links of a vector index keep every vector reachable (VER-501); the path statistics of an XML resource follow moves and renames (JAPI-321); a moved
+text leaves the indexes at its old place (JAPI-316); an XML import stores what the document type says (JAPI-310 and its neighbours, #1744 in `main` has the first part).
+
+**Files that are not part of a committed revision.** While a store or load runs, its resources lie under `$create-…`, and the first of them holds `.sirix-create-publish` while several are published
+(TXN-407). Both are gone afterwards, and the next opening of the database resolves what a crash leaves. The exported form of a history (FMT-701) is new, and `nameRepeated` is a member of its `path` lines; an export is a file and no store.
+
 ## Two changes of stored bytes
 
 The XML branch holds two repairs that change what is stored. They were kept out of the join at first ("nothing changes on disk"); the project owner decided on 2027-01-01 that both go in before 1.0. There is one
@@ -363,10 +421,7 @@ Neither adds a byte: the first stores other numbers in the same fields of four b
 - **`DocumentRootHeapEncodingTest#repeatedEncodingReusesScratch…`** counts 5,320 bytes in some runs after other tests in the same JVM: 5 of 8 on the base, 1 of 8 here. The bound stays.
 - **A compiled query that runs for the first time after its session has closed** still fails with "session is already closed", with and without the last merge. Only what it has asked before is kept.
 - **`jn:load` with three arguments depends on which class is loaded first.** Brackit has a function of the same name and number of arguments, whose last one is a boolean, and the first that is
-  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest` and
-  `JsonDBCollectionAutomaticNamesTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
+  registered answers. Where a program uses Brackit's JSON parser before the first `SirixCompileChain`, a list of sources fails with XPTY0004. The base does the same; `LoadSourceAcquisitionTest`,
+  `JsonDBCollectionAutomaticNamesTest` and `FailedStoreTest` show it in some orders of the test classes. The repair belongs to Brackit, which has no way to replace a function. The mutation lane stops when its order of classes meets it.
 - **The result of a descendant step (`=>>`) can be read once.** An embedded caller that reads it a second time finds it empty, and `Query.evaluate` has read it once already. Printed
   answers and bound variables are right. The base does the same.
-- **Two branches went on behind the heads that are joined here**: `claude/sirixdb-rest-rollback-zl4b3p` behind `7597f4e7a3` (a store or load that fails leaves nothing behind; the writers of several resources
-  are taken in one order), and `claude/sirixdb-1-0-faults-ssyveq` behind `5d9ef52337`, where a flag in the record of a path class changes stored bytes. Its requirement has the number 504 of the format chapter, as
-  the one of the [XML branch](#two-changes-of-stored-bytes) has.

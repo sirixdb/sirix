@@ -3545,6 +3545,80 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
   }
 
   /**
+   * Which of 64 neighbouring slots have their record in {@link #getSlottedPage()}. A reader of many
+   * records takes this once for all of them, and can then read them there.
+   *
+   * @param word the slots from {@code 64 * word} on, 0-15
+   * @return a bit for each slot, the lowest one for the first slot
+   */
+  public long getInlineRecords(final int word) {
+    final MemorySegment page = slottedPage;
+    if (page == null) {
+      return 0L;
+    }
+    final long records = PageLayout.getBitmapWord(page, word);
+    final LazyChunkedBody lazy = lazyChunkedBody;
+    if (lazy != null) {
+      for (long left = records; left != 0; left &= left - 1) {
+        lazy.ensureChunkFor(this, (word << 6) + Long.numberOfTrailingZeros(left));
+      }
+    }
+    return records;
+  }
+
+  /**
+   * Read the name key of a slot straight from the slot bytes, without binding a flyweight or moving a
+   * transaction cursor.
+   *
+   * @param slotNumber the slot index (0-1023)
+   * @return the key of the name in the dictionary of its kind
+   * @throws IllegalStateException if the slot holds no record of a kind with a name
+   */
+  public int getSlotNameKey(final int slotNumber) {
+    final MemorySegment sp = scanRecordSegment(slotNumber);
+    if (sp == null) {
+      throw new IllegalStateException("No record in slot " + slotNumber);
+    }
+    final long recordBase = scanRecordBase(sp, slotNumber);
+    final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
+    final int fieldIndex = NodeFieldLayout.nameKeyFieldIndexForKind(kindId);
+    if (fieldIndex < 0) {
+      throw new IllegalStateException("A record of kind " + kindId + " has no name");
+    }
+    final int fieldOffset = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldIndex) & 0xFF;
+    return DeltaVarIntCodec.decodeSignedFromSegment(sp,
+        recordBase + 1 + NodeFieldLayout.fieldCountForKind(kindId) + fieldOffset);
+  }
+
+  /**
+   * Read the key of a slot's left or right sibling straight from the slot bytes, without binding a
+   * flyweight or moving a transaction cursor.
+   *
+   * @param slotNumber the slot index (0-1023)
+   * @param right the right sibling, else the left one
+   * @return the key of the sibling, or {@link Fixed#NULL_NODE_KEY} if there is none
+   * @throws IllegalStateException if the slot holds no record of a kind with siblings
+   */
+  public long getSlotSiblingKey(final int slotNumber, final boolean right) {
+    final MemorySegment sp = scanRecordSegment(slotNumber);
+    if (sp == null) {
+      throw new IllegalStateException("No record in slot " + slotNumber);
+    }
+    final long recordBase = scanRecordBase(sp, slotNumber);
+    final int kindId = sp.get(ValueLayout.JAVA_BYTE, recordBase) & 0xFF;
+    final int fieldIndex = right
+        ? NodeFieldLayout.rightSiblingKeyFieldIndexForKind(kindId)
+        : NodeFieldLayout.leftSiblingKeyFieldIndexForKind(kindId);
+    if (fieldIndex < 0) {
+      throw new IllegalStateException("A record of kind " + kindId + " has no siblings");
+    }
+    final int fieldOffset = sp.get(ValueLayout.JAVA_BYTE, recordBase + 1 + fieldIndex) & 0xFF;
+    final long dataStart = recordBase + 1 + NodeFieldLayout.fieldCountForKind(kindId);
+    final long nodeKey = (getPageKey() << PageLayout.SLOT_COUNT_EXPONENT) | slotNumber;
+    return DeltaVarIntCodec.decodeDeltaFromSegment(sp, dataStart + fieldOffset, nodeKey);
+  }
+
+  /**
    * Whether a node kind has no PARENT_KEY at field index 0.
    *
    * <p>

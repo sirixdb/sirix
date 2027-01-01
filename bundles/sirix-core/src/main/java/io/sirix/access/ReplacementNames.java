@@ -123,8 +123,8 @@ public final class ReplacementNames {
   }
 
   /**
-   * How a report calls the resource in {@code directory}. An internal name says nothing to the caller,
-   * who asked for another one.
+   * How a report calls the resource in {@code directory}. An internal name says nothing to the
+   * caller, who asked for another one.
    *
    * @param directory the directory of a resource
    * @return the subject of a sentence about the resource

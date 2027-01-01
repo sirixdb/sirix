@@ -94,6 +94,10 @@
   every XML node, is entered once per resource, with the count 1 in each of the four name dictionaries,
   where each commit counted it once more. Stored counts change, the form of a record does not. An XML
   commit that changes no name writes no name page.
+- Add [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name) and
+  [TXN-914](TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name). A path class says in a bit that
+  was always 0 whether an object has its name twice, and every write keeps it so. Amend FMT-701 and FMT-704: an export
+  carries the flag of each revision.
 - Add [FMT-504](FMT-disk-format.md#fmt-504--the-names-of-a-path-class): a path class stores -1 for a namespace it
   does not have, where it stored 0, and for every other part of its name the key that the part has in the
   dictionary. A key takes four bytes either way. [TXN-921](TXN-transactions-durability.md#txn-921--a-value-is-stored-exactly-or-the-call-fails)

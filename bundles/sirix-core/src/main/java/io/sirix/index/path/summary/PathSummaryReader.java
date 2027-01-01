@@ -524,6 +524,37 @@ public final class PathSummaryReader implements NodeReadOnlyTrx, NodeCursor {
   }
 
   /**
+   * Whether an object may have the name of this path class, or of one above it, twice (QRY-940). A
+   * reader that takes nodes by their path class then sees members which a query must not see.
+   *
+   * @param pathNodeKey the path class
+   */
+  public boolean isNameRepeatedAlong(final long pathNodeKey) {
+    for (PathNode path = getPathNodeForPathNodeKey(pathNodeKey); path != null; path =
+        getPathNodeForPathNodeKey(path.getParentKey())) {
+      if (path.isNameRepeated()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The names that an object may have twice, on any path. Empty for nearly every document. */
+  public Set<String> repeatedNames() {
+    assertNotClosed();
+    Set<String> names = Set.of();
+    for (final StructNode node : pathNodeMapping) {
+      if (node instanceof final PathNode path && path.isNameRepeated()) {
+        if (names.isEmpty()) {
+          names = new HashSet<>();
+        }
+        names.add(nameOf(path).getLocalName());
+      }
+    }
+    return names;
+  }
+
+  /**
    * Get a set of PCRs matching the specified collection of paths
    *
    * @param expressions the paths to lookup

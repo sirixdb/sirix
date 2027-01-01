@@ -10,6 +10,8 @@ import io.brackit.query.atomic.Str;
 import io.brackit.query.compiler.CompileChain;
 import io.brackit.query.compiler.translator.Translator;
 import io.brackit.query.jdm.Type;
+import io.brackit.query.util.path.Path;
+import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
@@ -26,6 +28,7 @@ import io.sirix.query.compiler.translator.SirixTranslator;
 import io.sirix.query.function.sdb.explain.QueryPlan;
 import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import net.jqwik.api.ForAll;
@@ -39,12 +42,14 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -120,10 +125,6 @@ final class RepeatedNamesPropertyTest {
             check(plain, context, text, expected, true, "the scan: " + message);
             final boolean isServed = QueryPlan.explain(text, store, context.getNodeStore()).indexType() != null;
             final boolean isHidden = expected.size() != answerWithEveryMember(content, path).size();
-            if (isServed && hidesWhatTheLookupCannotSee(content, path)) {
-              answers.collect("a gap of QRY-940");
-              continue;
-            }
             answers.collect((isServed
                 ? route.name()
                 : "scan")
@@ -144,6 +145,117 @@ final class RepeatedNamesPropertyTest {
       all.check("PATH").count(count -> count > 50);
       all.check("NAME").count(count -> count > 50);
     });
+  }
+
+  /** One query for each way in which the executor reads columns; {@code D} is the document. */
+  private static final List<String> SCANS = List.of("sum(for $r in D[] return $r.a)", "avg(for $r in D[] return $r.a)",
+      "min(for $r in D[] return $r.b)", "max(for $r in D[] return $r.c.a)", "sum(for $r in D[] return $r.c.b)",
+      "count(for $r in D[] where $r.a eq 2 return $r)", "sum(for $r in D[] where $r.a gt 1 return $r.b)",
+      "count(for $r in D[] where $r.a ge 1 and $r.c.a lt 3 return $r)",
+      "for $r in D[] let $k := $r.a group by $k return {\"k\":$k,\"n\":count($r)}",
+      "for $r in D[] where $r.b gt 0 let $k := $r.a group by $k return {\"k\":$k,\"n\":count($r)}",
+      "for $r in D[] let $k := $r.a group by $k return {\"k\":$k,\"s\":sum($r.b)}",
+      "for $r in D[] let $k := $r.a, $l := $r.b group by $k, $l return {\"k\":$k,\"l\":$l,\"n\":count($r)}",
+      "count(distinct-values(for $r in D[] return $r.a))", "sum(for $r in D[] return $r.a * $r.b)",
+      "for $r in D[] order by $r.a return $r.a", "for $r in D[] where $r.a gt 1 return {\"x\":$r.a,\"y\":$r.b}",
+      "for $r in D[] where $r.a eq 1 return $r.b");
+
+  @Property(tries = 120, shrinking = ShrinkingMode.BOUNDED)
+  @Label("a scan of columns gives what the interpreter gives, whichever names are repeated")
+  void aScanOfColumnsSeesTheFirstMember(@ForAll final long seed, @ForAll final boolean isProjected,
+      @ForAll final VersioningType versioning) throws IOException {
+    final Random random = new Random(seed);
+    final var directory = Files.createTempDirectory("sirix-repeated-names-");
+    final var databasePath = directory.resolve("d");
+    Databases.createJsonDatabase(new DatabaseConfiguration(databasePath));
+    try {
+      final int revisions = 1 + random.nextInt(3);
+      try (var database = Databases.openJsonDatabase(databasePath)) {
+        storeRecords(database, random, isProjected, versioning, revisions);
+      }
+      try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+          var context = SirixQueryContext.createWithJsonStore(store);
+          var chain = SirixCompileChain.createWithJsonStore(store)) {
+        final CompileChain plain = new ScanningChain();
+        for (int revision = 1; revision <= revisions; revision++) {
+          final String document = "jn:doc('d','r'," + revision + ")";
+          final String content = run(plain, context, "[" + document + "]");
+          for (final String scan : SCANS) {
+            final String text = scan.replace("D[]", document + "[]");
+            final List<String> expected = sorted(run(plain, context, text));
+            final List<String> actual = sorted(run(chain, context, text));
+            assertEquals(expected, actual, text + " over " + content);
+          }
+        }
+      }
+    } finally {
+      Databases.removeDatabase(databasePath);
+    }
+  }
+
+  private static List<String> sorted(final String items) {
+    final List<String> texts = new ArrayList<>(List.of(items.split(" ")));
+    texts.sort(null);
+    return texts;
+  }
+
+  /**
+   * Records of numbers and of one object of numbers; most histories have a repetition, and some have
+   * none.
+   */
+  private static void storeRecords(final Database<JsonResourceSession> database, final Random random,
+      final boolean isProjected, final VersioningType versioning, final int revisions) {
+    database.createResource(ResourceConfiguration.newBuilder("r").versioningApproach(versioning).build());
+    final boolean mayRepeat = random.nextInt(4) != 0;
+    try (var session = database.beginResourceSession("r"); var writer = session.beginNodeTrx()) {
+      final int size = 1 + random.nextInt(8);
+      writer.insertSubtreeAsFirstChild(
+          JsonShredder.createStringReader(Stream.generate(() -> randomRecord(mayRepeat && random.nextBoolean(), random))
+                                                .limit(size)
+                                                .collect(Collectors.joining(",", "[", "]"))),
+          JsonNodeTrx.Commit.NO);
+      if (isProjected) {
+        session.getWtxIndexController(writer.getRevisionNumber())
+               .createIndexes(Set.of(IndexDefs.createProjectionIdxDef(Path.parse("/[]", PathParser.Type.JSON),
+                   List.of(Path.parse("/[]/a", PathParser.Type.JSON), Path.parse("/[]/b", PathParser.Type.JSON)),
+                   List.of(Type.LON, Type.LON), 0, IndexDef.DbType.JSON)), writer);
+      }
+      writer.commit();
+      for (int revision = 2; revision <= revisions; revision++) {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        moveToChild(writer, random.nextInt(size));
+        // At the end, where an older member may hide it, or in front, where it may hide an older one.
+        final String name = NAMES.get(random.nextInt(2));
+        final var value = new NumberValue(random.nextInt(5));
+        if (random.nextBoolean()) {
+          writer.insertObjectRecordAsLastChild(name, value);
+        } else {
+          writer.insertObjectRecordAsFirstChild(name, value);
+        }
+        writer.commit();
+      }
+    }
+  }
+
+  private static String randomRecord(final boolean isRepeating, final Random random) {
+    final List<String> members = new ArrayList<>();
+    for (final String name : NAMES) {
+      final int count = isRepeating
+          ? 1 + random.nextInt(2)
+          : random.nextInt(8) == 0
+              ? 0
+              : 1;
+      for (int i = 0; i < count; i++) {
+        members.add("\"" + name + "\":" + (name.equals("c")
+            ? "{\"a\":" + random.nextInt(5) + (isRepeating
+                ? ",\"a\":" + random.nextInt(5)
+                : "") + ",\"b\":" + random.nextInt(5) + "}"
+            : random.nextInt(5)));
+      }
+    }
+    Collections.shuffle(members, random);
+    return "{" + String.join(",", members) + "}";
   }
 
   /** The items themselves, their number, whether there are any, and their sum if they are numbers. */
@@ -220,41 +332,6 @@ final class RepeatedNamesPropertyTest {
       items = next;
     }
     return items;
-  }
-
-  /**
-   * The gaps of QRY-940. A lookup by path or name sees the members of the last name. It does not see
-   * that a name in front of it is repeated, nor that a member which is no array hides an array whose
-   * elements the path selects.
-   */
-  private static boolean hidesWhatTheLookupCannotSee(final Object document, final List<Step> path) {
-    int end = path.size();
-    final boolean isOfElements = path.getLast().name() == null;
-    while (end > 0 && path.get(end - 1).name() == null) {
-      end--;
-    }
-    for (int step = 0; step < end; step++) {
-      final String name = path.get(step).name();
-      if (name == null) {
-        continue;
-      }
-      for (final Object item : classOf(document, path.subList(0, step))) {
-        if (!(item instanceof Members object)) {
-          continue;
-        }
-        final List<Member> members = object.list().stream().filter(member -> member.name().equals(name)).toList();
-        if (members.size() > 1 && (step < end - 1
-            || (isOfElements && (end < path.size() - 1 || !(members.getFirst().value() instanceof List<?>))))) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  /** Every node with the names and arrays of the path, whatever its position and its namesakes. */
-  private static List<Object> classOf(final Object document, final List<Step> path) {
-    return answerWithEveryMember(document, path.stream().map(step -> new Step(step.name(), null)).toList());
   }
 
   private static String steps(final List<Step> path) {

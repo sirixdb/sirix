@@ -6,6 +6,7 @@ import io.sirix.crash.PowerLossRecorder.OpKind;
 import io.sirix.crash.PowerLossRecorder.TargetFile;
 import io.sirix.durability.ModelledHistory;
 import io.sirix.durability.Phrases;
+import io.sirix.durability.RepeatedNamesHistory;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredXmlHistory;
@@ -212,6 +213,18 @@ final class StoredHistoryPowerLossTest {
     record(recorded);
     crash(versioning + ", colliding names", new CollidingNamesStore(versioning, recorded), recorded,
         CollidingNamesStore.STEPS, true);
+  }
+
+  /** A path class has the flag of a repeated name in the revisions that it was committed with. */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-506")
+  @Verifies("TXN-914")
+  void theFlagOfARepeatedNameIsWholeAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-repeated-names");
+    record(recorded);
+    crash(versioning + ", repeated names", new RepeatedNamesHistory(versioning, recorded), recorded,
+        RepeatedNamesHistory.STEPS, true);
   }
 
   private void histories(final VersioningType versioning, final int window, final boolean valuePage, final boolean xml)

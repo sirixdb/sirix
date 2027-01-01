@@ -3218,7 +3218,7 @@ Two records count how often something occurs in a revision:
 
 The count MUST be a number from 0 to 2^63 − 1 and MUST be exact. It MUST be stored in the form of
 FMT-501: an unsigned LEB128 varint of minimal length. In a path-summary record it stands behind the
-path-kind byte and in front of the level; in a name-count record it is the whole body. A count of 1 to
+path-kind byte ([FMT-506](#fmt-506--the-flag-of-a-repeated-member-name)) and in front of the level; in a name-count record it is the whole body. A count of 1 to
 127 therefore takes one byte.
 
 A reader MUST refuse a count that is not in its smallest form, that does not end within its record or
@@ -3368,6 +3368,39 @@ both. In each revision, also after a new process, require the count 1 in each di
 file holds no name page for a commit that changed no name. Stop such a history at every write and every
 force of its commits, and require that the store opens with one of the two revisions around the crash,
 whole, and can go on.
+
+### FMT-506 — The flag of a repeated member name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [NodeKind.java](../bundles/sirix-core/src/main/java/io/sirix/node/NodeKind.java):`PATH`; [PathNode.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathNode.java):`isNameRepeated`, `setNameRepeated`
+- **Verified by:** [RepeatedNameFlagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/RepeatedNameFlagConformanceTest.java); [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java) (the member `json-values`)
+- **Evidence class:** code+test
+- **Gap/note:** Decided by the maintainer on 2027-01-01 as proposal B of [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md). The flag lies in a bit that was always 0, so the image of every path class without a repeated name is the one it was.
+
+JSON permits an object with a name twice, and a store keeps both members. In a path-summary record
+(record kind 16) the byte in front of the reference count (FMT-502) holds two facts about the path class:
+
+| Bits | Content |
+|---|---|
+| 0 to 6 | the id of the kind of the path node, 1 to 127 |
+| 7 | the *repeated-name flag* |
+
+The flag 1 says: an object of this revision may have two members of this path class. The flag 0 says: no
+object of this revision has. It follows that the flag MUST be 1 in each revision in which an object has a
+name twice, in the path class of that name, whatever the kinds of the two values are. It MAY be 1 without
+such an object ([TXN-914](TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)).
+
+Only the path class of an object member (kind 52) can have the flag. A reader MUST refuse a record whose
+flag is 1 with any other kind, and a kind no record has. The flag is no part of the kind: a reader that
+compares, counts or prints the kind of a path MUST NOT see it.
+
+**Acceptance criteria.** Write by hand the images of a path class with and without the flag; require that the
+writer emits them, that they read back with the same kind and count, and that they differ in that one bit.
+Require the refusal for each other kind. Import `[{"a":1,"a":2},{"b":1}]` and `[{"a":1},{"a":2,"b":1}]`, which have
+the same counts; only the first has the flag, only on `/[]/a`, also after the store was opened again. In the corpus
+one member holds the flag.
 
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 
@@ -3787,8 +3820,9 @@ for one and an import MUST refuse it. The digits of a number are exact: reading 
 value, and for `decimal` also its scale.
 
 **Paths.** A `path` line has `kind`, `name`, `nameKey`, `parent`, `left`, `right`, `first`, `last`,
-`children`, `descendants`, `level`, `references`, `previous` and `modified`, in this order and with the
-rules above; `level` and `references` are absent when they are 0. `kind` is `document` for class 0, the
+`children`, `descendants`, `level`, `references`, `nameRepeated`, `previous` and `modified`, in this order and with the
+rules above; `level` and `references` are absent when they are 0. `nameRepeated` is present, and `true`, exactly when the
+class has the flag of a repeated name ([FMT-506](#fmt-506--the-flag-of-a-repeated-member-name)); only a `field` can have it. `kind` is `document` for class 0, the
 root of the summary, `field` for the class of a field, and `array` for the class of an array.
 
 **Kept names.** A name key can stay taken although no node carries its name, and which ones do depends
@@ -3906,7 +3940,8 @@ states another kind for one MUST be refused.
 **Carried**, because a caller can see them and no computation from the content gives them back: node
 keys and the highest allocated one, the links and stored counts, DeweyIDs, revision stamps, the
 stored node history, name keys and the names that keep theirs without a node (FMT-503), the classes of
-the path summary with their keys, whether a commit published a revert, and the definitions of the secondary indexes with their ids in the revision that
+the path summary with their keys and the flag of a repeated name (FMT-506), which stays when the second member
+is gone, whether a commit published a revert, and the definitions of the secondary indexes with their ids in the revision that
 created, changed or dropped them.
 
 Node hashes are carried too. They depend on the content and on the hash function, which the settings
@@ -4084,6 +4119,9 @@ are the current encoder evidence; the ring is bounded to 16 recent records.
 | FMT-501 | See [FMT-501 verification](#fmt-501--descendant-count-field-of-container-records). | partial |
 | FMT-502 | See [FMT-502 verification](#fmt-502--reference-counts-of-paths-and-names). | partial |
 | FMT-503 | [RemovedNameSlotPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameSlotPropertyTest.java); [RemovedNameStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/RemovedNameStoreConformanceTest.java); [CopiedNameKeysPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/name/CopiedNameKeysPropertyTest.java) | partial |
+| FMT-504 | See [FMT-504 verification](#fmt-504--the-names-of-a-path-class). | partial |
+| FMT-505 | See [FMT-505 verification](#fmt-505--the-type-name-of-an-xml-resource). | partial |
+| FMT-506 | [RepeatedNameFlagConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/RepeatedNameFlagConformanceTest.java); [FrozenStoreCorpusConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/corpus/FrozenStoreCorpusConformanceTest.java) | partial |
 | FMT-601 | See [FMT-601 verification](#fmt-601--aggregate-parts-in-narrow-columns). | partial |
 | FMT-602 | See [FMT-602 verification](#fmt-602--aggregate-group-heads-in-narrow-columns). | partial |
 | FMT-603 | See [FMT-603 verification](#fmt-603--aggregate-slot-keys). | partial |

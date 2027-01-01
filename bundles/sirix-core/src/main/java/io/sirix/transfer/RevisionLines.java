@@ -291,11 +291,15 @@ final class RevisionLines implements JsonRevisionStream {
     final long descendants = lines.optional("descendants", 0);
     final int level = lines.optionalInt("level", 0);
     final long references = lines.optional("references", 0);
+    final boolean nameRepeated = lines.member("nameRepeated");
+    if (nameRepeated && !lines.bool()) {
+      throw lines.refuse("Member \"nameRepeated\" is written only when it is true", null);
+    }
     final int previous = lines.optionalInt("previous", -1);
     final int modified = lines.optionalInt("modified", -1);
     try {
       return new JsonReplayPathRecord(pathNodeKey, kind, name, nameKey, parent, left, right, firstChild, lastChild,
-          children, descendants, level, references, previous, modified);
+          children, descendants, level, references, nameRepeated, previous, modified);
     } catch (final IllegalArgumentException e) {
       throw lines.refuse(String.valueOf(e.getMessage()), e);
     }

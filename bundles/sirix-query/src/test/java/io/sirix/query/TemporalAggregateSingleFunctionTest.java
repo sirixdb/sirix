@@ -48,7 +48,37 @@ final class TemporalAggregateSingleFunctionTest {
   @Verifies("FMT-605")
   void oneFunctionOfOneField(final String function, final String field, final String first, final String second)
       throws Exception {
-    build();
+    check(function, field, "", true, first, second);
+  }
+
+  /** QRY-940: a query sees the first of two members of one name, the aggregates have both. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+      `"a":1,"a":900`   | false | 5
+      `"a":1,"lo":"2024-01-02T00:00:00Z"` | false | 5
+      `"a":1,"foreign":1,"foreign":2` | true  | 5
+      """)
+  @Verifies("QRY-940")
+  void aRepeatedProjectedNameIsLeftToTheScan(final String members, final boolean isServed, final String second)
+      throws Exception {
+    check("sum", "a", members, isServed, "8", second);
+  }
+
+  /** The field is there once in such a record, but inside a member that a query does not see. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
+      `"n":{"x":1},"n":{"d":900}` | false | 6
+      `"n":{"d":1}`               | true  | 7
+      """)
+  @Verifies("QRY-940")
+  void aFieldBelowARepeatedNameIsLeftToTheScan(final String members, final boolean isServed, final String second)
+      throws Exception {
+    check("sum", "n.d", members, isServed, "7", second);
+  }
+
+  private void check(final String function, final String field, final String members, final boolean isServed,
+      final String first, final String second) throws Exception {
+    build(members);
     try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store);
@@ -66,13 +96,16 @@ final class TemporalAggregateSingleFunctionTest {
               "FIELD", field).replace("FUNCTION", function);
       final long served = TemporalAggregateRoute.servedCount();
       final String answer = run(chain, context, query);
-      assertEquals(served + 1, TemporalAggregateRoute.servedCount());
+      assertEquals(served + (isServed
+          ? 1
+          : 0), TemporalAggregateRoute.servedCount());
       assertEquals("{\"g\":1,\"x\":" + first + "} {\"g\":2,\"x\":" + second + "}", answer);
       assertEquals(run(generic, context, query), answer);
     }
   }
 
-  private void build() {
+  /** @param members of a third record in the group 2, or empty */
+  private void build(final String members) {
     final var path = directory.toPath().resolve("single");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
@@ -84,19 +117,25 @@ final class TemporalAggregateSingleFunctionTest {
       try (JsonResourceSession session = database.beginResourceSession("records");
           JsonNodeTrx writer = session.beginNodeTrx()) {
         final String time = ",\"lo\":\"2024-01-01T00:00:00Z\",\"hi\":\"2024-06-01T00:00:00Z\"}";
-        writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader(
-            "[{\"g\":1,\"a\":3,\"b\":10,\"c\":100" + time + ",{\"g\":1,\"a\":5,\"c\":200" + time + ",{\"g\":1,\"c\":300"
-                + time + ",{\"g\":2,\"a\":4,\"b\":20" + time + ",{\"g\":2,\"b\":30" + time + "]"),
+        writer.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[{\"g\":1,\"n\":{\"d\":7},\"a\":3,\"b\":10,\"c\":100" + time
+                + ",{\"g\":1,\"a\":5,\"c\":200" + time + ",{\"g\":1,\"c\":300" + time
+                + ",{\"g\":2,\"n\":{\"d\":6},\"a\":4,\"b\":20" + time + ",{\"g\":2,\"b\":30" + time + (members.isEmpty()
+                    ? ""
+                    : ",{\"g\":2," + members + time)
+                + "]"),
             JsonNodeTrx.Commit.NO);
         ValidTimeIndexes.createValidTimeIndexesIfConfigured(session, writer, "single");
         final JsonIndexController controller = session.getWtxIndexController(writer.getRevisionNumber());
         controller.createIndexes(Set.of(IndexDefs.createProjectionIdxDef(Path.parse("/[]", PathParser.Type.JSON),
             List.of(Path.parse("/[]/g", PathParser.Type.JSON), Path.parse("/[]/a", PathParser.Type.JSON),
                 Path.parse("/[]/b", PathParser.Type.JSON), Path.parse("/[]/c", PathParser.Type.JSON),
-                Path.parse("/[]/lo", PathParser.Type.JSON), Path.parse("/[]/hi", PathParser.Type.JSON)),
-            List.of(Type.LON, Type.LON, Type.LON, Type.LON, Type.STR, Type.STR), 0, IndexDef.DbType.JSON)), writer);
+                Path.parse("/[]/lo", PathParser.Type.JSON), Path.parse("/[]/hi", PathParser.Type.JSON),
+                Path.parse("/[]/n/d", PathParser.Type.JSON)),
+            List.of(Type.LON, Type.LON, Type.LON, Type.LON, Type.STR, Type.STR, Type.LON), 0, IndexDef.DbType.JSON)),
+            writer);
         TemporalAggregateDeclarations.declare(controller, writer, "/[]", List.of("g"), List.of("count(a)", "sum(a)",
-            "min(a)", "max(a)", "count(b)", "sum(b)", "min(b)", "max(b)", "count(c)", "max(c)"));
+            "min(a)", "max(a)", "count(b)", "sum(b)", "min(b)", "max(b)", "count(c)", "max(c)", "sum(n.d)"));
         writer.commit("single", Instant.parse("2024-01-15T00:00:00Z"));
       }
     }

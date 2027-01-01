@@ -2694,6 +2694,46 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
    rename. Restricted definitions incur a document subtree walk only if their matching class membership
    changes. The implementation MUST NOT retain a list of the document records.
 
+### TXN-914 — Who sets the flag of a repeated name
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [RepeatedNames.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/RepeatedNames.java); [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`memberAdded`, `memberRemoved`, `remapMovedPath`; [BulkJsonTreeAssembler.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonTreeAssembler.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonReplayPaths.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayPaths.java)
+- **Verified by:** [RepeatedNameFlagPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagPropertyTest.java); [RepeatedNameFlagTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagTest.java); [MemberInsertWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/MemberInsertWorkBudgetTest.java); [MemberInsertByQueryWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/MemberInsertByQueryWorkBudgetTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Clause 5 sets the flag without need when an object that was stored before this transaction has members on other pages. Reading those pages instead is open; [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md#what-an-insert-costs) has both prices.
+
+A path class of an object member has the flag of [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name)
+in every revision in which an object has the name twice. Every write of a JSON node transaction keeps it so.
+
+1. **Set.** When a member comes into an object that has a member of the same path class, the transaction MUST set
+   the flag of that class. A member comes into an object by an insert, by every kind of import, by a copy, by a rename,
+   and by a move of its subtree to another object.
+2. **Kept.** No removal, rename, move or commit clears a flag. It goes with its path class when the last member of the
+   class is gone, and a class that is made later starts without it. A class that is renamed in place keeps it. When a rename
+   or a move gives the members of a subtree other classes, each new class MUST get the flag if the old one has it.
+3. **History.** A flag belongs to its revision. A rollback and a revert bring back the flags of the revision they
+   return to, and a truncation leaves the flags of the revisions that stay as they are. A copy of a history copies them.
+4. **No walk where the answer is known.** The transaction MUST NOT read a member of the object to answer clause 1 if
+   - the class has no other member, or has the flag;
+   - the object or the class was made in this transaction, since its last commit, and the objects got their
+     members of the class in the order of their node keys, as they do in every import;
+   - the object got its last members in this transaction too, one after the other;
+   - a member of the same class was the last one taken out of the object, as in a replacement;
+   - the caller has looked the name up in the revision that the transaction continues.
+5. **The bound of the walk.** Otherwise it reads the names of the members, and only on pages that the same change has
+   read. If a member lies on another page, it MUST set the flag without reading it. After one walk the members of this
+   object are known until the commit, so n inserts into one object read its members once.
+6. **Work.** No write reads a page for the flag. The memory for clauses 4 and 5 is bounded by the number of path classes,
+   and is not by the number of members.
+
+**Acceptance criteria.** Random histories of inserts at each place, imports, renames, moves, copies, replacements,
+removals, commits, rollbacks and reverts, over names from a small alphabet and for every versioning type: in each revision, also
+after the store was opened again and while older readers are open, a walk over all objects finds a name twice only in classes
+with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
+none for the cases of clause 4, each member once for 10,000 inserts one after the other into one object.
+
 ### TXN-921 — A value is stored exactly, or the call fails
 
 - **Level:** MUST
@@ -2743,6 +2783,49 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 7. Where a resource stores DeweyIDs, every insert and move MUST leave each node with an ID of its own that
    is below its parent's and in document order, also after a commit, a rollback or a revert with the same
    transaction.
+
+### TXN-922 — Every import of JSON takes the same texts
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonText.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/JsonText.java); [BulkJsonScanner.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonScanner.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonPartitioner.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonPartitioner.java); [JsonBodyParser.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/JsonBodyParser.kt)
+- **Verified by:** [JsonImportRoutesPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/JsonImportRoutesPropertyTest.java); [JsonPartitionerTest.java](../bundles/sirix-core/src/test/java/io/sirix/service/json/shredder/JsonPartitionerTest.java); [NdjsonAsArrayInputStreamTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/NdjsonAsArrayInputStreamTest.java); [JsonImportTextsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonImportTextsTest.java); [JsonBodyParserTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/JsonBodyParserTest.kt)
+- **Evidence class:** code+test
+- **Gap/note:** The two limits of clause 2 are those that the parser of the ordinary load always had; they are a choice, not a need of the store.
+
+1. An import of one JSON document MUST accept a text if it is one array or one object under RFC 8259 and keeps the limits
+   of clause 2, and MUST refuse every other text: a value, a separator or any other text behind the document, a missing or
+   surplus comma or colon, a member without a value, a bracket closed by the other kind, a leading zero, a fraction or an
+   exponent without digits, a literal in another spelling, a control character or an unknown escape sequence in a string, a comment.
+2. A text with more than 255 open arrays and objects, with a number of more than 1,023 characters, or with an exponent that no
+   number of a store has (FMT-305), MUST be refused. A
+   string or a name MUST be taken at any length that the store can hold.
+3. One byte order mark (U+FEFF) in front of the document MUST be ignored.
+4. Every import of a document MUST decide the same for the same text, and MUST store the same document if it accepts: the load of a
+   `JsonReader` or a Jackson `JsonParser` made by Sirix, `JsonNewVersion`, the bulk assembler, the parallel importer and the body of a REST request, from a
+   string, a reader, a file or a stream, however the text falls into reads, buffers and chunks. A `JsonReader` is read strictly
+   whatever strictness it was given.
+5. A refused import MUST leave nothing that a commit could keep (TXN-921, clause 3).
+6. Of an array that is split into partitions, each record MUST be read by these rules; an import of all partitions MUST refuse what
+   stands between, in front of or behind them, if the array as one document would be refused.
+7. In a text of several documents, such as line-delimited JSON, each document MUST be read by these rules, save that the next one
+   may follow it.
+
+### TXN-923 — Where the members of a fragment without its root stand
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonItemShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonItemShredder.java)
+- **Verified by:** [SiblingFragmentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/SiblingFragmentTest.java)
+- **Evidence class:** code+test
+- **Gap/note:** Partial until a passing default-lane result is attributed to the test (CONV-102).
+
+1. An import as left or right sibling that leaves out the root of its text (`SkipRootToken.YES`) MUST put every member of an
+   object and every element of an array directly in front of or behind the node of the call, without a gap, as its siblings and
+   in the order of the text, whatever the kinds of their values.
+2. The hashes, the counts and the differences of the revision MUST be those of the same inserts made one by one.
 
 ## Conditional write preconditions (TXN-311)
 
@@ -2950,4 +3033,5 @@ Both models remain planned. The durability workflow covers the existing crash sc
 | TXN-911 | See [TXN-911 verification](#txn-911--path-summary-consistency-after-every-write). | partial |
 | TXN-912 | See [TXN-912 verification](#txn-912--a-write-takes-effect-or-is-refused). | partial |
 | TXN-913 | See [TXN-913 verification](#txn-913--restricted-index-membership-follows-a-retained-path-class). | partial |
+| TXN-914 | See [TXN-914 verification](#txn-914--who-sets-the-flag-of-a-repeated-name). | partial |
 | TXN-921 | See [TXN-921 verification](#txn-921--a-value-is-stored-exactly-or-the-call-fails). | partial |

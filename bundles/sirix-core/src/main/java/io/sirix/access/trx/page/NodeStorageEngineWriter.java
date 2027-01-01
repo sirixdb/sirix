@@ -6611,6 +6611,23 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
   }
 
   @Override
+  public @Nullable PageContainer getChangedDocumentPage(final long recordPageKey) {
+    final int revision = newRevisionRootPage.getRevision();
+    PageContainer pages = getMostRecentPageContainer(IndexType.DOCUMENT, recordPageKey, -1, revision);
+    if (pages == null) {
+      // Asked first, because the way to a page that was never changed may lead over an index page on
+      // disk.
+      if (log.documentPagePutGeneration(recordPageKey) < 0) {
+        return null;
+      }
+      pages = resolvePageForRead(recordPageKey, -1, IndexType.DOCUMENT, revision).pageContainer;
+    }
+    return pages == null || pages.getModified() instanceof final KeyValueLeafPage page && page.isClosed()
+        ? null
+        : pages;
+  }
+
+  @Override
   public KeyValueLeafPage getModifiedPageForRead(final long recordPageKey, final IndexType indexType, final int index) {
     NodeStorageEngineReader.validateKeyedTrieRoute(storageEngineReader, indexType, index);
     final int revision = newRevisionRootPage.getRevision();

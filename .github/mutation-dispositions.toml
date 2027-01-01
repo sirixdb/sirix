@@ -5114,3 +5114,15 @@ justification = """This return follows the line that marks the key as one withou
 does one thing when the answer is false: it marks the same key with the same value. Nothing else reads the
 answer, so the key is marked once or twice with one value, and every read of the page finds the same state. The
 cost is one more store into an array, once for each such key of a page that is bound."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.json.BulkJsonScanner"
+method = "readUnicodeEscape"
+descriptor = "()C"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [49]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "c4faf47711642d05b9631f84c2324df1c1009dbc"
+justification = """The boundary decides only for U+0080, a control character. Character.digit gives -1 for it, and so does
+the other branch: the escape is refused with the same message."""

@@ -792,6 +792,17 @@ public interface StorageEngineWriter extends StorageEngineReader {
   }
 
   /**
+   * The document record page if this transaction has changed it and holds it in memory. Never reads a
+   * record page from disk, and the caller gives nothing back.
+   *
+   * @param recordPageKey the record page key
+   * @return both halves of the page, or {@code null}
+   */
+  default @Nullable PageContainer getChangedDocumentPage(long recordPageKey) {
+    return null;
+  }
+
+  /**
    * Determine whether a page returned by {@link #getModifiedPageForRead(long, IndexType, int)} is a
    * private read-only materialization.
    *

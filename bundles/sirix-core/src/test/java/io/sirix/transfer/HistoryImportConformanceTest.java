@@ -19,6 +19,8 @@ import io.sirix.settings.RegionCompressionType;
 import io.sirix.settings.StringCompressionType;
 import io.sirix.settings.VersioningType;
 import io.sirix.access.trx.node.json.InternalJsonNodeTrx;
+import io.sirix.access.trx.node.json.objectvalue.NumberValue;
+import io.sirix.axis.DescendantAxis;
 import io.sirix.service.json.replay.JsonRevisionStream;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -235,6 +238,45 @@ class HistoryImportConformanceTest {
 
     // Everything but the time of the commits is the same.
     assertEquals(untimed(export(source)), untimed(export(copy)));
+  }
+
+  /**
+   * The flag of a repeated name belongs to the revisions that have it, and stays when the second
+   * member is gone, so nothing in the content tells an import about it (FMT-506, TXN-914).
+   */
+  @Test
+  @Verifies("FMT-703")
+  @Verifies("FMT-704")
+  void theFlagOfARepeatedNameIsCarriedInEveryRevision() throws IOException {
+    final Path source = write(directory.resolve("source"), settings(), insert("{\"a\":1,\"b\":2}"), (writer, _) -> {
+      writer.moveTo(1);
+      writer.insertObjectRecordAsLastChild("a", new NumberValue(3));
+    }, (writer, _) -> {
+      writer.moveTo(1);
+      writer.moveToLastChild();
+      writer.remove();
+    }, (writer, _) -> writer.revertTo(1));
+    final Path copy = directory.resolve("copy");
+    final byte[] export = export(source);
+    load(export, copy);
+
+    assertArrayEquals(export, export(copy));
+    Databases.clearGlobalCaches();
+    try (var database = Databases.openJsonDatabase(copy); var session = database.beginResourceSession(RESOURCE)) {
+      final List<Set<String>> repeated = List.of(Set.of(), Set.of("a"), Set.of("a"), Set.of());
+      for (int revision = 1; revision <= repeated.size(); revision++) {
+        final Set<String> names = new HashSet<>();
+        try (var summary = session.openPathSummary(revision)) {
+          for (final var axis = new DescendantAxis(summary); axis.hasNext();) {
+            axis.nextLong();
+            if (summary.getPathNode().isNameRepeated()) {
+              names.add(summary.getName().getLocalName());
+            }
+          }
+        }
+        assertEquals(repeated.get(revision - 1), names, "revision " + revision);
+      }
+    }
   }
 
   private static List<String> untimed(final byte[] export) {

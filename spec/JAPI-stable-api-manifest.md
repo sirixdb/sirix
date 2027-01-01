@@ -1169,6 +1169,7 @@ import org.jspecify.annotations.Nullable;
 [internal] default KeyValueLeafPage getAllocKvl();
 [internal] default long getAllocNodeKey();
 [internal] default int getAllocSlotOffset();
+[internal] default @Nullable PageContainer getChangedDocumentPage(long);
 [internal] default @Nullable DataRecord getDetachedRecordForRead(KeyValueLeafPage, long);
 [internal] TransactionIntentLog getLog();
 [internal] PageContainer getLogRecord(PageReference);
@@ -3625,6 +3626,7 @@ Import package: XmlDocumentCreator in sirix-examples.
 Import package: holds a listed type.
 
 - `io.sirix.service.json.JsonNumber`
+- `io.sirix.service.json.JsonText`
 
 ### Package io.sirix.service.json.serialize
 
