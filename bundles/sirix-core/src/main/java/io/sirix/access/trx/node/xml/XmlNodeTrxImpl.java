@@ -2642,6 +2642,7 @@ final class XmlNodeTrxImpl extends
 
       validateCopyPosition(rtx.getKind(), insert);
       accountMutation();
+      final long mutationSequence = getMutationSequence();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time, and
       // a count-based auto-commit between two of them would publish half of the copied subtree and
@@ -2658,6 +2659,9 @@ final class XmlNodeTrxImpl extends
         } finally {
           endCountedOperation();
         }
+      } catch (final RuntimeException | Error failure) {
+        FailedLoad.forbidCommit(this, mutationSequence, failure);
+        throw failure;
       } finally {
         endAtomicOperation();
       }

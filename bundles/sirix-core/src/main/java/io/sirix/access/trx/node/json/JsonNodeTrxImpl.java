@@ -23,6 +23,7 @@ package io.sirix.access.trx.node.json;
 
 import io.sirix.access.trx.node.NodeRevisions;
 import io.sirix.cache.PageGuard;
+import io.sirix.service.FailedLoad;
 import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.utils.Utf8;
 import com.fasterxml.jackson.core.JsonParser;
@@ -5483,6 +5484,7 @@ final class JsonNodeTrxImpl extends
       }
       validateCopyPosition(rtx.getKind(), insert);
       accountMutation();
+      final long mutationSequence = getMutationSequence();
 
       // One publication scope and one count bracket: the copy inserts its records one at a time,
       // so an automatic commit between them would publish half the copied subtree (TXN-902).
@@ -5494,6 +5496,9 @@ final class JsonNodeTrxImpl extends
         } finally {
           endCountedOperation();
         }
+      } catch (final RuntimeException | Error failure) {
+        FailedLoad.forbidCommit(this, mutationSequence, failure);
+        throw failure;
       } finally {
         endAtomicOperation();
       }
