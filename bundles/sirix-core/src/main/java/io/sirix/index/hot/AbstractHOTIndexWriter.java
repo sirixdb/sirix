@@ -6989,17 +6989,23 @@ public abstract class AbstractHOTIndexWriter<K> {
    * taken in place here.
    *
    * <p>
-   * The room counts from the full page, not from the leaf's memory: a stored leaf is in memory of its
-   * exact size and gets a full page when it is written to. A packed one answers with the bytes its
-   * entries take at most once they are in ordinary slots.
+   * The room counts from the full page, or from the limit of the index ({@link #limitLeaves}), not
+   * from the leaf's memory: a stored leaf is in memory of its exact size and gets a full page when it
+   * is written to. A packed one answers with the bytes its entries take at most once they are in
+   * ordinary slots. Garbage counts as taken, for the leaf may not be this writer's to pack yet.
    * </p>
    */
-  private static boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
+  private boolean leafTakesKeyInPlace(final HOTLeafPage leaf, final byte[] keySlice, final byte[] valueSlice) {
     final int prefixLength = leaf.getCommonPrefixLen();
-    return leaf.getEntryCount() < HOTLeafPage.MAX_ENTRIES && keySlice.length >= prefixLength
-        && Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) < 0
-        && HOTLeafPage.DEFAULT_SIZE - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength
-            + valueSlice.length;
+    if (leaf.getEntryCount() >= HOTLeafPage.MAX_ENTRIES || keySlice.length < prefixLength
+        || Arrays.mismatch(leaf.getCommonPrefix(), 0, prefixLength, keySlice, 0, prefixLength) >= 0) {
+      return false;
+    }
+    final LeafLimit limit = leafLimit;
+    final int room = limit == null
+        ? HOTLeafPage.DEFAULT_SIZE
+        : Math.min(HOTLeafPage.DEFAULT_SIZE, limit.bytes(keySlice, prefixLength));
+    return room - leaf.getUsedSlotsSize() >= 2 * Short.BYTES + keySlice.length - prefixLength + valueSlice.length;
   }
 
   /**
@@ -10097,23 +10103,13 @@ public abstract class AbstractHOTIndexWriter<K> {
    * Whether {@code child} is the next published child of the new part; its old place is noted then.
    */
   private boolean keptHere(final PageReference child, final @Nullable HOTIndirectPage oldParent, final int oldSlot) {
-    if (keptMatched < keptCount && sameTarget(keptRefs[keptMatched], child)) {
+    if (keptMatched < keptCount && keptRefs[keptMatched].refersToSamePage(child)) {
       keptOldParents[keptMatched] = oldParent;
       keptOldSlots[keptMatched] = oldSlot;
       keptMatched++;
       return true;
     }
     return false;
-  }
-
-  /** Whether both references name one page: the same key in the store, in the log, and checksum. */
-  @SuppressWarnings("ReferenceEquality")
-  private static boolean sameTarget(final PageReference one, final PageReference other) {
-    if (one == other) {
-      return true;
-    }
-    return !isUnpublished(one) && one.getKey() == other.getKey() && one.getLogKey() == other.getLogKey()
-        && one.hasHash() == other.hasHash() && (!one.hasHash() || one.getHashAsLong() == other.getHashAsLong());
   }
 
   /**
@@ -10129,7 +10125,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       return null; // staged in the old node by the handler itself
     }
     for (int later = keptMatched + 1; later < keptCount; later++) {
-      if (sameTarget(keptRefs[later], child)) {
+      if (keptRefs[later].refersToSamePage(child)) {
         return "children it did not change stand in another order";
       }
     }

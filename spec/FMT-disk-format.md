@@ -2582,7 +2582,12 @@ the more leaves the index had, although it changed one of them.
       for that to the child which holds it. Of an untouched neighbour exactly the leaf at that edge
       is read, by one descent; two untouched children side by side are not read;
    3. every untouched child of the part which the insert replaced is in the new part exactly once,
-      under the same reference (page key, log key and checksum), and in the same order. A child of the
+      under the same reference (page key, log key with the generation of the log, and checksum), and in
+      the same order. The keys of the log begin at zero again in each generation, so that a log key
+      alone names no page; and a reference names the page it named before when that page has been
+      written since and the other reference knows its place already. What counts is the place in the
+      log a reference was forwarded to: two references that a snapshot pinned to one slot name one
+      page, and a number that the log gives again after a rollback names another. A child of the
       old part which is not there MUST have been taken over: if it is a node, its children are judged
       in its place; if it is a leaf, its first and its last key MUST be readable in the new part on
       pages in memory. An insert which did not read a page cannot have taken it over; that page is
@@ -3193,7 +3198,7 @@ integers the order of the keys is the order of the values. Every key in the repl
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [TemporalAggregateParts.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateParts.java); [TemporalAggregateStorage.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateStorage.java); [TemporalAggregateIndexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/aggregate/TemporalAggregateIndexes.java):`header`
-- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`.
+- **Verified by:** [TemporalAggregatePartFormatConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregatePartFormatConformanceTest.java):`chunkCountsAndOverlapFollowTheRule`, `fieldsAroundChunkBoundariesReadOneChunkEach`, `fieldsInTheLastBytesOfThePartReadBack`, `aPartLongerThanTheLargestArrayIsRefused`, `aValueOutsideTheRangeOfAColumnWidensIt`, `countsBeyond64BitsFailInsteadOfWrapping`, `headersThatDoNotFitTheDeclarationAreRefused`, `everyTruncationAndExtensionIsRefused`, `aMissingOrShortLaterChunkIsRefused`, `countsOutsideTheirLimitsAreRefused`, `octetsAboveTheirLimitsAreRefused`, `everyChangedBitOfThePreludeAndTheLengthsIsRefused`, `lengthsOutsideTheirFormAreRefused`, `noChangedByteBeforeThePackedRegionFailsInAnotherWayThanARefusal`, `candidatesOutsideTheirLimitsAreRefused`, `damagedTreeNodesAreRefused`, `damagedVectorsAreRefused`, `endpointsOutOfOrderOrOutsideTheDomainAreRefusedByAFold`, `anEndpointInTheLastEightBytesOfAPartIsReadInItsLastChunk`, `aFoldAddsTheDifferenceOfTwoPrefixesAndNotOneAfterTheOther`, `aShiftThatTakesAnEndpointOutOfTheDomainIsRefused`, `aChangedByteBeforeThePackedRegionMeansTheSameToEveryReader`, `combinedTotalsBelowZeroAreRefused`; [TemporalAggregateStorageStrategyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/aggregate/TemporalAggregateStorageStrategyTest.java):`everyRevisionKeepsItsAnswers`; [HOTStraddlingLastChildTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTStraddlingLastChildTest.java):`aLeafThatIsFullByItsLimitDoesNotTakeAKeyInPlace`, [HOTLargeValuePropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/hot/HOTLargeValuePropertyTest.java) (the limit in every place that asks for room).
 - **Evidence class:** code+test (source inspection)
 - **Gap/note:** The reader's length limit is pinned with the first chunk of such a part. No test builds a part of more than 2^31 - 1 bytes; the writer's refusal is checked by reading the code.
 
@@ -3207,7 +3212,8 @@ always lie in chunk 0: with 16 lanes they take at most 818 bytes.
 **Size of a leaf.** If a slot would give its leaf of the aggregate tree an ordinary size (FMT-211) of
 more than 10,320 bytes, the insert MUST split the leaf first, unless the leaf has one slot only. A half
 that the new slot joins may be larger by that slot. A value that replaces one at least as long splits
-no leaf. The limit is five times a full chunk with 16 bytes for its key and lengths. It is a rule of
+no leaf. Whatever else the writer decides from the room of a leaf MUST count with this limit, not with
+the size of a page. The limit is five times a full chunk with 16 bytes for its key and lengths. It is a rule of
 the writer and no part of the stored form: a reader MUST accept a leaf of any size up to the size of
 a page, no reader and no decoder knows the number (one test of the writer reads its constant), and a
 later writer MAY split at another size without a new format version.

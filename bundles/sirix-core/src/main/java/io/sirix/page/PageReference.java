@@ -21,6 +21,7 @@
 
 package io.sirix.page;
 
+import io.sirix.cache.TransactionIntentLog;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.io.HashAlgorithm;
 import io.sirix.utils.ToStringHelper;
@@ -482,6 +483,89 @@ public final class PageReference {
       transactionLogReference = terminal;
     }
     return false;
+  }
+
+  /**
+   * Whether both references name one page, wherever it is now: in the log or in the store, and in the
+   * store under one checksum.
+   *
+   * <p>
+   * The keys of the log begin at zero in each of its generations, so a log key says nothing without
+   * its generation. A page which is written in the background gets its place while references to it
+   * live on; one copy may have learned the place and another not yet. Neither reference is changed
+   * here: the thread which writes pages may be reading them.
+   * </p>
+   *
+   * <p>
+   * A reference that carries only the numbers of the log and no handle (it was set by hand, not put
+   * into the log) is compared by these numbers. If the log was emptied since, they can be the numbers
+   * of another page: such a reference must not outlive a rollback, and no caller keeps one across it
+   * (the check of an insert collects its references and compares them within that insert).
+   * </p>
+   *
+   * @param other the reference to compare with
+   * @return {@code true} if they name one page; a page that is in neither log nor store has one
+   *         reference
+   */
+  public boolean refersToSamePage(final PageReference other) {
+    if (this == other) {
+      return true;
+    }
+    final TransactionLogReference mine = terminalOf(transactionLogReference);
+    final TransactionLogReference its = terminalOf(other.transactionLogReference);
+    if (mine != null && mine == its) {
+      return true;
+    }
+    final boolean written = mine != null && mine.persistentKey != Constants.NULL_ID_LONG;
+    final boolean itsWritten = its != null && its.persistentKey != Constants.NULL_ID_LONG;
+    final long place = written
+        ? mine.persistentKey
+        : key;
+    if (place != (itsWritten
+        ? its.persistentKey
+        : other.key)) {
+      return false;
+    }
+    if (place == Constants.NULL_ID_LONG) {
+      // Where a reference was forwarded to counts, not the numbers it still carries itself.
+      final int number = mine != null
+          ? mine.logKey
+          : logKey;
+      final int generation = mine != null
+          ? mine.generation
+          : activeTilGeneration;
+      if (number == Constants.NULL_ID_INT || number != (its != null
+          ? its.logKey
+          : other.logKey) || generation != (its != null
+              ? its.generation
+              : other.activeTilGeneration)) {
+        return false;
+      }
+      // One number of one generation. A pinned slot has a handle for each reference that was pinned
+      // to it. A number of a generation that still takes pages is given once, and a copy shares the
+      // handle: two handles with it are two pages, between which the log was emptied.
+      return mine == null || its == null || generation == TransactionIntentLog.PINNED_GENERATION;
+    }
+    final boolean checked = written
+        ? mine.persistentHashPresent
+        : pageHashPresent;
+    return checked == (itsWritten
+        ? its.persistentHashPresent
+        : other.pageHashPresent) && (!checked
+            || (written
+                ? mine.persistentHash
+                : pageHash) == (itsWritten
+                    ? its.persistentHash
+                    : other.pageHash));
+  }
+
+  /** The newest identity that {@code reference} was forwarded to, or {@code null} for none. */
+  private static @Nullable TransactionLogReference terminalOf(final @Nullable TransactionLogReference reference) {
+    TransactionLogReference terminal = reference;
+    while (terminal != null && terminal.forwardedTo != null) {
+      terminal = terminal.forwardedTo;
+    }
+    return terminal;
   }
 
   /**
