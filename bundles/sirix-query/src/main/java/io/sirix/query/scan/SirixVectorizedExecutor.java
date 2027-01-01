@@ -666,6 +666,9 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   private final @Nullable JsonNodeTrx wtx;
 
+  /** For a check of the predicate alone: an argument list without a field would be a new array. */
+  private static final String[] NO_FIELDS = {};
+
   /** One signal for all queries that a live writer's projection does not answer; it has no trace. */
   private static final VectorizedRouteRefusedException NOT_SERVED_ON_WRITER = notServedOnWriter();
 
@@ -1832,7 +1835,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   /**
    * Read with one transaction what a query over a committed revision asks before its first answer:
-   * the scopes and the name keys of all compared fields, and whether the root is an array.
+   * the scopes and the name keys of all compared fields, whether the root is an array, and the
+   * names that an object may have twice.
    */
   private void readComparedShapes(final String[] sourcePath, final PredicateNode whole) {
     final LinkedHashSet<String> fields = new LinkedHashSet<>();
@@ -1849,11 +1853,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         keepCountPathScope(sourcePath, field, scope);
         // A field below this source has its name in the document; any other is left to resolveFieldKey.
         if (!scope.absent()) {
-          fieldKeyCache.put(field, rtx.keyForName(field));
+          fieldKeyCache.put(field, keyOfStoredField(rtx, field));
         }
       }
       if (isRootArraySource(sourcePath) && rootArrayVerdict < 0L) {
         keepRootArrayVerdict(0L, movesToRootArray(rtx));
+      }
+      if (repeatedNames == null) {
+        repeatedNames = summary.repeatedNames();
       }
     }
   }
@@ -2265,7 +2272,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   @Override
   public Sequence executePredicateCount(QueryContext ctx, String[] sourcePath, PredicateNode predicate)
       throws QueryException {
-    refuseRepeatedNames(sourcePath, predicate);
+    refuseRepeatedNames(sourcePath, predicate, NO_FIELDS);
     // An absent source has a supported empty result, not an unsupported null. See sourcePathIsPresent.
     if (!sourcePathIsPresent(sourcePath)) {
       return new Int64(0L);
@@ -21977,7 +21984,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
    */
   public long[] predicateScanRecordKeys(final String[] sourcePath, final PredicateNode predicateOrNull,
       final long limit) {
-    if (usesRepeatedName(sourcePath, predicateOrNull)) {
+    if (usesRepeatedName(sourcePath, predicateOrNull, NO_FIELDS)) {
       return null;
     }
     try {
