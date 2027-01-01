@@ -15,8 +15,8 @@ the roots of two indexes changed.
 - **Loads:** no load of real data is above main by more than 1.2 % (GitHub events). Records that share no shape take 1.1 to 2.0 % more, for the look at the first 256 records of a page. The generated contracts, 6.6 % above before, are 3 to 9 % below: the choice
   of the form was the cost, not shapes and columns as this document said ([why](ROW_FORM_BUILD.md#why-no-tenth-has-to-be-saved)). The first page of a load is made in both forms, which a load of seven pages shows as 5 %.
 - **First queries of a process:** the first one 1 % below main, those after 12 runs 6 to 12 % below; they were 9 to 12 % above until the checksum of a page was cut in two ([table](ROW_FORM_BUILD.md#the-first-query-of-a-process)).
-- **Warm queries:** Supply History 1 is at 0.97 in sum, and only Q4 is above, by 0.5 %. Q6 was at 1.10 and is at 0.99. Of ClickBench Q20 took 3 % more and five others 2 % in one run, which is what two runs differ by. See [Scans](ROW_FORM_BUILD.md#scans).
-- **Page reads:** Supply History 1 Q8 reads 262 pages cold, main 47, for the small leaves of the aggregates in the joined format; it takes 0.77 of the instructions, 1.11 of the first-level misses and 1.13 of the allocation.
+- **Warm queries:** Supply History 1 is at 0.97 in sum, and only Q4 is above, by 0.5 %. Q6 was at 1.10 and is at 0.99. Of ClickBench Q36 takes 1 to 2 % more; the sum is at 1.00. Of the 60 cold queries none is above main in instructions. See [Scans](ROW_FORM_BUILD.md#scans).
+- **Page reads:** Supply History 1 Q8 reads 262 pages cold, main 47, for the small leaves of the aggregates in the joined format; it takes 0.75 of the instructions, 1.06 of the first-level misses and 1.13 of the allocation.
 
 ## Sizes of whole stores
 
