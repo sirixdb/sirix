@@ -57,6 +57,8 @@
   [QRY-207](QRY-query-execution.md#qry-207--a-membership-test-decides-alike-in-front-of-every-result). A grouping
   answers for any number of groups, by the text of the field, and a membership test in an array selects the same
   records in front of an aggregate, a grouping and a count.
+- Add [QRY-810](QRY-query-execution.md#qry-810--following-and-preceding-from-an-attribute): what follows an
+  attribute begins with the content of its element, and what precedes it is what precedes its element.
 - Add [JAPI-321](JAPI-java-api.md#japi-321--the-statistics-of-an-xml-path-are-about-the-values-it-has): the
   path statistics of an XML resource follow moves and renames and leave comments and processing instructions
   out.

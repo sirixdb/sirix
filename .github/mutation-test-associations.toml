@@ -2427,3 +2427,11 @@ tests = ["io.sirix.access.trx.node.FailedLoadTest"]
 [[association]]
 class = "io.sirix.diff.algorithm.fmse.json.JsonFMSE"
 tests = ["io.sirix.access.trx.node.FailedLoadTest"]
+
+[[association]]
+class = "io.sirix.axis.FollowingAxis"
+tests = ["io.sirix.property.XmlDocumentOrderAxesPropertyTest", "io.sirix.axis.FollowingAxisTest", "io.sirix.axis.PrecedingAxisTest"]
+
+[[association]]
+class = "io.sirix.axis.PrecedingAxis"
+tests = ["io.sirix.property.XmlDocumentOrderAxesPropertyTest", "io.sirix.axis.FollowingAxisTest", "io.sirix.axis.PrecedingAxisTest"]
