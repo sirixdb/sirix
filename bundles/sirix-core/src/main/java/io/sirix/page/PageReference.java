@@ -524,6 +524,7 @@ public final class PageReference {
    * @param other the reference to compare with
    * @return {@code true} if they name one page; a page that is in neither log nor store has one reference
    */
+  @SuppressWarnings("ReferenceEquality") // the short way; what equals compares is not enough here
   public boolean refersToSamePage(final PageReference other) {
     if (this == other) {
       return true;

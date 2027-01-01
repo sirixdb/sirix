@@ -1662,6 +1662,7 @@ The one was a fault of the test. `BulkLoadCrashTest` kills a load and expected t
 Every revision is read now, and none may hold a part of the load. It passes, also with a pause that lets the timer fire seven times.
 
 The whole suites at the same state found one fault of the joined format, in a check and not in what is stored: [a log key of another generation](postmortems/a-log-key-of-another-generation.md), repaired in `52a5f9aec`.
+With that repair, at `ea76f864a`, a part ran again with new seeds from 992101 on: every index kind (10 processes), the differential histories (4), power loss at every write (3) and scans (1). 838 tests, none failed.
 
 **With FMT-504 and FMT-505**, which are not in the joined repairs but wait for a decision ([JOINED_REPAIRS.md](JOINED_REPAIRS.md)): both were put on top of this branch in a copy that was not pushed. The histories of names, stores, XML,
 power losses and forms ran there with seeds from 970001 on, 543 tests, none failed. Three small conflicts had to be solved, all in the release of names.
@@ -1806,7 +1807,8 @@ each page tries all. In theory another codec could tip a page for which both for
   build gives them. They pass in Gradle.
 - `XmlPathSummaryParallelQueryTest` (3) waits for a second thread of the common pool, which a process with two processors does not have. It passes with four.
 
-With the repair, at `ea76f864a`, all classes of the indexes and of the work budgets ran once more, 559 and 23 with an allocation or a stress of their own: 6,589 tests passed, none failed.
+With the repair, at `ea76f864a`, all classes of the indexes and of the work budgets ran once more, 559 and 23 with an allocation or a stress of their own: 6,589 tests passed, none failed. All 27 lanes with a process of their own passed in Gradle (503 tests), and
+both modules and the REST server build with Error Prone.
 
 The counts of reads, axes, commits and loads and the sizes of whole stores in this state stand in [ROW_FORM_COUNTS.md](ROW_FORM_COUNTS.md).
 
@@ -2015,6 +2017,16 @@ What the work showed about the code:
   field. `JsonBenchShapeServingTest` holds it now, and the same for a sum and the first column of an index.
 - When one of several pages that were read together cannot be given to a cache, the others have to be closed. They were, but the test did not look.
 - Needless code, now gone: pages that are read together were checked twice for a closed reader and for the list of older fragments, and were handed on in a second list.
+
+### The opening of a reader and the comparison of references
+
+What opening a reader makes late now, the shapes that a writer gives to its reader, the comparison of two references and `RowFormChoice` had 195 mutants at `ea76f864a`, in one run with a part of the tests that the lane of a pull request takes.
+180 were found. Of the other 15:
+
+- Eleven are found by tests of the store that were not in the lists of these classes: for the memo of the names, the pages of rows in hand, the walk over a dictionary, the shapes of a spilled page and the choice for spilled pages. Each was put into the code
+  by hand, and the test failed. The tests are in the lists now (`.github/mutation-test-associations.toml`).
+- One had its entry already, and two got one: a boundary that no offset of a dictionary reaches, and a list without items.
+- One is found in the lane for allocations only: an empty text would have taken the buffer from the next long one. `RowReadAllocationBudgetTest.anEmptyTextBetweenLongOnesTakesNoBuffer` holds that rule now.
 
 ## Timing it
 

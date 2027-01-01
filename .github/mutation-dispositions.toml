@@ -6177,3 +6177,77 @@ justification = """withWarmup returns the handle that it is given. All it can do
 read-ahead on another thread, and both of its switches, sirix.projection.prefetchAll and
 sirix.projection.globalDict.rank, are off unless an operator sets them. With them the mutant warms the columns for
 a selection of records and not for all records; the values and the refusals are the same."""
+
+[[mutant]]
+class = "io.sirix.access.trx.page.NodeStorageEngineReader"
+method = "alreadyBuiltNames"
+descriptor = "(Lio/sirix/node/NodeKind;)Lio/sirix/index/name/Names;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [22]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f6e9c5a27c89f0ac565875a74fdcdfd30a98e919"
+justification = """The programs differ for an offset equal to the number of dictionaries. NamePage.dictionaryOffset gives
+-1 or one of the offsets 0 to PROCESSING_INSTRUCTION_REFERENCE_OFFSET, and the number of dictionaries is that last one and
+one more. So no kind of a node has that offset."""
+
+[[mutant]]
+class = "io.sirix.access.trx.node.AbstractNodeReadOnlyTrx"
+method = "moveToItemList"
+descriptor = "(J)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [9]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "f6e9c5a27c89f0ac565875a74fdcdfd30a98e919"
+justification = """The programs differ for a list without an item. ItemListImpl.getItem gives null for every key then, and the
+method goes on as it does when the list is not asked."""
+
+[[mutant]]
+class = "io.sirix.page.row.RowRecord"
+method = "textAsString"
+descriptor = "(Ljava/nio/charset/Charset;)Ljava/lang/String;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [11]
+description = "changed conditional boundary"
+kind = "killed-out-of-lane"
+checked_at = "f6e9c5a27c89f0ac565875a74fdcdfd30a98e919"
+test = "io.sirix.page.RowReadAllocationBudgetTest#anEmptyTextBetweenLongOnesTakesNoBuffer"
+justification = """The text is the same. With the mutant every empty text takes a new short buffer, and the next long one
+a new long buffer: 248 bytes for each empty text, where the string alone takes 24. The allocation test, which runs in a
+process of its own outside the PIT lane, fails on it (evidence below)."""
+
+[mutant.evidence]
+patch = '''
+--- a/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
++++ b/bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java
+@@ -467,7 +467,7 @@
+   /** The text of the record, whose bytes are read as characters of {@code charset}. */
+   public String textAsString(final Charset charset) {
+     int length = copyText(textBytes);
+-    if (length < 0) {
++    if (length <= 0) {
+       // The next power of two, so that texts that become longer one by one do not need an array each.
+       textBytes = new byte[Math.max(SHORT_TEXT, Integer.highestOneBit(-2 - length) << 1)];
+       length = copyText(textBytes);
+'''
+command = ["./gradlew", "--max-workers=2", "-q", ":sirix-core:zeroAllocationBudgetTest", "--tests", "io.sirix.page.RowReadAllocationBudgetTest"]
+baseline_exit = 0
+injected_exit = 1
+failure = '''
+9 tests completed, 1 failed
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':sirix-core:zeroAllocationBudgetTest'.
+> There were failing tests. See the report at: <the local Gradle HTML report of the :sirix-core:zeroAllocationBudgetTest run>
+
+* Try:
+> Run with --scan to get full insights from a Build Scan (powered by Develocity).
+
+BUILD FAILED in 21s'''
+
+[[mutant.evidence.sources]]
+path = "bundles/sirix-core/src/main/java/io/sirix/page/row/RowRecord.java"
+sha256 = "d145e25f4d418def1621b617194884b8055561a731e0e1863ff261437dafec21"
