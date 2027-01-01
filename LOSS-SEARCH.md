@@ -183,6 +183,6 @@ another process compares every revision with the model. Product code is not chan
   auto-commits (`-Dsirix.import.asyncFlush=false`, not the default) and more nodes than
   `numberOfNodesBeforeAutoCommit`. The import goes on with the writer of the closed epoch
   (`NodeStorageEngineWriter.java:5997`). The store removes the new database, nothing wrong is stored.
-  Not checked on main.
+  It needs a document that is an object at the top. main fails in the same way.
 - A truncation while the derived index has not yet been told of every commit is refused with
   `retry after delivery`.

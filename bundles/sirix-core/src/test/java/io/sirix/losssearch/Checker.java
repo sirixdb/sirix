@@ -54,6 +54,8 @@ import io.sirix.axis.temporal.PrefetchedFutureAxis;
 import io.sirix.axis.temporal.PrefetchedPastAxis;
 import io.sirix.axis.temporal.PreviousAxis;
 import io.sirix.axis.temporal.RecordRevisionsLookup;
+import io.sirix.diff.JsonDiffSerializer;
+import io.sirix.diff.JsonDiffSidecar;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
@@ -83,10 +85,15 @@ import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.serialize.JsonSerializer;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 
+import java.io.IOException;
 import java.io.StringWriter;
+import java.lang.ref.SoftReference;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -122,7 +129,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   private final boolean json;
   private final ResourceConfiguration settings;
   /** By revision: key to record. */
-  private final List<Map<Long, Rec>> byKey = new ArrayList<>();
+  private final List<Map<Long, Rec>> byKey = new ByKey();
   /** TXN-909: what an own hash covers, and the own hash that was found for it. */
   private final Map<List<Object>, Long> ownHashes = new HashMap<>();
   /** The questions left out because a listed finding already answers them wrongly. */
@@ -132,6 +139,8 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   long comparedIndexes;
   long comparedDiffs;
   long comparedTravels;
+  long comparedRecordedDiffs;
+  long refusedRecords;
 
   Checker(final ResourceSession<R, W> session, final Model model, final long seed) {
     this.session = session;
@@ -148,14 +157,37 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   }
 
   private Map<Long, Rec> byKey(final int revision) {
-    while (byKey.size() <= revision) {
-      final Map<Long, Rec> map = new HashMap<>();
-      for (final Rec rec : model.revisions.get(byKey.size()).records()) {
-        map.put(rec.key(), rec);
-      }
-      byKey.add(map);
-    }
     return byKey.get(revision);
+  }
+
+  /** The records of each revision by their key; a map is made again when memory was short. */
+  private final class ByKey extends AbstractList<Map<Long, Rec>> {
+    private final List<SoftReference<Map<Long, Rec>>> maps = new ArrayList<>();
+
+    @Override
+    public Map<Long, Rec> get(final int revision) {
+      while (maps.size() <= revision) {
+        maps.add(null);
+      }
+      final SoftReference<Map<Long, Rec>> kept = maps.get(revision);
+      Map<Long, Rec> map = kept == null
+          ? null
+          : kept.get();
+      if (map == null) {
+        final Rec[] records = model.revisions.get(revision).records();
+        map = HashMap.newHashMap(records.length);
+        for (final Rec rec : records) {
+          map.put(rec.key(), rec);
+        }
+        maps.set(revision, new SoftReference<>(map));
+      }
+      return map;
+    }
+
+    @Override
+    public int size() {
+      return model.revisions.size();
+    }
   }
 
   void everything() {
@@ -178,6 +210,9 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
         diff(one, i < 3
             ? Math.min(head, one + 1)
             : 1 + random.nextInt(head));
+      }
+      for (int i = 0; json && settings.storeDiffs() && i < 10 && head > 1; i++) {
+        recorded(1 + random.nextInt(head - 1));
       }
     }
   }
@@ -1270,7 +1305,6 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       return;
     }
     final int head = model.head();
-    byKey(head);
     final List<Long> keys = new ArrayList<>();
     for (int revision = 1; revision <= head; revision++) {
       keys.addAll(byKey.get(revision).keySet());
@@ -1295,7 +1329,6 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       return;
     }
     final int head = model.head();
-    byKey(head);
     for (int i = 0; i < 6; i++) {
       final int start = 1 + random.nextInt(head);
       final List<Long> keys = new ArrayList<>(byKey.get(start).keySet());
@@ -1428,5 +1461,33 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     final JsonArray operations = JsonParser.parseString(text).getAsJsonObject().getAsJsonArray("diffs");
     new Patch(model.revisions.get(one).records(), model.revisions.get(other).records(), where).apply(operations);
     comparedDiffs++;
+  }
+
+  /** JAPI-306 clause 4: what a commit wrote down about itself leads from the revision before to its own. */
+  private void recorded(final int old) {
+    final Path file = settings.getResource()
+                              .resolve(ResourceConfiguration.ResourcePaths.UPDATE_OPERATIONS.getPath())
+                              .resolve("diffFromRev" + old + "toRev" + (old + 1) + ".json");
+    if (SKIP.contains("recorded") || !Files.exists(file)) {
+      return;
+    }
+    final JsonArray operations;
+    try {
+      final JsonArray log = JsonDiffSidecar.read(file, settings.getName(), settings.getIncarnationId(), old, old + 1,
+          settings.areDeweyIDsStored).getAsJsonArray("diffs");
+      final JsonDiffSerializer net =
+          new JsonDiffSerializer("db", (JsonResourceSession) session, old, old + 1, List.of());
+      operations = settings.areDeweyIDsStored && random.nextBoolean()
+          ? net.netOperations(log, 0, Integer.MAX_VALUE, true)
+          : net.netOperations(log);
+    } catch (final IOException | RuntimeException e) {
+      // The file is a cache (FMT-218): who cannot use it computes the diff.
+      refusedRecords++;
+      diff(old, old + 1);
+      return;
+    }
+    new Patch(model.revisions.get(old).records(), model.revisions.get(old + 1).records(),
+        "recorded diff of " + old + " and " + (old + 1)).apply(operations);
+    comparedRecordedDiffs++;
   }
 }
