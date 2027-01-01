@@ -1,7 +1,7 @@
 # Bug: a record could take the offsets of an earlier page
 
 - Fix / issue: no issue; found while the check of record lengths was made cheaper. Requirement:
-  [FMT-253](../../spec/FMT-disk-format.md#fmt-253--sections-of-the-encoded-body).
+  [FMT-253](../../spec/FMT-disk-format.md#fmt-253--slot-directory-templates-and-heap).
 - Symptom: a record with a template number that its page does not have was decoded without a message, with the offsets that a page
   decoded earlier by the same thread had under that number. Also accepted: a template with more or fewer fields
   than its kind, offsets that do not ascend, and the bit of a left out hash on a kind without a hash.

@@ -4139,3 +4139,48 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+# FMT-246: the length check of a record page.
+[[mutant]]
+class = "io.sirix.page.StoredRecordLengths"
+method = "fit"
+descriptor = "(JIJ)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [160]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d86ac4d2606d530d55dfcfca05ab314f80accc9e"
+justification = """The two differ at one input only: an element whose payload has exactly two bytes.
+The original then goes on to the last expression, which is true only if both bytes are 0, two empty
+lists. The one caller, requireInDecoded, asks unusual first, and unusual is false for exactly this
+payload, so fit never sees it. For every other payload of two bytes both answer false and the record
+gets the full check. No answer, refusal or step differs."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$SlottedPageDecodeState"
+method = "inMemLengthOf"
+descriptor = "(II)I"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [118]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d86ac4d2606d530d55dfcfca05ab314f80accc9e"
+justification = """FMT-253: the two differ only for a slot whose entry in the column of path numbers is
+0. The writer keeps such a slot inline: it puts a number into the column only if it is above 0
+(decodedPnk <= 0 is left in the record), and -1 stands for a slot without an entry. So pathNodeKeyForSlot
+answers -1 or a number above 0 for every slot of every page that a writer stores, and both comparisons
+say the same. The branch is one comparison against a constant either way."""
+
+[[mutant]]
+class = "io.sirix.page.PageKind$SlottedPageDecodeState"
+method = "place"
+descriptor = "(II)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [4]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "d86ac4d2606d530d55dfcfca05ab314f80accc9e"
+justification = """The two differ only for field 0. The four callers ask for the hash, the two siblings
+and the path number of a kind; NodeFieldLayout puts the parent key at index 0 of every kind and names
+each of the four either at a higher index or as -1. So field 0 never comes here and both methods give
+the same place for every template. It runs once for each template of a page."""
