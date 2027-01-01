@@ -149,6 +149,16 @@ internal class RefusalStatusHttpTest {
         )
     } + Case(HttpMethod.POST, "/j/r?nodeId=1&insert=asFirstChild", "", JSON))
 
+    @Test
+    @Verifies("REST-231")
+    fun anUpdateWithoutADocumentIsRefused() = refused(400, listOf(null, "").flatMap { body ->
+        listOf(
+            Case(HttpMethod.POST, "/x/r?nodeId=2", body, XML),
+            Case(HttpMethod.POST, "/x/r?nodeId=1&insert=asFirstChild", body, XML),
+            Case(HttpMethod.POST, "/j/r?nodeId=1&insert=asFirstChild", body, JSON)
+        )
+    })
+
     /** The rest of a refused body is far more than the import buffers; the client sends all of it before it reads. */
     @Test
     @Verifies("REST-231")

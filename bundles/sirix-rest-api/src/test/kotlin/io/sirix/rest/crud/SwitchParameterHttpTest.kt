@@ -26,8 +26,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 /**
- * REST-230: every switch of the server is read by one rule, with one live request per case. Which
- * switches a route has is taken from the schema, so a new one cannot be left out here.
+ * REST-230: every switch under this requirement is read by one rule, with one live request per case.
+ * Which switches a route has is taken from the schema. REST-227's exact XML storage option is tested
+ * by XmlContentRestTest.
  */
 @Tag("offline")
 internal class SwitchParameterHttpTest {
@@ -188,8 +189,15 @@ internal class SwitchParameterHttpTest {
                 val parameters = (operation as? Map<*, *>)?.get("parameters") as? List<*> ?: continue
                 val names = parameters.map { DescendantCountRestSupport.resolve(document, it!!) }
                     .filter { (it["schema"] as Map<*, *>)["type"] == "boolean" }
-                    .onEach { assertEquals(true, it["allowEmptyValue"], "$method $path ${it["name"]}") }
+                    .onEach {
+                        if (it["name"] == "dropWhitespaceOnlyText") {
+                            assertTrue(it["allowEmptyValue"] != true, "$method $path ${it["name"]}")
+                        } else {
+                            assertEquals(true, it["allowEmptyValue"], "$method $path ${it["name"]}")
+                        }
+                    }
                     .map { it["name"] as String }
+                    .filterNot { it == "dropWhitespaceOnlyText" }
                 if (names.isNotEmpty()) switches["$method $path"] = names
             }
         }

@@ -22,7 +22,8 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         // The route takes queries too, and declares their switches for both.
         requireQuerySwitches(ctx, null, "prettyPrint")
 
-        val document = ctx.body().buffer()!!
+        val document = ctx.body().buffer()
+        require(document != null && document.length() > 0) { "A document body is required for an update." }
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
