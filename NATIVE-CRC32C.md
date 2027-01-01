@@ -102,14 +102,16 @@ All built with the pinned Oracle GraalVM 25.6.5.1, once from `aa29328` and once 
 | Start: server until `/health` answers | 14.6 ms | 14.5 ms |
 | Start: load the library and create an isolate (its test image) | 0.97 ms | 1.03 ms |
 
-**Size does not change, and start time changes by nothing a user can notice.** Only the library shows a repeatable difference: 0.05 ms more, in either order of starting. Medians of 201 (command line), 41 (server) and 1,001 (library) alternating starts. For the command line program, an identical copy of the old one differed from its original by 2.0 ms on the read, more than old and new differ. The sizes of the two programs are those of plain builds. The published ones are profile-guided: 135,072,224 and 194,578,912 bytes with the change; I did not build them without it.
+**Size does not change, and start time changes by nothing a user can notice.** Only the library shows a repeatable difference: 0.05 ms more, in either order of starting. Medians of 201 (command line), 41 (server) and 1,001 (library) alternating starts. For the command line program, an identical copy of the old one differed from its original by 2.0 ms on the read, more than old and new differ. The sizes of the two programs are those of plain builds. The published ones are profile-guided: 134,810,080 and 193,792,480 bytes at the end of this branch; I did not build them without the change. The library then has 77,924,536 bytes.
 
-What ran with the change:
+The sizes and start times above were taken with the option alone, before the repairs.
+
+What ran at the end of this branch, with the option and both repairs:
 
 | From | Check | Result |
 |---|---|---|
 | `release.yml` | both programs: instrumented build, training, profile-guided build, packing, `tests/release/smoke.sh` | pass |
-| `native-library.yml` | `:sirix-native:verifyNativeLibrary`, all ten checks; the 95 tests of `check_library.py` | pass |
+| `native-library.yml` | `:sirix-native:verifyNativeLibrary`, all eleven checks, with the community edition and then with Oracle GraalVM; the 145 tests in `tests/native` | pass |
 | `native-library-smoke.yml` | `tests/native/run-smoke.sh all` (core and query) | pass |
 | `gradle.yml` | `nativeSmokeTest` of the command line (8 tests), query (50) and server (8) | pass |
 
