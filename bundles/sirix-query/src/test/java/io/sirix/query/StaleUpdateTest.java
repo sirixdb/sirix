@@ -233,12 +233,19 @@ final class StaleUpdateTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"jn:drop-valid-time-index($d)", "jn:drop-projection-index($d)"})
+  @ValueSource(strings = {"jn:drop-valid-time-index($d)", "jn:drop-projection-index($d)",
+      "jn:drop-temporal-aggregate-index($d)"})
   void anIndexIsNotDroppedOnAStaleRevision(final String change) {
     createRows();
     run("let $d := jn:doc('p','rows') let $v := jn:create-valid-time-index($d) "
-        + "let $p := jn:create-projection-index($d,'/[]',('/[]/n'),('long')) return sdb:commit($d)");
+        + "let $p := jn:create-projection-index($d,'/[]',('/[]/n','/[]/valid_from','/[]/valid_to'),"
+        + "('long','string','string')) return sdb:commit($d)");
     reopenStores();
+    if (change.contains("aggregate")) {
+      run("jn:create-temporal-aggregate-index(jn:doc('p','rows'),'/[]','n','sum(n)')");
+      run("sdb:commit(jn:doc('p','rows'))");
+      reopenStores();
+    }
     final int before = newest("jn:doc('p','rows')");
     assertConflict("let $d := t:after(jn:doc('p','rows')) return " + change, "p", "rows");
     assertEquals(before + 1, newest("jn:doc('p','rows')"));

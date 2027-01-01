@@ -1017,7 +1017,7 @@ tests = ["io.sirix.query.ImplicitRevisionResolverTest"]
 
 [[association]]
 class = "io.sirix.query.scan.SirixVectorizedExecutor"
-tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.VectorizedSourceRefServingTest"]
+tests = ["io.sirix.query.ImplicitRevisionResolverTest", "io.sirix.query.FailedQueryReaderReleaseTest", "io.sirix.query.StaleUpdateTest", "io.sirix.query.AutoWiredExecutorTest", "io.sirix.query.VectorizedSourceRefServingTest", "io.sirix.query.RevisionOriginTest"]
 
 # Which revision a document source reads is observable through the executor's source gate: the
 # serving contract tests decide it for a source with and without a revision.
@@ -1512,6 +1512,10 @@ tests = ["io.sirix.query.StaleUpdateTest"]
 [[association]]
 class = "io.sirix.query.RevisionConflictException"
 tests = ["io.sirix.query.StaleUpdateTest"]
+
+[[association]]
+class = "io.sirix.query.json.AbstractJsonDBArray"
+tests = ["io.sirix.query.RevisionOriginTest", "io.sirix.query.StaleUpdateTest"]
 
 [[association]]
 class = "io.sirix.query.compiler.translator.ScanReadExpr"

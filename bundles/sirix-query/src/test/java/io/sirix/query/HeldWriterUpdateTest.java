@@ -12,6 +12,7 @@ import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.query.SirixQueryContext.CommitStrategy;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBArray;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.BasicXmlDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -184,6 +185,22 @@ final class HeldWriterUpdateTest {
       writer.commit();
     }
     assertEquals("<r><a/><b xmlns=\"\"/><n xmlns=\"\"/></r>", serialized("xn:doc('x','r')"));
+  }
+
+  /** What a query saves through the writer its caller bound is a commit of its own, not a foreign one. */
+  @Test
+  void aCommitThroughTheItemOfAWriterDoesNotRefuseALaterChange() {
+    try (final JsonNodeTrx writer = session.beginNodeTrx()) {
+      append(writer, 7);
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      final SirixQueryContext context = context(CommitStrategy.AUTO);
+      context.setContextItem(new JsonDBArray(writer, json.lookup("j")));
+      run(context, "let $n := count(jn:doc('j','r')[]) let $c := sdb:commit($$) "
+          + "return insert json {'n':$n} into jn:doc('j','r')");
+    }
+    assertEquals("[1,2,7,{\"n\":2}]", serialized("jn:doc('j','r')"));
+    assertEquals(4, session.getMostRecentRevisionNumber());
   }
 
   /** An index function sees what the writer of the query holds, before it is committed. */

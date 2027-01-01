@@ -1487,9 +1487,6 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   @Override
   public boolean canExecute(QueryContext ctx) {
-    if (session == null) {
-      return false;
-    }
     RevisionOrigin.scanned(ctx, session, revision);
     return true;
   }

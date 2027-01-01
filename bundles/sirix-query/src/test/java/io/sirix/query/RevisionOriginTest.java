@@ -3,6 +3,10 @@ package io.sirix.query;
 import io.brackit.query.Query;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.compiler.optimizer.SourceRef;
+import io.brackit.query.jdm.Item;
+import io.brackit.query.jdm.Iter;
+import io.brackit.query.jdm.Sequence;
+import io.brackit.query.jdm.json.SplittableMembers;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -13,8 +17,10 @@ import io.sirix.query.compiler.vectorized.ColumnType;
 import io.sirix.query.compiler.vectorized.ComparisonOperator;
 import io.sirix.query.compiler.vectorized.VectorizedPredicate;
 import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.json.ThreadSafeJsonReadOnlyTrx;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.scan.SirixVectorizedExecutor;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -122,6 +128,37 @@ final class RevisionOriginTest {
     pipeline(1).evaluate(context, null);
     assertEquals(Integer.MAX_VALUE, RevisionOrigin.recordOf(context).oldest(session));
     pipeline(null).evaluate(context, null);
+    assertEquals(2, RevisionOrigin.recordOf(context).oldest(session));
+  }
+
+  /** The pieces of an array that are read side by side come from the revision of the array. */
+  @Test
+  void aPieceOfAnArrayHasTheOriginOfTheArray() {
+    for (final boolean named : new boolean[] {true, false}) {
+      final var document = named
+          ? json.lookup("j").getDocument("r", 2)
+          : json.lookup("j").getDocument("r");
+      final Sequence piece = ((SplittableMembers) document).memberSplit(0, 1);
+      int members = 0;
+      try (final Iter items = piece.iterate()) {
+        for (Item item = items.next(); item != null; item = items.next()) {
+          assertEquals(named, ((JsonDBItem) item).getTrx().isRevisionRequested());
+          members++;
+        }
+      }
+      assertEquals(2, members);
+    }
+  }
+
+  /** A scan answers in the place of the document it reads, and of no other one. */
+  @Test
+  void aScanNotesOnlyTheDocumentItAnswersFor() {
+    final JsonResourceSession session = json.lookup("j").getDatabase().beginResourceSession("r");
+    final SirixVectorizedExecutor executor = new SirixVectorizedExecutor(session, 2);
+    assertFalse(executor.acceptsSource(SourceRef.document("j", "other", -1), context));
+    assertTrue(executor.acceptsSource(SourceRef.document("j", "r", 2), context));
+    assertEquals(Integer.MAX_VALUE, RevisionOrigin.recordOf(context).oldest(session));
+    assertTrue(executor.acceptsSource(SourceRef.document("j", "r", -1), context));
     assertEquals(2, RevisionOrigin.recordOf(context).oldest(session));
   }
 

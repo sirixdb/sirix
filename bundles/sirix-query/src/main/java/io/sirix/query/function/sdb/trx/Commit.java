@@ -70,7 +70,6 @@ public final class Commit extends AbstractFunction {
       wtx.awaitPendingAsyncCommit();
       final long revision = wtx.getRevisionNumber();
       wtx.commit(commitMessage, commitTimestamp);
-      RevisionOrigin.committed(ctx, wtx.getResourceSession());
       return new Int64(revision);
     } else {
       final ResourceSession<?, ?> resourceSession = document.getTrx().getResourceSession();

@@ -194,8 +194,17 @@ final class UpdatingQueryEvaluationTest {
   /** A scan answers something, so it is no part of an updating expression. */
   @Test
   void aScanBesideAnUpdateIsRefused() {
-    final QueryException failure = assertThrows(QueryException.class, () -> serialized(
-        "(insert json 5 into jn:doc('j','r'), sum(for $i in jn:doc('j','r')[] return $i.a))"));
+    final String update = "insert json 5 into jn:doc('j','r')";
+    final String scan = "sum(for $i in jn:doc('j','r')[] return $i.a)";
+    for (final String query : List.of("(" + update + ", " + scan + ")", "(" + scan + ", " + update + ")",
+        "if (jn:doc('j','r')[1] eq 2) then " + update + " else " + scan,
+        "if (jn:doc('j','r')[1] eq 3) then " + scan + " else " + update)) {
+      assertRefusedBesideAScan(query);
+    }
+  }
+
+  private void assertRefusedBesideAScan(final String query) {
+    final QueryException failure = assertThrows(QueryException.class, () -> serialized(query), query);
     assertEquals("XUST0001", failure.getCode().getLocalName());
     assertEquals("[{\"a\":1},2]", serialized("jn:doc('j','r')"));
   }
