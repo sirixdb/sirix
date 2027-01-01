@@ -3236,7 +3236,7 @@ it fails with an error of the reader, that it does so on the next try too, and t
 - **Level:** MUST
 - **Status:** partial
 - **Since:** 1.0
-- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`, `readWithNeighbours`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`namePageForLookup`
+- **Code:** [NodeStorageEngineReader.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineReader.java):`getValuePage`, `readWithNeighbours`, `readPathSummaryWithNames`; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`namePageForLookup`
 - **Verified by:** [ValuePageWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/ValuePageWorkBudgetTest.java); [ValuePageAllocationBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/page/ValuePageAllocationBudgetTest.java); [RootPagesReadTogetherWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/RootPagesReadTogetherWorkBudgetTest.java); [VALUE_PAGE.md](../docs/VALUE_PAGE.md) has the counts against the name page
 - **Evidence class:** code+test
 - **Gap/note:** Counts, not times. The paired timing follows on a quiet machine.
@@ -3261,10 +3261,16 @@ away. It MUST NOT fetch one that lies farther away or one of the other group: th
 names. If a page of the group cannot be read, the page that was asked for is read alone, and the error of another one
 is left to the read that asks for it. A writer's reader reads each page alone, as before.
 
+Whoever opens the path summary of a committed revision needs its names as well. The first record page of the path
+summary MUST therefore be fetched with one read together with the first page of each name dictionary that lies at most
+4 KiB away from it, and the older fragments of all these pages with one request. The rules for a page in memory, for
+one that is farther away and for a damaged one are those above.
+
 **Acceptance criteria.** Count bytes, page reads, page writes and allocations of commits and reads of
 resources of each sort. Require the counts as bounds in a work-budget test. Count the cold reads of a revision whose
 commit wrote all these pages, of one that took some of them over from an older one, and of one with a damaged page
 in the group: the last reads what the damaged page does not concern.
+Count the same for the path summary of a revision whose pages have fragments.
 
 ### FMT-278 — Packed text columns
 

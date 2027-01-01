@@ -148,6 +148,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -2457,6 +2458,143 @@ public final class NodeStorageEngineReader implements StorageEngineReader {
       return wanted.getPage();
     }
     return wanted.getPage();
+  }
+
+  /** One more than the last name dictionary that a {@link NamePage} has for the names of paths. */
+  private static final int NAME_DICTIONARIES = NamePage.PROCESSING_INSTRUCTION_REFERENCE_OFFSET + 1;
+
+  @Override
+  public void readPathSummaryWithNames() {
+    assertNotClosed();
+    if (trxIntentLog != null || databaseId == 0 || pageReader.returnsSharedPages()
+        || resourceBufferManager.getRecordPageCache() instanceof EmptyCache<?, ?>) {
+      return;
+    }
+    try {
+      final PageReference summary = getLeafPageReference(0, 0, IndexType.PATH_SUMMARY);
+      if (summary == null || !isRecordPageMissing(summary)) {
+        return;
+      }
+      final NamePage names = getNamePage(rootPage);
+      final List<PageReference> leaves = new ArrayList<>(1 + NAME_DICTIONARIES);
+      leaves.add(summary);
+      for (int dictionary = 0; dictionary < NAME_DICTIONARIES; dictionary++) {
+        final PageReference leaf = names.hasNames(dictionary)
+            ? getLeafPageReference(0, dictionary, IndexType.NAME)
+            : null;
+        if (leaf != null && Math.abs(leaf.getKey() - summary.getKey()) <= NEIGHBOUR_BYTES
+            && isRecordPageMissing(leaf)) {
+          leaves.add(leaf);
+        }
+      }
+      if (leaves.size() > 1) {
+        readRecordPagesTogether(leaves);
+      }
+    } catch (final RuntimeException reportedByTheReadThatNeedsThePage) {
+      // Every page that was read has an owner or is closed.
+    }
+  }
+
+  private boolean isRecordPageMissing(final PageReference reference) {
+    if (reference.getKey() < 0 || reference.getPage() != null) {
+      return false;
+    }
+    final PageReference lookup =
+        LOOKUP_REF.get().setKey(reference.getKey()).setDatabaseId(databaseId).setResourceId(resourceId);
+    return isMissing(resourceBufferManager.getRecordPageCache(), lookup)
+        && isMissing(resourceBufferManager.getRecordPageFragmentCache(), lookup);
+  }
+
+  private static boolean isMissing(final Cache<PageReference, KeyValueLeafPage> cache, final PageReference lookup) {
+    final KeyValueLeafPage cached = cache.getAndGuard(lookup);
+    if (cached == null) {
+      return true;
+    }
+    cached.releaseGuard();
+    return false;
+  }
+
+  /** Put record pages into the caches where a load looks for them, and then their older fragments. */
+  private void readRecordPagesTogether(final List<PageReference> leaves) {
+    final List<PageReference> newest = new ArrayList<>(leaves.size());
+    final List<PageReference> older = new ArrayList<>();
+    for (final PageReference leaf : leaves) {
+      newest.add(new PageReference(leaf).setDatabaseId(databaseId).setResourceId(resourceId));
+    }
+    adoptRecordPages(newest, false, (reference, page) -> {
+      requireChecksumList(reference, page.getOlderFragmentChecksums());
+      if (isStoredInFragments(reference) && page.size() != Constants.NDP_NODE_COUNT) {
+        addMissingFragments(reference, page.getOlderFragmentChecksums(), older);
+      }
+    });
+    if (!older.isEmpty()) {
+      adoptRecordPages(older, true, (_, _) -> {
+      });
+    }
+  }
+
+  private boolean isStoredInFragments(final PageReference reference) {
+    return resourceConfig.versioningType != VersioningType.FULL && !reference.getPageFragments().isEmpty();
+  }
+
+  private void addMissingFragments(final PageReference reference, final long[] checksums,
+      final List<PageReference> missing) {
+    final List<PageFragmentKey> fragments = reference.getPageFragments();
+    for (int i = 0; i < fragments.size(); i++) {
+      final PageFragmentKey fragment = fragments.get(i);
+      if (isMissing(resourceBufferManager.getRecordPageFragmentCache(),
+          LOOKUP_REF.get().setKey(fragment.key()).setDatabaseId(databaseId).setResourceId(resourceId))) {
+        missing.add(new PageReference().setToFragment(fragment, checksums[i])
+                                       .setDatabaseId(databaseId)
+                                       .setResourceId(resourceId));
+      }
+    }
+  }
+
+  /**
+   * Read pages with one request and hand each to its cache: a page that is stored whole to the one of
+   * complete pages, a fragment to the other.
+   *
+   * @param areOlder whether these are older fragments, whose references do not show it
+   * @param each called with every page while it is guarded
+   */
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
+  private void adoptRecordPages(final List<PageReference> references, final boolean areOlder,
+      final BiConsumer<PageReference, KeyValueLeafPage> each) {
+    final PageReference[] batch = references.toArray(new PageReference[0]);
+    final Page[] loaded = readDurableBatch(batch);
+    int owned = 0;
+    try {
+      while (owned < batch.length) {
+        final PageReference reference = batch[owned];
+        if (!(loaded[owned] instanceof final KeyValueLeafPage page)) {
+          throw foreignKind(reference, loaded[owned], "a record page");
+        }
+        final Cache<PageReference, KeyValueLeafPage> cache =
+            areOlder || isStoredInFragments(reference)
+                ? resourceBufferManager.getRecordPageFragmentCache()
+                : resourceBufferManager.getRecordPageCache();
+        final KeyValueLeafPage cached = cache.getOrLoadAndGuard(reference, _ -> page);
+        owned++;
+        try {
+          if (cached != page) {
+            page.close();
+          }
+          if (cached != null) {
+            each.accept(reference, cached);
+          }
+        } finally {
+          if (cached != null) {
+            cached.releaseGuard();
+          }
+        }
+      }
+    } catch (final RuntimeException | Error failure) {
+      closeUnhandedPages(loaded, owned, batch.length, failure);
+      throw failure;
+    }
   }
 
   /** The key under which the page cache has a page that a committed revision root names. */

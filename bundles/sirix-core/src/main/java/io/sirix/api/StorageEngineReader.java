@@ -618,6 +618,14 @@ public interface StorageEngineReader extends AutoCloseable {
   }
 
   /**
+   * Bring the first pages of the path summary and of the names that a commit wrote next to them into
+   * memory together (FMT-277), for a caller that is about to read both. Without such a request, or if a
+   * page cannot be read, nothing happens: the read that needs a page loads it and reports its error.
+   */
+  default void readPathSummaryWithNames() {
+  }
+
+  /**
    * Copy one projection slot from a leaf reference, preserving a zero-length tombstone. The side
    * reference belongs to the newest leaf image, even when an older fragment supplies the value.
    * Implementations may resolve just this slot instead of reconstructing the complete leaf. They must

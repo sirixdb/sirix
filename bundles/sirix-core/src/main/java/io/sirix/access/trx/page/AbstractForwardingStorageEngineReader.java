@@ -286,6 +286,11 @@ public abstract class AbstractForwardingStorageEngineReader extends ForwardingOb
   }
 
   @Override
+  public void readPathSummaryWithNames() {
+    delegate().readPathSummaryWithNames();
+  }
+
+  @Override
   public long hotPagesReadAlone() {
     return delegate().hotPagesReadAlone();
   }

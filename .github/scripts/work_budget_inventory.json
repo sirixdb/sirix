@@ -66,6 +66,7 @@
     "io.sirix.budget.StreamingImportReReadBudgetTest",
     "io.sirix.budget.SuccessorPathSummaryWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateCatalogueWorkBudgetTest",
+    "io.sirix.budget.TemporalAggregateGroupScanWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateMaintenanceWorkBudgetTest",
     "io.sirix.budget.TemporalAggregatePointWorkBudgetTest",
     "io.sirix.budget.TemporalAggregateRootResolutionWorkBudgetTest",
@@ -74,8 +75,10 @@
     "io.sirix.budget.ValuePageWorkBudgetTest",
     "io.sirix.budget.VectorIndexWorkBudgetTest",
     "io.sirix.budget.WriterListenerRetentionBudgetTest",
+    "io.sirix.budget.RootPagesReadTogetherWorkBudgetTest",
     "io.sirix.budget.RowAxisWorkBudgetTest",
     "io.sirix.budget.RowReadWorkBudgetTest",
+    "io.sirix.budget.RowFormWriterWorkBudgetTest",
     "io.sirix.budget.ShapeTableUnusedWorkBudgetTest",
     "io.sirix.budget.XmlHashRefreshWorkBudgetTest",
     "io.sirix.budget.XmlLoadAllocationBudgetTest",
@@ -137,6 +140,7 @@
     "io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest",
     "io.sirix.query.function.jn.temporal.ValidTimeContainerMoveQueryTest",
     "io.sirix.query.json.IndexedArrayPositionTest",
+    "io.sirix.query.scan.MaskedColumnsOfArraysWorkBudgetTest",
     "io.sirix.query.scan.WhereConditionWorkBudgetTest"
   ],
   "sirix-mcp": [

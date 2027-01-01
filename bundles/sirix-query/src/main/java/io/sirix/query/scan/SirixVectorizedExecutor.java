@@ -9629,7 +9629,10 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
 
   private ProjectionIndexRegistry.@Nullable Handle lookupProjection(final String[] sourcePath,
       final String[] requiredFields) {
-    final ProjectionIndexRegistry.Handle resolved = lookupProjectionResolved(sourcePath, requiredFields);
+    return withWarmup(lookupProjectionResolved(sourcePath, requiredFields));
+  }
+
+  private ProjectionIndexRegistry.@Nullable Handle withWarmup(final ProjectionIndexRegistry.@Nullable Handle resolved) {
     if (resolved != null && PREFETCH_ALL_SEGMENTS && wtx == null && resolved.columnStoreOrNull() != null
         && !projectionWarmupPool.isShutdown()) {
       final var s = session;
@@ -9729,13 +9732,67 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       });
       return out[0];
     }
-    final ProjectionIndexRegistry.Handle handle = maskedRows
-        ? ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields,
-            true)
-        : ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields);
+    final ProjectionIndexRegistry.Handle handle = committedProjection(sourcePath, requiredFields, maskedRows);
     return handle == null || anyColumnMissesArrays(handle, sourcePath, requiredFields)
         ? null
         : handle;
+  }
+
+  /** The projection of a committed revision, whose columns may hold nothing where a record has an array. */
+  private ProjectionIndexRegistry.@Nullable Handle committedProjection(final String[] sourcePath,
+      final String[] requiredFields, final boolean maskedRows) {
+    return maskedRows
+        ? ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields,
+            true)
+        : ProjectionIndexCatalog.lookupCovering(session, projectionRegistryKey, revision, sourcePath, requiredFields);
+  }
+
+  /**
+   * Projection columns for {@link #maskedColumns}. In a committed revision whoever reads them asks
+   * {@link #selectionMissesArrays} once the values are there.
+   */
+  private ProjectionIndexRegistry.@Nullable Handle projectionOfSelection(final String[] sourcePath,
+      final String[] fields, final boolean maskedRows) {
+    if (wtx != null) {
+      return lookupProjectionResolved(sourcePath, fields, maskedRows);
+    }
+    final ProjectionIndexRegistry.Handle handle = committedProjection(sourcePath, fields, maskedRows);
+    return maskedRows
+        ? handle
+        : withWarmup(handle);
+  }
+
+  // Sonar S1181: an Error must not leak what is released here, which no collector frees. The failure
+  // is rethrown.
+  @SuppressWarnings("java:S1181")
+  private @Nullable MaskedColumns withoutHiddenArrays(final MaskedColumns selection, final String[] sourcePath,
+      final String[] fields) {
+    final boolean hidden;
+    try {
+      hidden = selectionMissesArrays(selection, sourcePath, fields);
+    } catch (final Throwable failure) {
+      selection.close();
+      throw failure;
+    }
+    if (hidden) {
+      selection.close();
+      return maskedColumnsDecline("a record without a value may hold an array");
+    }
+    return selection;
+  }
+
+  /**
+   * Whether a selected record may hold an array where the index has nothing (QRY-208, rule 10). One
+   * with a value in the column holds none, so the path summary is read only for a column that lacks one.
+   */
+  private boolean selectionMissesArrays(final MaskedColumns selection, final String[] sourcePath,
+      final String[] fields) {
+    for (int i = 0; i < fields.length; i++) {
+      if (!selection.allSelectedPresent(i) && holdsArrays(sourcePath, fields[i])) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -9815,9 +9872,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (!sourcePathIsPresent(sourcePath) || projectionRegistryKey == null || !anyProjectionAvailable()) {
         return maskedColumnsDecline("no projection for the source path");
       }
-      final ProjectionIndexRegistry.Handle handle = rowKeys == null
-          ? lookupProjection(sourcePath, fields)
-          : lookupProjectionResolved(sourcePath, fields, true);
+      final ProjectionIndexRegistry.Handle handle = projectionOfSelection(sourcePath, fields, rowKeys != null);
       if (handle == null) {
         return maskedColumnsDecline("no projection covers " + Arrays.toString(fields));
       }
@@ -9833,7 +9888,11 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       if (invalid != null) {
         return maskedColumnsDecline(invalid);
       }
-      return readOrCacheMaskedColumns(store, fetcher, rowKeys, fields, cols, kinds, ownLanes);
+      final MaskedColumns selection =
+          readOrCacheMaskedColumns(store, fetcher, rowKeys, fields, cols, kinds, ownLanes);
+      return selection == null || wtx != null
+          ? selection
+          : withoutHiddenArrays(selection, sourcePath, fields);
     } catch (final RuntimeException e) {
       failSoft(GROUP_AGG_FAILED, "masked-columns serving", e);
       return null;

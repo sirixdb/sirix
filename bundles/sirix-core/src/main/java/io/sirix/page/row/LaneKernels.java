@@ -4,6 +4,7 @@
 package io.sirix.page.row;
 
 import io.sirix.node.LE;
+import io.sirix.utils.NativeVectors;
 
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.LongVector;
@@ -38,7 +39,7 @@ final class LaneKernels {
   private static final int VECTOR_BYTES = 32;
   /** Below this the setup costs more than the loop. */
   static final int FEWEST_ROWS = 16;
-  static final boolean HAS_VECTORS = LongVector.SPECIES_PREFERRED.vectorByteSize() >= VECTOR_BYTES;
+  static final boolean HAS_VECTORS = NativeVectors.WIDTH_256;
 
   /**
    * For a first bit of 0 to 7 and a stride of 0 to 64, which bytes four codes start at and how far to

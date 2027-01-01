@@ -7,16 +7,21 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.ResourceSession;
 import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.damage.StoredPageDamage;
 import io.sirix.durability.Phrases;
 import io.sirix.exception.SirixCorruptionException;
+import io.sirix.index.IndexType;
+import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.io.StorageType;
 import io.sirix.io.bytepipe.ByteHandlerPipeline;
 import io.sirix.io.fault.PageReadCounts;
 import io.sirix.page.ForcedForms;
+import io.sirix.page.NamePage;
+import io.sirix.page.PageReference;
 import io.sirix.page.RevisionRootPage;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.StringCompressionType;
@@ -26,6 +31,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -50,6 +57,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class RootPagesReadTogetherWorkBudgetTest {
   private static final int RECORDS = 3000;
   private static final int NAME_PAGE = 2;
+
+  private VersioningType versioned = VersioningType.SLIDING_SNAPSHOT;
 
   @TempDir
   Path directory;
@@ -96,19 +105,7 @@ final class RootPagesReadTogetherWorkBudgetTest {
   @Test
   void aPageOfAnOlderCommitIsNotFetchedWithThoseOfANewerOne() {
     stored(store -> {
-      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
-          final JsonResourceSession session = database.beginResourceSession("resource");
-          final JsonNodeTrx writer = session.beginNodeTrx()) {
-        writer.moveToDocumentRoot();
-        writer.moveToFirstChild();
-        final long array = writer.getNodeKey();
-        for (int row = 0; row < RECORDS; row++) {
-          writer.moveTo(array);
-          writer.insertStringValueAsLastChild(Phrases.of(new SplittableRandom(row), 1));
-        }
-        writer.commit();
-      }
-      Databases.clearGlobalCaches();
+      addTexts(store);
       read(store, 2, (reader, counts) -> {
         final RevisionRootPage root = reader.getActualRevisionRootPage();
         assertTrue(
@@ -143,6 +140,121 @@ final class RootPagesReadTogetherWorkBudgetTest {
         assertTrue(refused.getMessage().contains("" + root.getNamePageReference().getKey()), refused.getMessage());
       });
     });
+  }
+
+  /**
+   * Each commit adds a name, so that the path summary and the names have a fragment in each revision: one
+   * read for the two roots, one for the two newest fragments and one for the four older ones, which lie
+   * close together in this small store. Full and differential versioning store revision 3 whole.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  void thePathSummaryComesWithItsNames(final VersioningType versioning) {
+    versioned = versioning;
+    stored(store -> {
+      addNames(store, 2);
+      read(store, 3, (reader, counts) -> {
+        final boolean whole = versioning == VersioningType.FULL || versioning == VersioningType.DIFFERENTIAL;
+        final int fragments = whole
+            ? 1
+            : 3;
+        assertAccesses(whole
+            ? 2
+            : 3, () -> openSummary(reader));
+        final Map<String, Integer> read = counts.take();
+        assertEquals(2 * fragments, read.get("KeyValueLeafPage"), read::toString);
+        assertAccesses(0, () -> openSummary(reader));
+      });
+    });
+  }
+
+  /** The second commit writes the path summary, for a path without a name, and many texts before it. */
+  @Test
+  void namesFarFromThePathSummaryAreLeftToTheReadThatNeedsThem() {
+    stored(store -> {
+      addTexts(store);
+      read(store, 2, (reader, counts) -> {
+        final PageReference names =
+            reader.getLeafPageReference(0, NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET, IndexType.NAME);
+        final PageReference summary = reader.getLeafPageReference(0, 0, IndexType.PATH_SUMMARY);
+        assertTrue(summary.getKey() - names.getKey() > 4096, "the second commit wrote no names");
+        counts.take();
+
+        assertAccesses(0, reader::readPathSummaryWithNames);
+        assertEquals(Map.of(), counts.take());
+        openSummary(reader);
+      });
+    });
+  }
+
+  @Test
+  void aDamagedPageOfNamesIsReportedByTheReadThatNeedsIt() {
+    stored(store -> {
+      addNames(store, 1);
+      final Path file = StoredPageDamage.dataFile(store, "resource");
+      final long names;
+      try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+          final JsonResourceSession session = database.beginResourceSession("resource");
+          final StorageEngineReader reader = session.beginStorageEngineReader(2)) {
+        names = reader.getLeafPageReference(0, NamePage.JSON_OBJECT_KEY_REFERENCE_OFFSET, IndexType.NAME).getKey();
+      }
+      try {
+        for (final StoredPageDamage.Frame frame : StoredPageDamage.frames(file, StoredPageDamage.RECORD_PAGE)) {
+          if (frame.offset() == names) {
+            StoredPageDamage.flipBit(file, frame, Integer.SIZE + 40 * Byte.SIZE);
+          }
+        }
+      } catch (final IOException e) {
+        throw new AssertionError(e);
+      }
+      Databases.clearGlobalCaches();
+      read(store, 2, (reader, counts) -> {
+        assertNotNull(reader.getRecord(0, IndexType.PATH_SUMMARY, 0));
+        final SirixCorruptionException refused =
+            assertThrows(SirixCorruptionException.class, () -> openSummary(reader));
+        assertTrue(refused.getMessage().contains("" + names), refused.getMessage());
+      });
+    });
+  }
+
+  private static void openSummary(final StorageEngineReader reader) {
+    final ResourceSession<?, ?> session = reader.getResourceSession();
+    // Not closed here: that would close the reader, which the test goes on with.
+    assertTrue(PathSummaryReader.getInstance(reader, session).moveToFirstChild());
+  }
+
+  /** A commit of many texts and of a path without a name. */
+  private static void addTexts(final Path store) {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      final long array = writer.getNodeKey();
+      for (int row = 0; row < RECORDS; row++) {
+        writer.moveTo(array);
+        writer.insertStringValueAsLastChild(Phrases.of(new SplittableRandom(row), 1));
+      }
+      writer.moveTo(array);
+      writer.insertSubtreeAsLastChild(JsonShredder.createStringReader("[5]"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    Databases.clearGlobalCaches();
+  }
+
+  private static void addNames(final Path store, final int commits) {
+    try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store);
+        final JsonResourceSession session = database.beginResourceSession("resource");
+        final JsonNodeTrx writer = session.beginNodeTrx()) {
+      for (int commit = 0; commit < commits; commit++) {
+        writer.moveToDocumentRoot();
+        writer.moveToFirstChild();
+        writer.insertSubtreeAsLastChild(JsonShredder.createStringReader("{\"name" + commit + "\":1}"),
+            JsonNodeTrx.Commit.NO);
+        writer.commit();
+      }
+    }
+    Databases.clearGlobalCaches();
   }
 
   @FunctionalInterface
@@ -180,7 +292,7 @@ final class RootPagesReadTogetherWorkBudgetTest {
       try (final Database<JsonResourceSession> database = Databases.openJsonDatabase(store)) {
         database.createResource(ResourceConfiguration.newBuilder("resource")
                                                      .storageType(StorageType.FILE_CHANNEL)
-                                                     .versioningApproach(VersioningType.SLIDING_SNAPSHOT)
+                                                     .versioningApproach(versioned)
                                                      .byteHandlerPipeline(new ByteHandlerPipeline())
                                                      .stringCompressionType(StringCompressionType.FSST)
                                                      .build());

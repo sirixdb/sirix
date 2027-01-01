@@ -1300,6 +1300,7 @@ adds one exploratory seed. The identity suite inherits the JVM hash default, so 
   --tests 'io.sirix.query.scan.RowScanWorkBudgetTest' \
   --tests 'io.sirix.query.TemporalAggregateBoundPresenceTest' \
   --tests 'io.sirix.query.scan.WhereConditionWorkBudgetTest' \
+  --tests 'io.sirix.query.scan.MaskedColumnsOfArraysWorkBudgetTest' \
   --tests 'io.sirix.query.bench.bitemporal.BitemporalTemporalAggregateTimestampTest' \
   --tests 'io.sirix.query.compiler.translator.BucketedSideReuseInterleavingTest' \
   --tests 'io.sirix.query.function.jn.temporal.ValidTimeAdmissionTest' \
