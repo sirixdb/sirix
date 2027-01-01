@@ -1157,7 +1157,7 @@ give it.
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`writerOn`; [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java), [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBItem.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBItem.java); [SirixQueryContext.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixQueryContext.java):`applyUpdates`
-- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java)
+- **Verified by:** [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java); [SirixQueryContextFailedApplyTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/SirixQueryContextFailedApplyTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline. Clause 3 awaits the maintainer's review. The other way would be to let one of the two revisions win, which is what happened before and lost the updates of the other one without a word.
 
@@ -1175,6 +1175,26 @@ changed by every update of the query, each applied once.
    MUST have no effect. It MUST NOT change anything else.
 5. An inserted member whose value is the empty sequence is stored as null, which is what the same object prints.
 6. A query that fails MUST change nothing: no revision is added, and the newest one has its content.
+
+### QRY-951 — A stored array or object is one item, whoever reads it
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`sameState`; `equals` and `hashCode` of [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBArraySlice.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBArraySlice.java) and [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java)
+- **Verified by:** [StoredItemIdentityTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/StoredItemIdentityTest.java)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
+
+The engine gathers the pending updates of one array or object in a hash table. Two items MUST therefore be equal, and
+have the same hash code, if they stand for the same array or object: the same node of the same revision of the same
+resource of the same database, read by readers in both cases or by the writer in both. Two items MUST NOT be equal if
+any of these differ, whatever their content is. The array of the names of an object and the array of its values are
+items of their own, and so is each slice of an array, with its bounds.
+
+A comparison or a hash code MUST NOT move a cursor, read a page or allocate. It MUST NOT fail for an item whose
+transaction is closed; of two items of different transactions, one of which is closed, it MAY say that they differ.
+
+An item of a reader MUST keep showing the revision it was read from. An update of the item changes the writer's state
+only.
 
 ## Decisions (maintainer, 2026-11-28)
 
@@ -1238,7 +1258,8 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-931 | `StoredItemPathPropertyTest`; `JsonItemPathsTest`; `StoredItemPositionTest`; `GetPathTest`; `GetPathNodeStoreTest` | partial |
 | QRY-940 | `IndexAnswersPropertyTest`; `IndexAnswersTest`; `IndexFormsTest`; `IndexKeysTest`; `IndexRouteWorkBudgetTest` | partial |
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
-| QRY-950 | `JsonUpdatesTest` | partial |
+| QRY-950 | `JsonUpdatesTest`; `SirixQueryContextFailedApplyTest` | partial |
+| QRY-951 | `StoredItemIdentityTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java

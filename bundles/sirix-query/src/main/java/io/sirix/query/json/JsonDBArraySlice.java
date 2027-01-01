@@ -271,4 +271,15 @@ public final class JsonDBArraySlice extends AbstractJsonDBArray<JsonDBArraySlice
 
     return new JsonDBArraySlice(rtx, collection, from.intValue(), to.intValue());
   }
+
+  @Override
+  public boolean equals(final Object other) {
+    return super.equals(other) && other instanceof JsonDBArraySlice that && fromIndex == that.fromIndex
+        && toIndex == that.toIndex;
+  }
+
+  @Override
+  public int hashCode() {
+    return (super.hashCode() * 31 + fromIndex) * 31 + toIndex;
+  }
 }

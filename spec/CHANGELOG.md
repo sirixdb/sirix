@@ -35,6 +35,8 @@
 - Add [QRY-950](QRY-query-execution.md#qry-950--the-updates-of-a-query-make-one-change). All updates of a query go into
   one revision, also if the query updates an older one; updates of two revisions of a resource are refused with
   `jn:SIRIXDBF0008`; an update of what the same query removes has no effect.
+- Add [QRY-951](QRY-query-execution.md#qry-951--a-stored-array-or-object-is-one-item-whoever-reads-it). When two items
+  of stored documents are the same array or object, and what an updated item shows.
 - Add [QRY-941](QRY-query-execution.md#qry-941--an-index-does-not-change-an-update). An update of a JSON document has
   the same effect, or is refused with the same error, whether the document has an index or not.
 - Add [QRY-940](QRY-query-execution.md#qry-940--an-index-gives-what-the-scan-gives). A CAS, PATH or NAME index

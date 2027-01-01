@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -142,11 +143,16 @@ final class SirixQueryContextFailedApplyTest {
       try {
         final JsonDBObject retained = (JsonDBObject) collection.getDocument("data");
         context.setContextItem(retained);
-        assertThrows(QueryException.class, () -> new Query(chain, FAILING_JSON_UPDATE).execute(context));
+        final JsonDBArray array = (JsonDBArray) retained.get(new QNm("arr"));
+        context.addPendingUpdate(new RenameRecordFieldOp(retained, new QNm("a"), new QNm("z")));
+        context.addPendingUpdate(new DeleteArrayIndexOp(array, 99));
+        assertThrows(QueryException.class, context::applyUpdates);
         assertFalse(held.isClosed(), "a writer the caller held before the query is not the query's to close");
         assertSame(held, session.getNodeTrx().orElseThrow());
         assertSame(retained, context.getContextItem());
-        assertEquals("1", retained.get(new QNm("z")).toString());
+        held.moveToDocumentRoot();
+        assertEquals("1", new JsonDBObject(held, collection).get(new QNm("z")).toString());
+        assertNull(retained.get(new QNm("z")), "an item shows the state it was read from");
       } finally {
         held.rollback();
         held.close();

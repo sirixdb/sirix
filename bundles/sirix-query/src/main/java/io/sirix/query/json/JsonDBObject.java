@@ -375,9 +375,6 @@ public final class JsonDBObject extends AbstractItem
     if (writer != null) {
       replaceValue(writer, value);
       clearMemo();
-      if (firstChildKey != MUTABLE_FIRST_CHILD) {
-        fields().put(field, value);
-      }
     }
     return this;
   }
@@ -464,10 +461,6 @@ public final class JsonDBObject extends AbstractItem
     if (trx != null) {
       trx.setObjectKeyName(newFieldName.getLocalName());
       clearMemo();
-      // The cursor is on the field, which is its value, too.
-      if (firstChildKey != MUTABLE_FIRST_CHILD) {
-        fields().put(newFieldName, jsonItemFactory.getSequence(trx, collection));
-      }
     }
     return this;
   }
@@ -483,9 +476,6 @@ public final class JsonDBObject extends AbstractItem
     insert(field, value, trx);
 
     clearMemo();
-    if (firstChildKey != MUTABLE_FIRST_CHILD) {
-      fields().put(field, value);
-    }
 
     return this;
   }
@@ -557,9 +547,8 @@ public final class JsonDBObject extends AbstractItem
   }
 
   /**
-   * Drop every memoized field value. Any mutation invalidates them: without this a read after a write
-   * keeps answering with the pre-write value. Failed update application also resets this memo after
-   * rollback so retained items cannot expose values cached by the failed mutations.
+   * Drop every memoized field value. An item of a reader keeps answering with the state of its
+   * revision (QRY-951): an update goes to the writer, and its new value is never memoized here.
    */
   public void clearMemo() {
     childCount = -1L;
@@ -803,5 +792,20 @@ public final class JsonDBObject extends AbstractItem
     moveRtx();
 
     return (int) childCount();
+  }
+
+  /**
+   * Two items are equal if they stand for the same object in the same state of its resource
+   * (QRY-951).
+   */
+  @Override
+  public boolean equals(final java.lang.Object other) {
+    return this == other
+        || other instanceof JsonDBObject that && nodeKey == that.nodeKey && StoredItems.sameState(rtx, that.rtx);
+  }
+
+  @Override
+  public int hashCode() {
+    return Long.hashCode(nodeKey);
   }
 }

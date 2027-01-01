@@ -29,7 +29,6 @@ import io.sirix.settings.Constants;
 import java.lang.ref.Cleaner.Cleanable;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.atomic.LongAdder;
 
 public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> extends AbstractArray
@@ -1072,18 +1071,17 @@ public abstract class AbstractJsonDBArray<T extends AbstractJsonDBArray<T>> exte
     return count;
   }
 
+  /**
+   * Two items are equal if they stand for the same array in the same state of its resource (QRY-951).
+   */
   @Override
   public boolean equals(Object other) {
-    if (this == other)
-      return true;
-    if (other == null || getClass() != other.getClass())
-      return false;
-    AbstractJsonDBArray<?> that = (AbstractJsonDBArray<?>) other;
-    return nodeKey == that.nodeKey;
+    return this == other || other instanceof AbstractJsonDBArray<?> that && getClass() == that.getClass()
+        && nodeKey == that.nodeKey && StoredItems.sameState(rtx, that.rtx);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(nodeKey);
+    return Long.hashCode(nodeKey);
   }
 }
