@@ -7,6 +7,7 @@ import io.brackit.query.jdm.DocumentException;
 import io.brackit.query.jdm.Stream;
 import io.brackit.query.node.parser.DocumentParser;
 import io.sirix.access.trx.node.AbstractResourceSession;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.exception.SirixIOException;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
@@ -38,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
@@ -198,9 +200,11 @@ class XmlCollectionQueryRegressionTest {
       doReturn(failingSession).when(boundary).beginResourceSession("resource1");
       switch (operation) {
         case "writer-open" -> {
-          doThrow(new IllegalStateException("writer unavailable")).when(failingSession).beginNodeTrx(anyInt());
-          assertThrows(RuntimeException.class,
-              () -> collection.importResource("resource1", new DocumentParser("<value>new</value>"), null, null));
+          final IllegalStateException unavailable = new IllegalStateException("writer unavailable");
+          doThrow(unavailable).when(failingSession)
+                              .beginNodeTrx(anyInt(), eq(AfterCommitState.KEEP_OPEN_ASYNC_FLUSH));
+          assertSame(unavailable, assertThrows(IllegalStateException.class,
+              () -> collection.importResource("resource1", new DocumentParser("<value>new</value>"), null, null)));
         }
         case "parser" -> assertThrows(DocumentException.class, () -> collection.importResource("resource1", handler -> {
           throw new DocumentException("invalid document");

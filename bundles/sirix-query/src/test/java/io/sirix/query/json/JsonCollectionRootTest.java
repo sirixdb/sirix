@@ -7,6 +7,7 @@ import io.brackit.query.jsonitem.object.ArrayObject;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.access.trx.node.AfterCommitState;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -34,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -142,7 +145,7 @@ class JsonCollectionRootTest {
         doThrow(failure).when(failingSession).beginNodeReadOnlyTrx();
       } else {
         // An import into a resource that exists is one transaction, without intermediate commits (TXN-406).
-        doThrow(failure).when(failingSession).beginNodeTrx();
+        doThrow(failure).when(failingSession).beginNodeTrx(anyInt(), eq(AfterCommitState.KEEP_OPEN_ASYNC_FLUSH));
       }
       final JsonDBCollection collection = new JsonDBCollectionImpl("db", boundary, store);
       try (final JsonReader reader = JsonShredder.createStringReader("{\"v\":2}")) {
