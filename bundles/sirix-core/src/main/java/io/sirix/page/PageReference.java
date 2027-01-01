@@ -511,6 +511,52 @@ public final class PageReference {
   }
 
   /**
+   * Whether both references name one page, wherever it is now: in the log or in the store, and in the
+   * store under one checksum.
+   *
+   * <p>
+   * The keys of the log begin at zero in each of its generations, so a log key says nothing without its
+   * generation. A page which is written in the background gets its place while references to it live on;
+   * one copy may have learned the place and another not yet. Neither reference is changed here: the
+   * thread which writes pages may be reading them.
+   * </p>
+   *
+   * @param other the reference to compare with
+   * @return {@code true} if they name one page; a page that is in neither log nor store has one reference
+   */
+  public boolean refersToSamePage(final PageReference other) {
+    if (this == other) {
+      return true;
+    }
+    final TransactionLogReference mine = terminalOf(transactionLogReference);
+    final TransactionLogReference its = terminalOf(other.transactionLogReference);
+    if (mine != null && mine == its) {
+      return true;
+    }
+    final boolean written = mine != null && mine.persistentKey != Constants.NULL_ID_LONG;
+    final boolean itsWritten = its != null && its.persistentKey != Constants.NULL_ID_LONG;
+    final long place = written ? mine.persistentKey : key;
+    if (place != (itsWritten ? its.persistentKey : other.key)) {
+      return false;
+    }
+    if (place == Constants.NULL_ID_LONG) {
+      return logKey != Constants.NULL_ID_INT && logKey == other.logKey && activeTilGeneration == other.activeTilGeneration;
+    }
+    final boolean checked = written ? mine.persistentHashPresent : pageHashPresent;
+    return checked == (itsWritten ? its.persistentHashPresent : other.pageHashPresent)
+        && (!checked || (written ? mine.persistentHash : pageHash) == (itsWritten ? its.persistentHash : other.pageHash));
+  }
+
+  /** The newest identity that {@code reference} was forwarded to, or {@code null} for none. */
+  private static @Nullable TransactionLogReference terminalOf(final @Nullable TransactionLogReference reference) {
+    TransactionLogReference terminal = reference;
+    while (terminal != null && terminal.forwardedTo != null) {
+      terminal = terminal.forwardedTo;
+    }
+    return terminal;
+  }
+
+  /**
    * Whether this object is a provably unused placeholder in a structural reference array.
    *
    * <p>

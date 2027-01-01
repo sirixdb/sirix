@@ -10131,23 +10131,13 @@ public abstract class AbstractHOTIndexWriter<K> {
    * Whether {@code child} is the next published child of the new part; its old place is noted then.
    */
   private boolean keptHere(final PageReference child, final @Nullable HOTIndirectPage oldParent, final int oldSlot) {
-    if (keptMatched < keptCount && sameTarget(keptRefs[keptMatched], child)) {
+    if (keptMatched < keptCount && keptRefs[keptMatched].refersToSamePage(child)) {
       keptOldParents[keptMatched] = oldParent;
       keptOldSlots[keptMatched] = oldSlot;
       keptMatched++;
       return true;
     }
     return false;
-  }
-
-  /** Whether both references name one page: the same key in the store, in the log, and checksum. */
-  @SuppressWarnings("ReferenceEquality")
-  private static boolean sameTarget(final PageReference one, final PageReference other) {
-    if (one == other) {
-      return true;
-    }
-    return !isUnpublished(one) && one.getKey() == other.getKey() && one.getLogKey() == other.getLogKey()
-        && one.hasHash() == other.hasHash() && (!one.hasHash() || one.getHashAsLong() == other.getHashAsLong());
   }
 
   /**
@@ -10163,7 +10153,7 @@ public abstract class AbstractHOTIndexWriter<K> {
       return null; // staged in the old node by the handler itself
     }
     for (int later = keptMatched + 1; later < keptCount; later++) {
-      if (sameTarget(keptRefs[later], child)) {
+      if (keptRefs[later].refersToSamePage(child)) {
         return "children it did not change stand in another order";
       }
     }

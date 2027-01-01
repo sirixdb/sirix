@@ -3951,7 +3951,10 @@ the more leaves the index had, although it changed one of them.
       for that to the child which holds it. Of an untouched neighbour exactly the leaf at that edge
       is read, by one descent; two untouched children side by side are not read;
    3. every untouched child of the part which the insert replaced is in the new part exactly once,
-      under the same reference (page key, log key and checksum), and in the same order. A child of the
+      under the same reference (page key, log key with the generation of the log, and checksum), and in
+      the same order. The keys of the log begin at zero again in each generation, so that a log key
+      alone names no page; and a reference names the page it named before when that page has been
+      written since and the other reference knows its place already. A child of the
       old part which is not there MUST have been taken over: if it is a node, its children are judged
       in its place; if it is a leaf, its first and its last key MUST be readable in the new part on
       pages in memory. An insert which did not read a page cannot have taken it over; that page is
