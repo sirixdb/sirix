@@ -6888,7 +6888,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
       final BigDecimal c = decLit.get(i);
       cp.decLit[i] = c;
       if (c != null) {
-        cp.decDblImage[i] = c.doubleValue();
+        cp.decDblImage[i] = withoutSignOfZero(c.doubleValue());
         precomputeDecLongArm(cp, i, c);
       }
     }
@@ -7170,7 +7170,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         ops.set(myIdx, CompiledPredicate.OP_FP_CMP);
         fieldIdx.set(myIdx, indexOf(fieldNames, fc.field()));
         cmpOp.set(myIdx, encodeOp(fc.op()));
-        dblLit.set(myIdx, fc.value());
+        dblLit.set(myIdx, withoutSignOfZero(fc.value()));
       }
       case PredicateNode.DecCmp dc -> {
         ops.set(myIdx, CompiledPredicate.OP_DEC_CMP);
@@ -7319,6 +7319,14 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
   private static final byte FK_DECIMAL = WhereRules.DECIMAL;
   private static final byte FK_NULL = WhereRules.NULL;
   private static final byte FK_COMPLEX = WhereRules.COMPLEX;
+
+  /**
+   * {@code 0.0} for {@code -0.0}, every other value as it is. Both are equal in a query, and the
+   * comparisons of this class are those of {@link Double#compare}, which puts one before the other.
+   */
+  private static double withoutSignOfZero(final double value) {
+    return value + 0.0;
+  }
 
   /**
    * Classify a document number for predicate evaluation: {@link #FK_LONG} for exact integers,
@@ -11308,7 +11316,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         scratch.fieldKind[fi] = FK_LONG;
       }
       case FK_DOUBLE -> {
-        scratch.dblVals[fi] = n.doubleValue();
+        scratch.dblVals[fi] = withoutSignOfZero(n.doubleValue());
         scratch.fieldKind[fi] = FK_DOUBLE;
       }
       case FK_DECIMAL -> {
@@ -11965,7 +11973,7 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         setKind(batch, cp, fi, row, FK_LONG);
       }
       case FK_DOUBLE -> {
-        batch.dblCols[fi][row] = n.doubleValue();
+        batch.dblCols[fi][row] = withoutSignOfZero(n.doubleValue());
         setKind(batch, cp, fi, row, FK_DOUBLE);
       }
       case FK_DECIMAL -> {

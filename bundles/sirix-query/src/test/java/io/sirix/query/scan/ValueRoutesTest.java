@@ -42,6 +42,25 @@ final class ValueRoutesTest {
     assertAnswer(expected, query);
   }
 
+  @ParameterizedTest
+  @DisplayName("-0.0 is equal to 0 in a condition, stored or written")
+  @CsvSource(delimiter = '|', textBlock = """
+      count(for $r in SRC where $r.n eq 0 return $r)                   | 3
+      count(for $r in SRC where $r.n ne 0 return $r)                   | 1
+      count(for $r in SRC where $r.n lt 0 return $r)                   | 0
+      count(for $r in SRC where $r.n ge 0 return $r)                   | 4
+      count(for $r in SRC where $r.n ge 0.0 return $r)                 | 4
+      count(for $r in SRC where $r.n eq -0.0e0 return $r)              | 3
+      count(for $r in SRC where $r.n gt -0.0e0 return $r)              | 1
+      count(for $r in SRC where $r.n le -0.0e0 and $r.i ge 0 return $r)| 3
+      count(for $r in SRC where $r.i ne -0.0e0 return $r)              | 3
+      count(for $r in SRC where $r.i le -0.0e0 return $r)              | 1
+      """)
+  void negativeZero(final String query, final String expected) {
+    store("[{'i':0,'n':0},{'i':1,'n':7,'z':true},{'i':2,'n':0e0},{'i':3,'n':1}]");
+    assertAnswer(expected, query);
+  }
+
   private void store(final String document) {
     try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
         var context = SirixQueryContext.createWithJsonStore(store);
