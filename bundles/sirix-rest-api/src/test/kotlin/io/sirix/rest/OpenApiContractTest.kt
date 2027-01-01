@@ -2,6 +2,7 @@ package io.sirix.rest
 
 import io.sirix.rest.crud.DescendantCountRestSupport
 import io.sirix.rest.crud.OfflineRestServer
+import io.sirix.spec.Verifies
 import io.vertx.core.MultiMap
 import io.vertx.core.Vertx
 import io.vertx.kotlin.coroutines.coAwait
@@ -67,6 +68,18 @@ class OpenApiContractTest {
         rejected("header ETag") { check("DELETE", "/db/res?nodeId=1", 204, null, "ETag" to "42") }
         rejected("undocumented header") { check("DELETE", "/db/res", 204, null, "Sirix-Result-More" to "false") }
         rejected("undocumented header") { check("GET", "/db/res/diff", 400, ERROR, "Sirix-Snapshot" to "t") }
+    }
+
+    /** REST-227: a client finds in the schema how to ask for the indented form, wherever it can get XML. */
+    @Test
+    @Verifies("REST-227")
+    fun everyRouteThatAnswersXmlNamesPrettyPrint() {
+        val answeringXml = DocumentedOperation.all.filter { "application/xml" in it.answerTypes }
+        assertEquals(
+            setOf("listDatabasesOrQuery", "executeQuery", "getResource", "createResource", "updateOrQueryResource"),
+            answeringXml.map { it.id }.toSet()
+        )
+        assertEquals(emptyList<String>(), answeringXml.filter { "prettyPrint" !in it.queryParameters }.map { it.id })
     }
 
     /** Any stored JSON is a valid read, so the request selects the alternative the body must have. */

@@ -430,7 +430,7 @@ class SelectionTest(unittest.TestCase):
             selected = ['src/main/java/' + name for name in sources]
             if crowded:
                 sources['crowded/Overflow.java'] = 'crowded'
-                tests.extend(f'crowded/OverflowCase{j:02d}Test.java' for j in range(61))
+                tests.extend(f'crowded/OverflowCase{j:02d}Test.java' for j in range(81))
                 selected.append('src/main/java/crowded/Overflow.java')
             with self.subTest(crowded=crowded), module_tree(sources, tests) as root:
                 together = mutation.test_scope(root, selected)
@@ -447,13 +447,13 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual(together[2][selected[-1]], 'over-limit')
 
     def test_source_limit_admits_exactly_the_cap_and_rejects_one_more(self):
-        for count, kind in ((60, 'related'), (61, 'over-limit')):
+        for count, kind in ((80, 'related'), (81, 'over-limit')):
             with self.subTest(count=count), module_tree(
                     {'a/Foo.java': 'a'}, [f'a/FooCase{i}Test.java' for i in range(count)]) as root:
                 patterns, unmapped, kinds = mutation.test_scope(root, ['src/main/java/a/Foo.java'])
             self.assertEqual(kinds, {'src/main/java/a/Foo.java': kind})
-            self.assertEqual(len(patterns), count if count == 60 else 0)
-            self.assertEqual(unmapped, [] if count == 60 else ['src/main/java/a/Foo.java'])
+            self.assertEqual(len(patterns), count if count == 80 else 0)
+            self.assertEqual(unmapped, [] if count == 80 else ['src/main/java/a/Foo.java'])
 
     def test_unresolved_sources_are_still_mutated_when_any_test_maps(self):
         sources = {'a/Foo.java': 'a', 'c/Baz.java': 'c'}

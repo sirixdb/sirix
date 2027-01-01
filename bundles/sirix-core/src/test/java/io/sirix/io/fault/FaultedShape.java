@@ -12,6 +12,7 @@ import io.brackit.query.util.path.PathException;
 import io.brackit.query.util.path.PathParser;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.PausedDerivedMaintenance;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.AbstractResourceSession;
 import io.sirix.access.trx.node.json.JsonIndexController;
@@ -167,13 +168,18 @@ public enum FaultedShape {
   }
 
   /**
-   * Opens the database.
+   * Opens the database. The maintenance of a derived resource is paused before any session wakes it,
+   * so that the tests alone decide when it writes.
    *
    * @param database the database directory
    * @return a handle of the database
    */
   public Database<? extends ResourceSession<?, ?>> open(final java.nio.file.Path database) {
-    return FaultedStore.open(database, flavor);
+    final Database<? extends ResourceSession<?, ?>> db = FaultedStore.open(database, flavor);
+    if (this == JSON_DERIVED) {
+      PausedDerivedMaintenance.of(db);
+    }
+    return db;
   }
 
   private static String jsonRecord(final int value) {
@@ -275,20 +281,14 @@ public enum FaultedShape {
    * The derived resource of a session, which the tests drive by hand so that its writes have fixed
    * places among the others.
    *
-   * @param session a session of the resource
+   * @param session a session of the resource, of a database that {@link #open} opened
    * @return the paused maintainer, or {@code null} for a shape without derived aggregates
    */
   public DerivedIndexMaintainer.@Nullable Resource pausedDerived(final ResourceSession<?, ?> session) {
     if (this != JSON_DERIVED) {
       return null;
     }
-    final DerivedIndexMaintainer.Resource derived =
-        requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
-    derived.pause();
-    // Opening the session may already have scheduled maintenance. Settle the same frontier
-    // before recording a reference trace or arming a replay fault.
-    derived.drain();
-    return derived;
+    return requireNonNull(((AbstractResourceSession<?, ?>) session).getDerivedResource());
   }
 
   /**

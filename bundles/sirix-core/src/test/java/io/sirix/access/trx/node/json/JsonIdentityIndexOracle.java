@@ -154,7 +154,7 @@ final class JsonIdentityIndexOracle {
           "CAS " + entry.getKey());
     }
     assertEquals(valueKeys,
-        collect(controller.openCASIndex(storage, casDef,
+        collectOnce(controller.openCASIndex(storage, casDef,
             controller.createCASFilter(Set.of(), null, SearchMode.EQUAL, new JsonPCRCollector(copied)))),
         "all CAS memberships");
   }
@@ -219,11 +219,23 @@ final class JsonIdentityIndexOracle {
   }
 
   private static LongSet collect(final Iterator<NodeReferences> references) {
+    return collect(references, false);
+  }
+
+  /**
+   * A node has one value under one path, so a second entry for it is left over from another place.
+   */
+  private static LongSet collectOnce(final Iterator<NodeReferences> references) {
+    return collect(references, true);
+  }
+
+  private static LongSet collect(final Iterator<NodeReferences> references, final boolean once) {
     final LongSet keys = new LongOpenHashSet();
     while (references.hasNext()) {
       final var iterator = references.next().getNodeKeys().getLongIterator();
       while (iterator.hasNext()) {
-        keys.add(iterator.next());
+        final long key = iterator.next();
+        assertTrue(keys.add(key) || !once, () -> "more than one entry for node " + key);
       }
     }
     return keys;

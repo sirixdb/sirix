@@ -6,6 +6,8 @@ import java.util.Objects;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.query.compiler.optimizer.SirixOptimizer;
 import io.sirix.query.function.RetiredStoreFlag;
+import io.sirix.query.function.ServerFileAccess;
+import io.sirix.query.function.ServerFileModuleResolver;
 import io.sirix.query.compiler.optimizer.mesh.Mesh;
 import io.sirix.query.compiler.translator.SirixPipelineStrategy;
 import io.sirix.query.compiler.translator.SirixBlockPipelineStrategy;
@@ -28,6 +30,8 @@ import io.brackit.query.compiler.optimizer.Optimizer;
 import io.brackit.query.compiler.translator.BlockPipelineStrategy;
 import io.brackit.query.compiler.translator.SequentialPipelineStrategy;
 import io.brackit.query.compiler.translator.Translator;
+import io.brackit.query.function.json.JSONFun;
+import io.brackit.query.module.Functions;
 import io.brackit.query.module.Module;
 import io.brackit.query.util.Cfg;
 
@@ -66,6 +70,10 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
     SDBFun.register();
     XMLFun.register();
     JNFun.register();
+    // Brackit registers these on first use of the class. Registered here, behind Sirix's functions of
+    // the same names, they are in the table before it is guarded.
+    JSONFun.register();
+    ServerFileAccess.guard(new Functions().getPredefinedFunctions());
   }
 
   /** The XML node store. */
@@ -348,6 +356,8 @@ public final class SirixCompileChain extends CompileChain implements AutoCloseab
   private SirixCompileChain(final XmlDBStore nodeStore, final JsonDBStore jsonItemStore, final boolean parallel,
       final boolean ordered, final JsonResourceSession autoExecutorSession, final int autoExecutorRevision,
       final boolean autoWire) {
+    // REST-226: an import opens the location it names while the query is compiled.
+    super(new ServerFileModuleResolver());
     this.nodeStore = nodeStore == null
         ? BasicXmlDBStore.newBuilder().build()
         : nodeStore;

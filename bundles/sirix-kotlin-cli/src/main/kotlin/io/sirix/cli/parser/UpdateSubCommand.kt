@@ -15,9 +15,14 @@ class UpdateSubCommand : AbstractUserCommand("update", "Update command") {
         "im",
         "JSON Databases: Required. Valid vales: [as-first-child, as-right-sibling]. XML Databases: Mapped to 'replace' if not set"
     )
+    private val dropWhitespaceOnlyText by option(
+        CliArgType.StrictBoolean,
+        DROP_WHITESPACE_ONLY_TEXT_OPTION,
+        description = DROP_WHITESPACE_ONLY_TEXT_DESCRIPTION
+    )
     private val updateStr by argument(ArgType.String, description = "The Udate String.")
 
     override fun createCliCommand(options: io.sirix.cli.CliOptions): CliCommand {
-        return Update(options, updateStr, resource, insertMode, nodeId, user)
+        return Update(options, updateStr, resource, insertMode, nodeId, user, dropWhitespaceOnlyText ?: false)
     }
 }
