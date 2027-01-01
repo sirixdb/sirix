@@ -113,6 +113,14 @@ final class XmlDocumentOrderAxesPropertyTest {
       // An axis that is used again starts anew.
       forwardAxis.reset(context.key());
       assertEquals(preceding.reversed(), nodes(forwardAxis), "preceding in document order, again, " + from);
+      // Also if it was left in the middle of its walk.
+      forwardAxis.reset(context.key());
+      if (forwardAxis.hasNext()) {
+        forwardAxis.nextLong();
+      }
+      rtx.moveTo(context.key());
+      forwardAxis.reset(context.key());
+      assertEquals(preceding.reversed(), nodes(forwardAxis), "preceding in document order, after one node, " + from);
       followingAxis.reset(context.key());
       assertEquals(following, nodes(followingAxis), "following, again, " + from);
       precedingAxis.reset(context.key());
