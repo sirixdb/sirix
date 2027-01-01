@@ -54,6 +54,7 @@ final class DamagedXmlNamesTest {
   @ParameterizedTest
   @EnumSource(VersioningType.class)
   @Verifies("FMT-504")
+  @Verifies("FMT-505")
   void noChangedByteGivesAnotherName(final VersioningType versioning) throws IOException {
     final Path store = directory.resolve("store");
     final CollidingNamesStore history = new CollidingNamesStore(versioning, store);

@@ -59,6 +59,9 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
    */
   private final boolean storeDescendantCounts;
 
+  /** The type of every node, which each record names by its key. */
+  private static final String TYPE_NAME = "xs:untyped";
+
   /**
    * Transaction-local reusable proxies for non-structural XML hot paths.
    */
@@ -80,10 +83,11 @@ final class XmlNodeFactoryImpl implements XmlNodeFactory {
    */
   XmlNodeFactoryImpl(final LongHashFunction hashFunction, final StorageEngineWriter storageEngineWriter) {
     this.storageEngineWriter = requireNonNull(storageEngineWriter);
-    this.storageEngineWriter.createNameKey("xs:untyped", NodeKind.ATTRIBUTE);
-    this.storageEngineWriter.createNameKey("xs:untyped", NodeKind.NAMESPACE);
-    this.storageEngineWriter.createNameKey("xs:untyped", NodeKind.ELEMENT);
-    this.storageEngineWriter.createNameKey("xs:untyped", NodeKind.PROCESSING_INSTRUCTION);
+    // FMT-505: once for the resource, not once for each writer.
+    this.storageEngineWriter.enterFirstName(TYPE_NAME, NodeKind.ATTRIBUTE);
+    this.storageEngineWriter.enterFirstName(TYPE_NAME, NodeKind.NAMESPACE);
+    this.storageEngineWriter.enterFirstName(TYPE_NAME, NodeKind.ELEMENT);
+    this.storageEngineWriter.enterFirstName(TYPE_NAME, NodeKind.PROCESSING_INSTRUCTION);
     this.hashFunction = requireNonNull(hashFunction);
     this.revisionNumber = storageEngineWriter.getRevisionNumber();
     this.storeDescendantCounts = storageEngineWriter.getResourceSession().getResourceConfig().hasDescendantCounts();

@@ -327,18 +327,20 @@ The choices inside a part stand in its document: [release features](RELEASE_FEAT
 
 ## Two changes of stored bytes
 
-The XML branch holds two repairs that change what is stored. The task of this join was "nothing changes on disk", so they are not in it. Both belong into the format before 1.0 or never,
-because there is one format and no reader for an older one.
+The XML branch holds two repairs that change what is stored. They were kept out of the join at first ("nothing changes on disk"); the project owner decided on 2027-01-01 that both go in before 1.0. There is one
+format and no older data, so there is no reader for the earlier bytes, no migration and no warning.
 
-| Repair | What it changes | Price of leaving it out |
+| Repair | What is stored | What was wrong |
 |---|---|---|
-| Names of a path class (requirement 504 of its format chapter; `5bab23e2a`, `aa0a669c5`) | The record of a path class stores −1 for a part that its name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Wrong answers stay where names collide. After a reopen `<p:a xmlns:p="f5a5a608" y="1"><b/></p:a>` has the path `{f5a5a608}b`: `count(//b)`, the path index and the value index find nothing. The same for `<Aa:BB xmlns:Aa="u"/>`, whose two parts have one hash. Of 35 tests of that branch 15 fail here with such answers, three of them queries |
-| The name `xs:untyped` (requirement 505 there; `5c9e1093f`) | It is entered once when a resource is made, not counted again by each commit | Each commit of an XML resource writes five or six pages for nothing: 9 instead of 4 pages and 2,211 instead of 826 bytes for the change of one text (counted there, sliding snapshot, 5 names) |
+| [FMT-504](../spec/FMT-disk-format.md#fmt-504--the-names-of-a-path-class), the names of a path class | −1 for a part that the name does not have, not 0, and the key that the name has in the dictionary. Same records, other keys | Queries and indexes missed nodes where the hashes of names collide |
+| [FMT-505](../spec/FMT-disk-format.md#fmt-505--the-type-name-of-an-xml-resource), the name `xs:untyped` | It is entered once, when the resource is made | Each commit of an XML resource wrote five pages for nothing: 9.0 instead of 4.0 pages and 2,960 instead of 1,574 bytes for the change of one text (sliding snapshot, ordinary store) |
 
-Recommended: take both before 1.0. A trial merge of them with this line, kept apart and not pushed, compiles; where both sides let a
-renamed name go after its path class had changed, one of the two calls stays. On it these ran without a failure: the loss proof
-(68 histories, each step stopped at every write, opened again and compared in each revision, over reverts, truncations and all four versioning types), and 169 tests of colliding names,
-renames, copied histories, imports and the value page.
+Neither adds a byte: the first stores other numbers in the same fields of four bytes, the second leaves pages out. Each has its own proof:
+
+- **Crash states.** `StoredHistoryPowerLossTest` stops a store with colliding names, one that returns to the empty revision, and the creation of a resource at every write and every force, each write lost, whole or
+  torn, for all four versioning types. Each store opens with one of the two revisions around the crash, all its revisions are right, and it goes on.
+- **Damage.** `DamagedXmlNamesTest` changes one bit in each byte of every page that holds names. Every revision answers as before or names the page.
+- **Older revisions.** All of these, and the random histories of `CollidingNamesPropertyTest`, compare every revision of the store with a plain tree, after renames, reverts and truncations too.
 
 ## Open
 

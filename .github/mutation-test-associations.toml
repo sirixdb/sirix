@@ -437,7 +437,7 @@ tests = ["io.sirix.access.FormatRepairBoundaryTest", "io.sirix.access.DirectoryE
 # A decorator must expose the same acknowledged cleanup outcome as the real storage writer.
 [[association]]
 class = "io.sirix.access.trx.page.AbstractForwardingStorageEngineWriter"
-tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.index.name.PathClassNamesTest", "io.sirix.index.name.CollidingNamesPropertyTest", "io.sirix.access.trx.page.ForwardingStorageEngineWriterTest"]
+tests = ["io.sirix.access.trx.node.PostDurableCleanupFailureTest", "io.sirix.index.name.PathClassNamesTest", "io.sirix.index.name.CollidingNamesPropertyTest", "io.sirix.format.XmlTypeNameEntryTest", "io.sirix.access.trx.page.ForwardingStorageEngineWriterTest"]
 
 # The bounds-checked native entry point is exercised by persisted overflow-frame contracts.
 [[association]]
@@ -744,7 +744,7 @@ tests = ["io.sirix.access.trx.node.DeweyIdLengthLimitTest", "io.sirix.access.trx
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeFactoryImpl"
-tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.index.name.PathClassNamesTest", "io.sirix.index.name.CollidingNamesPropertyTest"]
+tests = ["io.sirix.format.DescendantCountRecordLayoutConformanceTest", "io.sirix.format.DescendantCountSlottedRecordConformanceTest", "io.sirix.access.trx.node.DescendantCountApiConformanceTest", "io.sirix.index.name.PathClassNamesTest", "io.sirix.index.name.CollidingNamesPropertyTest", "io.sirix.format.XmlTypeNameEntryTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.xml.XmlNodeHashing"

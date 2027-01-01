@@ -9,6 +9,7 @@ import io.sirix.durability.Phrases;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredXmlHistory;
+import io.sirix.durability.XmlTypeNameHistory;
 import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.index.name.CollidingNamesStore;
 import io.sirix.settings.VersioningType;
@@ -150,6 +151,56 @@ final class StoredHistoryPowerLossTest {
         throw new UncheckedIOException(e);
       }
     });
+  }
+
+  /**
+   * The first commit, later ones, a return to the empty revision by a revert and by a truncation:
+   * each of them stopped at every write, because each could lose the type name or enter it twice.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-505")
+  void theTypeNameIsEnteredOnceAfterACrashAtAnyWrite(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-type-name");
+    record(recorded);
+    crash(versioning + ", type name", new XmlTypeNameHistory(versioning, 3, recorded), recorded,
+        XmlTypeNameHistory.STEPS, true);
+  }
+
+  /**
+   * The creation of the resource writes the type name. Stopped at any write it leaves no resource,
+   * one that is refused, or a whole one: never one that opens without the name.
+   */
+  @ParameterizedTest
+  @EnumSource(VersioningType.class)
+  @Verifies("FMT-505")
+  void aResourceThatOpensAfterACrashOfItsCreationHasTheTypeName(final VersioningType versioning) throws IOException {
+    final Path recorded = directory.resolve("recorded-creation");
+    record(recorded);
+    final XmlTypeNameHistory history = new XmlTypeNameHistory(versioning, 3, recorded);
+    history.create();
+    Databases.clearGlobalCaches();
+    final Map<Path, List<Op>> operations = new HashMap<>();
+    recorders.forEach((resource, recorder) -> operations.put(resource, recorder.snapshotOps()));
+    final Map<String, Integer> outcomes = new TreeMap<>();
+    for (final long instant : smallFiles.keySet()) {
+      for (final InFlight inFlight : InFlight.values()) {
+        final Path crashed = directory.resolve("crashed-" + states++);
+        materialize(operations, instant, 0, inFlight, crashed);
+        String outcome;
+        try {
+          outcome = "revision " + history.recoveredRevision(crashed);
+          history.continuedAt(crashed, 0).typeNameOfTheEmptyRevision(crashed);
+        } catch (final RuntimeException refused) {
+          outcome = "refused";
+        }
+        outcomes.merge(outcome, 1, Integer::sum);
+        Databases.clearGlobalCaches();
+        Databases.removeDatabase(crashed);
+      }
+    }
+    assertTrue(outcomes.containsKey("revision 0"), () -> "the whole resource opens: " + outcomes);
+    assertTrue(Set.of("refused", "revision 0").containsAll(outcomes.keySet()), outcomes::toString);
   }
 
   /** A path class has the names of its nodes in each revision, whichever write was the last one. */

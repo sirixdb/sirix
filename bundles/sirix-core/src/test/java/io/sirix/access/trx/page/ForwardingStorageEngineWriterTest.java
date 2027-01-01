@@ -5,6 +5,7 @@ package io.sirix.access.trx.page;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.sirix.api.StorageEngineWriter;
@@ -30,5 +31,13 @@ final class ForwardingStorageEngineWriterTest {
     when(inner.reserveNameKey("a", NodeKind.ATTRIBUTE)).thenReturn(4711);
 
     assertEquals(4711, outer.reserveNameKey("a", NodeKind.ATTRIBUTE));
+  }
+
+  @Test
+  @Verifies("FMT-505")
+  void theFirstNameEntersTheInnerWriter() {
+    outer.enterFirstName("type", NodeKind.NAMESPACE);
+
+    verify(inner).enterFirstName("type", NodeKind.NAMESPACE);
   }
 }

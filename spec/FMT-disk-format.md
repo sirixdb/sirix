@@ -2290,7 +2290,7 @@ every number from 2 to the largest one of the bitmap that is written require a r
 - **Code:** [ValuePage.java](../bundles/sirix-core/src/main/java/io/sirix/page/ValuePage.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`prepareValuePage`
 - **Verified by:** [ValuePageStoreConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/ValuePageStoreConformanceTest.java); [StoredValueHistoryDifferentialTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredValueHistoryDifferentialTest.java); [StoredXmlHistoryTest.java](../bundles/sirix-core/src/test/java/io/sirix/durability/StoredXmlHistoryTest.java); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java)
 - **Evidence class:** code+test
-- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved. A writer of XML counts the name of the node type in every transaction, so each commit of an XML resource changes names and writes a name page, with or without values. That is older than the value page.
+- **Gap/note:** The symbol tables and the values had these properties below the name page. They are written down here because they moved. A commit of an XML resource wrote a name page in every case, because its writer counted the name of the node type anew; [FMT-505](#fmt-505--the-type-name-of-an-xml-resource) ended that.
 
 *A commit writes what it changes.* A commit that adds a symbol table or a value MUST write exactly one
 value page. A commit that adds neither MUST NOT write one; its revision root names the value page of the
@@ -3309,6 +3309,65 @@ declarations and field names with equal and with neighbouring hashes, also aroun
 0. In random histories with insertions, renames, removals, moves, commits, reverts and new processes,
 compare with a plain tree in every revision and for every versioning type: the path classes and their
 counts, the answers of a path filter by name, and the answers of the PATH, CAS and NAME indexes.
+
+### FMT-505 — The type name of an XML resource
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [XmlNodeFactoryImpl.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/xml/XmlNodeFactoryImpl.java):constructor; [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`enterFirstName`
+- **Verified by:** [XmlTypeNameEntryTest.java](../bundles/sirix-core/src/test/java/io/sirix/format/XmlTypeNameEntryTest.java) (counts and written pages of each commit, over reverts, truncations and old revisions); [StoredHistoryPowerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/crash/StoredHistoryPowerLossTest.java) (a crash at every write of such a history, of random ones, and of the creation of the resource); [DamagedXmlNamesTest.java](../bundles/sirix-core/src/test/java/io/sirix/damage/DamagedXmlNamesTest.java) (one changed bit in each byte of every page that holds names)
+- **Evidence class:** code+test (local execution)
+- **Gap/note:** Until 2026-12-31 every write transaction counted the name once more in all four dictionaries, and so did every commit that went on with the same transaction. The counts said nothing, and each XML commit wrote the name page, a page of each dictionary and the pages above them, also when no name had changed.
+
+Every node of an XML resource has the type `xs:untyped`. Each of its four name dictionaries (elements,
+namespaces, attributes, processing instructions) holds this name as one occurrence that belongs to the
+resource and to no node:
+
+1. Revision 0, which the creation of the resource writes, MUST enter it, as the first entry of each
+   dictionary and with the count 1.
+2. No commit may count it again for the resource, also not after a rollback, a revert or a truncation to
+   any revision, revision 0 included. A namespace with the text `xs:untyped` is a name like
+   any other, and its nodes are counted beside the one occurrence.
+3. A commit that changes no name MUST NOT write a name page or a page of a dictionary.
+
+The entry is there before any node, so its key is the hash of the name in each revision. It cannot be
+removed, because the occurrence of the resource is never taken away.
+
+What a commit writes that changes one text, in a document of 2,000 elements with 5 and with 2,000
+different names, pages and bytes per commit (mean of seven commits):
+
+| Versioning | 5 names, before | 5 names, after | 2,000 names, before | 2,000 names, after |
+| --- | --- | --- | --- | --- |
+| FULL | 9 pages, 3,004 bytes | 4 pages, 1,556 bytes | 10 pages, 14,590 bytes | 4 pages, 5,507 bytes |
+| DIFFERENTIAL | 9 pages, 2,133 bytes | 4 pages, 811 bytes | 10 pages, 8,335 bytes | 4 pages, 1,945 bytes |
+| INCREMENTAL | 9 pages, 2,675 bytes | 4 pages, 1,129 bytes | 10 pages, 10,981 bytes | 4 pages, 3,388 bytes |
+| SLIDING_SNAPSHOT | 9 pages, 2,211 bytes | 4 pages, 826 bytes | 10 pages, 8,408 bytes | 4 pages, 1,959 bytes |
+
+The four pages are the leaf with the text, the indirect page above it, the page of the path summary and
+the revision root. The five or six that are gone are the name page, a page of each of the four
+dictionaries and, with 2,000 names, the indirect page above one of them.
+
+Bytes of whole stores, before and after this rule and FMT-504 together: a load of 2,000 elements, seven commits that change one text, and four commits that insert one element with a new name. *Ordinary* has
+five element names; *colliding* has up to 64 names with few different hashes, with prefixes and a namespace whose hash is 0.
+
+| Store | Versioning | Load | One text changed | One new name | Data of the store |
+| --- | --- | --- | --- | --- | --- |
+| Ordinary | FULL | 17,053 → 16,802 | 5,668 → 4,184 | 9,761 → 9,014 | 111,251 → 97,283 |
+| Ordinary | DIFFERENTIAL | 17,001 → 16,755 | 2,908 → 1,559 | 6,124 → 5,425 | 77,355 → 64,555 |
+| Ordinary | INCREMENTAL | 17,001 → 16,755 | 3,648 → 2,101 | 6,433 → 5,581 | 83,827 → 68,987 |
+| Ordinary | SLIDING_SNAPSHOT | 17,001 → 16,755 | 2,960 → 1,574 | 4,410 → 3,657 | 70,883 → 57,611 |
+| Colliding | FULL | 26,818 → 26,185 | 10,185 → 7,739 | 20,143 → 18,902 | 194,260 → 171,116 |
+| Colliding | DIFFERENTIAL | 26,757 → 26,136 | 4,406 → 2,568 | 11,384 → 10,440 | 118,643 → 100,995 |
+| Colliding | INCREMENTAL | 26,757 → 26,136 | 6,005 → 3,619 | 13,692 → 12,269 | 139,060 → 115,691 |
+| Colliding | SLIDING_SNAPSHOT | 26,757 → 26,136 | 4,340 → 2,582 | 7,108 → 6,238 | 101,035 → 84,323 |
+
+**Acceptance criteria.** For every versioning type, write a history with several transactions, commits
+without a new name, a rollback, a revert to an older revision and to revision 0, and a truncation to
+both. In each revision, also after a new process, require the count 1 in each dictionary, and that the
+file holds no name page for a commit that changed no name. Stop such a history at every write and every
+force of its commits, and require that the store opens with one of the two revisions around the crash,
+whole, and can go on.
 
 ## Temporal aggregate slots (FMT-601 to FMT-605)
 

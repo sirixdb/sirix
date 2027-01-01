@@ -1162,6 +1162,7 @@ import org.jspecify.annotations.Nullable;
 [internal] <V extends DataRecord> V createRecord(V, IndexType, int);
 [internal] PageContainer dereferenceRecordPageForModification(PageReference);
 [internal] default byte[] encodeStringValueForInsert(KeyValueLeafPage, byte[], int, int);
+[internal] void enterFirstName(String, NodeKind);
 [internal] default KeyValueLeafPage getAllocKvl();
 [internal] default long getAllocNodeKey();
 [internal] default int getAllocSlotOffset();

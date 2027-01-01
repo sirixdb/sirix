@@ -84,6 +84,11 @@ public abstract class AbstractForwardingStorageEngineWriter extends AbstractForw
   }
 
   @Override
+  public void enterFirstName(final String name, final NodeKind kind) {
+    delegate().enterFirstName(name, kind);
+  }
+
+  @Override
   public int reserveNameKey(final String name, final NodeKind kind) {
     return delegate().reserveNameKey(name, kind);
   }
