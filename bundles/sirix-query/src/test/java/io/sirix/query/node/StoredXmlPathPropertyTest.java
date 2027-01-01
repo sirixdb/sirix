@@ -49,7 +49,7 @@ final class StoredXmlPathPropertyTest {
       List.of("[1]", "[2]", "[last()]", "[position() lt 3]", "[position() = last() - 1]", "[@k]", "[node()][1]");
 
   /** The number of a node in document order; the document node has none. */
-  private static final String NUMBER =
+  static final String NUMBER =
       "(if ($x instance of element()) then $x/@id/string() else if ($x instance of document-node()) then '0' "
           + "else if (name($x) eq 'id') then string(xs:integer($x) + 1) else string($x))";
 
@@ -109,7 +109,7 @@ final class StoredXmlPathPropertyTest {
     return true;
   }
 
-  private static String text(final CompileChain chain, final SirixQueryContext context, final String query) {
+  static String text(final CompileChain chain, final SirixQueryContext context, final String query) {
     final var out = new ByteArrayOutputStream();
     new Query(chain, query).serialize(context, new PrintStream(out, true, StandardCharsets.UTF_8));
     return out.toString(StandardCharsets.UTF_8);
@@ -120,7 +120,7 @@ final class StoredXmlPathPropertyTest {
     return document.replaceFirst("^(<!--\\d+-->)", "$1,").replaceFirst("(<!--\\d+-->)$", ",$1");
   }
 
-  private static String query(final Random random) {
+  static String query(final Random random) {
     // The steps of XQuery take predicates.
     final String start = "xquery version \"1.0\"; let $d := DOC" + switch (random.nextInt(3)) {
       case 0 -> "";
@@ -135,7 +135,7 @@ final class StoredXmlPathPropertyTest {
     return start + "for $x in " + path + " return " + NUMBER;
   }
 
-  private static String path(final Random random, final int steps) {
+  static String path(final Random random, final int steps) {
     final StringBuilder path = new StringBuilder("$d");
     for (int i = 0; i < steps; i++) {
       path.append(random.nextInt(8) == 0
