@@ -41,6 +41,7 @@ import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.settings.VersioningType;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.io.StringReader;
@@ -61,7 +62,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
-import java.util.stream.Stream;
 
 /**
  * Random histories of records with fields that are missing, of the wrong type or out of range. Each
@@ -81,7 +81,7 @@ public final class AggregateSearch {
   private static final int TRACED = Integer.getInteger("loss.trace", -1);
 
   private final Random random;
-  private final java.nio.file.Path directory;
+  private final File directory;
   private final VersioningType versioning;
   private final int window;
   private final StorageType storage;
@@ -100,7 +100,7 @@ public final class AggregateSearch {
   private int slabs;
   private int changes;
 
-  private AggregateSearch(final java.nio.file.Path directory, final long seed) {
+  private AggregateSearch(final File directory, final long seed) {
     this.random = new Random(seed * 1_000_003L + 11);
     this.directory = directory;
     versioning = VersioningType.values()[random.nextInt(VersioningType.values().length)];
@@ -117,9 +117,9 @@ public final class AggregateSearch {
     final long first = Long.parseLong(args[1]);
     boolean failed = false;
     for (long seed = first; seed < first + Long.parseLong(args[2]); seed++) {
-      final java.nio.file.Path directory = java.nio.file.Path.of(args[0]).resolve("a" + seed);
+      final File directory = new File(args[0], "a" + seed);
       delete(directory);
-      Files.createDirectories(directory);
+      Files.createDirectories(directory.toPath());
       final AggregateSearch search = new AggregateSearch(directory, seed);
       final String plan = "seed " + seed + ' ' + search.versioning + '/' + search.window + ' ' + search.storage
           + " odd " + search.odd + " lag " + search.lag + " bulk " + search.bulk;
@@ -150,10 +150,10 @@ public final class AggregateSearch {
         : 0);
   }
 
-  private static void delete(final java.nio.file.Path directory) throws IOException {
-    if (Files.exists(directory)) {
-      try (Stream<java.nio.file.Path> paths = Files.walk(directory)) {
-        for (final java.nio.file.Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+  private static void delete(final File directory) throws IOException {
+    if (directory.exists()) {
+      try (var paths = Files.walk(directory.toPath())) {
+        for (final var path : paths.sorted(Comparator.reverseOrder()).toList()) {
           Files.deleteIfExists(path);
         }
       }
@@ -163,8 +163,8 @@ public final class AggregateSearch {
   // ------------------------------------------------------------------------------------- writing
 
   private void run() throws IOException {
-    Databases.createJsonDatabase(new DatabaseConfiguration(directory.resolve(DATABASE)));
-    try (Database<JsonResourceSession> fresh = Databases.openJsonDatabase(directory.resolve(DATABASE))) {
+    Databases.createJsonDatabase(new DatabaseConfiguration(directory.toPath().resolve(DATABASE)));
+    try (Database<JsonResourceSession> fresh = Databases.openJsonDatabase(directory.toPath().resolve(DATABASE))) {
       for (final String name : List.of("with", "without")) {
         fresh.createResource(ResourceConfiguration.newBuilder(name)
                                                   .validTimePaths("from", "to")
@@ -232,7 +232,7 @@ public final class AggregateSearch {
   }
 
   private void begin() {
-    database = Databases.openJsonDatabase(directory.resolve(DATABASE));
+    database = Databases.openJsonDatabase(directory.toPath().resolve(DATABASE));
     sessions[0] = database.beginResourceSession("with");
     sessions[1] = database.beginResourceSession("without");
     for (int i = 0; i < 2; i++) {
@@ -565,7 +565,7 @@ public final class AggregateSearch {
 
   private void compare(final int queries) throws IOException {
     Databases.clearGlobalCaches();
-    try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(storage).build();
+    try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).storageType(storage).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       for (int i = 0; i < queries; i++) {
@@ -695,7 +695,7 @@ public final class AggregateSearch {
   /** Each slab of the change log against the records of its revision and of the revision before it. */
   private void changeLog() {
     Databases.clearGlobalCaches();
-    try (Database<JsonResourceSession> store = Databases.openJsonDatabase(directory.resolve(DATABASE));
+    try (Database<JsonResourceSession> store = Databases.openJsonDatabase(directory.toPath().resolve(DATABASE));
          JsonResourceSession indexed = store.beginResourceSession("with");
          JsonResourceSession plain = store.beginResourceSession("without")) {
       final int newest = indexed.getMostRecentRevisionNumber();
@@ -838,7 +838,7 @@ public final class AggregateSearch {
       }
     }
     answers.addAll(answers(queries));
-    return new BitFlips(directory.resolve(DATABASE)).run(flips, random, () -> {
+    return new BitFlips(directory.toPath().resolve(DATABASE)).run(flips, random, () -> {
       final List<String> now = answers(queries);
       String reported = null;
       for (int i = 0; i < now.size(); i++) {
@@ -857,7 +857,7 @@ public final class AggregateSearch {
 
   private List<String> answers(final List<String> queries) throws IOException {
     final List<String> answers = new ArrayList<>();
-    try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(storage).build();
+    try (var store = BasicJsonDBStore.newBuilder().location(directory.toPath()).storageType(storage).build();
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       for (final String query : queries) {
