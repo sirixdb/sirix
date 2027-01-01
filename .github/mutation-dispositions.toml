@@ -2073,6 +2073,44 @@ checked_at = "8a47ea1ae946c7d700c3cd345c3c1329392ecaf2"
 justification = "Changing >= 0 to > 0 differs only for key 0. That key is the document root, which has no positive path class and no parent. resolveRecordKey cannot return it for the root or any child. Projection records are XML elements, JSON records or members below an array, all with positive keys. collectIdentityRecord otherwise returns a negative sentinel or throws. The same branch runs in both versions for every admissible input, so subtree visits, writes, results, errors and allocation are identical."
 
 [[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+method = "registerNamedArrayColumn"
+descriptor = "(JI)V"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [24]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f706c73808319d725f0bb785a6a561d7fcca47b"
+justification = "TXN-914. findChild returns -1 when no child exists or the positive path key of the matching array layer. A path key is -1 or positive and 0 is the document root, never a root path. The changed boundary differs only at zero, so results, errors, persisted bytes, work and allocation are identical."
+
+[[mutant]]
+class = "io.sirix.index.projection.ProjectionIndexChangeListener"
+method = "resolveRecordKey"
+descriptor = "(JLio/sirix/node/NodeKind;JJ)J"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [313]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "0f706c73808319d725f0bb785a6a561d7fcca47b"
+justification = "TXN-914. The raw parent has no path key (-1) or a positive path key; rootPcrs contains only matching root paths. A path key is -1 or positive and 0 is the document root, never a root path. The changed boundary differs only at zero, so results, errors, persisted bytes, work and allocation are identical."
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "scalarPredicateHoldsArray"
+descriptor = "([Ljava/lang/String;Lio/brackit/query/compiler/optimizer/PredicateNode;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [108]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "cfc19f60406d968948c624d811dabd408efb940f"
+justification = """TXN-914. The boundary >= 0 versus > 0 differs only for key zero.
+CountPathScope.UNSCOPED and ABSENT both carry -1 as the anonymous array path key.
+The other scope uses the exact path-summary child lookup, which returns -1 for no array or the
+positive key of the anonymous ARRAY child interned below a named path node.
+Zero is the path-summary document root, never an ARRAY child. Both forms take the same branch
+for every admissible path, with identical results, errors, work and allocation."""
+
+[[mutant]]
 class = "io.sirix.index.projection.ProjectionOrderLabelPatch"
 method = "stage"
 descriptor = "(Lio/sirix/index/projection/ProjectionPersistedRecordLookup$Keys;[JLio/sirix/index/projection/ProjectionStructuralOrderDirectory$Accessor;Ljava/util/function/LongFunction;)Lio/sirix/index/projection/ProjectionOrderLabelPatch$Replacement;"
@@ -2142,3 +2180,36 @@ checked_at = "26105c4f6975054578831a51200f5aaffa41771c"
 justification = """REST-231. The value is the revision number the shredder completes with. The block is the
 body of a withContext statement whose value insertJsonSubtreeAsFirstChild discards. The return that hands on COROUTINE_SUSPENDED is another instruction, so
 suspension and resumption, the failures and the work are the same."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "anyFieldHoldsNonArrayValues"
+descriptor = "([Ljava/lang/String;Ljava/util/Set;Lio/brackit/query/compiler/optimizer/PredicateNode;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.ConditionalsBoundaryMutator"
+indexes = [32]
+description = "changed conditional boundary"
+kind = "equivalent"
+checked_at = "2dab256d61b6c0e152f68275e9ec789d4260a995"
+justification = """TXN-914. CountPathScope is created only by computeCountPathScope or its ABSENT/UNSCOPED constants.
+The constants carry named key -1; a resolved named field comes from findPathsByLocalName and has a
+positive path key. Key 0 is the path-summary document root, which has no field name and cannot be
+returned as a matching field. Thus < 0 and <= 0 differ only for an unreachable named key 0. Every
+admitted scope takes the same branch with identical results, errors, persisted state, work and
+allocation."""
+
+[[mutant]]
+class = "io.sirix.query.scan.SirixVectorizedExecutor"
+method = "groupByAggregateInWorkspace"
+descriptor = "(Lio/sirix/index/projection/GroupWorkspace;Lio/brackit/query/QueryContext;[Ljava/lang/String;Lio/brackit/query/compiler/optimizer/PredicateNode;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[I[Z[ZJ[J[I[Ljava/lang/String;[J[Ljava/lang/String;[Ljava/lang/String;[Ljava/lang/String;[J[Z[JZZLio/sirix/query/scan/SirixVectorizedExecutor$GroupRouting;)Lio/sirix/query/scan/SirixVectorizedExecutor$ServedGroups;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.returns.NullReturnValsMutator"
+indexes = [79]
+description = "replaced return value with null for io/sirix/query/scan/SirixVectorizedExecutor::groupByAggregateInWorkspace"
+kind = "equivalent"
+checked_at = "2dab256d61b6c0e152f68275e9ec789d4260a995"
+justification = """TXN-914. This return invokes declineGroupAgg, which increments the decline counter,
+optionally emits a diagnostic, and unconditionally returns null. PIT 1.30.2's NullReturnMethodVisitor
+replaces ARETURN with POP, ACONST_NULL, ARETURN, retaining the invocation and all its effects.
+The original and mutant both return null after exactly one decline, or propagate the same thrown
+exception from the call. The extra stack operations introduce no page operations or allocation;
+all application work, persisted state and answers are identical. The direct SPI refusal regression
+checks the counter as well as the null result."""
