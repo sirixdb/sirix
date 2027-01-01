@@ -136,7 +136,8 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
     }
 
     /**
-     * Moves to the node to update: the addressed one, or the first child of the document root.
+     * Moves to the node to update: the addressed one. For the document root and without an address that is the
+     * root element, or the first node of a document that has none (REST-223).
      *
      * @throws IllegalArgumentException (400) for an attribute or a namespace. The subtree inserts leave
      *   such a target unchanged without an error, which would publish a revision that contains no change.
@@ -150,6 +151,13 @@ class XmlUpdate(location: Path) : AbstractUpdateHandler(location) {
         }
         if (wtx.isDocumentRoot && wtx.hasFirstChild()) {
             wtx.moveToFirstChild()
+            val firstChild = wtx.nodeKey
+            while (!wtx.isElement) {
+                if (!wtx.moveToRightSibling()) {
+                    wtx.moveTo(firstChild)
+                    return
+                }
+            }
         }
     }
 }

@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [REST-223](REST-api.md#rest-223--commit-metadata-of-an-update): an XML update without `nodeId` acts on
+  the root element whatever stands before it, and on the first node of a document without one.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate): path summaries are among what is
   kept in memory under a revision number.
 - Amend [JAPI-310](JAPI-java-api.md#japi-310--an-import-ends-and-holds-exactly-the-imported-document):

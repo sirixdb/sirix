@@ -990,7 +990,10 @@ paths:
           `replace json value of …` query instead).
         * `application/xml` — **XML update** (requires `modify`): like JSON,
           plus `replace`; when `insert` is omitted the target node is
-          **replaced** by the body.
+          **replaced** by the body. Without `nodeId`, or with `nodeId=0`, the
+          target is the root element, also when comments or processing
+          instructions stand before it; a document without a root element
+          offers its first node.
           An update that would give the document a second root element is
           refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
