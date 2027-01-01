@@ -52,9 +52,25 @@ Instructions of one lookup, counted with Valgrind and the first compiler of the 
 Moves of the cursor and page reads are the same (`IndexRouteWorkBudgetTest`, no bound changed), and allocation is
 lower in each row by 4 bytes a result: 442,594 to 434,578 bytes for 2,000 results.
 
+In time, with both compilers of the JVM, in microseconds: the mean over pairs of processes that ran in turn on a quiet
+machine with 4 cores, with its standard error. No row is slower beyond the error; the last one cannot be told from no
+change.
+
+| `count` of | Pairs | PATH, before to after | NAME, before to after |
+|---|---:|---:|---:|
+| `D[].a` | 8 | 198 to 184 (−7 ± 3 %) | 242 to 216 (−11 ± 6 %) |
+| `D[].b.a` | 8 | 200 to 190 (−5 ± 4 %) | not measured |
+| objects, `D[].b.a` | 8 | 197 to 184 (−7 ± 5 %) | not measured |
+| `D[].b[].a` | 8 | 184 to 174 (−6 ± 4 %) | 220 to 190 (−13 ± 5 %) |
+| 200 members in front, `D[].a` | 12 | 42 to 39 (−7 ± 4 %) | 48 to 46 (−5 ± 3 %) |
+| 200 members in front of a name in front, `D[].b.a` | 57 | 37 to 36 (−4 ± 3 %) | 45 to 45 (+1.6 ± 2.5 %) |
+
 The check alone costs 5 % to 7 %. It is paid for by work that was done twice. The cursor looked up the slot and its kind
 a second time to recognize an overflow record, in every move of every read, and an item read its kind and its value or first
 member through the proxy that other threads may use.
+
+The parents are sorted only if they do not ascend: sorting them always cost about 140 instructions a result, 2.4 % more
+than before for objects, and was taken back.
 
 If the parents do not ascend, as after a late insert into an older object, they are sorted in place. Only if two of them are
 equal the lookup runs again and walks the members in front of its results.
