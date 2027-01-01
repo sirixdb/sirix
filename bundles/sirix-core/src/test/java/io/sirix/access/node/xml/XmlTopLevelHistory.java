@@ -339,8 +339,8 @@ public final class XmlTopLevelHistory {
         }
       }
     }
-    // A truncation rolls the writer back itself (TXN-705).
-    if (rolledBack && step.edit() != Edit.TRUNCATE) {
+    // After a truncation, too, the writer takes its next change only behind a rollback (TXN-404).
+    if (rolledBack) {
       wtx.rollback();
     }
     final List<Integer> automatic = new ArrayList<>();
