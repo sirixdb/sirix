@@ -105,7 +105,8 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
             )
         }
         // The parsed and the optimized plan with every candidate of the Mesh.
-        val optimizedAST = chain.optimizedAST ?: return null
+        // Both ASTs are populated by a successful compilation before serialization starts.
+        val optimizedAST = chain.optimizedAST!!
         val mesh = chain.mesh
         val plan = StringBuilder(8192).append("{\"parsed\": ")
         val parsedAST = chain.parsedAST
