@@ -135,7 +135,10 @@ final class XmlNodeTrxImpl extends
    */
   private long separateTextKey = Fixed.NULL_NODE_KEY.getStandardProperty();
 
-  /** Whether an edit script runs, which may hold the old and the new root element until it ends. */
+  /**
+   * Whether an edit script runs, which may hold the old and the new root element, and names with
+   * prefixes of both documents on one element, until it ends.
+   */
   private boolean editScriptRuns;
 
   /**
@@ -2139,8 +2142,9 @@ final class XmlNodeTrxImpl extends
         if (!isSameName(oldName, name)) {
           final boolean bindingChanged =
               !prefixOf(oldName).equals(prefixOf(name)) || !oldName.getNamespaceURI().equals(name.getNamespaceURI());
-          if (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
-              || (currentKind == NodeKind.ELEMENT && bindingChanged)) {
+          // JAPI-310: until an edit script ends, an element may have names of both documents.
+          if (!editScriptRuns && (currentKind == NodeKind.ATTRIBUTE || currentKind == NodeKind.NAMESPACE
+              || (currentKind == NodeKind.ELEMENT && bindingChanged))) {
             validateOwnedName(name, currentKind);
           }
           if (currentKind == NodeKind.ELEMENT) {

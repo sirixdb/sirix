@@ -143,7 +143,8 @@ revision on top of the head, for one that publishes a revert, and for the first 
   transaction MUST NOT inherit it.
 - A commit attempt that failed before publication MUST NOT leave its message to the retry.
 - A revision without a message MUST NOT store another revision's message: such a commit writes the
-  same number of bytes whatever message its predecessor has.
+  same number of bytes whatever message its predecessor has, apart from the file offsets in its
+  pages, which take more bytes in a longer file, whatever made it longer.
 
 The last-revert revision of FMT-209 is state of the resource and not metadata of one commit, so later
 revisions carry it forward. A revision committed before this requirement was implemented keeps the
