@@ -108,12 +108,13 @@ This needs the maintainer's explicit decision before merge.
 
 ## Validation
 
-On the product code of `c978608d0`; only tests, the timing kit and documents have changed since. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
+The last change of product code is `29f3ed63d`; only tests and documents have changed since. Commands and results are in [Proof that nothing is lost](ROW_FORM_BUILD.md#proof-that-nothing-is-lost) and
 [The suites on the final code](ROW_FORM_BUILD.md#the-suites-on-the-final-code).
 
 - Strict build with Error Prone.
-- All classes of both modules: 36,620 tests passed. Two tests were repaired after that run and pass; six need the options of the build or an idle machine.
-- Loss proof with new seeds, every index kind, four versioning types, power loss at every write: 2,928 tests, none failed.
+- All classes of both modules, at `c978608d0`: 36,620 tests passed. Two tests were repaired after that run and pass; six need the options of the build or an idle machine.
+- At `29f3ed63d`: the 559 classes of pages, transactions, storage, format and budgets (11,585 tests), and all 27 lanes with a process of their own (468 tests). None failed.
+- Loss proof at `29f3ed63d` with new seeds, every index kind, four versioning types, power loss at every write: 2,928 tests, none failed.
 - Mutation: every mutant of the lines that the last changes touched is killed; the rest is in [Mutation testing](ROW_FORM_BUILD.md#mutation-testing).
 - Times are not measured yet: [run sheet](ROW_FORM_RUN_SHEET.md).
 

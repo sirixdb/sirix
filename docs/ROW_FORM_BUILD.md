@@ -1606,7 +1606,7 @@ Large values were given up 780,535 times and read again, and at the end no byte 
 Two tests of `DescendantCountRecoveryConformanceTest` were skipped: they wait for a step of the counts (TXN-906) that is planned and not built, on `main` too.
 
 **With the last changes of the writer** (the choice without the tenth, the checksum loop, the index roots), on the code of `c978608d0`, with new seeds from 930001 on: the same 35 processes with the same numbers of tests, 2,928 in all, none
-failed, the same two skipped. No product code has changed since.
+failed, the same two skipped. At `29f3ed63d`, which goes through the references of a page once (the last change of product code), the 35 ran again with new seeds from 940001 on: 2,928 tests, none failed.
 
 ### Forms that a test chooses
 
@@ -1732,7 +1732,8 @@ tests are commented out. Eight tests failed. Two of them showed something, both 
 
 That way of running leaves out the lanes with a process of their own. They ran in Gradle afterwards, and three tests failed in two classes: `SpilledRowPagesConformanceTest` and `RowFormChoiceAllocationBudgetTest` made their slotted pages with long texts,
 which are rows by the present rule. With objects that have names of their own they showed one fault: the choice took 56 bytes more for a page that names overflow pages, as it went through the references once more than before. Repaired in `29f3ed63d`; the
-budgets are what they were. At that commit all 27 lanes of both modules pass, 468 tests, the identity of stores among them.
+budgets are what they were. At that commit all 27 lanes of both modules pass, 468 tests, the identity of stores among them. The 559 classes of pages, transactions, storage, format and budgets ran
+once more on it: 11,585 tests passed, none failed.
 
 **The same input and the same bytes.** The forms of the pages and the bytes of a store are the same for a load that is repeated in one process, and with and without spilled pages. What can differ is what differs on `main`: a slotted body is written with the codec that
 its thread prefers from the pages before, and every 16th page tries all of them (`sirix.codecBakeoff.probeInterval`). So one page of a path summary had another codec in 2 of 28 stores that were spilled on a busy machine, at the same length, and in none of 28 when
