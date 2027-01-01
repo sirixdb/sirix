@@ -1114,7 +1114,15 @@ final class XmlNodeTrxImpl extends
           nodeHashing.setAutoCommit(true);
         }
         final StructNode currentNode = nodeReadOnlyTrx.getStructuralNode();
-        final long nodeKey = currentNode.getNodeKey();
+        final boolean countFromLeft = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
+        final long leftKey = currentNode.getLeftSiblingKey();
+        final boolean hasLeft = leftKey != Fixed.NULL_NODE_KEY.getStandardProperty();
+        final long nodeKey = countFromLeft
+            ? (hasLeft ? leftKey : currentNode.getParentKey())
+            : currentNode.getNodeKey();
+        final InsertPosition countPosition = countFromLeft
+            ? (hasLeft ? InsertPosition.AS_RIGHT_SIBLING : InsertPosition.AS_FIRST_CHILD)
+            : insertionPosition;
         final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
         // The path nodes the import creates report their count deltas together (TXN-901).
         beginCountedOperation();
@@ -1122,13 +1130,13 @@ final class XmlNodeTrxImpl extends
         try {
           shredder.call();
           importedElementKey = getNodeKey();
+          xmlHashing().finishImport();
+          if (countImported) {
+            moveTo(nodeKey);
+            storeImportedCounts(countPosition, frontier);
+          }
         } finally {
           endCountedOperation();
-        }
-        xmlHashing().finishImport();
-        if (countImported) {
-          moveTo(nodeKey);
-          storeImportedCounts(insertionPosition, frontier);
         }
         moveTo(importedElementKey);
 
@@ -1159,11 +1167,9 @@ final class XmlNodeTrxImpl extends
    * (keys above {@code frontier}) and reports the sum to their parent's chain once.
    */
   private void storeImportedCounts(final InsertPosition insertionPosition, final long frontier) {
-    final boolean leftwards = insertionPosition == InsertPosition.AS_LEFT_SIBLING;
     boolean found = switch (insertionPosition) {
       case AS_FIRST_CHILD -> moveToFirstChild();
       case AS_RIGHT_SIBLING -> moveToRightSibling();
-      case AS_LEFT_SIBLING -> moveToLeftSibling();
       default -> false;
     };
     long parentKey = Fixed.NULL_NODE_KEY.getStandardProperty();
@@ -1171,9 +1177,7 @@ final class XmlNodeTrxImpl extends
     while (found && getNodeKey() > frontier) {
       parentKey = getParentKey();
       counted += storeImportedSubtreeCounts();
-      found = leftwards
-          ? moveToLeftSibling()
-          : moveToRightSibling();
+      found = moveToRightSibling();
     }
     countMaintenance.add(storageEngineWriter, parentKey, counted);
   }
@@ -2764,6 +2768,9 @@ final class XmlNodeTrxImpl extends
     if (getKind() == NodeKind.TEXT) {
       final String joined = getValue() + text;
       moveTo(textKey);
+      if (nodeHashing.isBulkInsert() && !nodeHashing.isAutoCommit()) {
+        countMaintenance.add(storageEngineWriter, getParentKey(), -1);
+      }
       remove();
       moveTo(leftKey);
       setValue(joined);
