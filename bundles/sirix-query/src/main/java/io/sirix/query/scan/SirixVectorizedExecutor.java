@@ -24425,8 +24425,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     BigDecimal decMax;
     long dblCount;
     double dblSum;
-    double dblMin = Double.MAX_VALUE;
-    double dblMax = -Double.MAX_VALUE;
+    double dblMin = Double.POSITIVE_INFINITY;
+    double dblMax = Double.NEGATIVE_INFINITY;
 
     void addLong(final long v) {
       longCount++;
@@ -24488,10 +24488,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
     void addDouble(final double v) {
       dblCount++;
       dblSum += v;
-      if (v < dblMin)
-        dblMin = v;
-      if (v > dblMax)
-        dblMax = v;
+      dblMin = Math.min(dblMin, v);
+      dblMax = Math.max(dblMax, v);
     }
 
     void merge(final MixedAgg o) {
@@ -24511,10 +24509,8 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
         decMax = o.decMax;
       dblCount += o.dblCount;
       dblSum += o.dblSum;
-      if (o.dblMin < dblMin)
-        dblMin = o.dblMin;
-      if (o.dblMax > dblMax)
-        dblMax = o.dblMax;
+      dblMin = Math.min(dblMin, o.dblMin);
+      dblMax = Math.max(dblMax, o.dblMax);
     }
 
     Sequence result(final String func) {
@@ -24558,26 +24554,56 @@ public final class SirixVectorizedExecutor implements SirixExecutorProvider {
           default -> null;
         };
       }
-      // Double-bearing column — interpreter promotion makes the whole
-      // aggregate xs:double.
-      final double sum = dblSum + longTotal().doubleValue() + decSum.doubleValue();
-      double min = dblMin;
-      double max = dblMax;
-      if (longCount > 0) {
-        min = Math.min(min, (double) longMin);
-        max = Math.max(max, (double) longMax);
-      }
-      if (decCount > 0) {
-        min = Math.min(min, decMin.doubleValue());
-        max = Math.max(max, decMax.doubleValue());
-      }
+      // Double-bearing column: a sum is an xs:double, an extreme is the value that wins.
       return switch (func) {
-        case "sum" -> new Dbl(sum);
-        case "avg" -> new Dbl(sum / count);
-        case "min" -> new Dbl(min);
-        case "max" -> new Dbl(max);
+        case "sum" -> new Dbl(dblSum + longTotal().doubleValue() + decSum.doubleValue());
+        case "avg" -> new Dbl((dblSum + longTotal().doubleValue() + decSum.doubleValue()) / count);
+        case "min" -> extremeWithDoubles(dblMin, exactExtreme(true), true);
+        case "max" -> extremeWithDoubles(dblMax, exactExtreme(false), false);
         default -> null;
       };
+    }
+
+    /** The extreme of the integers and decimals, or {@code null} without one. */
+    private @Nullable Numeric exactExtreme(final boolean isMin) {
+      final BigDecimal decimal = isMin
+          ? decMin
+          : decMax;
+      if (longCount == 0) {
+        return decimal == null
+            ? null
+            : new Dec(decimal);
+      }
+      final long integer = isMin
+          ? longMin
+          : longMax;
+      final int order = decimal == null
+          ? 0
+          : BigDecimal.valueOf(integer).compareTo(decimal);
+      return order == 0 || order < 0 == isMin
+          ? new Int64(integer)
+          : new Dec(decimal);
+    }
+
+    /**
+     * The extreme of a double and of the other numbers, which are compared as doubles. Of two that are
+     * equal a query has the first one; that matters if their texts differ, as of 5000000 and 5.0E6.
+     */
+    private static Numeric extremeWithDoubles(final double extreme, final @Nullable Numeric exact,
+        final boolean isMin) {
+      if (exact == null) {
+        return new Dbl(extreme);
+      }
+      final double other = exact.doubleValue();
+      if (extreme != other) {
+        return extreme < other == isMin
+            ? new Dbl(extreme)
+            : exact;
+      }
+      if (!exact.stringValue().equals(new Dbl(extreme + 0.0).stringValue())) {
+        throw new VectorizedRouteRefusedException("the first of several equal numbers is the extreme");
+      }
+      return exact;
     }
 
     private static BigDecimal minBd(final BigDecimal a, final BigDecimal b) {

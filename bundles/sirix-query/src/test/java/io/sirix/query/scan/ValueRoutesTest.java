@@ -61,6 +61,26 @@ final class ValueRoutesTest {
     assertAnswer(expected, query);
   }
 
+  @ParameterizedTest
+  @DisplayName("the extreme of integers, decimals and doubles is the value that wins")
+  @CsvSource(delimiter = '|', textBlock = """
+      5000000, 1e0                     | 5000000                     | 1
+      1e0, 5000000.5, 0.25             | 5000000.5                   | 0.25
+      1, 2, 7e6                        | 7.0E6                       | 1
+      -7e6, 1, 2.5                     | 2.5                         | -7.0E6
+      9007199254740993, 1.5e0          | 9007199254740993            | 1.5
+      5000000, 5e6, 1, 1e0             | 5000000                     | 1
+      5e6, 5000000, 5000000.0          | 5.0E6                       | 5.0E6
+      1e0, 7000001, 7000001.5, 7000000 | 7000001.5                   | 1
+      -1e0, -7000001, -7000001.5       | -1                          | -7000001.5
+      """)
+  void extremes(final String numbers, final String maximum, final String minimum) {
+    store("[{'n':" + numbers.replace(", ", "},{'n':") + "}]");
+    assertAnswer(maximum, "max(for $r in SRC return $r.n)");
+    assertAnswer(minimum, "min(for $r in SRC return $r.n)");
+    assertAnswer(maximum, "max(for $r in SRC where $r.n gt -1e9 return $r.n)");
+  }
+
   private void store(final String document) {
     try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
         var context = SirixQueryContext.createWithJsonStore(store);
