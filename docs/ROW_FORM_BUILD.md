@@ -1116,6 +1116,16 @@ nearly all queries of the two workloads were above `main`, by 2 to 64 % in alloc
 those in front of them (FMT-267). The counts above did not show it: they are of stores in which a cold query reads thousands of pages
 ([post-mortem](postmortems/cold-query-loaded-the-shapes-in-front.md)).
 
+#### Three costs looked at again on 1 January
+
+One attempt at each, on the joined state, against main `aa29328a9`:
+
+- **Supply History 1 Q4, warm** was 0.5 % above main. It is 7 % below now, without work of its own: the leaves of the temporal aggregates hold four chunks (FMT-604), and the query reads 10 pages where main reads 19.
+- **ClickBench Q36, warm** is about 4 % above main after 300 runs (10.42 to 11.00 million instructions against 10.90 to 11.18 million); the 1 to 2 % of 31 December were counted after fewer runs. 59,000 instructions of it ask the path summary whether a field lies
+  below an array. Rule 10 of QRY-208 wants the question, and without it an answer could be wrong, so it stays; 30,000 more read the records of rows that no lane decides.
+- **Loads of records that share no shape** were 4.4 % above main in the top compiler (16.64 against 15.94 million instructions a page) and are 1.8 % above it (16.22 million). The writer looks at the first 64 records now and goes on to 256 only if one of them had a known shape
+  (FMT-265). The rest cannot go: that a record shares its shape with no other is known only once its fields were looked up.
+
 #### The first query of a process
 
 Millions of instructions of the thread that runs the query: interpreter + first compiler + top compiler + native code and stubs. Each count is a process of its own, and the caches of the engine are empty
@@ -1613,6 +1623,27 @@ Two tests of `DescendantCountRecoveryConformanceTest` were skipped: they wait fo
 
 **With the last changes of the writer** (the choice without the tenth, the checksum loop, the index roots), on the code of `c978608d0`, with new seeds from 930001 on: the same 35 processes with the same numbers of tests, 2,928 in all, none
 failed, the same two skipped. At `29f3ed63d`, which goes through the references of a page once (the last change of product code), the 35 ran again with new seeds from 940001 on: 2,928 tests, none failed.
+
+**On the joined state** (the joined format, the storage base and the joined repairs), on the code of `e4ac0b52d`, with new seeds from 980001 on.
+
+| Histories | Processes | Tests | Failed |
+|---|---:|---:|---:|
+| `WholeFormatHistoryDifferentialTest`: every index kind, four versioning types | 10 | 160 | 0 |
+| `StoredHistoryDifferentialTest`, `StoredValueHistoryDifferentialTest`, `StoredXmlHistoryTest`, one of the processes with 300 records and 15 steps | 5 | 280 | 0 |
+| `StoredHistoryPowerLossTest`, three power losses for each history | 2 | 128 | 0 |
+| `RowScanValuesConformanceTest` with 12 histories: scans against the model | 1 | 4 | 0 |
+| `ModelHistoryConformanceTest`: each form of a page, 1 to 8 revisions to restore, power loss at every write | 12 | 2,316 | 6, see below |
+| With `-Dsirix.crash.run=true`: the five simulations of the table above, `BulkLoadCrashTest` and `RemovalPowerLossTest`, at `5934684a1` and later | 7 | 82 | 0 |
+
+The 6 were a fault of the test, and no revision was lost. The history truncates in its last step; when that removed nothing and nothing had been written yet, it went on with a change, which a transaction refuses between a truncation and its
+rollback (TXN-404, a rule of the joined repairs). It rolls back first now, and both processes passed with the same seeds, 980306 and 980312.
+
+Two earlier rounds stopped when a merge changed the code, without a failure: 19 of the processes at `085304aa6` (seeds from 950001), 15 at `9efae71ad` (from 960001).
+
+`WarmCachesAgainstAFreshProcessPropertyTest` of the joined repairs compares what a process with warm caches answers after a truncation with a fresh one. It runs with row pages as well as with the writer's choice now.
+
+**With FMT-504 and FMT-505**, which are not in the joined repairs but wait for a decision ([JOINED_REPAIRS.md](JOINED_REPAIRS.md)): both were put on top of this branch in a copy that was not pushed. The histories of names, stores, XML,
+power losses and forms ran there with seeds from 970001 on, 543 tests, none failed. Three small conflicts had to be solved, all in the release of names.
 
 ### Forms that a test chooses
 
