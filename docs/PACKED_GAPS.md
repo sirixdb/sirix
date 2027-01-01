@@ -218,6 +218,8 @@ Nanoseconds on a shared machine with four cores, so only a check that no count m
   the bytes that the writer has to write, for random blocks of every size, also such as only another writer would store.
 - **Found on the way.** Uniting two long lists with thousands of new keys could write behind the end of the buffer and fail with an exception; nothing wrong was stored. The
   cause was the room kept for the directory, which grew with the number of changes while the buffer did not. The test that unites two random chunks of any length failed before.
+- **Also found.** A bulk load took its buffer from its longest chunk. Packed gaps of 65 to about 150 node keys are shorter than the plain posting of 64, so a load with both
+  failed with an exception; nothing was stored. The buffer now has room for the larger of the two, and a test loads lists of 63, 64, 65 and more keys together.
 - **Limits.**
 
 | Case | What is stored |

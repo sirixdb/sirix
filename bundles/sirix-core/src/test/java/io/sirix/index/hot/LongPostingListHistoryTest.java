@@ -95,6 +95,50 @@ final class LongPostingListHistoryTest {
     history(versioning, seed, IndexType.NAME, NameKeySerializer.INSTANCE, list -> new QNm("name" + list));
   }
 
+  @ParameterizedTest(name = "{0} and at most {1} node keys")
+  @CsvSource({"VALIDTIME, 1", "VALIDTIME, 64", "VALIDTIME, 65", "VALIDTIME, 128", "VALIDTIME, 200", "VALIDTIME, 9000",
+      "NAME, 65", "NAME, 9000"})
+  @DisplayName("an index that one load makes of lists of every length")
+  void oneLoad(final IndexType type, final int longest) {
+    if (type == IndexType.VALIDTIME) {
+      load(type, longest, ValidTimeKeySerializer.INSTANCE, LongPostingListHistoryTest::timeKey);
+    } else {
+      load(type, longest, NameKeySerializer.INSTANCE, list -> new QNm("name" + list));
+    }
+  }
+
+  private <K extends Comparable<? super K>> void load(final IndexType type, final int longest,
+      final HOTKeySerializer<K> serializer, final IntFunction<K> keys) {
+    final int[] lengths = {64, longest, 65, 63};
+    final Lists lists = new Lists();
+    final Path path = temporary.resolve("db");
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+      assertTrue(database.createResource(ResourceConfiguration.newBuilder(RESOURCE).storeDiffs(false).build()));
+      try (JsonResourceSession session = database.beginResourceSession(RESOURCE);
+          JsonNodeTrx transaction = session.beginNodeTrx()) {
+        final HOTBulkIndexLoader<K> loader =
+            HOTIndexWriter.create(transaction.getStorageEngineWriter(), serializer, type, INDEX).createBulkLoader();
+        for (int list = 0; list < LISTS; list++) {
+          final int length = Math.min(longest, lengths[list]);
+          for (int key = 1; key <= length; key++) {
+            final long nodeKey = (long) key * (3 + list);
+            loader.add(keys.apply(list), nodeKey);
+            // The same pair twice is one posting.
+            loader.add(keys.apply(list), nodeKey);
+            lists.of(list).add(nodeKey);
+          }
+        }
+        loader.flush();
+        assertLists(transaction.getStorageEngineWriter(), serializer, type, keys, lists);
+        transaction.commit();
+        try (JsonNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
+          assertLists(reader.getStorageEngineReader(), serializer, type, keys, lists);
+        }
+      }
+    }
+  }
+
   private static ValidTimeKey timeKey(final int list) {
     return new ValidTimeKey(ValidTimeKey.STORE_LOWER, 16, 10 + list);
   }

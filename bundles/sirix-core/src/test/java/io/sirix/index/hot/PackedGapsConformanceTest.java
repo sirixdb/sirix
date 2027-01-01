@@ -278,6 +278,37 @@ final class PackedGapsConformanceTest {
     assertArrayEquals(keys, read(Arrays.copyOf(target, length)));
   }
 
+  /** Of ordinals with these gaps, the block that stays when one is removed: its width and its least gap. */
+  @ParameterizedTest(name = "FMT-269: a block keeps width {2} and least gap {3} without ordinal {1}")
+  @CsvSource({"'2,3', -1, 1, 2, 2", "'1,7,2,8,3', 1, 3, 1, 6"})
+  void aBlockKeepsItsWidthWhereTheNewGapsFit(final String gaps, final int removed, final int width, final int least,
+      final int others) {
+    // The first gaps are those given, or for -1 the last ones.
+    final int[] given = Arrays.stream(gaps.split(",")).mapToInt(Integer::parseInt).toArray();
+    final char[] keys = new char[100];
+    for (int key = 1; key < keys.length; key++) {
+      final int place = removed == -1
+          ? key - (keys.length - given.length)
+          : key - 1;
+      keys[key] = (char) (keys[key - 1] + (place >= 0 && place < given.length
+          ? given[place]
+          : others));
+    }
+    final int at = removed == -1
+        ? keys.length - 1
+        : removed;
+    final byte[] list = stored(keys);
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    final int length = PackedGaps.change(list, 0, list.length, new char[] {keys[at]}, new boolean[] {true}, 1, target,
+        new char[PackedGaps.SCRATCH_LENGTH], 64);
+    final char[] left = new char[keys.length - 1];
+    System.arraycopy(keys, 0, left, 0, at);
+    System.arraycopy(keys, at + 1, left, at, left.length - at);
+    assertArrayEquals(left, read(Arrays.copyOf(target, length)));
+    assertEquals(width, target[10]);
+    assertEquals(least, target[11]);
+  }
+
   @ParameterizedTest(name = "FMT-269: a list of {0} ordinals is long until one is removed")
   @ValueSource(ints = {1, 2})
   void aListOfTheShortestLengthIsNoLongerOne(final int form) {

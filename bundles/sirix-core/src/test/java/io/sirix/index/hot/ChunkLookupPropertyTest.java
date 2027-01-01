@@ -542,6 +542,12 @@ final class ChunkLookupPropertyTest {
     final byte[] above = bytes(new long[] {3, ORDINALS});
     assertThrows(IllegalArgumentException.class, () -> NodeReferencesSerializer.deserializeChunk(above));
     final byte[] list = bytes(everyThird(100, 0));
+    final byte[] behind = new byte[list.length + 5];
+    System.arraycopy(list, 0, behind, 5, list.length);
+    for (final NodeReferences references : List.of(NodeReferencesSerializer.deserializeChunk(list),
+        NodeReferencesSerializer.deserializeChunk(behind, 5, list.length))) {
+      assertArrayEquals(everyThird(100, 0), references.sortedKeysOrNull(), "as an array, not a bitmap");
+    }
     NodeReferencesSerializer.requireValidChunkPayload(list, 0, list.length);
     list[1]++;
     assertThrows(IllegalArgumentException.class,
@@ -574,7 +580,8 @@ final class ChunkLookupPropertyTest {
   @Example
   @Label("a union and a change of many keys allocate nothing once the arrays have their size")
   void unitesWithoutAllocation() {
-    final ChunkScratch scratch = ChunkScratch.ofThread();
+    final ChunkScratch scratch = new ChunkScratch();
+    final ChunkScratch ofTwo = new ChunkScratch();
     final byte[] posting = bytes(everyThird(64, 1));
     final byte[] most = bytes(everyThird(8_192 - 65, 0));
     final byte[] other = bytes(everyThird(65, 1));
@@ -586,7 +593,7 @@ final class ChunkLookupPropertyTest {
       }
       assertTrue(scratch.unite(most, most.length, posting, posting.length) > 0);
       assertTrue(scratch.unite(most, most.length, other, other.length) > 0);
-      assertTrue(scratch.unite(most, most.length, most, most.length) == -1);
+      assertEquals(-1, ofTwo.unite(most, most.length, most, most.length));
     }
     final long bytes = (threads.getCurrentThreadAllocatedBytes() - before) / 100;
     assertTrue(bytes < 500, bytes + " bytes for three unions");

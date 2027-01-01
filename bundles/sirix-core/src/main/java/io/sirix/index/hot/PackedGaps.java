@@ -766,16 +766,10 @@ public final class PackedGaps {
           : u16(list, entry + ENTRY);
       if (held == 0 && (change == changed || changes[change] >= nextFirst)) {
         // Blocks without a change, up to the next one with a change.
-        final int key = change == changed
-            ? KEYS
-            : changes[change];
-        int until = entry;
-        do {
-          until += ENTRY;
-        } while (until <= lastEntry && (until == lastEntry
-            ? KEYS
-            : u16(list, until + ENTRY)) <= key);
-        final int next = until > lastEntry
+        final int until = change == changed
+            ? lastEntry + ENTRY
+            : entryOf(list, directory, changes[change]);
+        final int next = change == changed
             ? end
             : directory + u16(list, until + 2);
         if (next <= block || next > end) {

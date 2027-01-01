@@ -281,11 +281,12 @@ public final class NodeReferencesSerializer {
     return 2 + count * Long.BYTES;
   }
 
-  /** The bytes that a chunk of {@code count} keys may take while it is written. */
+  /**
+   * The bytes that a chunk of up to {@code count} keys may take while it is written. Packed gaps of a few more than 64
+   * keys are shorter than a plain posting of 64, so the longest chunk does not decide alone.
+   */
   public static int chunkBufferLength(final long count) {
-    return count <= PACKED_THRESHOLD
-        ? MAX_PACKED_PAYLOAD_LENGTH
-        : PackedGaps.bufferLength((int) Math.min(count, CHUNK_KEYS));
+    return Math.max(MAX_PACKED_PAYLOAD_LENGTH, PackedGaps.bufferLength((int) Math.min(count, CHUNK_KEYS)));
   }
 
   /** The number of node keys that a chunk can hold. */
@@ -602,7 +603,7 @@ public final class NodeReferencesSerializer {
     if (bytes.length == 0) {
       throw new IllegalArgumentException("Posting-list chunk payload must not be empty");
     }
-    return requireChunkReferences16(deserialize(bytes, 0, bytes.length));
+    return deserializeChunk(bytes, 0, bytes.length);
   }
 
   /**
@@ -618,7 +619,11 @@ public final class NodeReferencesSerializer {
     if (length <= 0) {
       throw new IllegalArgumentException("Posting-list chunk payload must not be empty: length=" + length);
     }
-    return requireChunkReferences16(deserialize(bytes, offset, length));
+    final NodeReferences references = deserialize(bytes, offset, length);
+    // A long list has no more than 16 bits for a key.
+    return PackedGaps.isLong(bytes[offset])
+        ? references
+        : requireChunkReferences16(references);
   }
 
   /**
@@ -1975,11 +1980,6 @@ public final class NodeReferencesSerializer {
 
   /** Validate a deserialized chunk by its maximum unsigned value, without an iterator or copy. */
   private static NodeReferences requireChunkReferences16(final NodeReferences references) {
-    final long[] keys = references.sortedKeysOrNull();
-    if (keys != null) {
-      requireChunkBit16(keys[keys.length - 1]);
-      return references;
-    }
     final Roaring64Bitmap bitmap = references.getNodeKeys();
     if (!bitmap.isEmpty()) {
       requireChunkBit16(bitmap.last());
