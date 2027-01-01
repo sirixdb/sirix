@@ -44,7 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** TXN-914: which changes set the flag of a path class, and which do not. */
+/** TXN-915: which changes set the flag of a path class, and which do not. */
 @DisplayName("The flag of a repeated member name")
 final class RepeatedNameFlagTest {
 
@@ -387,18 +387,16 @@ final class RepeatedNameFlagTest {
     try (final JsonNodeTrx wtx = session.beginNodeTrx(1, TimeUnit.HOURS, AfterCommitState.KEEP_OPEN)) {
       moveToElement(wtx, 0);
       final Thread commit = new Thread(wtx::commit, "automatic commit");
-      final List<Thread.State> seen = new ArrayList<>();
+      final List<Boolean> waited = new ArrayList<>();
       final ObjectRecordValue<String> value = new ObjectRecordValue<>() {
         @Override
         public NodeKind getKind() {
-          if (seen.isEmpty()) {
+          if (waited.isEmpty()) {
             commit.start();
-            Thread.State state = commit.getState();
-            while (state != Thread.State.WAITING && state != Thread.State.TERMINATED) {
+            while (commit.isAlive() && !waitsForTheTransaction(commit)) {
               Thread.onSpinWait();
-              state = commit.getState();
             }
-            seen.add(state);
+            waited.add(commit.isAlive());
           }
           return NodeKind.STRING_VALUE;
         }
@@ -409,11 +407,25 @@ final class RepeatedNameFlagTest {
         }
       };
       ((InternalJsonNodeTrx) wtx).insertAbsentMemberAsLastChild("a", value, session.getMostRecentRevisionNumber());
-      assertEquals(List.of(Thread.State.WAITING), seen);
+      assertEquals(List.of(true), waited, "the commit waits for the insert");
       commit.join(60_000);
       assertEquals(Thread.State.TERMINATED, commit.getState(), "the insert gave the lock back");
       assertEquals(Set.of(), flags(wtx));
     }
+  }
+
+  /** A commit waits for the lock of its transaction with a time limit. */
+  private static boolean waitsForTheTransaction(final Thread thread) {
+    final Thread.State state = thread.getState();
+    if (state != Thread.State.WAITING && state != Thread.State.TIMED_WAITING) {
+      return false;
+    }
+    for (final StackTraceElement frame : thread.getStackTrace()) {
+      if (frame.getClassName().endsWith(".TransactionExecutionLock")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Test

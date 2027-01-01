@@ -22,7 +22,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * FMT-506 and TXN-914: a store whose steps give a path class the flag of a repeated name, keep it
+ * FMT-506 and TXN-915: a store whose steps give a path class the flag of a repeated name, keep it
  * when the second member is gone, and go back to a revision without it by a revert and by a
  * truncation.
  */

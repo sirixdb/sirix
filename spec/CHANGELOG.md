@@ -95,7 +95,7 @@
   where each commit counted it once more. Stored counts change, the form of a record does not. An XML
   commit that changes no name writes no name page.
 - Add [FMT-506](FMT-disk-format.md#fmt-506--the-flag-of-a-repeated-member-name) and
-  [TXN-914](TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name). A path class says in a bit that
+  [TXN-915](TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name). A path class says in a bit that
   was always 0 whether an object has its name twice, and every write keeps it so. Amend FMT-701 and FMT-704: an export
   carries the flag of each revision.
 - Add [FMT-504](FMT-disk-format.md#fmt-504--the-names-of-a-path-class): a path class stores -1 for a namespace it

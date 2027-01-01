@@ -124,8 +124,8 @@ The HOT index work that the projection store depends on is recorded in
 A projection index is an `IndexDef` of type `IndexType.PROJECTION` (id 10, `core/index/IndexType.java#PROJECTION`)
 with (`core/index/IndexDef.java#IndexDef`):
 
-- a **record-set root path**: "every descendant that matches this path contributes one row";
-- ordered **field paths** relative to that root, and index-aligned **field types**; the field order is
+- a **record-set root path**, with [array membership rules](PROJECTION_INDEXES.md#array-record-membership);
+- ordered **field paths** absolute from the document root, and index-aligned **field types**; the field order is
   the column order;
 - an optional **`ProjectionSortedSpec`**: an ordered, distinct, nonnegative list of **key columns** and
   nothing else — "in the manner of a table's `ORDER BY` key". **Every** projected record is kept in the
@@ -160,7 +160,7 @@ are registered in `query/function/jn/JNFun.java#JNFun`; the five-argument one is
 
 ### 2.2 Rows and row identity
 
-- One row per node whose path class matches the root (`proj/ProjectionIndexBuilder.java#ProjectionIndexBuilder`).
+- Row selection follows the [array membership rules](PROJECTION_INDEXES.md#array-record-membership) (`proj/ProjectionIndexBuilder.java#ProjectionIndexBuilder`).
 - **Row identity is the record root's node key** (`proj/ProjectionIndexRowExtractor.java#extractInto`).
 - Rows are kept in **document order**, carried by order labels; node keys need not be monotone. A key
   `≤` the last normal key becomes an *order exception* that resolves through an exact locator
@@ -282,7 +282,7 @@ exceed `MAX_SEGMENT_BYTES = 16 MiB` (`proj/RowGroupDescriptor.java#MAX_SEGMENT_B
 |---|---|---|
 | magic | 4 | `0x4D585049` "PIXM" |
 | version | 1 | 0 = ROW_GROUP_MAJOR, 1 = COLUMN_MAJOR; anything else → `parse` returns null (unusable) |
-| flags | 1 | bit 0 STALE; bits 1-3 `StaleReason` |
+| flags | 1 | see [metadata flags](DISK_FORMAT.md#projection-indexes-segment--slot-layout) |
 | rowGroupCount | 4 | live row groups, 0..2^24 |
 | buildRevision | 4 | ≥ 0 |
 | rootPath | 4+n | |
@@ -607,7 +607,8 @@ initializer, never a second update strategy".
 
 ### 5.2 Initial build
 
-1. Walk the document (pruned descent with a generic `DescendantAxis` fallback), one row per root match
+1. Walk the document (pruned descent with a generic `DescendantAxis` fallback), selecting rows under
+   the [array membership rules](PROJECTION_INDEXES.md#array-record-membership)
    (`proj/ProjectionIndexBuilder.java#build`, `#tryFastArrayIteration`, `#descendToRoots`, `#genericBuild`).
 2. Cut a row group at 1024 rows or 2^18 label bytes, or at a segment boundary (`#prepareLeafForOrderLabel`, `#crossesSegmentBoundary`).
 3. Per row group, in order: set summaries → `ProjectionIndexColumnSegmentCodec.encode` →

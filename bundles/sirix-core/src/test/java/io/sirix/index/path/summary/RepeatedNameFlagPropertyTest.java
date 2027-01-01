@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TXN-914 under random histories, for every versioning type and every import route: a walk over all
+ * TXN-915 under random histories, for every versioning type and every import route: a walk over all
  * objects of a revision finds a name twice only in path classes with the flag.
  *
  * <p>

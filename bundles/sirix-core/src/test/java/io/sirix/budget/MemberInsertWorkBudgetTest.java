@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What an insert may read to find out whether its name is repeated (TXN-914 clauses 4 and 5):
+ * What an insert may read to find out whether its name is repeated (TXN-915 clauses 4 and 5):
  * nothing where the answer is known, and the members of an object once where it is not.
  *
  * <p>
@@ -188,7 +188,7 @@ final class MemberInsertWorkBudgetTest {
     assertEquals(10_200L, childCount(), "fixture: the inserts reached the object");
   }
 
-  /** TXN-914, clause 5: that a member lies on an unchanged page is found out once as well. */
+  /** TXN-915, clause 5: that a member lies on an unchanged page is found out once as well. */
   @Test
   void insertsIntoAnObjectOfManyPagesReadOnePageOfItOnce() throws Exception {
     store();

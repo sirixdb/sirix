@@ -623,7 +623,7 @@ changes:
 `RepeatedNameFlagConformanceTest` has the two images and fails if one of them is lost.
 
 **What the integration branch has to take over.** A flag that is missing is a wrong answer without an error, so every way
-that writes a member has to report it ([TXN-914](../spec/TXN-transactions-durability.md#txn-914--who-sets-the-flag-of-a-repeated-name)):
+that writes a member has to report it ([TXN-915](../spec/TXN-transactions-durability.md#txn-915--who-sets-the-flag-of-a-repeated-name)):
 
 | Where | What |
 |---|---|

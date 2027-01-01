@@ -26,7 +26,7 @@ import static java.util.Objects.requireNonNull;
 
 /**
  * Finds out whether a member that came into an object repeats a name of it, for the flag of its
- * path class (TXN-914).
+ * path class (TXN-915).
  *
  * <p>
  * Nearly every member is answered by one number for each path class: the highest key of an object

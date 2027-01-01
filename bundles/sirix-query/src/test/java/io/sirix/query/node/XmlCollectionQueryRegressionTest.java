@@ -201,8 +201,7 @@ class XmlCollectionQueryRegressionTest {
       switch (operation) {
         case "writer-open" -> {
           final IllegalStateException unavailable = new IllegalStateException("writer unavailable");
-          doThrow(unavailable).when(failingSession)
-                              .beginNodeTrx(anyInt(), eq(AfterCommitState.KEEP_OPEN_ASYNC_FLUSH));
+          doThrow(unavailable).when(failingSession).beginNodeTrx(anyInt(), eq(AfterCommitState.KEEP_OPEN_ASYNC_FLUSH));
           assertSame(unavailable, assertThrows(IllegalStateException.class,
               () -> collection.importResource("resource1", new DocumentParser("<value>new</value>"), null, null)));
         }

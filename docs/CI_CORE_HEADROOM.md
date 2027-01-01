@@ -151,7 +151,10 @@ succeed. The cross-platform jobs are cut separately, below.
 
 Run `./gradlew :sirix-core:verifyCoreTestLanes` to check compiled class ownership before
 common exclusions. The build uses the same class filters as the test task and fails on an
-empty lane, a missing class or a class selected twice in either partition.
+empty lane, a missing class or a class selected twice in either partition. Independently of the
+selection filters, CONV-504 ownership assertions require every cross-platform class in the index,
+axis, diff and settings trees to belong to `index`, and all other classes to `non-index`.
+A complementary partition with a package assigned to the wrong lane must also fail.
 
 Use Gradle's `--test-dry-run --info` on the unpartitioned task and on each lane,
 saving each invocation's log. Check Linux x86 with `hot-property`, `remaining-index`, `storage` and

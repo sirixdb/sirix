@@ -170,7 +170,7 @@ final class JsonHistory extends CorpusHistory<JsonNodeReadOnlyTrx, JsonNodeTrx, 
 
   /**
    * Gives the record a second member of the name and takes it out again, which leaves the flag of the
-   * path class (TXN-914). The model is a Gson tree, which cannot hold a name twice.
+   * path class (TXN-915). The model is a Gson tree, which cannot hold a name twice.
    */
   JsonHistory repeatName(final int record, final String field) {
     uses("insert");
