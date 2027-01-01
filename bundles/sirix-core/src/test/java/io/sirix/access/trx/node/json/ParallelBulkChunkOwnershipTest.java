@@ -201,8 +201,8 @@ final class ParallelBulkChunkOwnershipTest {
   void pagesGoBackWhenTheirIndexEntriesAreRefused() {
     final List<KeyValueLeafPage> pages = List.of(page(), page());
     final IllegalStateException refused = new IllegalStateException("refused");
-    assertSame(refused, assertThrows(IllegalStateException.class,
-        () -> ParallelBulkJsonImporter.drainOrRetire(pages, () -> {
+    assertSame(refused,
+        assertThrows(IllegalStateException.class, () -> ParallelBulkJsonImporter.drainOrRetire(pages, () -> {
           throw refused;
         })));
     assertTrue(pages.get(0).isClosed());

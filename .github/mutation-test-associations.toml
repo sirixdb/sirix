@@ -703,7 +703,7 @@ tests = ["io.sirix.counts.DescendantCountMaintenanceConformanceTest", "io.sirix.
 
 [[association]]
 class = "io.sirix.access.trx.node.json.ParallelBulkJsonImporter"
-tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.ParallelBulkPrimitiveIndexEquivalenceTest", "io.sirix.access.trx.node.json.ParallelBulkChunkOwnershipTest", "io.sirix.access.trx.node.FailedImportMemoryTest"]
+tests = ["io.sirix.access.trx.node.json.BulkImportDescendantCountTest", "io.sirix.access.trx.node.json.ParallelBulkPrimitiveIndexEquivalenceTest", "io.sirix.access.trx.node.json.ParallelBulkChunkOwnershipTest", "io.sirix.access.trx.node.FailedImportMemoryTest", "io.sirix.index.path.summary.BulkPathStatsDifferentialTest"]
 
 [[association]]
 class = "io.sirix.access.trx.node.json.WorkerPageBuilder"
