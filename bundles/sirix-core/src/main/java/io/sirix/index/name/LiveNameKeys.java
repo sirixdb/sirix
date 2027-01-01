@@ -249,10 +249,10 @@ public final class LiveNameKeys {
       final int at = Math.min(packed + (bit >>> 3), stored.length - Long.BYTES);
       final int shift = bit - (at - packed) * Byte.SIZE;
       inWord = (Long.SIZE - shift) / width;
-      if (at >= 0 && inWord != 0) {
+      // Negative for a list of less than eight bytes, and for a number with bits in nine bytes.
+      if ((at | inWord - 1) >= 0) {
         word = (long) LONG.get(stored, at) >>> shift;
       } else {
-        // A list of less than eight bytes, or a number with bits in nine bytes.
         inWord = 1;
         word = readPacked(stored, packed + (bit >>> 3), bit & 7, width);
       }

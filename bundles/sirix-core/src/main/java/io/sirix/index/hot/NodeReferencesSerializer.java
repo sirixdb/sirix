@@ -328,21 +328,18 @@ public final class NodeReferencesSerializer {
     if (PackedGaps.isLong(bytes[offset])) {
       return PackedGaps.contains(bytes, offset, length, key);
     }
+    final int count = chunkCount(bytes, offset, length);
     int low = 0;
-    int high = chunkCount(bytes, offset, length) - 1;
-    while (low <= high) {
+    int high = count;
+    while (low != high) {
       final int middle = (low + high) >>> 1;
-      final long found = readKeyBE(bytes, offset + 2 + middle * Long.BYTES);
-      if (found == key) {
-        return true;
-      }
-      if (found < key) {
+      if (readKeyBE(bytes, offset + 2 + middle * Long.BYTES) < key) {
         low = middle + 1;
       } else {
-        high = middle - 1;
+        high = middle;
       }
     }
-    return false;
+    return low != count && readKeyBE(bytes, offset + 2 + low * Long.BYTES) == key;
   }
 
   /** The greatest key of a chunk payload, -1 if it has none. */
@@ -367,7 +364,7 @@ public final class NodeReferencesSerializer {
   public static byte @Nullable [] union(final byte[] existing, final byte[] incoming, final int incomingLength) {
     final ChunkScratch scratch = ChunkScratch.ofThread();
     final int length = scratch.unite(existing, existing.length, incoming, incomingLength);
-    return length < 0
+    return length == -1
         ? null
         : Arrays.copyOf(scratch.result(), length);
   }
@@ -451,7 +448,7 @@ public final class NodeReferencesSerializer {
      * @return the length of the new payload in {@link #result}; a tombstone if no key is left
      */
     int apply(final byte[] bytes, final int offset, final int length) {
-      if (length > 0 && changed <= PackedGaps.MAX_CHANGES && PackedGaps.isLong(bytes[offset])) {
+      if (changed <= PackedGaps.MAX_CHANGES && PackedGaps.isLong(bytes[offset])) {
         final int changedLength =
             PackedGaps.change(bytes, offset, length, changes, removals, changed, result, keys, PACKED_THRESHOLD);
         if (changedLength > 0) {
@@ -483,23 +480,15 @@ public final class NodeReferencesSerializer {
      * @return the length of the union in {@link #result}, or -1 if {@code incoming} adds nothing
      */
     int unite(final byte[] existing, final int existingLength, final byte[] incoming, final int incomingLength) {
-      final int before = chunkCount(existing, 0, existingLength);
       final int more = chunkCount(incoming, 0, incomingLength);
-      if (more > PACKED_THRESHOLD) {
-        final char[] added = new char[more];
-        readChunk(incoming, 0, incomingLength, added);
-        changes = added;
+      if (changes.length < more) {
+        changes = new char[more];
         removals = new boolean[more];
-        changed = more;
-      } else {
-        clear();
-        readPacked(incoming, 0, incomingLength, keys(more), 0);
-        for (int i = 0; i < more; i++) {
-          change(keys[i], false);
-        }
       }
+      changed = readChunk(incoming, 0, incomingLength, changes);
+      Arrays.fill(removals, 0, more, false);
       final int length = apply(existing, 0, existingLength);
-      return chunkCount(result, 0, length) == before
+      return chunkCount(result, 0, length) == chunkCount(existing, 0, existingLength)
           ? -1
           : length;
     }
@@ -1061,7 +1050,7 @@ public final class NodeReferencesSerializer {
     /** {@link #sharesStored} with a list of packed gaps, whose keys are not written out. */
     private boolean meets(final ChunkAccumulator other) {
       int part = nextPart(-1, 0);
-      if (part < 0) {
+      if (part == -1) {
         return false;
       }
       final char[] keysOfPart = this.part;
@@ -1076,7 +1065,7 @@ public final class NodeReferencesSerializer {
           walk.at++;
         } else if (walk.at == partCount) {
           part = nextPart(part, walk.key());
-          if (part < 0) {
+          if (part == -1) {
             return false;
           }
           walk.at = 0;
@@ -1107,21 +1096,23 @@ public final class NodeReferencesSerializer {
       int otherCount = other.partCount;
       int at = 0;
       int otherAt = 0;
-      while (part >= 0 && otherPart >= 0) {
+      while (part != -1 && otherPart != -1) {
         int key = keysOfPart[at];
         int otherKey = otherKeys[otherAt];
         // One step for each key that is passed, without a look at the parts.
-        while (key != otherKey) {
+        while (true) {
           if (key < otherKey) {
             if (++at == count) {
               break;
             }
             key = keysOfPart[at];
-          } else {
+          } else if (key > otherKey) {
             if (++otherAt == otherCount) {
               break;
             }
             otherKey = otherKeys[otherAt];
+          } else {
+            break;
           }
         }
         if (at == count) {
@@ -1150,19 +1141,20 @@ public final class NodeReferencesSerializer {
      * @return the part, or -1 if there is none
      */
     private int nextPart(final int before, final int from) {
-      final char[] part = partKeys();
       final byte[] stored = list;
       if (stored == null) {
-        // The run of a short list: all of it is at most a few parts.
-        final int start = (before + 1) * PackedGaps.MAX_BLOCK;
-        partCount = Math.min(PackedGaps.MAX_BLOCK, count - start);
-        for (int index = 0; index < partCount; index++) {
-          part[index] = (char) keys[start + index];
+        // The run of a short list and its deltas is one part.
+        if (before != -1 || count == 0) {
+          return -1;
         }
-        return partCount > 0
-            ? before + 1
-            : -1;
+        final char[] run = partKeys(count);
+        for (int index = 0; index < count; index++) {
+          run[index] = (char) keys[index];
+        }
+        partCount = count;
+        return 0;
       }
+      final char[] part = partKeys(PackedGaps.MAX_BLOCK);
       final int parts = PackedGaps.parts(stored, listLength);
       for (int next = before + 1; next < parts; next++) {
         if (next + 1 == parts || PackedGaps.firstOf(stored, next + 1) > from) {
@@ -1520,7 +1512,7 @@ public final class NodeReferencesSerializer {
 
     /** Block by block, so that the keys of a block are still in the nearest cache when they are added. */
     private void addToBitmap(final byte[] bytes, final int length, final long high, final Roaring64Bitmap target) {
-      final char[] decoded = partKeys();
+      final char[] decoded = partKeys(PackedGaps.MAX_BLOCK);
       final int parts = PackedGaps.parts(bytes, length);
       int read = 0;
       int last = -1;
@@ -1538,9 +1530,10 @@ public final class NodeReferencesSerializer {
       PackedGaps.requireNext(bytes, length, parts, read, last);
     }
 
-    private char[] partKeys() {
-      if (part.length == 0) {
-        part = new char[PackedGaps.MAX_BLOCK + 1];
+    /** Room for the keys of a part and one place behind them, which {@link PackedGaps.Walk#meets} needs. */
+    private char[] partKeys(final int size) {
+      if (part.length <= size) {
+        part = new char[roomFor(Math.max(size, PackedGaps.MAX_BLOCK) + 1)];
       }
       return part;
     }

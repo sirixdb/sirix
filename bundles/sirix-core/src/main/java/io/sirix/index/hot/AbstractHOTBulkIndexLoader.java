@@ -246,28 +246,28 @@ abstract sealed class AbstractHOTBulkIndexLoader permits HOTBulkIndexLoader, HOT
     };
     IntArrays.parallelQuickSort(order, byKeyThenNodeKey);
 
-    // One counting pass so the entry list is allocated at its exact size rather than doubled into
+    // One counting pass so the entry list and the scratch are allocated at their exact size rather than doubled into
     // place — at index scale those copies move hundreds of megabytes of references.
     int distinct = 1;
+    int inChunk = 1;
+    int longest = 1;
     for (int i = 1; i < count; i++) {
       if (compareKeys(order[i - 1], order[i]) != 0) {
         distinct++;
+        inChunk = 0;
       }
+      inChunk++;
+      longest = Math.max(longest, inChunk);
     }
 
     final List<HOTBulkBuilder.Entry> entries = new ArrayList<>(distinct);
-    char[] runScratch = new char[64];
-    byte[] payloadScratch = new byte[NodeReferencesSerializer.chunkBufferLength(runScratch.length)];
+    final char[] runScratch = new char[longest];
+    final byte[] payloadScratch = new byte[NodeReferencesSerializer.chunkBufferLength(longest)];
     int groupStart = 0;
     while (groupStart < count) {
       int groupEnd = groupStart + 1;
       while (groupEnd < count && compareKeys(order[groupStart], order[groupEnd]) == 0) {
         groupEnd++;
-      }
-      final int entriesOfChunk = groupEnd - groupStart;
-      if (entriesOfChunk > runScratch.length) {
-        runScratch = new char[NodeReferencesSerializer.ChunkAccumulator.roomFor(entriesOfChunk)];
-        payloadScratch = new byte[NodeReferencesSerializer.chunkBufferLength(runScratch.length)];
       }
       entries.add(toEntry(order, groupStart, groupEnd, runScratch, payloadScratch));
       groupStart = groupEnd;

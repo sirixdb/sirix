@@ -3,6 +3,7 @@ package io.sirix.index.hot;
 import com.sun.management.ThreadMXBean;
 import io.sirix.index.IndexType;
 import io.sirix.index.hot.NodeReferencesSerializer.ChunkAccumulator;
+import io.sirix.index.hot.NodeReferencesSerializer.ChunkScratch;
 import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.spec.Verifies;
@@ -15,6 +16,7 @@ import net.jqwik.api.Label;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
 import net.jqwik.api.constraints.IntRange;
+import org.roaringbitmap.longlong.Roaring64Bitmap;
 
 import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
@@ -296,6 +298,7 @@ final class ChunkLookupPropertyTest {
     final ChunkAccumulator other = ChunkAccumulator.forChunkLookup();
     add(other, Arrays.copyOf(one, PackedGaps.write(new char[] {3 * 256}, 0, 1, one, 0)));
     assertTrue(damaged.intersects(other), "the first key of the third block");
+    assertTrue(other.intersects(damaged), "the first key of the third block");
     final ChunkAccumulator inSecond = ChunkAccumulator.forChunkLookup();
     add(inSecond, Arrays.copyOf(one, PackedGaps.write(new char[] {3 * 255}, 0, 1, one, 0)));
     assertThrows(IllegalArgumentException.class, () -> damaged.intersects(inSecond));
@@ -423,6 +426,170 @@ final class ChunkLookupPropertyTest {
     delta(lookup, 5, 1, false);
     assertArrayEquals(new long[] {HIGH, HIGH + 1, HIGH + 3}, Arrays.copyOf(lookup.compactKeys(), 3));
     assertTrue(lookup.isCompact());
+  }
+
+  private static byte[] bitmap(final int from, final int to) {
+    final BitSet keys = new BitSet(ORDINALS);
+    // A hole in each block makes its gaps wide, and so the bitmap is shorter.
+    for (int key = from; key < to; key++) {
+      keys.set(key, (key - from) % 100 < 80);
+    }
+    keys.set(to - 1);
+    final byte[] list = bytes(keys);
+    assertEquals(PackedGaps.BITMAP_FORMAT, list[0]);
+    return list;
+  }
+
+  private static ChunkAccumulator lookup(final byte[] payload) {
+    final ChunkAccumulator lookup = ChunkAccumulator.forChunkLookup();
+    add(lookup, payload);
+    return lookup;
+  }
+
+  private static void assertIntersects(final boolean expected, final ChunkAccumulator one, final ChunkAccumulator other) {
+    assertEquals(expected, one.intersects(other));
+    assertEquals(expected, other.intersects(one));
+  }
+
+  @Example
+  @Label("bitmaps and short lists are compared whatever part their keys are in")
+  void comparesBitmapsAndShortLists() {
+    // The first parts of the one have no key, and the first key of the other is 0.
+    assertIntersects(false, lookup(bitmap(30_000, 50_000)), lookup(bitmap(0, 20_000)));
+    assertIntersects(true, lookup(bitmap(30_000, 50_000)), lookup(bytes(new long[] {3, 30_000})));
+    assertIntersects(false, lookup(bitmap(30_000, 50_000)), lookup(new byte[] {(byte) 0xFE}));
+
+    // A common key that one of them lost, as the last key of the other and with one more behind it.
+    for (final boolean more : new boolean[] {false, true}) {
+      final ChunkAccumulator lost = lookup(bitmap(30_000, 50_000));
+      delta(lost, 5, 30_000, true);
+      delta(lost, 5, 49_999, false);
+      assertIntersects(more, lost, lookup(more
+          ? bytes(new long[] {30_000, 49_999})
+          : bytes(new long[] {30_000})));
+    }
+
+    // A short list that grew by its deltas, after the arrays were used for a long one.
+    final ChunkAccumulator grown = lookup(bitmap(0, 9_000));
+    final ChunkAccumulator high = lookup(bitmap(30_000, 50_000));
+    assertIntersects(false, grown, high);
+    for (final int size : new int[] {255, 256, 257, 511, 512, 513}) {
+      grown.reset();
+      add(grown, bytes(new long[] {0}));
+      for (int key = 1; key < size - 1; key++) {
+        delta(grown, 5, 2 * key, false);
+      }
+      delta(grown, 5, 29_999, false);
+      assertIntersects(false, grown, high);
+      assertIntersects(false, grown, lookup(bytes(everyThird(700, 30_001))));
+      assertIntersects(true, grown, lookup(bitmap(29_999, 50_000)));
+    }
+  }
+
+  @Example
+  @Label("a lookup has room for 64 deltas and looks no further")
+  void comparesWithAllDeltas() {
+    final ChunkAccumulator first = lookup(bytes(everyThird(500, 0)));
+    for (int key = 0; key < 64; key++) {
+      delta(first, 5, 3 * key, true);
+    }
+    assertIntersects(true, first, lookup(bytes(new long[] {3 * 499})));
+    assertIntersects(false, first, lookup(bytes(new long[] {3 * 63})));
+  }
+
+  private static char[] firstKeys(final int count) {
+    final char[] keys = new char[count];
+    for (int key = 0; key < count; key++) {
+      keys[key] = (char) key;
+    }
+    return keys;
+  }
+
+  @Example
+  @Label("a chunk of 64 keys is a plain posting, one without a key is a removal")
+  void theFormFollowsTheNumberOfKeys() {
+    for (final int count : new int[] {0, 1, 63, 64, 65, 300}) {
+      final byte[] payload = new byte[NodeReferencesSerializer.chunkBufferLength(count)];
+      final int length = NodeReferencesSerializer.serializeChunk(firstKeys(count), count, payload);
+      assertEquals((byte) (count == 0
+          ? 0xFE
+          : count <= 64
+              ? 0
+              : 1), payload[0]);
+      if (count <= 64) {
+        assertEquals(count == 0
+            ? 1
+            : 2 + 8 * count, length, count + " keys");
+      }
+      final Roaring64Bitmap set = new Roaring64Bitmap();
+      LongStream.range(0, count).forEach(set::addLong);
+      final NodeReferences references = new NodeReferences(set);
+      assertArrayEquals(Arrays.copyOf(payload, length), NodeReferencesSerializer.serialize(references));
+      final byte[] buffer = new byte[NodeReferencesSerializer.bufferLength(references) + 3];
+      assertEquals(length, NodeReferencesSerializer.serialize(references, buffer, 3));
+      assertArrayEquals(Arrays.copyOf(payload, length), Arrays.copyOfRange(buffer, 3, 3 + length));
+      for (int key = 0; key < 70; key++) {
+        assertEquals(key < count, NodeReferencesSerializer.chunkContains(payload, 0, length, key));
+      }
+    }
+  }
+
+  @Example
+  @Label("a payload with a key that no chunk has, or with a damaged list, is refused")
+  void refusesDamagedPayloads() {
+    final byte[] posting = bytes(new long[] {3, 70});
+    assertArrayEquals(new long[] {3, 70}, NodeReferencesSerializer.deserializeChunk(posting).toSortedArray());
+    final byte[] above = bytes(new long[] {3, ORDINALS});
+    assertThrows(IllegalArgumentException.class, () -> NodeReferencesSerializer.deserializeChunk(above));
+    final byte[] list = bytes(everyThird(100, 0));
+    NodeReferencesSerializer.requireValidChunkPayload(list, 0, list.length);
+    list[1]++;
+    assertThrows(IllegalArgumentException.class,
+        () -> NodeReferencesSerializer.requireValidChunkPayload(list, 0, list.length));
+  }
+
+  @Example
+  @Label("FMT-269: up to 64 changes leave the other blocks as they are, more pack the chunk again")
+  void changesInPlaceUpTo64Keys() {
+    final byte[] list = bytes(everyThird(300, 0));
+    for (int changes = 1; changes <= 65; changes += 63 + changes % 2) {
+      final ChunkScratch scratch = ChunkScratch.ofThread().clear();
+      for (int key = 0; key < changes; key++) {
+        scratch.change(3 * key, true);
+      }
+      final int length = scratch.apply(list, 0, list.length);
+      assertEquals(300 - changes, NodeReferencesSerializer.chunkCount(scratch.result(), 0, length));
+      // The second block begins with its old key, or the first one is full again.
+      assertEquals(3 * (changes <= 64
+          ? 128
+          : 128 + changes), scratch.result()[9] & 0xFF | (scratch.result()[10] & 0xFF) << 8, changes + " changes");
+    }
+    final ChunkScratch scratch = ChunkScratch.ofThread().clear();
+    scratch.change(70, true);
+    final byte[] one = bytes(new long[] {70});
+    assertEquals(1, scratch.apply(one, 0, one.length));
+    assertEquals((byte) 0xFE, scratch.result()[0]);
+  }
+
+  @Example
+  @Label("a union and a change of many keys allocate nothing once the arrays have their size")
+  void unitesWithoutAllocation() {
+    final ChunkScratch scratch = ChunkScratch.ofThread();
+    final byte[] posting = bytes(everyThird(64, 1));
+    final byte[] most = bytes(everyThird(8_192 - 65, 0));
+    final byte[] other = bytes(everyThird(65, 1));
+    final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+    long before = 0;
+    for (int operation = -5; operation < 100; operation++) {
+      if (operation == 0) {
+        before = threads.getCurrentThreadAllocatedBytes();
+      }
+      assertTrue(scratch.unite(most, most.length, posting, posting.length) > 0);
+      assertTrue(scratch.unite(most, most.length, other, other.length) > 0);
+      assertTrue(scratch.unite(most, most.length, most, most.length) == -1);
+    }
+    final long bytes = (threads.getCurrentThreadAllocatedBytes() - before) / 100;
+    assertTrue(bytes < 500, bytes + " bytes for three unions");
   }
 
   @Example

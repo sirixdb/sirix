@@ -5,6 +5,7 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -207,6 +208,91 @@ final class PackedGapsConformanceTest {
     final var refused = assertThrows(IllegalArgumentException.class,
         () -> PackedGaps.read(list, 0, list.length, new char[1 << 16], 0));
     assertEquals("Malformed list of packed gaps: " + message, refused.getMessage());
+  }
+
+  private static String refusalOf(final Executable executable) {
+    return assertThrows(IllegalArgumentException.class, executable).getMessage();
+  }
+
+  private static byte[] pinnedWith(final int at, final int value) {
+    final byte[] list = HEX.parseHex(PINNED);
+    list[at] = (byte) value;
+    return list;
+  }
+
+  private static int change(final byte[] list, final int shortest, final int key, final boolean removal) {
+    return PackedGaps.change(list, 0, list.length, new char[] {(char) key}, new boolean[] {removal}, 1,
+        new byte[PackedGaps.BUFFER_LENGTH], new char[PackedGaps.SCRATCH_LENGTH], shortest);
+  }
+
+  /** The blocks of {@link #PINNED} begin 12, 16 and 19 bytes behind the start of the directory; it ends at 24. */
+  @ParameterizedTest(name = "FMT-269: a change of {2} refuses byte {0} = {1}: {3}")
+  @CsvSource({"11, 17, 1001, a block of 0 gaps of at least 1 with width 0 ends behind it", "11, 12, 1001, blocks from 12 to 12",
+      "15, 25, 65534, blocks from 12 to 25", "15, 24, 65534, a block begins 0 bytes before the end",
+      "18, 17, 1, a block of 3 gaps with width 17", "11, 17, 1, the directory contradicts block 1"})
+  void aChangeRefusesADamagedList(final int at, final int value, final int key, final String message) {
+    final byte[] list = pinnedWith(at, value);
+    assertEquals("Malformed list of packed gaps: " + message, refusalOf(() -> change(list, 0, key, false)));
+  }
+
+  @Test
+  @DisplayName("FMT-269: refusals name places from the start of a list, wherever it lies")
+  void placesAreThoseOfTheList() {
+    final byte[] behind = Arrays.copyOf(HEX.parseHex(PINNED), 30);
+    assertEquals("Malformed list of packed gaps: 1 bytes behind its last block",
+        refusalOf(() -> change(behind, 0, 65_534, false)));
+    final byte[] shifted = new byte[7 + 29];
+    System.arraycopy(pinnedWith(1, 7), 0, shifted, 7, 29);
+    assertEquals("Malformed list of packed gaps: its blocks hold 7 keys up to 65535 in 29 bytes",
+        refusalOf(() -> PackedGaps.read(shifted, 7, 29, new char[256], 0)));
+    final byte[] last = pinnedWith(15, 22);
+    assertEquals("Malformed list of packed gaps: a block begins 2 bytes before the end",
+        refusalOf(() -> PackedGaps.contains(last, 0, last.length, 2_001)));
+    final byte[] first = pinnedWith(11, 8);
+    assertEquals("Malformed list of packed gaps: block 1 begins in the directory",
+        refusalOf(() -> PackedGaps.contains(first, 0, first.length, 1_001)));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a zero byte behind a least gap is refused although the next block goes on as if it were packed bits")
+  void aZeroBehindALeastGapIsRefusedWhateverFollows() {
+    // 0, 47 and 1,000, 1,005: the block of the first two would end with the zero byte.
+    assertRefused(HEX.parseHex("01" + "0300" + "ed03" + "00000800" + "e8030c00" + "0101af00" + "010005"), "47 in two bytes");
+  }
+
+  @Test
+  @DisplayName("FMT-269: a block that is packed again after its first change gets the others as well")
+  void aBlockIsPackedAgainInTheMiddleOfItsChanges() {
+    // Gaps of 2 and 3 have width 1. Without 2, the first gap is 4, and 3 is the only key that could still fit in front.
+    final char[] keys = new char[70];
+    for (int key = 1; key < keys.length; key++) {
+      keys[key] = (char) (keys[key - 1] + 2 + (key % 3 == 0
+          ? 1
+          : 0));
+    }
+    final byte[] list = stored(keys);
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    final int length = PackedGaps.change(list, 0, list.length, new char[] {2, 3}, new boolean[] {true, false}, 2, target,
+        new char[PackedGaps.SCRATCH_LENGTH], 64);
+    keys[1] = 3;
+    assertArrayEquals(keys, read(Arrays.copyOf(target, length)));
+  }
+
+  @ParameterizedTest(name = "FMT-269: a list of {0} ordinals is long until one is removed")
+  @ValueSource(ints = {1, 2})
+  void aListOfTheShortestLengthIsNoLongerOne(final int form) {
+    final char[] keys = new char[65];
+    for (int key = 0; key < keys.length; key++) {
+      keys[key] = (char) (key * (form == 1
+          ? 9
+          : 1) + (form == 1
+              ? 0
+              : key / 5 + key / 7));
+    }
+    final byte[] list = stored(keys);
+    assertEquals(form, list[0]);
+    assertEquals(-1, change(list, 64, keys[30], true));
+    assertTrue(change(list, 63, keys[30], true) > 0);
   }
 
   @Test

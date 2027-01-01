@@ -135,7 +135,8 @@ public final class PackedGaps {
   private static int bits(final byte[] list, final int start, final int length) {
     requireLastKey(list, start + length);
     int keys = 0;
-    for (int word = words(length) - 1; word >= 0; word--) {
+    final int words = words(length);
+    for (int word = 0; word != words; word++) {
       keys += Long.bitCount(bitmapWord(list, start, length, word));
     }
     return keys;
@@ -1205,7 +1206,7 @@ public final class PackedGaps {
       return low;
     }
     final int middle = list[position + 1];
-    if (middle >= 0) {
+    if ((middle & 0x80) == 0) {
       return low & 0x7F | middle << 7;
     }
     return low & 0x7F | (middle & 0x7F) << 7 | list[position + 2] << 14;
