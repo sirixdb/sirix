@@ -1987,11 +1987,11 @@ tests = ["io.sirix.query.scan.IndexFormsTest", "io.sirix.query.JsonIntegrationTe
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreatePathIndex"
-tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreateCASIndex"
-tests = ["io.sirix.query.scan.EmptyMemberNameTest"]
+tests = ["io.sirix.query.scan.EmptyMemberNameTest", "io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.create.CreateProjectionIndex"
@@ -2051,7 +2051,7 @@ tests = ["io.sirix.query.scan.StoredItemPositionTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.scan.ScanNameIndex"
-tests = ["io.sirix.query.scan.StoredItemPositionTest"]
+tests = ["io.sirix.query.scan.StoredItemPositionTest", "io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
 
 [[association]]
 class = "io.sirix.query.function.jn.index.scan.ScanCASIndex"
@@ -2335,3 +2335,19 @@ tests = ["io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.qu
 [[association]]
 class = "io.sirix.query.node.XmlNodeFactory"
 tests = ["io.sirix.query.function.xml.io.XmlDocumentTypeQueryTest", "io.sirix.query.function.xml.io.XmlQueryContentTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.create.CreatePathIndex"
+tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.create.CreateCASIndex"
+tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
+
+[[association]]
+class = "io.sirix.query.function.xml.index.create.CreateNameIndex"
+tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
+
+[[association]]
+class = "io.sirix.query.function.jn.index.create.CreateNameIndex"
+tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]

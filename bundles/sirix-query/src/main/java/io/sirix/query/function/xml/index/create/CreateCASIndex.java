@@ -58,10 +58,6 @@ public final class CreateCASIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(StaticContext sctx, QueryContext ctx, Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final XmlDBNode doc = ((XmlDBNode) args[0]);
     final XmlNodeReadOnlyTrx rtx = doc.getTrx();
     final XmlResourceSession resourceSession = rtx.getResourceSession();
@@ -75,10 +71,6 @@ public final class CreateCASIndex extends AbstractFunction {
     }
 
     final XmlIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
-
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
 
     Type type = null;
     if (args.length > 1 && args[1] != null) {

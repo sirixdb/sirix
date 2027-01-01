@@ -10,6 +10,7 @@ QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804,
 `partial` since the reader-ownership fix, QRY-805, which is `partial` since the kept-document fix,
 QRY-806, which is `partial` since that release is bounded,
 QRY-807, which is `partial` since the shell loads JSON,
+QRY-808, which is `partial` since the one-argument forms work,
 and QRY-910, which is `partial` on the
 exact scan.
 The named sirix tests now have sources in
@@ -941,6 +942,28 @@ database of the shell's location that is named after the last segment of the pat
 file, and the directory it lies in, MUST stay as they are. A document without such a segment MUST be
 refused.
 
+### QRY-808 — Every declared form of an index-creating function works
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `execute` of `CreatePathIndex`, `CreateCASIndex` and `CreateNameIndex` in [function/xml/index/create](../bundles/sirix-query/src/main/java/io/sirix/query/function/xml/index/create/CreatePathIndex.java) and [function/jn/index/create](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/create/CreatePathIndex.java); [ScanNameIndex.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/jn/index/scan/ScanNameIndex.java)
+- **Verified by:** [CreateIndexDeclaredFormsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/function/jn/index/CreateIndexDeclaredFormsTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-create-index-one-argument.md). Partial until the tests have passed in a default CI lane.
+
+`create-path-index`, `create-cas-index` and `create-name-index` exist in `xn:` and in `jn:` with the
+document as their only mandatory argument. An argument that is left out MUST mean what the empty
+sequence means in its place:
+
+- paths left out: every path;
+- names left out: every name;
+- the type of a CAS index left out: `xs:string`.
+
+The functions that scan an index keep the same meaning for their last argument: `()` for the paths or the
+names of a scan MUST select every node the index covers.
+
+So `jn:create-path-index($doc)` MUST create the same definition, number it the same way and answer the
+same scans as `jn:create-path-index($doc, ())`.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1238,6 +1261,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
 | QRY-807 | `ShellCommandLineTest` | partial |
+| QRY-808 | `CreateIndexDeclaredFormsTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

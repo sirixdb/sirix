@@ -82,9 +82,9 @@ public final class ScanNameIndex extends AbstractScanIndex {
     }
 
     final String names = FunUtil.getString(args, 2, "$names", null, null, false);
-    final NameFilter filter = (names != null)
-        ? controller.createNameFilter(Set.of(names.split(";")))
-        : null;
+    final NameFilter filter = controller.createNameFilter(names == null
+        ? Set.of()
+        : Set.of(names.split(";")));
 
     return getSequence(document,
         () -> controller.openNameIndex(document.getTrxUnpositioned().getStorageEngineReader(), indexDef, filter));
