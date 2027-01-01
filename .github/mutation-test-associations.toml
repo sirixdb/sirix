@@ -1831,3 +1831,23 @@ tests = ["io.sirix.property.XmlDocumentOrderAxesPropertyTest", "io.sirix.axis.Fo
 [[association]]
 class = "io.sirix.axis.PrecedingAxis"
 tests = ["io.sirix.property.XmlDocumentOrderAxesPropertyTest", "io.sirix.axis.FollowingAxisTest", "io.sirix.axis.PrecedingAxisTest"]
+
+[[association]]
+class = "io.sirix.query.DocumentValues"
+tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
+
+[[association]]
+class = "io.sirix.query.SirixStringSerializer"
+tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
+
+[[association]]
+class = "io.sirix.query.JsonDBSerializer"
+tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
+
+[[association]]
+class = "io.sirix.query.XmlDBSerializer"
+tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]
+
+[[association]]
+class = "io.sirix.query.json.JsonDBDocument"
+tests = ["io.sirix.query.JsonDocumentNodeOutputTest"]

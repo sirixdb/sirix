@@ -22,6 +22,7 @@ import java.util.Objects;
  */
 public final class SirixStringSerializer extends StringSerializer {
   private final PrintWriter out;
+  private final DocumentValues documents = new DocumentValues();
   private @Nullable ColumnarJsonWriter columnarWriter;
 
   public SirixStringSerializer(final PrintWriter out) {
@@ -43,9 +44,13 @@ public final class SirixStringSerializer extends StringSerializer {
       }
       return;
     }
-    if (sequence == null || (sequence instanceof Item
-        && (!(sequence instanceof ColumnarRecordSequence.RowRecord record) || !record.isBatchWritable()))) {
-      super.serialize(sequence);
+    if (sequence == null) {
+      super.serialize(null);
+      return;
+    }
+    if (sequence instanceof final Item item
+        && (!(item instanceof ColumnarRecordSequence.RowRecord record) || !record.isBatchWritable())) {
+      super.serialize(documents.of(item));
       return;
     }
     if (isFormat()) {
@@ -112,7 +117,7 @@ public final class SirixStringSerializer extends StringSerializer {
           printer.print(node);
           item = iterator.next();
         } else {
-          final OtherItems others = new OtherItems(item, iterator);
+          final OtherItems others = new OtherItems(item, iterator, documents);
           super.serialize(others);
           flushed = true; // Brackit flushes what it wrote
           item = others.node;
@@ -125,16 +130,19 @@ public final class SirixStringSerializer extends StringSerializer {
     }
   }
 
-  /** The items up to the next node, which it keeps. It can be read once. */
+  /** The items up to the next node, which it keeps, as they are printed. It can be read once. */
   private static final class OtherItems extends AbstractSequence {
 
     private final Item head;
 
     private final Iter iterator;
 
+    private final DocumentValues documents;
+
     private @Nullable Item node;
 
-    private OtherItems(final Item head, final Iter iterator) {
+    private OtherItems(final Item head, final Iter iterator, final DocumentValues documents) {
+      this.documents = documents;
       this.head = head;
       this.iterator = iterator;
     }
@@ -148,7 +156,7 @@ public final class SirixStringSerializer extends StringSerializer {
         public @Nullable Item next() {
           if (pending) {
             pending = false;
-            return head;
+            return documents.of(head);
           }
           if (node != null) {
             return null;
@@ -158,7 +166,9 @@ public final class SirixStringSerializer extends StringSerializer {
             node = item;
             return null;
           }
-          return item;
+          return item == null
+              ? null
+              : documents.of(item);
         }
 
         @Override

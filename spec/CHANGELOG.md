@@ -2,6 +2,7 @@
 
 ## 1.0.0 (unreleased)
 
+- **QRY-811** (new): a JSON document node in a query result is written as the value the document holds, by every serializer and also inside constructed values.
 - Add [QRY-810](QRY-query-execution.md#qry-810--following-and-preceding-from-an-attribute): what follows an
   attribute begins with the content of its element, and what precedes it is what precedes its element.
 - Add [JAPI-321](JAPI-java-api.md#japi-321--the-statistics-of-an-xml-path-are-about-the-values-it-has): the

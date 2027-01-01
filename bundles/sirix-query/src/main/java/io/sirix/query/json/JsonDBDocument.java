@@ -3,7 +3,9 @@ package io.sirix.query.json;
 import io.brackit.query.ErrorCode;
 import io.brackit.query.QueryException;
 import io.brackit.query.atomic.Atomic;
+import io.brackit.query.atomic.Null;
 import io.brackit.query.jdm.AbstractItem;
+import io.brackit.query.jdm.Item;
 import io.brackit.query.jdm.type.AnyJsonItemType;
 import io.brackit.query.jdm.type.ItemType;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
@@ -40,6 +42,19 @@ public final class JsonDBDocument extends AbstractItem implements JsonDBItem, St
   @Override
   public JsonDBCollection getCollection() {
     return collection;
+  }
+
+  /**
+   * The value the document holds, which is what a printed document node shows (QRY-811).
+   *
+   * @return the item of the top-level value, or {@code null} as a JSON value for a document without
+   *         one
+   */
+  public Item rootValue() {
+    rtx.moveToDocumentRoot();
+    return rtx.moveToFirstChild()
+        ? JsonItemFactory.INSTANCE.getSequence(rtx, collection)
+        : new Null();
   }
 
   @Override

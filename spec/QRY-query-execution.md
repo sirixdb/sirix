@@ -904,6 +904,25 @@ This MUST hold for every node test and predicate, for a step from several attrib
 once and in document order, for an attribute that an index function returned, with and without Dewey IDs,
 and for the XPath engine of the library.
 
+### QRY-811 — A JSON document node is printed as its value
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonDBDocument.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBDocument.java):`rootValue`; [DocumentValues.java](../bundles/sirix-query/src/main/java/io/sirix/query/DocumentValues.java); [SirixStringSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixStringSerializer.java); [JsonDBSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/JsonDBSerializer.java); [XmlDBSerializer.java](../bundles/sirix-query/src/main/java/io/sirix/query/XmlDBSerializer.java)
+- **Verified by:** [JsonDocumentNodeOutputTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/JsonDocumentNodeOutputTest.java) (every serializer, every kind of value, alone, in sequences and inside constructed values); [ShellCommandLineTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/ShellCommandLineTest.java) (the shell); [JsonDocumentNodeQueryTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/JsonDocumentNodeQueryTest.kt) (both query routes)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-json-document-node-output.md). Partial until the tests have passed in a default CI lane. The rule is about writing a result: in an expression a document node stays a node, and atomizing it is an error.
+
+A query result that holds a JSON document node, such as the one `sdb:select-item($doc, 0)` returns, MUST
+be written exactly as if the value of the document stood in its place: the object, the array or the single
+string, number, boolean or `null` the document holds, in the revision of the node. A document that holds
+nothing is written as `null`, as REST-203 says for a read.
+
+This MUST hold for every serializer of SirixDB, that is for the shell, `xn:serialize`, the CLI, MCP and
+both query routes of the server, with and without pretty printing; for a node that is the whole result, one
+item of several, or a member at any depth of an object, array or sequence that the query constructed.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1079,6 +1098,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-808 | `CreateIndexDeclaredFormsTest` | partial |
 | QRY-809 | `DocumentNodeStepsTest` | partial |
 | QRY-810 | `StepsFromAnAttributeTest`; `XPathAxisTest`; jqwik `XmlDocumentOrderAxesPropertyTest` | partial |
+| QRY-811 | `JsonDocumentNodeOutputTest`; `ShellCommandLineTest`; `JsonDocumentNodeQueryTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |
