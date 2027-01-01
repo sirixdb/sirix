@@ -152,7 +152,7 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
 
     /**
      * One evaluation of [query] with stores and a context of its own. Nothing of a failed one stays open
-     * or is saved (REST-227), so it can be repeated. [writersToTake] are taken before anything is read.
+     * or is saved (REST-230), so it can be repeated. [writersToTake] are taken before anything is read.
      */
     private fun evaluateOnce(
         manager: T?, dbCollection: W?, nodeId: Long?, revisionNumber: IntArray?, query: String,

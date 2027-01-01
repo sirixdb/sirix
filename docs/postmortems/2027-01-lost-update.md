@@ -1,7 +1,7 @@
 # Bug: a change that was reported as saved was missing from the newest revision
 
 - Fix / issue: no issue of its own; found beside
-  [REST-227](../../spec/REST-api.md#rest-227--a-query-request-that-fails-saves-nothing), closed by
+  [REST-230](../../spec/REST-api.md#rest-230--a-query-request-that-fails-saves-nothing), closed by
   [QRY-811](../../spec/QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen),
   [QRY-812](../../spec/QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed)
   and [REST-228](../../spec/REST-api.md#rest-228--a-successful-change-is-in-the-newest-revision).

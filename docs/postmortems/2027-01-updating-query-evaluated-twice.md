@@ -1,7 +1,7 @@
 # Bug: an updating query was evaluated twice
 
 - Fix / issue: no issue of its own; named as a residual by
-  [REST-227](../../spec/REST-api.md#rest-227--a-query-request-that-fails-saves-nothing), closed by
+  [REST-230](../../spec/REST-api.md#rest-230--a-query-request-that-fails-saves-nothing), closed by
   [QRY-813](../../spec/QRY-query-execution.md#qry-813--an-updating-query-is-evaluated-once) and
   [REST-229](../../spec/REST-api.md#rest-229--a-failed-request-that-has-saved-something-says-so).
 - Symptom: a function with a side effect ran twice for one updating query. An error that only the second

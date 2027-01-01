@@ -88,7 +88,7 @@ class JsonGet(location: Path, private val keycloak: OAuth2Auth, private val auth
                     routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                 }
             } catch (failure: Throwable) {
-                // REST-227: the chain closes the stores next, and the JSON store commits what it finds open.
+                // REST-230: the chain closes the stores next, and the JSON store commits what it finds open.
                 jsonDBStore.rollbackWriters(failure)
                 throw failure
             }

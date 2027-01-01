@@ -9,10 +9,12 @@ import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.access.trx.node.AbstractNodeTrxImpl;
+import io.sirix.diff.service.FMSEImport;
 import io.sirix.diff.service.JsonFMSEImport;
 import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
+import io.sirix.service.xml.shredder.XmlShredder;
 import io.sirix.spec.Verifies;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import javax.xml.stream.XMLEventReader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -239,6 +242,38 @@ final class ResourceAccessScopeWriteBoundaryTest {
       assertEquals(List.of(before), whenAsked);
       assertEquals(before, entriesOf(database));
       assertEquals(1, session.getMostRecentRevisionNumber());
+    }
+  }
+
+  @Test
+  @Verifies("REST-226")
+  void anImportOfXmlIsRefusedBeforeItStagesAnything() throws Exception {
+    final Path database = temporary.resolve("xml");
+    Databases.createXmlDatabase(new DatabaseConfiguration(database));
+    final List<List<String>> whenAsked = new ArrayList<>();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkWrite(final ResourceSession<?, ?> session) {
+        whenAsked.add(entriesOf(database));
+        throw new Refusal("no right on the target");
+      }
+    };
+    final XMLEventReader document = XmlShredder.createStringReader("<b/>");
+    try (final var db = Databases.openXmlDatabase(database)) {
+      assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+      try (final XmlResourceSession session = db.beginResourceSession(RESOURCE)) {
+        try (final var writer = session.beginNodeTrx()) {
+          writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<a/>"));
+        }
+        final List<String> before = entriesOf(database);
+        assertThrows(Refusal.class,
+            () -> bound(policy, () -> new FMSEImport().importNewVersion(session, document, null)));
+        assertEquals(List.of(before), whenAsked);
+        assertEquals(before, entriesOf(database));
+        assertEquals(1, session.getMostRecentRevisionNumber());
+      }
+    } finally {
+      document.close();
     }
   }
 

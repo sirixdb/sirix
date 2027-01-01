@@ -25,7 +25,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * REST-227 against a model: random requests change two resources, some with a writer a function opened
+ * REST-230 against a model: random requests change two resources, some with a writer a function opened
  * before, and some of them fail. The model is two lists: a request that succeeds appends its values, one
  * that fails appends nothing, and after every request both resources hold exactly their list.
  */
@@ -38,7 +38,7 @@ class FailedQueryRequestProperty {
     data class Request(val opened: Set<Int>, val changed: List<Int>, val end: End, val evaluated: Boolean, val get: Boolean)
 
     @Property(tries = 40)
-    @Verifies("REST-227")
+    @Verifies("REST-230")
     fun everyRequestIsSavedWholeOrNotAtAll(@ForAll("requests") @Size(min = 1, max = 8) requests: List<Request>) = runBlocking {
         val (client, port) = server.endpoint()
         val name = "r${resources++}"

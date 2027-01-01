@@ -141,7 +141,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                     if (startResultSeqIndex == null) {
                         PermissionCheckingQuery(
                             sirixCompileChain, query, keycloak, routingContext.get("user")!!, authz
-                        ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, true))
+                        ).prettyPrint().serialize(queryCtx, XmlDBSerializer(printStream, true, prettyPrints(routingContext)))
                     } else {
                         val more = QuerySerializer.serializePaginated(
                             sirixCompileChain,
@@ -152,12 +152,12 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
                             keycloak,
                             authz,
                             routingContext.get("user")!!,
-                            XmlDBSerializer(printStream, true, true),
+                            XmlDBSerializer(printStream, true, prettyPrints(routingContext)),
                         ) { serializer, startItem -> serializer.serialize(startItem) }
                         routingContext.response().putHeader(QuerySnapshot.MORE_HEADER, more.toString())
                     }
                 } catch (failure: Throwable) {
-                    // REST-227: the chain closes the stores next, and the JSON store commits what it finds open.
+                    // REST-230: the chain closes the stores next, and the JSON store commits what it finds open.
                     jsonDBStore.rollbackWriters(failure)
                     throw failure
                 }
@@ -180,7 +180,7 @@ class XmlGet(private val location: Path, private val keycloak: OAuth2Auth, priva
         ctx.queryParam("withMetaData").firstOrNull()?.let { mode ->
             if (mode != "false" && mode != "nodeKey" && mode != "nodeKeyAndChildCount") serializerBuilder.emitMetaData()
         }
-        val serializer = serializerBuilder.emitIDs().emitRESTful().emitRESTSequence().prettyPrint().build()
+        val serializer = serializerBuilder.buildAnswer(ctx)
         return XmlSerializeHelper().serializeXml(serializer, out, ctx, manager, revisions)
     }
 

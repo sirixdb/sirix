@@ -3,6 +3,7 @@ package io.sirix.rest
 import io.brackit.query.QueryException
 import io.netty.handler.codec.http.HttpResponseStatus
 import io.sirix.exception.CommitOutcomeUnknownException
+import io.sirix.exception.SecondRootElementException
 import io.sirix.exception.SirixRevisionPrunedException
 import io.sirix.rest.crud.PreconditionFailureException
 import io.sirix.rest.crud.revisionConflictIn
@@ -136,6 +137,10 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     // REST-211: a refused conditional write, 412 or 428, never reported as 400.
     val preconditionFailure =
         generateSequence(failure) { it.cause }.filterIsInstance<PreconditionFailureException>().firstOrNull()
+    // JAPI-304: the content of the request would be a second root element. Other illegal states are
+    // faults of the server and stay a 500.
+    val secondRootElement =
+        generateSequence(failure) { it.cause }.filterIsInstance<SecondRootElementException>().firstOrNull()
     // REST-209: the revision exists and its content is gone for good, whichever read selected it. The
     // history loads its revisions on other threads, whose failure arrives wrapped.
     val pruned = generateSequence(failure) { it.cause }.filterIsInstance<SirixRevisionPrunedException>().firstOrNull()
@@ -143,6 +148,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         statusCode > 0 && statusCode != HttpResponseStatus.INTERNAL_SERVER_ERROR.code() -> statusCode
         preconditionFailure != null -> preconditionFailure.statusCode
         httpFailure != null -> httpFailure.statusCode
+        secondRootElement != null -> HttpResponseStatus.BAD_REQUEST.code()
         // A query evaluation/type error (err:XPTY..., err:XQDY..., FO...) is a CLIENT
         // error: the query came from the request. Masking it as a generic 500 hid the
         // actionable message (e.g. "array() expected" for an object-rooted resource).
@@ -160,6 +166,7 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
     val safeMessage = when {
         preconditionFailure != null -> preconditionFailure.message ?: "Precondition failed"
         httpFailure != null -> httpFailure.payload ?: HttpResponseStatus.valueOf(resolvedStatus).reasonPhrase()
+        secondRootElement != null -> secondRootElement.message ?: "Bad request"
         failure is QueryException -> failure.message ?: "Query error"
         failure is IllegalArgumentException -> failure.message ?: "Bad request"
         pruned != null -> pruned.message

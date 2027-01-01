@@ -28,10 +28,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * REST-227 at the store: its owner can give up what the queries left open, and a store that is only
+ * REST-230 at the store: its owner can give up what the queries left open, and a store that is only
  * closed keeps committing it. What counts is what the files hold after the stores are closed.
  */
-@Verifies("REST-227")
+@Verifies("REST-230")
 final class StoreWriterRollbackTest {
   private static final String CHANGE = "replace json value of jn:doc('j','r')[0] with 9";
   private static final String INDEX = "jn:create-name-index(jn:doc('j','r'), 'a')";

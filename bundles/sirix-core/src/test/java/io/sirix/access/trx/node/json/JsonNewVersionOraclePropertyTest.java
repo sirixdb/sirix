@@ -297,6 +297,18 @@ class JsonNewVersionOraclePropertyTest {
     });
   }
 
+  /** The root value of the first version moves into an array, where a later version removes it. */
+  @Example
+  @Verifies("JAPI-313")
+  void aRootValueThatMovesAndGoesLeavesNoIndexEntry() throws IOException {
+    everyIndexHoldsWhatAScanOfItsRevisionFinds(
+        List.of("1", "[1,1e2]", "{\"insert\":[1,1e2]}", "[1,1,1,1e2]", "[1,1,1,1e2]", "{\"x y\":\"\"}"),
+        VersioningType.SLIDING_SNAPSHOT, HashType.ROLLING);
+    everyIndexHoldsWhatAScanOfItsRevisionFinds(
+        List.of("\"paid\"", "1e2", "1e2", "[1e2]", "{\"insert\":[1e2]}", "[1e2,1,1]", "[1e2,1,1]", "{\"x y\":\"\"}"),
+        VersioningType.SLIDING_SNAPSHOT, HashType.ROLLING);
+  }
+
   private interface Work {
     void on(Database<JsonResourceSession> database) throws IOException;
   }

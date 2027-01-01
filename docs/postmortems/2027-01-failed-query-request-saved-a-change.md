@@ -2,7 +2,7 @@
 
 - Fix / issue: no issue of its own; named as a residual by
   [REST-226](../../spec/REST-api.md#rest-226--a-querys-rights-are-decided-where-the-engine-writes), closed by
-  [REST-227](../../spec/REST-api.md#rest-227--a-query-request-that-fails-saves-nothing).
+  [REST-230](../../spec/REST-api.md#rest-230--a-query-request-that-fails-saves-nothing).
 - Symptom: a query request was answered with an error, and a resource it had changed before the error had
   a new revision with that change. The caller gained no right by it: the saved change was one the caller
   was allowed to make.
@@ -20,7 +20,7 @@
   failure to roll back cannot lead to a commit either. The close itself is unchanged.
 - XML: `BasicXmlDBStore.close` closes its databases, and that discards open writers. The same requests over
   XML resources saved nothing before the fix; the tests now hold that.
-- Not fixed, recorded in REST-227: what a function committed by itself stays, and a request over several
+- Not fixed, recorded in REST-230: what a function committed by itself stays, and a request over several
   resources commits them one after the other. The third residual, the second evaluation of an updating
   query, has [a write-up of its own](2027-01-updating-query-evaluated-twice.md).
 - Found beside it, not part of this fix: two query requests that change one resource at the same time and

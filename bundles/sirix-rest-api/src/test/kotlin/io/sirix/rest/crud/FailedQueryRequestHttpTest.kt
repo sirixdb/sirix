@@ -44,7 +44,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 /**
- * REST-227 over live requests: a query request that ends with an error saves nothing it has not
+ * REST-230 over live requests: a query request that ends with an error saves nothing it has not
  * committed itself, whoever opened the writer and wherever the request fails.
  *
  * The oracle is what a later reader of the files sees of every resource: its revisions, its content and
@@ -52,7 +52,7 @@ import java.util.concurrent.TimeUnit
  */
 @Tag("offline")
 @Isolated
-@Verifies("REST-227")
+@Verifies("REST-230")
 class FailedQueryRequestHttpTest {
 
     @TempDir
@@ -206,7 +206,7 @@ class FailedQueryRequestHttpTest {
         )
     }
 
-    /** XML writers were discarded before REST-227 too: this is the same rule, not a second repair. */
+    /** XML writers were discarded before REST-230 too: this is the same rule, not a second repair. */
     @Test
     fun aWriterOfAnXmlResource() = live {
         val conflict = CONFLICT_Y.joinToString()

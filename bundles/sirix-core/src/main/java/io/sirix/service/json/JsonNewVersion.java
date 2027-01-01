@@ -34,8 +34,8 @@ public final class JsonNewVersion {
    *
    * <p>
    * A field that keeps its name and its JSON type keeps its node, so its history goes on. Array
-   * elements are matched by similarity. A document without changes is committed too; its difference
-   * is empty.
+   * elements are matched by what they contain. A document without changes is committed too; its
+   * difference is empty.
    *
    * @param session a session on the resource; it stays open, and it must have no open write
    *        transaction
@@ -43,6 +43,8 @@ public final class JsonNewVersion {
    * @return the difference as JSON text, in the format of {@link BasicJsonDiff}
    * @throws SirixUsageException if {@code document} is not exactly one JSON value, or nested more
    *         than 255 levels deep; nothing is stored
+   * @throws SirixIOException if the document cannot be staged, and nothing is stored; or if the
+   *         revision is stored and the difference cannot be read, and the message names the revision
    * @throws CommitOutcomeUnknownException if the commit may or may not have become durable; every
    *         later write to the resource is refused until the database is reopened. Do not repeat the
    *         call before {@link JsonResourceSession#resolveCommitOutcome} has answered
@@ -61,6 +63,14 @@ public final class JsonNewVersion {
       throw new SirixIOException(failure);
     }
     final String database = session.getResourceConfig().getResource().getParent().getParent().getFileName().toString();
-    return new BasicJsonDiff(database).generateDiff(session, revision - 1, revision);
+    try {
+      return new BasicJsonDiff(database).generateDiff(session, revision - 1, revision);
+    } catch (final RuntimeException failure) {
+      // The caller has to learn that the document is stored: a second call would store it again.
+      throw new SirixIOException(
+          "The document is stored as revision " + revision + " of resource '" + session.getResourceConfig().getName()
+              + "', but its difference to revision " + (revision - 1) + " could not be read. Do not store it again.",
+          failure);
+    }
   }
 }
