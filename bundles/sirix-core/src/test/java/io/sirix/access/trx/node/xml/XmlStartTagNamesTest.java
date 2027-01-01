@@ -31,8 +31,8 @@ import org.junit.jupiter.api.io.TempDir;
  */
 final class XmlStartTagNamesTest {
   private static final String[] ELEMENTS = {"a", "p:a"};
-  private static final String[] DECLARATIONS =
-      {"", "xmlns:p='u'", "xmlns:p='w'", "xmlns:q='v'", "xmlns='z'", "xmlns=''", "xmlns:p='u' xmlns:q='w'", "xmlns:s='u'"};
+  private static final String[] DECLARATIONS = {"", "xmlns:p='u'", "xmlns:p='w'", "xmlns:q='v'", "xmlns='z'",
+      "xmlns=''", "xmlns:p='u' xmlns:q='w'", "xmlns:s='u'"};
   private static final String[] ATTRIBUTES = {"", "a='1'", "b='1'", "p:b='1'", "b='1' c='2'", "p:b='1' b='2'",
       "p:b='1' q:b='2'", "b='1' q:c='2'", "p:b='1' p:c='2'"};
   private static final QNm[] NAMES =
