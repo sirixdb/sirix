@@ -2555,10 +2555,18 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
     return byteHandlerInputLength;
   }
 
-  /** Drop both wire-cache representations and their associated profiling metadata. */
+  /**
+   * Drop both wire-cache representations and their associated profiling metadata. Every slot that is
+   * copied into a page comes here, and nearly always there is nothing to drop: a volatile write costs
+   * a memory fence, a read does not.
+   */
   private void clearSerializedCache() {
-    compressedSegment = null;
-    bytes = null;
+    if (compressedSegment != null) {
+      compressedSegment = null;
+    }
+    if (bytes != null) {
+      bytes = null;
+    }
     byteHandlerInputLength = UNKNOWN_BYTE_HANDLER_INPUT_LENGTH;
   }
 
@@ -3545,24 +3553,40 @@ public final class KeyValueLeafPage implements KeyValuePage<DataRecord>, io.siri
 
   /**
    * Which of 64 neighbouring slots have their record in {@link #getSlottedPage()}. A reader of many
-   * records takes this once for all of them, and can then read them there.
+   * records takes this once for all of them, and can then read them there, each one after
+   * {@link #expandRecord} if {@link #hasCompressedRecords}.
    *
    * @param word the slots from {@code 64 * word} on, 0-15
    * @return a bit for each slot, the lowest one for the first slot
    */
   public long getInlineRecords(final int word) {
     final MemorySegment page = slottedPage;
-    if (page == null) {
-      return 0L;
-    }
-    final long records = PageLayout.getBitmapWord(page, word);
+    return page == null
+        ? 0L
+        : PageLayout.getBitmapWord(page, word);
+  }
+
+  /** Whether this page holds no record as an object, which would be newer than its bytes. */
+  public boolean hasNoRecordObjects() {
+    return records == null;
+  }
+
+  /** Whether records of this page may still have to be expanded before they can be read. */
+  public boolean hasCompressedRecords() {
+    final LazyChunkedBody lazy = lazyChunkedBody;
+    return lazy != null && !lazy.isAllMaterialized();
+  }
+
+  /**
+   * Expand the record of a slot, and the ones that are stored with it, unless that was done already.
+   *
+   * @param slotNumber the slot index (0-1023)
+   */
+  public void expandRecord(final int slotNumber) {
     final LazyChunkedBody lazy = lazyChunkedBody;
     if (lazy != null) {
-      for (long left = records; left != 0; left &= left - 1) {
-        lazy.ensureChunkFor(this, (word << 6) + Long.numberOfTrailingZeros(left));
-      }
+      lazy.ensureChunkFor(this, slotNumber);
     }
-    return records;
   }
 
   /**

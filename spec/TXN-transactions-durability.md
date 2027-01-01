@@ -2190,8 +2190,9 @@ in every revision in which an object has the name twice. Every write of a JSON n
    - a member of the same class was the last one taken out of the object, as in a replacement;
    - the caller has looked the name up in the revision that the transaction continues.
 5. **The bound of the walk.** Otherwise it reads the names of the members, and only on pages that the same change has
-   read. If a member lies on another page, it MUST set the flag without reading it. After one walk the members of this
-   object are known until the commit, so n inserts into one object read its members once.
+   read. If a member lies on another page, it MUST set the flag without reading it. The first walk looks for the one name,
+   a second one keeps the classes of all members. After that they are known until the commit, so n inserts into one object
+   read its members twice at most.
 6. **Work.** No write reads a page for the flag. The memory for clauses 4 and 5 is bounded by the number of path classes,
    and is not by the number of members.
 
@@ -2199,7 +2200,7 @@ in every revision in which an object has the name twice. Every write of a JSON n
 removals, commits, rollbacks and reverts, over names from a small alphabet and for every versioning type: in each revision, also
 after the store was opened again and while older readers are open, a walk over all objects finds a name twice only in classes
 with the flag. Histories without a repeated name whose objects fit into a page have no flag at all. Count the members read:
-none for the cases of clause 4, each member once for 10,000 inserts one after the other into one object.
+none for the cases of clause 4, each member twice at most for 10,000 inserts one after the other into one object.
 
 ### TXN-921 — A value is stored exactly, or the call fails
 

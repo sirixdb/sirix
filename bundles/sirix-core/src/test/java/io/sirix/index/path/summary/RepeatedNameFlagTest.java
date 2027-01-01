@@ -210,7 +210,7 @@ final class RepeatedNameFlagTest {
           .append("\"}");
     }
     try (final JsonNodeTrx wtx = stored(json.append(']').toString())) {
-      final long before = RepeatedNames.checkedReads();
+      final long before = RepeatedNames.readsInLongWay();
       for (int i = 0; i < objects; i++) {
         moveToElement(wtx, i + 1);
         wtx.insertObjectRecordAsLastChild("absent", new NumberValue(1));
@@ -223,7 +223,7 @@ final class RepeatedNameFlagTest {
         expected.add("/[]/p" + i);
       }
       assertEquals(expected, flags(wtx));
-      assertTrue(RepeatedNames.checkedReads() > before, "fixture: a member at the end of a page");
+      assertTrue(RepeatedNames.readsInLongWay() > before, "fixture: a member at the end of a page");
     }
   }
 

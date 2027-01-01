@@ -335,9 +335,9 @@ public final class EngineWorkCounters {
   public static final WorkCounter REPEATED_NAME_MEMBER_READS = WorkCounter.alwaysOn("json.repeatedNameMemberReads",
       "one member of an object read to look for a repeated name", RepeatedNames::membersRead);
 
-  /** Those of them that were not read with four unchecked reads. */
-  public static final WorkCounter REPEATED_NAME_CHECKED_READS = WorkCounter.alwaysOn("json.repeatedNameCheckedReads",
-      "one of these members read by the methods of its page or as an object", RepeatedNames::checkedReads);
+  /** Those of them that the short loop for members of one kind left to the long way. */
+  public static final WorkCounter REPEATED_NAME_LONG_READS = WorkCounter.alwaysOn("json.repeatedNameLongReads",
+      "one of these members that was not read by the short loop", RepeatedNames::readsInLongWay);
 
   public static final List<WorkCounter> HOT_POSTINGS = List.of(POSTING_DELTA_WRITES, POSTING_DELTA_FOLDS);
 
