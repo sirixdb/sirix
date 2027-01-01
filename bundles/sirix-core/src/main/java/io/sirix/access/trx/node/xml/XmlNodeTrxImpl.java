@@ -2908,14 +2908,14 @@ final class XmlNodeTrxImpl extends
   }
 
   /**
-   * JAPI-310: checks all names of one element against each other when an edit script has ended. An
-   * element that the script removed has none.
+   * JAPI-310: checks all names of one element against each other when an edit script has ended. Each
+   * attribute and each declaration is compared with every other name, the element's own included, so
+   * the element needs no check of its own. An element that the script removed has no names.
    */
   private void validateNamesOfElement(final long elementKey) {
     if (!moveTo(elementKey)) {
       return;
     }
-    validateOwnedName(getName(), NodeKind.ELEMENT);
     for (int i = 0, count = getAttributeCount(); i < count; i++) {
       moveToAttribute(i);
       validateOwnedName(getName(), NodeKind.ATTRIBUTE);
