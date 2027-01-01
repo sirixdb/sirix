@@ -6,6 +6,7 @@ import io.sirix.utils.Utf8;
 import io.sirix.query.function.jn.JNFun;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongArrays;
+import it.unimi.dsi.fastutil.objects.ObjectArrays;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -179,8 +180,9 @@ public final class IndexExpr implements Expr {
     final int position = endsWithName
         ? THE_NODE
         : steps.position(last);
-    // The elements of an array have no names: several of them have one parent.
-    final boolean areMembers = endsWithName || (last > 0 && steps.isName(last - 1));
+    // The elements of an array have no names: several of them have one parent. Elements are not the
+    // first step, because a lookup has a step with a name behind or before them.
+    final boolean areMembers = endsWithName || steps.isName(last - 1);
     final Item[] items = itemsOf(nodes(controller, actual, rtx, steps, arrayLengths), areMembers, position, rtx,
         collection, arrayLengths);
     if (items != null) {
@@ -524,9 +526,7 @@ public final class IndexExpr implements Expr {
       if (order != null) {
         order.add(rtx.getDeweyID());
       }
-      if (size == items.length) {
-        items = Arrays.copyOf(items, size + (size >> 1) + 1);
-      }
+      items = ObjectArrays.grow(items, size + 1);
       items[size++] = JsonItemFactory.INSTANCE.getSequence(rtx, itemTrx, collection);
     }
 

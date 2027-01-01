@@ -45,7 +45,10 @@ public final class StorageEpochTestSupport {
     ((NodeStorageEngineWriter) trx.getStorageEngineWriter()).getLog().parkHOTLeaves();
   }
 
-  /** Write out the changed pages of the document as a flush does that leaves the index leaves in memory. */
+  /**
+   * Write out the changed pages of the document as a flush does that leaves the index leaves in
+   * memory.
+   */
   public static void flush(final NodeTrx trx) {
     final NodeStorageEngineWriter writer = (NodeStorageEngineWriter) trx.getStorageEngineWriter();
     writer.asyncFlushStorageEpoch();

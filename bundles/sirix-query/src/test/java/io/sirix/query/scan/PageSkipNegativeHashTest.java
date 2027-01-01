@@ -132,10 +132,8 @@ public final class PageSkipNegativeHashTest {
   /** What the scans of the newest revision have found for one name. */
   private static int[] pagesOf(final PageSkipRegistry.Handle handle, final int nameKey,
       final JsonResourceSession session) {
-    try (final var rtx = session.beginNodeReadOnlyTrx()) {
-      return handle.pagesOf(nameKey, rtx.getRevisionNumber(),
-          rtx.getStorageEngineReader().getActualRevisionRootPage().getRevisionTimestampMicros());
-    }
+    return handle.pagesOf(nameKey, session.getMostRecentRevisionNumber(),
+        session.getResourceConfig().getIncarnationId());
   }
 
   private String run(final String query, final boolean vectorized) throws Exception {

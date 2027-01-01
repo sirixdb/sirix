@@ -142,4 +142,17 @@ final class StoredItemPositionTest {
     assertEquals("true", answer("empty(sdb:path(E))"));
     assertEquals("/a/[0]/b", answer("sdb:path(E.a[0].b)"));
   }
+
+  @Test
+  @Verifies("QRY-930")
+  @DisplayName("the later revisions of an array are its own, whichever item was asked before")
+  void theFutureOfAnArray() throws Exception {
+    fixture.store("e.jn", "[[1],[2]]");
+    QryRows.update(fixture, "append json 3 into jn:doc('" + DATABASE + "','e.jn')[0]");
+    final String first = "jn:doc('" + DATABASE + "','e.jn',1)";
+    assertEquals("[1,3]", answer("let $d := " + first + " let $a := $d[0] let $b := $d[1] return jn:future($a)"));
+    // The rows are compared sorted.
+    assertEquals("[1,3] [1]",
+        answer("let $d := " + first + " let $a := $d[0] let $b := $d[1] return jn:future($a, true())"));
+  }
 }

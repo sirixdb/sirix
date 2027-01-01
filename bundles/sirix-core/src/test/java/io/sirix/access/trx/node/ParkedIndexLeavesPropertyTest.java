@@ -49,7 +49,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * TXN-710: the same random history in two stores. Both flush at the same random moments; one of
  * them writes its changed index leaves out too, the other one never does. Both read the same at
- * every step, and store the same. What the indexes of the first one must give is computed from its nodes.
+ * every step, and store the same. What the indexes of the first one must give is computed from its
+ * nodes.
  */
 final class ParkedIndexLeavesPropertyTest {
 
@@ -305,7 +306,9 @@ final class ParkedIndexLeavesPropertyTest {
       }
     }
 
-    /** Up to the last byte that is not zero: the file itself grows ahead of what is written, in steps. */
+    /**
+     * Up to the last byte that is not zero: the file itself grows ahead of what is written, in steps.
+     */
     long bytes() throws IOException {
       final Path data;
       try (final var files = Files.walk(path)) {

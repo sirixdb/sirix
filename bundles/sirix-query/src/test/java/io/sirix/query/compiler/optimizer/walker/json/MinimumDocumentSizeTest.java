@@ -13,7 +13,9 @@ import io.brackit.query.jdm.Type;
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
+import io.sirix.api.json.JsonResourceSession;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexDefs;
 import io.sirix.index.path.JsonPathText;
@@ -22,6 +24,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -51,7 +54,7 @@ final class MinimumDocumentSizeTest {
     create(IndexDefs.createPathIdxDef(Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
     try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
       final AST query = new AST(XQ.SequenceExpr);
-      query.addChild(membersOfAllElements());
+      query.addChild(membersOfAllElements("r"));
       new JsonPathStep(store, minimum).walk(query);
       assertEquals(index
           ? XQExt.IndexExpr
@@ -66,7 +69,7 @@ final class MinimumDocumentSizeTest {
     create(IndexDefs.createCASIdxDef(false, Type.INR, Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
     try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
       final AST query = new AST(XQ.SequenceExpr);
-      query.addChild(elementsWithAnEqualMember());
+      query.addChild(elementsWithAnEqualMember("r"));
       new JsonCASSourceStep(store, minimum).walk(query);
       assertEquals(index
           ? XQExt.IndexExpr
@@ -74,23 +77,60 @@ final class MinimumDocumentSizeTest {
     }
   }
 
-  /** Three records and one index. */
+  @Test
+  @DisplayName("a small document is scanned, and the larger one that gives its revision is looked up")
+  void aPathInsideOfAScanKeepsItsIndex() {
+    create(IndexDefs.createPathIdxDef(Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final AST query = new AST(XQ.SequenceExpr);
+      final AST path = membersOfAllElements("small");
+      query.addChild(path);
+      path.getChild(0).getChild(0).addChild(membersOfAllElements("r"));
+      new JsonPathStep(store, 7).walk(query);
+      final AST scan = query.getChild(0);
+      assertEquals(XQ.DerefExpr, scan.getType());
+      assertEquals(XQExt.IndexExpr, scan.getChild(0).getChild(0).getChild(2).getType());
+    }
+  }
+
+  @Test
+  @DisplayName("so is an equality over its elements")
+  void anEqualityInsideOfAScanKeepsItsIndex() {
+    create(IndexDefs.createCASIdxDef(false, Type.INR, Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final AST query = new AST(XQ.SequenceExpr);
+      final AST filter = elementsWithAnEqualMember("small");
+      query.addChild(filter);
+      filter.getChild(0).getChild(0).addChild(elementsWithAnEqualMember("r"));
+      new JsonCASSourceStep(store, 7).walk(query);
+      final AST scan = query.getChild(0).getChild(0);
+      assertEquals(XQ.ArrayAccess, scan.getType());
+      assertEquals(XQExt.IndexExpr, scan.getChild(0).getChild(2).getChild(0).getType());
+    }
+  }
+
+  /** Three records in {@code r} and one in {@code small}, and the same index for both. */
   private void create(final IndexDef definition) {
     final Path path = directory.resolve("d");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
     try (final var database = Databases.openJsonDatabase(path)) {
-      database.createResource(ResourceConfiguration.newBuilder("r").build());
-      try (final var session = database.beginResourceSession("r"); final var wtx = session.beginNodeTrx()) {
-        wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":1},{\"a\":2},{\"a\":1}]"),
-            JsonNodeTrx.Commit.NO);
-        session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(Set.of(definition), wtx);
-        wtx.commit();
-      }
+      create(database, "r", "[{\"a\":1},{\"a\":2},{\"a\":1}]", definition);
+      create(database, "small", "[{\"a\":1}]", definition);
     }
   }
 
-  /** {@code jn:doc('d','r')[][?$$.a eq 1]} */
-  private static AST elementsWithAnEqualMember() {
+  private static void create(final Database<JsonResourceSession> database, final String resource, final String document,
+      final IndexDef definition) {
+    database.createResource(ResourceConfiguration.newBuilder(resource).build());
+    try (final var session = database.beginResourceSession(resource); final var wtx = session.beginNodeTrx()) {
+      wtx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(document), JsonNodeTrx.Commit.NO);
+      session.getWtxIndexController(wtx.getRevisionNumber()).createIndexes(Set.of(definition), wtx);
+      wtx.commit();
+    }
+  }
+
+  /** {@code jn:doc('d',resource)[][?$$.a eq 1]} */
+  private static AST elementsWithAnEqualMember(final String resource) {
     final AST member = new AST(XQ.DerefExpr);
     member.addChild(new AST(XQ.ContextItemExpr));
     member.addChild(new AST(XQ.QNm, new QNm("a")));
@@ -101,24 +141,24 @@ final class MinimumDocumentSizeTest {
     final AST predicate = new AST(XQ.Predicate);
     predicate.addChild(comparison);
     final AST filter = new AST(XQ.FilterExpr);
-    filter.addChild(allElements());
+    filter.addChild(allElements(resource));
     filter.addChild(predicate);
     return filter;
   }
 
-  /** {@code jn:doc('d','r')[].a} */
-  private static AST membersOfAllElements() {
+  /** {@code jn:doc('d',resource)[].a} */
+  private static AST membersOfAllElements(final String resource) {
     final AST members = new AST(XQ.DerefExpr);
-    members.addChild(allElements());
+    members.addChild(allElements(resource));
     members.addChild(new AST(XQ.Str, new Str("a")));
     return members;
   }
 
-  /** {@code jn:doc('d','r')[]} */
-  private static AST allElements() {
+  /** {@code jn:doc('d',resource)[]} */
+  private static AST allElements(final String resource) {
     final AST document = new AST(XQ.FunctionCall, new QNm(JSONFun.JSON_NSURI, JSONFun.JSON_PREFIX, "doc"));
     document.addChild(new AST(XQ.Str, new Str("d")));
-    document.addChild(new AST(XQ.Str, new Str("r")));
+    document.addChild(new AST(XQ.Str, new Str(resource)));
     final AST elements = new AST(XQ.ArrayAccess);
     elements.addChild(document);
     elements.addChild(new AST(XQ.SequenceExpr));

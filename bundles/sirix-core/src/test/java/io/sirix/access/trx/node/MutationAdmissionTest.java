@@ -203,8 +203,7 @@ final class MutationAdmissionTest {
           go(r, 0, 3);
           assertTrue(r.moveToAttribute(0));
           return w.replaceNode(r);
-        }), xml("replace attribute", attribute,
-            (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(name, "v")));
+        }), xml("replace attribute", attribute, (w, r) -> ((InternalXmlNodeTrx) w).replaceAttribute(name, "v")));
   }
 
   static Stream<JsonCall> jsonCalls() {
