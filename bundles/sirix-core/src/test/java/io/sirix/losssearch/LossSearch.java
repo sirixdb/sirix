@@ -345,7 +345,9 @@ public final class LossSearch {
     checker.everything();
     return "revisions=" + checker.comparedRevisions + " records=" + checker.comparedRecords + " indexes="
         + checker.comparedIndexes + " diffs=" + checker.comparedDiffs + " recorded=" + checker.comparedRecordedDiffs + " recordedRefused="
-        + checker.refusedRecords + " travels=" + checker.comparedTravels + " projections=" + checker.servedProjections
+        + checker.refusedRecords + " travels=" + checker.comparedTravels + " columnsStored="
+        + checker.columns.stored + " columns=" + checker.columns.built + " columnValues=" + checker.columns.values
+        + " projections=" + checker.servedProjections
         + " stale=" + checker.staleProjections;
   }
 

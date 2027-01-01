@@ -139,6 +139,8 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   long comparedIndexes;
   long comparedDiffs;
   long comparedTravels;
+  /** The values that pages hold as columns too. */
+  final Columns columns = new Columns();
   long comparedRecordedDiffs;
   long refusedRecords;
 
@@ -205,6 +207,11 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     if (head > 0) {
       nodeHistories();
       travels();
+      for (int i = 0; json && i < 10; i++) {
+        columns.check((JsonResourceSession) session, i == 0
+            ? head
+            : 1 + random.nextInt(head));
+      }
       for (int i = 0; json && i < 6 && head > 1; i++) {
         final int one = 1 + random.nextInt(head);
         diff(one, i < 3
