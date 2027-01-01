@@ -64,7 +64,7 @@ final class JsonImportTextsTest {
 
   static Stream<String> refused() {
     return Stream.of("[{\"a\":}]", "[1][2]", "[1]x", "[1,]", "[1,,2]", "[1 2]", "[01]", "[1.]", "[TRUE]", "['a']",
-        "[1] // end", "{\"a\":1}{\"b\":2}", "{\"a\":1,}", "1", " ");
+        "[1] // end", "{\"a\":1}{\"b\":2}", "{\"a\":1,}", "1 2", "TRUE", "01", " ");
   }
 
   @ParameterizedTest
@@ -80,7 +80,8 @@ final class JsonImportTextsTest {
   }
 
   static Stream<String> taken() {
-    return Stream.of("[1,2] \n", " {\"a\" : [ {} , -0.5e1 ] }", "[\"\u00e9\",true,null]");
+    return Stream.of("[1,2] \n", " {\"a\" : [ {} , -0.5e1 ] }", "[\"\u00e9\",true,null]", " -2.50 ", "\"\u00e9\"",
+        "true", "null");
   }
 
   @ParameterizedTest

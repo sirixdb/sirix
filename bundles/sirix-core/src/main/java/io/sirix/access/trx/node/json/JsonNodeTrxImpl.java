@@ -407,10 +407,12 @@ final class JsonNodeTrxImpl extends
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
       final var peekedJsonToken = JsonText.strict(reader).peek();
-      if (peekedJsonToken != JsonToken.BEGIN_OBJECT && peekedJsonToken != JsonToken.BEGIN_ARRAY) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
-      }
-      return new InputShape(peekedJsonToken == JsonToken.BEGIN_OBJECT, peekedJsonToken == JsonToken.BEGIN_ARRAY);
+      return switch (peekedJsonToken) {
+        case BEGIN_OBJECT -> new InputShape(true, false);
+        case BEGIN_ARRAY -> new InputShape(false, true);
+        case STRING, NUMBER, BOOLEAN, NULL -> shapeOfSingleValue(insertionPosition, doSkipRootJsonToken);
+        default -> throw noValueToInsert();
+      };
     }, (skipToken, position) -> {
       final var shredderBuilder = new JsonShredder.Builder(this, reader, position);
       if (skipToken == SkipRootToken.YES) {
@@ -484,13 +486,14 @@ final class JsonNodeTrxImpl extends
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootJsonToken, () -> {
       final com.fasterxml.jackson.core.JsonToken firstToken = parser.nextToken();
-      if (firstToken != com.fasterxml.jackson.core.JsonToken.START_OBJECT
-          && firstToken != com.fasterxml.jackson.core.JsonToken.START_ARRAY) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
-      }
       tokenHolder[0] = firstToken;
-      return new InputShape(firstToken == com.fasterxml.jackson.core.JsonToken.START_OBJECT,
-          firstToken == com.fasterxml.jackson.core.JsonToken.START_ARRAY);
+      return switch (firstToken) {
+        case START_OBJECT -> new InputShape(true, false);
+        case START_ARRAY -> new InputShape(false, true);
+        case VALUE_STRING, VALUE_NUMBER_INT, VALUE_NUMBER_FLOAT, VALUE_TRUE, VALUE_FALSE, VALUE_NULL ->
+          shapeOfSingleValue(insertionPosition, doSkipRootJsonToken);
+        case null, default -> throw noValueToInsert();
+      };
     }, (skipToken, position) -> {
       final var shredderBuilder = new JacksonJsonShredder.Builder(this, parser, position);
       shredderBuilder.firstToken(tokenHolder[0]);
@@ -531,7 +534,7 @@ final class JsonNodeTrxImpl extends
 
     return insertSubtreeInternal(insertionPosition, commit, checkParentNode, doSkipRootToken, () -> {
       if (!item.itemType().isObject() && !item.itemType().isArray()) {
-        throw new SirixUsageException("JSON to insert must begin with an array or object.");
+        throw noValueToInsert();
       }
       return new InputShape(item.itemType().isObject(), item.itemType().isArray());
     }, (skipToken, position) -> {
@@ -544,12 +547,26 @@ final class JsonNodeTrxImpl extends
   }
 
   /**
-   * Immutable holder for the shape of the input being inserted (object vs array).
+   * Immutable holder for the shape of the input being inserted: object, array or a single value.
    *
    * @param isObject {@code true} if the input starts with an object
    * @param isArray {@code true} if the input starts with an array
    */
   private record InputShape(boolean isObject, boolean isArray) {
+  }
+
+  /** A single value is a whole document; a fragment inside of one has to be a container (TXN-922). */
+  private InputShape shapeOfSingleValue(final InsertPosition insertionPosition, final SkipRootToken skipRootToken) {
+    final boolean isChild =
+        insertionPosition == InsertPosition.AS_FIRST_CHILD || insertionPosition == InsertPosition.AS_LAST_CHILD;
+    if (!isChild || skipRootToken == SkipRootToken.YES || getKind() != NodeKind.JSON_DOCUMENT) {
+      throw noValueToInsert();
+    }
+    return new InputShape(false, false);
+  }
+
+  private static SirixUsageException noValueToInsert() {
+    return new SirixUsageException("JSON to insert must begin with an array or object.");
   }
 
   /**

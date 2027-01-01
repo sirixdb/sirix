@@ -1324,7 +1324,9 @@ public final class JsonPartitioner {
         break;
       }
       // Signed comparison would treat every byte >= 0x80 as whitespace and drop non-ASCII records.
-      if ((b & 0xFF) > ' ') {
+      // A control character is no blank: the reader of the partition has to see it, to refuse it
+      // (TXN-922).
+      if ((b & 0xFF) > ' ' || !JsonStructureScanner.isWhitespace(b)) {
         sawContent = true;
       }
       i++;

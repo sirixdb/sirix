@@ -140,10 +140,12 @@ public final class JsonImportRoutesPropertyTest {
   /** Every rule of the grammar and every limit, kept and broken. */
   public static List<String> texts() {
     final List<String> texts = new ArrayList<>(List.of("[]", "{}", " [ ] ", "[1]\n", "\t{\"a\" : [ 1 , {} ] }\r\n", "",
-        " ", "1", "\"a\"", "null", "[", "]", "{", "}", "[]]", "[[]", "{}}", "{\"a\":{}", "[}", "{]", "[1}", "{\"a\":1]",
-        "[[1]}", "[{\"a\":1]]", "[{\"a\":}]", "[1][2]", "[1]x", "[1] x", "[1],", "[1],[2]", "[1]:", "{}{}", "{}1",
-        "{\"a\":1},", "[,]", "[,1]", "[1,]", "[1,,2]", "[1 2]", "[1:2]", "[:1]", "[1:]", "[\"a\":1]", "{\"a\"}",
-        "{\"a\",1}", "{\"a\" 1}", "{\"a\"::1}", "{\"a\":,}", "{,}", "{\"a\":1,}", "{,\"a\":1}", "{\"a\":1,,\"b\":2}",
+        " ", "1", "\"a\"", "null", " -2.50e1 ", "true\n", "false", "\"\"", "\ufeff7", "01", "1.", "-", "tru", "TRUE",
+        "nullx", "'a'", "\"a", "\"\t\"", "a", "1 2", "1,", "1,2", "1]", "null{}", "\"a\"\"b\"", "true[1]", ",1", ":1",
+        "// 1", "[", "]", "{", "}", "[]]", "[[]", "{}}", "{\"a\":{}", "[}", "{]", "[1}", "{\"a\":1]", "[[1]}",
+        "[{\"a\":1]]", "[{\"a\":}]", "[1][2]", "[1]x", "[1] x", "[1],", "[1],[2]", "[1]:", "{}{}", "{}1", "{\"a\":1},",
+        "[,]", "[,1]", "[1,]", "[1,,2]", "[1 2]", "[1:2]", "[:1]", "[1:]", "[\"a\":1]", "{\"a\"}", "{\"a\",1}",
+        "{\"a\" 1}", "{\"a\"::1}", "{\"a\":,}", "{,}", "{\"a\":1,}", "{,\"a\":1}", "{\"a\":1,,\"b\":2}",
         "{\"a\":1 \"b\":2}", "{\"a\":1:\"b\":2}", "{\"a\":1;\"b\":2}", "{1:2}", "{a:1}", "{'a':1}", "['a']", "{[]:1}",
         "{\"a\":1,2}", "{\"a\":1,\"b\"}", "{\"a\":1,{}}", "{\"a\":\"b\":1}", "{null:1}", "{{}:1}", "{\"\":1}", "[\"\"]",
         "[01]", "[-01]", "[00]", "[0]", "[-0]", "[-0.0]", "[0.10]", "[1.]", "[.5]", "[-.5]", "[+1]", "[-]", "[--1]",
@@ -155,7 +157,9 @@ public final class JsonImportRoutesPropertyTest {
         "[\"\\x\"]", "[\"\\\n\"]", "[\"\\u12\"]", "[\"\\u12g4\"]", "[\"\\u+123\"]", "[\"\\u\u0661\u0661\u0661\u0661\"]",
         "{\"\\u0661\":1,\"\\u+123\":1}", "{\"\\x\":1}", "{\"\\'\":1}", "[\"\\uD800\"]", "{\"\\uD800\":1}", "[\"a]",
         "[\"a\\\"]", "{\"a\\\":1}", "[\"\t\"]", "[\"\n\"]", "[\"\u0000\"]", "{\"\t\":1}", "[\"\u007f\u0085\u2028\"]",
-        "[1]\u0000", "[1]\u00a0", "\u00a0[1]", "[\u00a01]", "[1]\f", "[1\u000b]", "[\u2028]", "\ufeff[1]", "\ufeff {}",
+        "[1]\u0000", "[1]\u00a0", "\u00a0[1]", "[\u00a01]", "[1]\f", "[1\u000b]", "[\u2028]", "[1\u0000]",
+        "[\"a\"\u0000]", "[\"a\"\u0001]", "[[1]\u001f]", "[\u0000]", "[\u00001]", "[1,\u00002]", "[1\u0000,2]",
+        "{\"a\"\u0000:1}", "{\"a\":1\u0000}", "{\u0000}", "1\u0000", "\u00001", "\ufeff[1]", "\ufeff {}",
         "\ufeff\ufeff[1]", " \ufeff[1]", "[1]\ufeff", "[\ufeff1]", "\ufeff", "/**/[1]", "[1]//", "[1 /* */]", "#\n[1]",
         "[1]#", ")]}'\n[1]", "[1]\n[2]", "[1]\n\n", "[a]", "[\"a\" \"b\"]", "[\"a\"\"b\"]", "[[] []]", "[[][]]",
         "[{}{}]", "[{},{},]", "[[],,[]]", "[1;2]", "{\"a\"=1}", "{\"a\"=>1}", "{\"a\":{\"b\":}}", "{\"a\":[}",
@@ -170,6 +174,7 @@ public final class JsonImportRoutesPropertyTest {
       texts.add("{\"a\":-" + "7".repeat(length - 1) + "}");
       texts.add("[1,0." + "3".repeat(length - 2) + ",1]");
       texts.add("[0." + "3".repeat(length - 4) + "e5]");
+      texts.add("-" + "7".repeat(length - 1));
     }
     texts.add("[\"" + "x".repeat(300_000) + "\"]");
     texts.add("{\"" + "x".repeat(70_000) + "\":1}");
@@ -188,7 +193,7 @@ public final class JsonImportRoutesPropertyTest {
     final StatisticsCollector kinds = Statistics.label("the texts");
     final Random random = new Random(seed);
     final StringBuilder text = new StringBuilder();
-    appendContainer(text, random, 3);
+    appendDocument(text, random, 3);
     if (random.nextInt(3) != 0) {
       for (int i = random.nextInt(2); i >= 0; i--) {
         damage(text, random);
@@ -216,7 +221,7 @@ public final class JsonImportRoutesPropertyTest {
   void noCutDecides(@ForAll final long seed) throws IOException {
     final Random random = new Random(seed);
     final StringBuilder text = new StringBuilder();
-    appendContainer(text, random, 2);
+    appendDocument(text, random, 2);
     if (random.nextInt(3) != 0) {
       damage(text, random);
     }
@@ -233,8 +238,10 @@ public final class JsonImportRoutesPropertyTest {
     checkEveryCut(text);
   }
 
-  private static void checkEveryCut(final String text) throws IOException {
-    final byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+  private static void checkEveryCut(final String damaged) throws IOException {
+    final byte[] bytes = damaged.getBytes(StandardCharsets.UTF_8);
+    // Half a surrogate pair became a question mark.
+    final String text = new String(bytes, StandardCharsets.UTF_8);
     final String expected = Rfc8259.read(bytes);
     for (int cut = 0; cut <= bytes.length; cut++) {
       final int first = cut;
@@ -266,9 +273,8 @@ public final class JsonImportRoutesPropertyTest {
     for (final var route : routes().entrySet()) {
       check(route.getKey(), shown, expected, writer -> route.getValue().load(writer, text));
     }
-    // A new version is refused by this question, before anything is opened; a single value is refused
-    // later.
-    if (Arrays.equals(shown.getBytes(StandardCharsets.UTF_8), text) && shown.matches("(?s)[ \\t\\r\\n]*[\\[{].*")) {
+    // A new version is refused by this question, before anything is opened.
+    if (Arrays.equals(shown.getBytes(StandardCharsets.UTF_8), text)) {
       // Half a surrogate pair is JSON that has no stored form, and is refused when it is stored.
       if (expected != null || !shown.contains("\\uD800")) {
         assertEquals(expected != null, JsonFMSEImport.isOneJsonValue(shown), () -> "a new version: " + show(shown));
@@ -296,7 +302,7 @@ public final class JsonImportRoutesPropertyTest {
       if (expected == null) {
         assertNull(stored, message);
       } else if (stored == null) {
-        throw new AssertionError("refused by " + message, refusal);
+        throw new AssertionError("refused by " + message + ": " + refusal, refusal);
       } else {
         assertEquals(expected, stored, message);
       }
@@ -355,10 +361,18 @@ public final class JsonImportRoutesPropertyTest {
     }
   }
 
+  /** The text with every character that a log hides or replaces written as an escape. */
   private static String show(final String text) {
+    final StringBuilder out = new StringBuilder();
+    for (int i = 0; i < Math.min(text.length(), 200); i++) {
+      final char character = text.charAt(i);
+      out.append(character >= ' ' && character < 0x7F
+          ? String.valueOf(character)
+          : String.format("<%04x>", (int) character));
+    }
     return text.length() > 200
-        ? text.substring(0, 60) + "… (" + text.length() + " chars)"
-        : text;
+        ? out.substring(0, 60) + "… (" + text.length() + " chars)"
+        : out.toString();
   }
 
   /** The document of the transaction, read with its cursor. */
@@ -417,6 +431,16 @@ public final class JsonImportRoutesPropertyTest {
   private static final String[] INSERTIONS =
       {",", ":", "[", "]", "{", "}", "\"", "\\", "0", "1", "-", "+", ".", "e", "E", "/", "//", "#", "'", "t", "null",
           "\t", "\n", " ", "\u0000", "\ufeff", "\u00a0", ",,", "[]", "{}", "\u0001", "\\u12", "x"};
+
+  private static void appendDocument(final StringBuilder out, final Random random, final int depth) {
+    if (random.nextInt(8) == 0) {
+      appendBlanks(out, random);
+      out.append(SCALARS[random.nextInt(SCALARS.length)]);
+      appendBlanks(out, random);
+    } else {
+      appendContainer(out, random, depth);
+    }
+  }
 
   private static void appendContainer(final StringBuilder out, final Random random, final int depth) {
     appendBlanks(out, random);

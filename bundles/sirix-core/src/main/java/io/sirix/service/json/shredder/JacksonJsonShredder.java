@@ -47,6 +47,7 @@ import io.sirix.utils.LogWrapper;
 import io.sirix.utils.Utf8;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongStack;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -405,7 +406,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processString() throws IOException {
     encodeCurrentTextToUtf8();
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertStringValue(nextIsParent);
     markRootIfUnset(key);
@@ -414,7 +415,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processNumber() throws IOException {
     final var number = JsonNumber.fromJsonParser(parser);
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertNumberValue(number, nextIsParent);
     markRootIfUnset(key);
@@ -423,7 +424,7 @@ public final class JacksonJsonShredder implements Callable<Long> {
 
   private JsonToken processBoolean() throws IOException {
     final var bool = parser.getBooleanValue();
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertBooleanValue(bool, nextIsParent);
     markRootIfUnset(key);
@@ -431,11 +432,24 @@ public final class JacksonJsonShredder implements Callable<Long> {
   }
 
   private JsonToken processNull() throws IOException {
-    final var next = parser.nextToken();
+    final var next = nextTokenBehindValue();
     final var nextIsParent = (next == JsonToken.FIELD_NAME || next == JsonToken.END_OBJECT);
     final var key = insertNullValue(nextIsParent);
     markRootIfUnset(key);
     return next;
+  }
+
+  /**
+   * The token behind a single value. One that is the whole document has nothing behind it (TXN-922).
+   */
+  private @Nullable JsonToken nextTokenBehindValue() throws IOException {
+    if (level > 0) {
+      return parser.nextToken();
+    }
+    if (parser.getParsingContext().inRoot() && parser.nextToken() != null) {
+      throw new IOException("JSON input goes on behind its document");
+    }
+    return null;
   }
 
   private JsonToken processBeginObject() throws IOException {

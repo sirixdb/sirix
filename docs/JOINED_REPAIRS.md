@@ -45,7 +45,8 @@ After the first join was accepted:
 | `1ad85a60b` | `claude/sirixdb-1-0-faults-ssyveq`, `a7d0957ff6` | The flag of a repeated member name (FMT-506, TXN-915), which lets the vectorized routes answer from the first member or step aside |
 | `6ea91ce19` | `claude/sirixdb-rest-rollback-zl4b3p`, `12246fbebe` | Two tests |
 | `1b350f548` | `claude/sirixdb-1-0-faults-ssyveq`, `c8a29d7f26` | A shorter look at the members of an object, a slot copied into a page without two volatile writes, and tests |
-| the merge behind it | `main`, `622ca44054` | The rows of a projection index and queries that leave a live writer to the document (#1746). It changes no stored byte's form; a projection over an array has one row for each element |
+| `430776691` | `main`, `622ca44054` | The rows of a projection index and queries that leave a live writer to the document (#1746). It changes no stored byte's form; a projection over an array has one row for each element |
+| the merge behind it | `claude/sirixdb-1-0-faults-ssyveq`, `e5d0b4195d` | A single value is a JSON document on every import route (TXN-922) |
 
 Numbers used twice are free ones now, on the later side: TXN-406 is TXN-407, QRY-814 is QRY-816 and QRY-811 is QRY-814 in the first branch, REST-228 and REST-229 are REST-231 and REST-232; FMT-504 of the second branch is FMT-506. TXN-914 of
 that branch is TXN-915 since `main` at `622ca44054` uses the number for the rows of a projection index (#1746).
