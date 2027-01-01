@@ -3,7 +3,6 @@
  */
 package io.sirix.node;
 
-import io.sirix.io.HashAccesses;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -15,13 +14,17 @@ import java.lang.foreign.ValueLayout;
 import java.lang.reflect.AccessFlag;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -63,14 +66,31 @@ final class SegmentLayoutHoldersTest {
     assertTrue(layouts >= 10, "the field walk saw " + layouts + " layouts; the holder was not read");
   }
 
+  /** No access of a native image on a supported platform goes through the layouts of these classes. */
+  private static final Set<String> NOT_IN_AN_IMAGE = Set.of("io/sirix/node/NodeLayout", // used by nothing
+      "io/sirix/io/Kernel32Calls$Native"); // Windows only; the layout of the error state belongs to the linker
+
   @Test
-  void theChecksumAccessesDeriveAndKeepNoLayout() throws IOException {
-    final List<String> findings = new ArrayList<>();
-    findings.addAll(ownLayouts(HashAccesses.class));
-    for (final Class<?> nested : HashAccesses.class.getDeclaredClasses()) {
-      findings.addAll(ownLayouts(nested));
+  void onlyClassesInitializedAtBuildTimeDeriveOrKeepALayout() throws IOException, URISyntaxException {
+    final Set<String> permitted = new HashSet<>(NOT_IN_AN_IMAGE);
+    for (final String name : classesInitializedAtBuildTime()) {
+      permitted.add(name.replace('.', '/'));
     }
-    assertEquals(List.of(), findings);
+    final Path classes = Path.of(LE.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+    final List<Path> files;
+    try (Stream<Path> walk = Files.walk(classes)) {
+      files = walk.filter(file -> file.toString().endsWith(".class")).toList();
+    }
+    assertTrue(files.size() > 1_000, "the scan reached " + files.size() + " classes below " + classes);
+
+    final List<String> findings = new ArrayList<>();
+    for (final Path file : files) {
+      final ClassModel type = ClassFile.of().parse(file);
+      if (!permitted.contains(type.thisClass().asInternalName())) {
+        findings.addAll(ownLayouts(type));
+      }
+    }
+    assertEquals(List.of(), findings, "name the constants of LE at the access; for big-endian bytes reverse them");
   }
 
   @Test

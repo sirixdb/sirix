@@ -40,3 +40,67 @@ The values of 17,808 inputs (every length from 0 to 1,100 and twelve larger ones
 offsets, as array, native segment, heap segment and direct buffer) were the same before and after, in
 the image and on HotSpot. On HotSpot C2 produced the same 6,309 instructions for the eight methods of
 the checksum, so nothing is allocated that was not before.
+
+## The same cause elsewhere
+
+One 8-byte access in a loop, by what the class holds and how the image initializes the class (Oracle
+GraalVM 25.6.5.1, instructions per access, loop included):
+
+| The class holds | Listed for build time | Simulated | Run time |
+|---|---:|---:|---:|
+| a layout it derived with `withOrder` | 17 | 822 | 831 |
+| a copy of a constant of the JDK or of `LE` | | 17 | 789 |
+| the handle of a layout (`layout.varHandle()`) | 22 | 827 | 828 |
+| a byte-array view handle | 11 | 11 | 15 |
+| an array-element handle | 11 | 11 to 18 | 15 to 18 |
+| a field handle | 11 | 0 to 16 | 8 to 22 |
+
+`withOrder` at the access itself costs 1,365. So only layouts and their handles matter. Handles of fields
+and arrays, and byte-array views, need nothing.
+
+The classes that held a layout, with the cost of one call through them:
+
+| Class | Held | Work of one call | Before | After |
+|---|---|---|---:|---:|
+| `DeltaVarIntCodec` | own | write a varint of 3 bytes | 1,617 | 156 |
+| `SirixLZ77Codec` | own, in a run-time class | decode 8 KB in Java (fallback of the native decoder) | 2,679,292 | 127,154 |
+| `JavaLz4BlockDecoder` | own | decode 300 KB in Java (fallback, blocks above 256 KB) | 30,232,517 | 7,950,248 |
+| `HOTPostingFrame` | own, big-endian | encode 32 postings | 51,263 | 8,226 |
+| | | decode 32 postings | 36,006 | 6,263 |
+| `DiscriminativeBitComputer` | own and `withOrder` at the access | compare two 64-byte keys in one segment | 14,677 | 279 |
+| | | compare two 64-byte segments | 24,844 | 1,474 |
+| `PathKeySerializer` | `withOrder` at the access | write and read a path key | 3,163 | 96 |
+| `HOTLeafPage` | copy, in a run-time class | fill a new leaf with 100 entries | 504,789 | 254,309 |
+| `MMFileReader` | own, in a run-time class | one access for each page, four for each revision record | about 820 each | not measured |
+| `FFILz4Compressor` | own, in a run-time class | one access for each block | about 820 each | not measured |
+| `PageLayout` | copy, in a class the builder can simulate | every page header and directory entry | no extra cost | unchanged |
+
+All of them now name the constants of `LE` at the access. Big-endian values are reversed with
+`Long.reverseBytes` or `Short.reverseBytes`, which is what the JDK does for a big-endian layout. No class
+was added to the build-time list. `PageLayout` cost nothing, but one static field that the builder cannot
+evaluate would have made every header access about 45 times more expensive, without a failing test.
+
+`NodeLayout` holds layout handles too and is used by nothing. `Kernel32Calls` is for Windows. Both are
+unchanged. The adapters of native calls are `MethodHandle`s and a
+[separate option](../NATIVE_IMAGE.md#optional-constant-ffm-adapters-for-optimized-builds).
+
+The native `sirix-cli` with a store of 5,000 records, millions of instructions without garbage collection:
+
+| | Before | Checksum repaired | All repaired |
+|---|---:|---:|---:|
+| Write the store out | 610.7 | 594.0 | 519.1 |
+| Create the store | 1,376.7 | 1,378.6 | 1,283.0 |
+
+Writing it out took 59.5 ms before and 51.9 ms after (median of 82 alternating runs). Each program reads the
+store of the other, with the same output.
+
+On HotSpot C2 compiled `DeltaVarIntCodec`, `SirixLZ77Codec`, `JavaLz4BlockDecoder`, `HOTLeafPage` and the
+comparison within one segment to the same instructions as before. Where `withOrder` stood at the access
+the code became shorter and no longer allocates (256 bytes for a path key, 1,024 and 2,048 for a
+comparison of 64-byte keys). `HOTPostingFrame` takes the same operations with registers assigned
+differently, in the same time.
+
+`SegmentLayoutHoldersTest` reads every class file of the module and fails on a layout that is kept or
+derived outside the build-time list. It found `FFILz4Compressor`, which a text search had missed.
+`DiscriminativeBitComputerTest` and `PathKeySerializerTest` did not notice a missing byte reversal in the
+segment forms before; they compare them with the array forms now.

@@ -27,8 +27,9 @@
  */
 package io.sirix.index.hot;
 
+import io.sirix.node.LE;
+
 import java.lang.foreign.MemorySegment;
-import java.lang.foreign.ValueLayout;
 
 /**
  * Serializer for PATH index keys (path node keys as primitive longs).
@@ -106,7 +107,7 @@ public final class PathKeySerializer implements HOTLongKeySerializer {
     // Direct MemorySegment write - sign-flipped, big-endian
     // Note: JAVA_LONG is native endian, so we use explicit big-endian layout
     long signFlipped = key ^ SIGN_FLIP;
-    dest.set(ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.BIG_ENDIAN), offset, signFlipped);
+    dest.set(LE.LONG, offset, Long.reverseBytes(signFlipped));
     return SERIALIZED_SIZE;
   }
 
@@ -118,7 +119,7 @@ public final class PathKeySerializer implements HOTLongKeySerializer {
    * @return the deserialized primitive long key
    */
   public long deserializeFrom(MemorySegment src, long offset) {
-    long signFlipped = src.get(ValueLayout.JAVA_LONG_UNALIGNED.withOrder(java.nio.ByteOrder.BIG_ENDIAN), offset);
+    long signFlipped = Long.reverseBytes(src.get(LE.LONG, offset));
     return signFlipped ^ SIGN_FLIP;
   }
 }
