@@ -69,17 +69,17 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 
 | Stage | Expected against main, from counted instructions | Look closer if |
 |---|---|---|
-| `stores` | ClickBench about 24 % smaller, JSONBench 31 %, Supply History 1 42 %, `records` about 70 % | any store is larger |
+| `stores` | ClickBench about 25 % smaller, JSONBench 33 %, Supply History 1 67 %, `records` about 65 % | any store is larger |
 | `answers` | the same answer to all 60 queries | the kit stops |
-| `read`, held page (`NEAR`) | move 0.50, links 0.46, name 0.36, text 0.73, time 0.95, number 0.54, fields 0.38, copy 0.70 | a time or a text is slower: they are the closest |
-| `read`, `RANDOM` | about 0.5 for a move, with a seventh of the cache misses | above 0.9 |
-| `read`, `PAGE` | about 0.3 for a move | above 0.9 |
+| `read`, held page (`NEAR`) | move 0.51, links 0.46, name 0.37, text 0.80, time 1.10, number 0.60, fields 0.37, copy 0.75 | a time is above 1.10 or a text is slower. `TIME` is the one read above main: 70 instructions, with a third of the cache misses less |
+| `read`, `RANDOM` | about 0.5 for a move, with a fifth of the cache misses | above 0.9 |
+| `read`, `PAGE` | about 0.36 for a move | above 0.9 |
 | `walk` | 0.4 to 0.6 for each axis | above 0.9 |
-| `open` | 0.06 | above 0.3 |
-| `query`, `cached=true` | the sum equal, 1.00; single queries 0.9 to 1.04 | one is above 1.04 and stays there in a second run |
+| `open` | 0.05 | above 0.3 |
+| `query`, `cached=true` | the sum equal, 1.00; single queries 0.9 to 1.04, ClickBench Q36 1.04 | one is above 1.04 and stays there in a second run |
 | `query`, `cached=false` | the sum of ClickBench and JSONBench 0.92, of Supply History 1 0.64; no query reads as many pages as on main ([table](ROW_FORM_COUNTS.md#cold-reads)) | above 1.04 |
-| `commit`, `ONE` | 0.55 | above 1 |
-| `commit`, `PAGES` | 0.31 | above 1 |
+| `commit`, `ONE` | 0.25 to 0.45 | above 1 |
+| `commit`, `PAGES` | 0.27 to 0.42 | above 1 |
 | `load`, `RECORDS` | 0.94 to 0.97 | above 1.02 |
 | `load`, `CONTRACTS` | 0.91 to 0.97 (before the repair of 31 December 1.07 to 1.12) | above 1.02 |
 | `load`, `OWN_FIELDS` | 1.02 | above 1.04 |
@@ -87,7 +87,7 @@ The verdict of each benchmark is *improvement*, *unchanged*, *regression* or *un
 Against the joined format the ratios are the same to within 0.02, but for commits and queries of the aggregates of Supply History 1 (Q6, Q8), which are where the two formats differ. That was counted on 31 December and not again for the joined state.
 
 **What a time can show that no count can.** The counts are instructions and simulated cache misses with the C2 compiler of OpenJDK. They say nothing about branch prediction, prefetching and vector units, nor
-about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number, with 0.95 the closest of all reads; and the
+about GraalVM. If the laptop runs GraalVM, say so with the result. Two places where I would look first: a `TIME` on the held page, where the text is built from a number, with 1.10 the only read above main; and the
 first seconds of a process, see below.
 
 ## The first queries of a process

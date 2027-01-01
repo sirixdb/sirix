@@ -14,8 +14,8 @@ rows where they stand; nothing is unpacked first.
 What a caller sees:
 
 - The same answers, the same node keys, the same revisions, the same API. There is no setting.
-- Stores are smaller: ClickBench 24 %, JSONBench 31 %, Supply History 1 42 %, without any index left out.
-- No read, axis or commit takes more instructions than on main. A small commit takes 41 to 58 % less, the opening of a page 94 % less.
+- Stores are smaller: ClickBench 25 %, JSONBench 33 %, Supply History 1 67 %, without any index left out.
+- No axis, no commit and no read but one takes more instructions than on main. A small commit takes 56 to 75 % less, the opening of a page 95 % less.
 - A page for which rows do not pay stays in the slotted form of today. The writer decides that page by page from the sizes of both forms, never by the time. What is not the same in two runs is what it is on `main`: salts, and the codec that a thread prefers for slotted bodies (`sirix.codecBakeoff.probeInterval`).
 
 ## Related issue
@@ -90,7 +90,7 @@ One fault came with the joined format (pull request 1740) and is repaired here: 
 | --- | --- | --- |
 | The advantages to protect | aligns | Fragments, windows and node keys are as they were: a changed record of a row page becomes a fragment with that record (`RowFormChoice`, `RowRecords`), under each of the four versioning types |
 | History is the data model | aligns | Row pages and slotted pages stand in one chain and one tree; `ModelHistoryConformanceTest` reads every revision after every commit. Old revisions keep their form |
-| Speed is part of correctness | aligns in counts, **cannot tell** in time | 238 rows of reads and axes, none above main (`docs/ROW_FORM_COUNTS.md`). What is above main is listed under *Notes for reviewers*. Times are outstanding |
+| Speed is part of correctness | aligns in counts, **cannot tell** in time | 442 ratios of reads and axes, one above main (`docs/ROW_FORM_COUNTS.md`). What is above main is listed under *Notes for reviewers*. Times are outstanding |
 | A fast answer is the same answer | aligns | A scan declines what it cannot prove (`RowPredicate`, `RowFieldScan`) and the cursor answers; `RowScanValuesConformanceTest` compares both |
 | The specification decides behaviour | aligns | FMT-260 to FMT-273, FMT-278 and FMT-279 with their tests |
 | One format, one route | aligns | No setting, no reader of an older store. Two forms of a document page exist, and the writer picks the smaller: FMT-265 decides it, not a user. Unknown flags are refused (FMT-268, FMT-269) |
@@ -123,6 +123,7 @@ The last change of product code is `29f3ed63d`; only tests and documents have ch
 **What costs more than on main**, in instructions unless something else is said:
 
 - Loads of records that share no shape: 1.8 %, for the look at the first 64 records of a page. GitHub events 1.2 %. All other loads that were counted are at or below main.
+- `time` of the record that the cursor holds: 70 instructions, 10 %, to make the 20 characters of a stored number. At other places it is below main.
 - ClickBench Q36 warm: about 4 % in a count of its own after 300 runs. Most of it is the question whether a field lies below an array (QRY-208, rule 10), which main does not ask.
 - Bytes read by a cold query: 70 to 100 kB more in ClickBench and JSONBench, for the newest page of the shape table. No query reads more pages than main.
 - Publication of the temporal aggregates of Supply History 1: 12 % with 1,500 rows and 23 % with 20,000, at 41 % and 35 % of the bytes. That is the price of the joined format and its leaf limit of four chunks (FMT-604).
