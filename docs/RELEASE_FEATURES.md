@@ -29,8 +29,8 @@ Each part has its own commits with its number in the message, so that one can be
 - **`POST` of a JSON update answered 500 for a body that is not JSON, and stored the first of two values** ([write-up](postmortems/post-refuses-a-bare-word.md)).
   The storage base made the JSON reader strict, and this route did not expect its error. The test that shows it needs Keycloak and had not run
   since. Every such body gets 400 now, and nothing is stored. The storage base has the same fault.
-- **XML has the same fault, and it is open.** `PUT` and `POST` of `<a>` answer 500; of `<a/><b/>` the second element is dropped without a word. No
-  requirement names these cases. To refuse both is the proposal; the price is that a client which sends two roots today gets a 400.
+- **XML had the same fault.** `PUT` and `POST` of `<a>` answered 500; of `<a/><b/>` the second element was dropped without a word. Both are refused with 400 since the
+  XML branch was joined ([REST-209](../spec/REST-api.md)).
 
 ## Counts
 
