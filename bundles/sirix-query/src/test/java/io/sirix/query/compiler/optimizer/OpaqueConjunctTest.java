@@ -253,8 +253,7 @@ final class OpaqueConjunctTest {
       try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
           final SirixCompileChain chain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-        final JsonDBObject object = (JsonDBObject) store.create("data", "rows", "{\"value\":0}").getDocument("rows");
-        object.replace(new QNm("value"), increasing(reads));
+        final JsonDBObject object = changing(store.create("data", "rows", "{\"value\":0}"), reads);
         reads.scalar = 0;
         context.bind(new QNm("input"), object);
         assertEquals("true", serialize(chain, context,
@@ -285,8 +284,7 @@ final class OpaqueConjunctTest {
     withSwitch(cheap, () -> {
       final Reads reads = new Reads();
       try (final BasicJsonDBStore actual = BasicJsonDBStore.newBuilder().location(directory).build()) {
-        final JsonDBObject object = (JsonDBObject) actual.create("data", "rows", "{\"value\":0}").getDocument("rows");
-        object.replace(new QNm("value"), increasing(reads));
+        final JsonDBObject object = changing(actual.create("data", "rows", "{\"value\":0}"), reads);
         reads.scalar = 0;
         final JsonDBCollection collection = mock(JsonDBCollection.class,
             withSettings().stubOnly()
@@ -344,8 +342,7 @@ final class OpaqueConjunctTest {
       final Reads reads = new Reads();
       try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
         final JsonDBCollection actual = store.create("data", "rows", "{\"value\":0}");
-        final JsonDBObject object = (JsonDBObject) actual.getDocument("rows");
-        object.replace(new QNm("value"), increasing(reads));
+        final JsonDBObject object = changing(actual, reads);
         final JsonDBCollection custom =
             mock(JsonDBCollection.class, withSettings().stubOnly().defaultAnswer(invocation -> {
               if (invocation.getMethod().getName().equals("getDocument"))
@@ -377,9 +374,9 @@ final class OpaqueConjunctTest {
     });
   }
 
+  /** Constructed rows only: a stored one keeps showing what was read, whoever updates it (QRY-951). */
   static Stream<Arguments> escapedRows() {
-    return Stream.of("native-return", "native-selected-return", "literal-return", "literal-selected-return",
-        "native-inner", "literal-inner", "native-join")
+    return Stream.of("return", "selected-return", "inner", "join")
                  .flatMap(shape -> Stream.of(false, true).map(cheap -> Arguments.of(shape, cheap)));
   }
 
@@ -391,12 +388,9 @@ final class OpaqueConjunctTest {
       try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
           final SirixCompileChain chain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store);
           final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-        store.create("data", "rows", "{\"id\":1,\"value\":2}");
-        final String source = shape.startsWith("literal")
-            ? "[{\"id\":1,\"value\":2}][]"
-            : "jn:doc('data','rows')";
+        final String source = "[{\"id\":1,\"value\":2}][]";
         final String test = "xs:integer($a.value) gt 0 and $a.value eq 2";
-        final String text = "for $a in " + source + (shape.equals("native-join")
+        final String text = "for $a in " + source + (shape.equals("join")
             ? " for $n in (1,1) where $a.id eq $n and (if ($n gt 0) then (" + test + ") else false()) return $a"
             : shape.endsWith("return")
                 ? (shape.contains("selected")
@@ -416,6 +410,19 @@ final class OpaqueConjunctTest {
         }
       }
     });
+  }
+
+  /** The stored object of a caller's own collection, whose field gives another value at each reading. */
+  private static JsonDBObject changing(final JsonDBCollection collection, final Reads reads) {
+    final JsonDBObject object = (JsonDBObject) collection.getDocument("rows");
+    final Sequence value = increasing(reads);
+    return mock(JsonDBObject.class,
+        withSettings().stubOnly().defaultAnswer(invocation -> switch (invocation.getMethod().getName()) {
+          case "get" -> value;
+          case "iterate" -> new ItemSequence((Item) invocation.getMock()).iterate();
+          case "evaluate", "evaluateToItem" -> invocation.getMock();
+          default -> invocation.getMethod().invoke(object, invocation.getArguments());
+        }));
   }
 
   private static Sequence source(final Shape shape, final Reads reads) {

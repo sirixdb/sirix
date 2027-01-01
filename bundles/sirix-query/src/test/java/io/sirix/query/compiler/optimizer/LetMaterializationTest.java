@@ -143,28 +143,23 @@ final class LetMaterializationTest {
         "let $c := (for $n in 1 to 2 return $n div 0)" + " let $f := function($c) {($c,$c)} return $f(1)", 0, "1 1");
   }
 
+  /** Constructed items only: a stored one keeps showing what was read, whoever updates it (QRY-951). */
   static Stream<Arguments> capturedPaths() {
     return Stream.of("let", "for", "let-alias", "for-alias", "global", "global-alias", "global-field")
-                 .flatMap(scope -> Stream.of(false, true)
-                                         .flatMap(array -> (array
-                                             ? Stream.of(false)
-                                             : Stream.of(false, true)).map(
-                                                 stored -> Arguments.of(scope, array, stored))));
+                 .flatMap(scope -> Stream.of(false, true).map(array -> Arguments.of(scope, array)));
   }
 
   @ParameterizedTest
   @MethodSource("capturedPaths")
-  void escapedCapturesKeepEvaluationPerReference(final String scope, final boolean array, final boolean stored,
+  void escapedCapturesKeepEvaluationPerReference(final String scope, final boolean array,
       @TempDir final Path directory) {
     final AtomicInteger iterations = new AtomicInteger();
     final String literal = array
         ? "[0]"
         : "{\"value\":0}";
-    final String source = stored
-        ? "jn:doc('input','rows')"
-        : array && scope.startsWith("for")
-            ? "[" + literal + "]"
-            : literal;
+    final String source = array && scope.startsWith("for")
+        ? "[" + literal + "]"
+        : literal;
     final String field = array
         ? "[0]"
         : ".value";
@@ -192,8 +187,6 @@ final class LetMaterializationTest {
     try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build();
         final SirixCompileChain chain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store);
         final SirixQueryContext context = SirixQueryContext.createWithJsonStore(store)) {
-      if (stored)
-        store.create("input", "rows", literal);
       final Query query = new Query(chain, text);
       try (final Iter result = query.execute(context).iterate()) {
         final Item first = result.next();
@@ -817,8 +810,7 @@ final class LetMaterializationTest {
       try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
         final JsonDBCollection actual = store.create("input", "rows", "{\"value\":0}");
         final JsonDBObject object = (JsonDBObject) actual.getDocument("rows");
-        object.replace(new QNm("value"), increasing(iterations));
-        final JsonDBObject counted = countedObject(object, fields, inspections);
+        final JsonDBObject counted = countedObject(object, increasing(iterations), fields, inspections);
         final JsonDBCollection custom =
             mock(JsonDBCollection.class, withSettings().stubOnly().defaultAnswer(invocation -> {
               if (invocation.getMethod().getName().equals("getDocument")) {
@@ -883,8 +875,7 @@ final class LetMaterializationTest {
       try (final BasicJsonDBStore store = BasicJsonDBStore.newBuilder().location(directory).build()) {
         final JsonDBCollection actual = store.create("input", "rows", "{\"value\":0}");
         final JsonDBObject object = (JsonDBObject) actual.getDocument("rows");
-        object.replace(new QNm("value"), increasing(iterations));
-        final JsonDBObject counted = countedObject(object, fields, inspections);
+        final JsonDBObject counted = countedObject(object, increasing(iterations), fields, inspections);
         final JsonDBCollection custom =
             mock(JsonDBCollection.class, withSettings().stubOnly().defaultAnswer(invocation -> {
               if (invocation.getMethod().getName().equals("iterate")) {
@@ -965,7 +956,8 @@ final class LetMaterializationTest {
     }
   }
 
-  private static JsonDBObject countedObject(final JsonDBObject object, final AtomicInteger fields,
+  /** A stored object of a caller's own collection, whose field gives another value at each reading. */
+  private static JsonDBObject countedObject(final JsonDBObject object, final Sequence field, final AtomicInteger fields,
       final AtomicInteger inspections) {
     return mock(JsonDBObject.class, withSettings().stubOnly().defaultAnswer(invocation -> {
       final String method = invocation.getMethod().getName();
@@ -973,9 +965,11 @@ final class LetMaterializationTest {
         return new ItemSequence((Item) invocation.getMock()).iterate();
       if (method.equals("evaluate") || method.equals("evaluateToItem"))
         return invocation.getMock();
-      if (method.equals("get"))
+      if (method.equals("get")) {
         fields.incrementAndGet();
-      else if (method.equals("values") || method.equals("names") || method.equals("len") || method.equals("length"))
+        return field;
+      }
+      if (method.equals("values") || method.equals("names") || method.equals("len") || method.equals("length"))
         inspections.incrementAndGet();
       try {
         return invocation.getMethod().invoke(object, invocation.getArguments());
