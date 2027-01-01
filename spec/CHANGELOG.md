@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-808](QRY-query-execution.md#qry-808--every-declared-form-of-an-index-creating-function-works): an
+  argument that an index-creating function does not get means every path, every name, or `xs:string`.
 - Add [QRY-807](QRY-query-execution.md#qry-807--the-shell-loads-its-default-document-as-the-type-the-caller-names):
   the shell loads its default document as XML or JSON, as the caller names it, from a path or a URI.
 - Amend [TXN-401](TXN-transactions-durability.md#txn-401--rollback-state): where the cursor stands after

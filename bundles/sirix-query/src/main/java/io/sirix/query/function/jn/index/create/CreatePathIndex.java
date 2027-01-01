@@ -58,10 +58,6 @@ public final class CreatePathIndex extends AbstractFunction {
 
   @Override
   public Sequence execute(final StaticContext sctx, final QueryContext ctx, final Sequence[] args) {
-    if (args.length != 2 && args.length != 3) {
-      throw new QueryException(new QNm("No valid arguments specified!"));
-    }
-
     final JsonDBItem document = (JsonDBItem) args[0];
     final JsonNodeReadOnlyTrx rtx = document.getTrx();
     final JsonResourceSession resourceSession = rtx.getResourceSession();
@@ -77,10 +73,6 @@ public final class CreatePathIndex extends AbstractFunction {
     // Use wtx.getRevisionNumber() to get the same index controller that the node transaction
     // and storage engine use internally. This ensures indexes are correctly shared and serialized.
     final JsonIndexController controller = wtx.getResourceSession().getWtxIndexController(wtx.getRevisionNumber());
-
-    if (controller == null) {
-      throw new QueryException(new QNm("Document not found: " + ((Str) args[1]).stringValue()));
-    }
 
     final Set<Path<QNm>> paths = new HashSet<>();
     if (args.length > 1 && args[1] != null) {
