@@ -2,6 +2,8 @@
 
 ## 1.0.0 (unreleased)
 
+- Amend [TXN-705](TXN-transactions-durability.md#txn-705--unknown-durability-outcome-and-no-fsync-retry) clause 2. A
+  writer whose last commit has an unknown outcome reports it also when it is asked for uncommitted changes.
 - Amend [TXN-404](TXN-transactions-durability.md#txn-404--explicit-truncate). Until its rollback or its close, a transaction
   that has truncated refuses every change and every commit, and its timed commit passes.
 - Amend [TXN-506](TXN-transactions-durability.md#txn-506--a-close-waits-for-the-change-in-progress) with clause 7. A close,

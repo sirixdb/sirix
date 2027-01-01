@@ -1495,6 +1495,8 @@ If durability cannot be determined, including an I/O error during harden/fsync, 
    of its own, for example a read of bytes the failed barrier lost, which leaves the writer
    as any failed mutation does; the next operation that waits for the hardening (the rollback,
    the close, or a commit the writer still accepts) MUST then throw the exception.
+   The question whether the writer has uncommitted changes MUST throw it too: while nobody knows what the
+   commit published, neither answer is true.
    `awaitPendingAsyncCommit` MUST throw it on every call while the outcome is unknown, however
    often it was reported before, because its normal return says that the commit is published and
    durable. The internal sequential coordinator MUST report `UNKNOWN` with that exception as the

@@ -213,6 +213,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
 
   @Override
   public final boolean hasUncommittedChanges() {
+    reportUnknownCommitOutcome();
     return mutationSequence != publishedMutationSequence;
   }
 

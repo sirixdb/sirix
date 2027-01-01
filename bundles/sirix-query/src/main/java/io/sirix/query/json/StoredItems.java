@@ -4,6 +4,7 @@ import io.brackit.query.QueryException;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
+import io.sirix.exception.CommitOutcomeUnknownException;
 import io.sirix.query.function.jn.JNFun;
 import org.jspecify.annotations.Nullable;
 
@@ -49,6 +50,7 @@ final class StoredItems {
    * @param collection the collection of the item
    * @return the writer, or {@code null} if an update before this one has removed the item, so that
    *         this one has no effect
+   * @throws CommitOutcomeUnknownException if the outcome of the writer's last commit is unknown
    * @throws QueryException if the writer holds changes of another revision, which a revert would drop
    */
   static @Nullable JsonNodeTrx writerOn(final JsonNodeReadOnlyTrx reader, final long nodeKey,
@@ -59,11 +61,13 @@ final class StoredItems {
     if (store != null) {
       store.registerWriteSession(session);
     }
+    // Asked first: a writer whose last commit has an unknown outcome reports that and cannot be read.
+    final boolean hasChanges = writer.hasUncommittedChanges();
     if (!(reader instanceof JsonNodeTrx)) {
       final int revision = reader.getRevisionNumber();
       final int base = writer.getStorageEngineWriter().getRevisionToRepresent();
       if (revision != base) {
-        if (writer.hasUncommittedChanges()) {
+        if (hasChanges) {
           throw new QueryException(JNFun.ERR_UPDATES_OF_TWO_REVISIONS,
               "An update of revision %s of the resource '%s' cannot be combined with uncommitted changes of revision %s.",
               revision, session.getResourceConfig().getName(), base);
