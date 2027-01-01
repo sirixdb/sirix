@@ -15,10 +15,6 @@ public class PCRValue {
     this.nameRepeated = nameRepeated;
   }
 
-  public static PCRValue getInstance(final long maxPCR, final LongSet pcrs) {
-    return new PCRValue(maxPCR, pcrs, false);
-  }
-
   /**
    * @param maxPCR the highest key of a path class
    * @param pcrs the path classes
@@ -26,10 +22,6 @@ public class PCRValue {
    */
   public static PCRValue getInstance(final long maxPCR, final LongSet pcrs, final boolean nameRepeated) {
     return new PCRValue(maxPCR, pcrs, nameRepeated);
-  }
-
-  public static PCRValue getEmptyInstance() {
-    return new PCRValue(0, LongSet.of(), false);
   }
 
   public long getMaxPCR() {

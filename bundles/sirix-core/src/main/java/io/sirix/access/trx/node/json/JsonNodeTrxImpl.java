@@ -5081,7 +5081,6 @@ final class JsonNodeTrxImpl extends
     final var importedPaths = side.importPaths(storageEngineWriter);
     if (pathSummaryWriter != null) {
       pathSummaryWriter.getPathSummary().applyImportedChanges(importedPaths.records(), importedPaths.logicalRoots());
-      pathSummaryWriter.forgetMembers();
     }
     return importedPaths;
   }
