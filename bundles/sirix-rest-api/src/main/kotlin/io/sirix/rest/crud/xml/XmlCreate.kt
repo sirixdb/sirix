@@ -35,6 +35,7 @@ import java.io.FileInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
+import javax.xml.stream.XMLEventReader
 
 
 class XmlCreate(
@@ -105,10 +106,10 @@ class XmlCreate(
      * Imports one staged upload of `POST /{database}`. The event reader streams the file, so an
      * upload is never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: XmlResourceSession, file: Path) {
+    override fun insertUploadedResource(manager: XmlResourceSession, file: Path, dropWhitespaceOnlyText: Boolean) {
         manager.beginNodeTrx().use { wtx ->
             FileInputStream(file.toFile()).use { input ->
-                val eventStream = readingBody { XmlShredder.createFileReader(input) }
+                val eventStream = readingBody { eventStream(input, dropWhitespaceOnlyText) }
                 try {
                     readingBody {
                         wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
@@ -120,6 +121,12 @@ class XmlCreate(
             }
             wtx.commit()
         }
+    }
+
+    /** The events of the document in [input], without its texts of white space only if asked for (REST-227). */
+    private fun eventStream(input: FileInputStream, dropWhitespaceOnlyText: Boolean): XMLEventReader {
+        val eventStream = XmlShredder.createFileReader(input)
+        return if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(eventStream) else eventStream
     }
 
     override fun serializeResource(
@@ -149,7 +156,7 @@ class XmlCreate(
         return wtx.use {
             val inputStream = FileInputStream(filePath.toFile())
             return@use inputStream.use {
-                val eventStream = readingBody { XmlShredder.createFileReader(inputStream) }
+                val eventStream = readingBody { eventStream(inputStream, dropsWhitespaceOnlyText(ctx)) }
                 readingBody {
                     wtx.insertSubtreeAsFirstChild(eventStream, XmlNodeTrx.Commit.No)
                     requireDocumentEnd(eventStream)

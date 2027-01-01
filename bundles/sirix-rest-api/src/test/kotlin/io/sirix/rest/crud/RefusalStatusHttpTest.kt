@@ -124,7 +124,7 @@ internal class RefusalStatusHttpTest {
     ).map { Case(HttpMethod.GET, "/j/r/history?$it") })
 
     @Test
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aBodyThatCannotBeParsedIsRefused() = refused(400, listOf("{", "[1,", "nope", "{\"a\" 1}", "[1]]", "[1] [2]", "1 2", "null 1", "1 {\"a\":1}", "{} {}", "'a'").flatMap { body ->
         listOf(
             Case(HttpMethod.PUT, "/j/new", body, JSON),
@@ -151,7 +151,7 @@ internal class RefusalStatusHttpTest {
 
     /** The rest of a refused body is far more than the import buffers; the client sends all of it before it reads. */
     @Test
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aLongBodyIsRefusedAtItsFirstFault() {
         val rest = "1,".repeat(1_500_000)
         refused(400, listOf("[1] [${rest}1]", "1 $rest", "[1,,$rest").map { Case(HttpMethod.PUT, "/j/new", it, JSON) })
@@ -159,7 +159,7 @@ internal class RefusalStatusHttpTest {
 
     /** A refused import holds neither the resource nor the database: both can be written and removed at once. */
     @Test
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aRefusedBodyHoldsNothingOpen() = live {
         for ((database, type, valid) in listOf(Triple("j", JSON, "[1]"), Triple("x", XML, "<a/>"))) {
             for (resource in listOf("r", "new")) {
@@ -183,7 +183,7 @@ internal class RefusalStatusHttpTest {
      * fault is at the start, and behind more values than the import buffers.
      */
     @Test
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aClientThatWritesTheWholeBodyFirstSeesTheRefusal() = runBlocking {
         OfflineRestServer.withHttp(directory) { _, port -> withContext(Dispatchers.IO) {
             for (first in listOf("[1]", "[" + "1,".repeat(400_000) + "1]")) Socket(CommitMetadataSupport.HOST, port).use { socket ->
@@ -199,7 +199,7 @@ internal class RefusalStatusHttpTest {
 
     /** Only the parser's own failure is the client's: a damaged file or a full disk is not a bad request. */
     @Test
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun anotherFailureWhileABodyIsReadIsNotTheClients() {
         for (failure in listOf(IOException("disk full"), SirixIOException(EOFException("damaged page")), IllegalStateException())) {
             assertSame(failure, assertThrows(Exception::class.java) { readingBody { throw failure } })
@@ -217,7 +217,7 @@ internal class RefusalStatusHttpTest {
 
     @Test
     @Verifies("REST-203")
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aFormatTheResourceDoesNotStoreIsNotAcceptable() = refused(406, listOf("j/r" to XML, "x/r" to JSON).flatMap { (name, other) ->
         listOf(
             Case(HttpMethod.GET, "/$name", accept = other),
@@ -229,7 +229,7 @@ internal class RefusalStatusHttpTest {
         Case(HttpMethod.POST, "/j/r", """{"query":"1"}""", accept = XML))
 
     @Test
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aBodyInAnotherFormatIsUnsupported() = refused(415, listOf("text/csv", "application/yaml", ";;").flatMap { type ->
         listOf(
             Case(HttpMethod.PUT, "/new", "[]", type), Case(HttpMethod.PUT, "/j/new", "[]", type),

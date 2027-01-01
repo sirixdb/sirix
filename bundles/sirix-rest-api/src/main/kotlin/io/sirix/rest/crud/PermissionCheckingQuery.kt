@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.netty.handler.codec.http.HttpResponseStatus
+import io.sirix.query.SirixStringSerializer
 import io.vertx.ext.auth.User
 import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.auth.oauth2.OAuth2Auth
@@ -16,7 +17,6 @@ import io.brackit.query.jdm.Sequence
 import io.brackit.query.module.Module
 import io.brackit.query.operator.TupleImpl
 import io.brackit.query.util.serialize.Serializer
-import io.brackit.query.util.serialize.StringSerializer
 import java.io.PrintStream
 import java.io.PrintWriter
 
@@ -38,15 +38,6 @@ class PermissionCheckingQuery {
 
     constructor(module: Module, keycloak: OAuth2Auth, user: User, authz: AuthorizationProvider) {
         this.module = module
-        this.keycloak = keycloak
-        this.user = user
-        this.authz = authz
-    }
-
-    constructor(query: String, keycloak: OAuth2Auth, user: User, authz: AuthorizationProvider) {
-        val chain = CompileChain()
-        this.module = chain.compile(query)
-        this.compileChain = chain
         this.keycloak = keycloak
         this.user = user
         this.authz = authz
@@ -75,9 +66,11 @@ class PermissionCheckingQuery {
             // REST-226: which right an update needs is decided where the engine takes it, for the
             // database it changes. A caller who may change nothing anywhere is refused before the
             // query is evaluated.
-            runBlocking { authz.getAuthorizations(user).coAwait() }
-            if (!QueryRights.mayChangeAnything(user)) {
-                throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
+            runBlocking {
+                authz.getAuthorizations(user).coAwait()
+                if (!QueryRights.mayChangeAnything(user)) {
+                    throw HttpException(HttpResponseStatus.FORBIDDEN.code(), "User is not allowed to modify the database")
+                }
             }
             // REST-219: every page re-evaluates the query, so a windowed updating query would apply
             // and commit its updates once per page. Refuse it before evaluation and before any effect.
@@ -109,12 +102,13 @@ class PermissionCheckingQuery {
 
     fun serialize(ctx: QueryContext, out: PrintWriter) {
         val result: Sequence? = run(ctx, true)
-        StringSerializer(out).use { serializer ->
+        SirixStringSerializer(out).use { serializer ->
             serializer.isFormat = isPrettyPrint
             serializer.use {
                 serializer.serialize(result)
             }
         }
+        if (!module.body.isUpdating && ctx.updateList?.list()?.isNotEmpty() == true) ctx.applyUpdates()
     }
 
     fun serialize(ctx: QueryContext, serializer: Serializer) {
@@ -122,6 +116,7 @@ class PermissionCheckingQuery {
         serializer.use {
             serializer.serialize(result)
         }
+        if (!module.body.isUpdating && ctx.updateList?.list()?.isNotEmpty() == true) ctx.applyUpdates()
     }
 
     fun prettyPrint(): PermissionCheckingQuery {

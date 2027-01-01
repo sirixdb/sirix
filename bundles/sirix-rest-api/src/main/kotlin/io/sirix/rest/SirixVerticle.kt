@@ -588,7 +588,7 @@ class SirixVerticle : CoroutineVerticle() {
             PathSummaryHandler(location, authz).handle(it)
         }
 
-        // REST-227: the routes above name the formats they take and give. A request that reaches one of
+        // REST-231: the routes above name the formats they take and give. A request that reaches one of
         // their paths in another format is told so, instead of that the path does not exist.
         put("/:database").handler(otherFormat(HttpResponseStatus.UNSUPPORTED_MEDIA_TYPE, "application/json, application/xml"))
         put("/:database/:resource")

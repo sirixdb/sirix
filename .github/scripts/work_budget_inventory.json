@@ -34,6 +34,8 @@
     "io.sirix.budget.HotWriterLeafRetentionAllocationBudgetTest",
     "io.sirix.budget.IndexCatalogueResolutionWorkBudgetTest",
     "io.sirix.budget.InlineSlotCopyAllocationBudgetTest",
+    "io.sirix.budget.ImportAllocationBudgetTest",
+    "io.sirix.budget.ImportWorkBudgetTest",
     "io.sirix.budget.JsonBulkInsertCollectionWorkBudgetTest",
     "io.sirix.service.json.serialize.JsonContainerAllocationBudgetTest",
     "io.sirix.budget.JsonDiffArrayPositionWorkBudgetTest",
@@ -70,7 +72,8 @@
     "io.sirix.access.trx.node.WriterCatalogueHandoffTest",
     "io.sirix.budget.WriterListenerRetentionBudgetTest",
     "io.sirix.access.trx.node.xml.XmlHashFoldAllocationBudgetTest",
-    "io.sirix.budget.XmlHashRefreshWorkBudgetTest"
+    "io.sirix.budget.XmlHashRefreshWorkBudgetTest",
+    "io.sirix.budget.XmlLoadAllocationBudgetTest"
   ],
   "sirix-query": [
     "io.sirix.query.bench.bitemporal.BitemporalLoaderBudgetTest",
@@ -108,5 +111,8 @@
     "io.sirix.mcp.BoundedQueryResultWorkBudgetTest",
     "io.sirix.mcp.BoundedSerializationAllocationBudgetTest"
   ],
-  "sirix-rest-api": []
+  "sirix-rest-api": [
+    "io.sirix.budget.QueryRightsAllocationBudgetTest",
+    "io.sirix.budget.QueryRightsZeroAllocationBudgetTest"
+  ]
 }

@@ -23,8 +23,9 @@ import java.lang.management.ManagementFactory
 import java.nio.file.Path
 
 /**
- * REST-226 allocation budget (CONV-301): the decision about a query's rights allocates nothing for a
- * query that only reads, and nothing for the second and every later write through one session.
+ * REST-226 allocation budget (CONV-301): the decision about a query's rights allocates nothing for the
+ * second and every later write through one session, and a query that only reads carries its policy and
+ * no more. [QueryRightsZeroAllocationBudgetTest] holds the checks of a read to exactly zero.
  *
  * Counted bytes of this thread per operation, after a warm-up. The first write through a session is
  * the positive control: it asks for a right and must be seen to allocate.
@@ -70,13 +71,8 @@ class QueryRightsAllocationBudgetTest {
     }
 
     @Test
-    fun aReadAndARepeatedWriteAllocateNothing() = onResource { path, session ->
-        val reading = policy()
+    fun aRepeatedWriteAllocatesNothing() = onResource { _, session ->
         val writing = policy()
-        assertEquals(0.0, bytesPerOperation {
-            reading.checkDatabase(path, false)
-            reading.checkResource(path, "r", false)
-        }, "opening a database and looking up a resource for reading")
         // Another test of the suite mocks ResourceConfiguration, which instruments the class for the whole
         // JVM: reading the settings then costs 96 bytes by itself. The decision may add nothing to that.
         val settings = bytesPerOperation {

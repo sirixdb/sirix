@@ -79,8 +79,8 @@ public final class ResourceAccessScope {
     default void resourceCreated(final ResourceConfiguration resource) {}
 
     /**
-     * The caller is about to open a file or URL of the server that belongs to no database, for reading
-     * or writing. The default permits it.
+     * The caller is about to access a server file, directory or URL directly, rather than through the
+     * database API, for reading or writing. This includes database data files. The default permits it.
      *
      * @throws RuntimeException if the access is refused; the policy chooses the type
      */
@@ -145,42 +145,42 @@ public final class ResourceAccessScope {
   }
 
   public static void checkDatabase(final Path database, final boolean write) {
-    if (POLICY.isBound())
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database))
       POLICY.get().checkDatabase(database, write);
   }
 
   public static void checkResource(final Path database, final String resource, final boolean write) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
       POLICY.get().checkResource(database, resource, write);
     }
   }
 
   static void checkDatabaseRemoval(final Path database) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
       POLICY.get().checkDatabaseRemoval(database);
     }
   }
 
   static void checkResourceRemoval(final Path database, final String resource) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
       POLICY.get().checkResourceRemoval(database, resource);
     }
   }
 
   static void checkResourceReplacement(final Path database, final String resource) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
       POLICY.get().checkResourceReplacement(database, resource);
     }
   }
 
   static void databaseCreated(final DatabaseConfiguration database) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database.getDatabaseFile())) {
       POLICY.get().databaseCreated(database);
     }
   }
 
   static void resourceCreated(final ResourceConfiguration resource) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(resource)) {
       POLICY.get().resourceCreated(resource);
     }
   }
@@ -203,7 +203,7 @@ public final class ResourceAccessScope {
   }
 
   public static void checkWrite(final ResourceSession<?, ?> session) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(session)) {
       POLICY.get().checkWrite(session);
     }
   }
@@ -215,7 +215,7 @@ public final class ResourceAccessScope {
    * @throws RuntimeException if the policy refuses the admission; the caller closes the writer
    */
   public static void writerAdmitted(final NodeTrx writer) {
-    if (POLICY.isBound()) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)) {
       POLICY.get().writerAdmitted(writer);
     }
   }
@@ -229,7 +229,7 @@ public final class ResourceAccessScope {
    * @return whether the removal admits the resource's writer for the bound policy
    */
   public static boolean checksRemoval(final Path database, final String resource) {
-    return POLICY.isBound() && POLICY.get().checksRemoval(database, resource);
+    return POLICY.isBound() && !PrivateStagingDatabase.owns(database) && POLICY.get().checksRemoval(database, resource);
   }
 
 }

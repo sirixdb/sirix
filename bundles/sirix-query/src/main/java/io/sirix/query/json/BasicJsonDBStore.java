@@ -67,6 +67,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import static java.util.Objects.requireNonNull;
+import static io.sirix.query.StoreDatabasePaths.directoryOf;
 import static io.sirix.query.StoreDatabasePaths.resolveForCreate;
 
 /**
@@ -598,7 +599,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public JsonDBCollection create(final String name) {
-    final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(location.resolve(name)));
+    final DatabaseConfiguration dbConf = new DatabaseConfiguration(resolveForCreate(directoryOf(location, name)));
     try (var gate = MutationGate.acquireDatabase(dbConf.getDatabaseFile());
         final var created = createNew(name, dbConf, new CreationRollback(name))) {
       final JsonDBCollection collection = new JsonDBCollectionImpl(name, created.database(), this);
@@ -795,7 +796,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final @Nullable ProjectionSpec projection) {
     // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -983,7 +984,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       final Supplier<? extends List<? extends Callable<JsonReader>>> acquirePartitions, final Object options) {
     // Resolve the options before the first side effect: a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -1095,7 +1096,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
     // Resolve the options ONCE for all resources of this call, and before the first side effect:
     // a refused option creates nothing (CONF-111).
     final Options resourceOptions = OptionsFactory.createOptions(options, options());
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -1141,7 +1142,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
       return null;
     }
 
-    final Path dbPath = resolveForCreate(location.resolve(collName));
+    final Path dbPath = resolveForCreate(directoryOf(location, collName));
     final DatabaseConfiguration dbConf = new DatabaseConfiguration(dbPath);
     final var rollback = new CreationRollback(collName);
     try (var gate = MutationGate.acquireDatabase(dbPath); final var created = createNew(collName, dbConf, rollback)) {
@@ -1180,7 +1181,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
   }
 
   private Path databasePath(final String name) {
-    return databasePath(location.resolve(name));
+    return databasePath(directoryOf(location, name));
   }
 
   private Path databasePath(final Path dbPath) {
@@ -1197,7 +1198,7 @@ public final class BasicJsonDBStore implements JsonDBStore {
 
   @Override
   public void drop(final String name) {
-    drop(name, location.resolve(name));
+    drop(name, directoryOf(location, name));
   }
 
   @Override

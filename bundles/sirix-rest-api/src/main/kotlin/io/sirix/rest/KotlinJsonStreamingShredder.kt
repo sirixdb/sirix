@@ -625,7 +625,7 @@ class KotlinJsonStreamingShredder(
     }
 
     /**
-     * REST-227: the parser reads a sequence of values, but a resource holds one document. A value at
+     * REST-231: the parser reads a sequence of values, but a resource holds one document. A value at
      * [depth] 0 behind the one already inserted as [root] would become a second child of the document node.
      */
     private fun requireOneDocument(root: Long, depth: Int) {

@@ -9,7 +9,7 @@ section: Changed
   unsupported `Content-Type`, or a document in the format the database does not store, answers 415;
   an `Accept` that names only the other format answers 406. See
   [REST-203](spec/REST-api.md#rest-203--serialization-revision-selection) and
-  [REST-227](spec/REST-api.md#rest-227--a-body-or-a-format-the-route-cannot-take).
+  [REST-231](spec/REST-api.md#rest-231--a-body-or-a-format-the-route-cannot-take).
 - **Breaking: one rule for every switch of the REST server.** `prettyPrint`, `nodeIdentity`, `plan`,
   `withResources`, `include-data`, `descendantCounts`, `useDeweyIDs`, `useConventionalValidTime` and
   `autoCreateValidTimeIndex` are on for `true` and for an empty value (`?prettyPrint`) and off for

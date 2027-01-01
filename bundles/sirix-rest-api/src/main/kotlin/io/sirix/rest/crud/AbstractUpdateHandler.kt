@@ -1,6 +1,7 @@
 package io.sirix.rest.crud
 
 import io.sirix.access.ResourceConfiguration
+import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.Route
 import io.vertx.ext.web.RoutingContext
 import java.nio.file.Path
@@ -21,13 +22,13 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         // The route takes queries too, and declares their switches for both.
         requireQuerySwitches(ctx, null, "prettyPrint")
 
-        val body = ctx.body().asString() ?: ""
+        val document = ctx.body().buffer()!!
 
         // A non-numeric nodeId must be a client error — toLongOrNull silently degraded
         // "?nodeId=abc" to "no nodeId", redirecting the update to the document root.
         val nodeIdAsLong = nodeId?.let { requireLongParam("nodeId", it) }
 
-        update(databaseName, resource, nodeIdAsLong, insertionMode, body, ctx)
+        update(databaseName, resource, nodeIdAsLong, insertionMode, document, ctx)
 
         return ctx.currentRoute()!!
     }
@@ -36,7 +37,7 @@ abstract class AbstractUpdateHandler(protected val location: Path) {
         resPathName: String,
         nodeId: Long?,
         insertionMode: String?,
-        resFileToStore: String,
+        document: Buffer,
         ctx: RoutingContext
     )
 

@@ -79,9 +79,9 @@ It commits the text as the next revision and returns the difference in the forma
 {"database":"shop","resource":"orders","old-revision":1,"new-revision":2,"diffs":[{"update":{"nodeKey":3,"path":"/price","type":"number","value":95}},{"update":{"nodeKey":4,"path":"/status","type":"string","value":"shipped"}}]}
 ```
 
-A field that keeps its name and its type keeps its history. Elements of an array have no name. They are
-matched by similarity: an object in an array is recognised as long as at least half of it stayed the same.
-Below that it comes back as one `replace`, and its history starts again. A field that moved to another
+A field that keeps its name and its type keeps its history. The
+[import identity rules](../spec/JAPI-java-api.md#japi-309--an-import-keeps-the-identity-of-what-did-not-change)
+determine which array elements retain their history. A field that moved to another
 place in its object is reported as `delete` and `insert`. If you know what to change, an update as in
 step 2 is cheaper: this call reads both documents completely.
 
@@ -119,6 +119,10 @@ Two things, and nothing else:
 
 ## Good to know
 
+- **White space between XML elements is content.** Versions after 1.0.0-beta7 keep it, so in an indented
+  document the first child of an element is often a line break. Look for the element you want, or load
+  without such texts: `XmlShredder.dropWhitespaceOnlyText(reader)`. [What is kept](XML_FIDELITY.md) has
+  the whole list.
 - **Version 1.0 cannot erase data from old revisions.** Deleting a value creates a new revision without
   it; the old revisions keep it. To remove it from disk you have to drop or replace the whole resource, and
   its history goes with it. If you store personal data, read

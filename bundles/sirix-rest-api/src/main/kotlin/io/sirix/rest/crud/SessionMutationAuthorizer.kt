@@ -9,7 +9,7 @@ import io.vertx.ext.auth.authorization.AuthorizationProvider
 import io.vertx.ext.web.handler.HttpException
 
 /**
- * The request's answer to every mutation a query is about to perform, reached through
+ * The request's function/store-level authorization, reached through
  * [io.sirix.query.MutationAuthorization] before the mutation takes effect.
  *
  * [resultWindow] marks a request that is served as a window of the result sequence. The server
@@ -18,9 +18,9 @@ import io.vertx.ext.web.handler.HttpException
  * snapshot is marked the same way: it reads the database as of an earlier instant (REST-404). The query-level
  * updating-expression check in [PermissionCheckingQuery] covers only queries the compiler
  * classifies as updating; mutating function calls (`jn:store`, `jn:load`, `jn:replace-resource`,
- * `sdb:commit`, `sdb:rollback`, index DDL) reach this boundary instead. It has no default: every
- * authorizer a request hands to a query must answer for that request, and a store or collection
- * decorator that forgot to pass it on would silently authorize a mutation inside a window.
+ * `sdb:commit`, `sdb:rollback`, index DDL) reach this boundary instead. [QueryWritePolicy] also
+ * enforces rights and the window restriction at the engine boundary (REST-226), covering calls
+ * that do not pass through this authorizer.
  */
 internal class SessionMutationAuthorizer(
     private val user: User,

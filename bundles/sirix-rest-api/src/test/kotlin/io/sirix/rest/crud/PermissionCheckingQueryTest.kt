@@ -305,6 +305,27 @@ class PermissionCheckingQueryTest {
     }
 
 
+    /** REST-226: the request applies the changes of an evaluated query with its answer, whichever way that is written. */
+    @ParameterizedTest
+    @ValueSource(strings = ["evaluate", "serialize"])
+    fun aChangeOfAnEvaluatedQueryIsSavedWithTheAnswer(mode: String) {
+        val user = userWith("view", "modify")
+        val authz = Mockito.mock(AuthorizationProvider::class.java)
+        Mockito.`when`(authz.getAuthorizations(user)).thenReturn(Future.succeededFuture())
+        val keycloak = Mockito.mock(OAuth2Auth::class.java)
+        BasicJsonDBStore.newBuilder().location(directory).storageType(StorageType.FILE_CHANNEL).build().use { store ->
+            fun answer(query: String): String = SirixQueryContext.createWithJsonStore(store).use { context ->
+                context.deferEvaluationUpdates()
+                SirixCompileChain.createWithJsonStore(store).use { chain ->
+                    run(mode, chain, context, query, keycloak, authz, user)
+                }
+            }
+            answer("jn:store('evaluated','r','[1,2]')")
+            assertEquals("", answer("bit:eval(\"delete json jn:doc('evaluated','r')[0]\")"))
+            assertEquals("[2]", answer("jn:doc('evaluated','r')"))
+        }
+    }
+
     /** REST-209: an identity provider that cannot answer is a fault of the server, not a missing right. */
     @Test
     fun aFailedLookupOfTheRolesIsNoRefusal() {

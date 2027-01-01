@@ -47,9 +47,9 @@ class QueryWriteBoundaryTest {
 
     private fun remove(path: Path, resource: String) = Databases.openJsonDatabase(path).use { it.removeResource(resource) }
 
-    /** The files below [path] with their contents, the settings of the database among them. */
+    /** The files below [path] with their contents, without the lock file, which names its last owner. */
     private fun files(path: Path): Map<String, String> = Files.walk(path).use { found ->
-        found.filter(Files::isRegularFile).toList().associate { file ->
+        found.filter { Files.isRegularFile(it) && it.fileName.toString() != ".lock" }.toList().associate { file ->
             file.toString() to HexFormat.of().formatHex(Files.readAllBytes(file))
         }
     }
@@ -103,6 +103,32 @@ class QueryWriteBoundaryTest {
             assertTrue(it.existsResource("r"))
             assertFalse(it.existsResource("own"))
         }
+    }
+
+    /** The right to create is no right to remove, for a caller who has created nothing as well. */
+    @Test
+    fun aCallerWhoMayOnlyCreateRemovesNothingOfOthers() {
+        database(foreign)
+        val before = files(foreign)
+        query("create") {
+            refused(403) { remove(foreign, "r") }
+            refused(403) { Databases.removeDatabase(foreign) }
+        }
+        assertEquals(before, files(foreign))
+    }
+
+    /** Nothing in an empty database asks for the right, so its own removal has to. */
+    @Test
+    fun anEmptyDatabaseOfOthersIsNotRemovedWithTheCreateRight() {
+        assertTrue(Databases.createJsonDatabase(DatabaseConfiguration(foreign)))
+        query("create") {
+            refused(403) { Databases.removeDatabase(foreign) }
+            database(directory.resolve("own"))
+            refused(403) { Databases.removeDatabase(foreign) }
+        }
+        assertTrue(Databases.existsDatabase(foreign))
+        query("delete") { Databases.removeDatabase(foreign) }
+        assertFalse(Databases.existsDatabase(foreign))
     }
 
     /** REST-212: a conditional query changes its addressed resource alone, whatever rights its caller has. */

@@ -15,13 +15,12 @@ import org.pitest.reloc.asm.Opcodes;
  * cannot itself preserve later completed units. PIT inherits agents into minions, whose client
  * classpath excludes the executor; those JVMs need no adapter.
  */
-public final class StreamingCompletionAgent implements ClassFileTransformer {
+final class StreamingCompletionAgent implements ClassFileTransformer {
   private static final String EXECUTOR = "org/pitest/mutationtest/execute/MutationAnalysisExecutor";
   private boolean installed;
 
   /** Installs and verifies the pinned executor adapter before analysis can start. */
-  public static void premain(final @Nullable String arguments, final Instrumentation instrumentation)
-      throws ClassNotFoundException {
+  static void install(final Instrumentation instrumentation) throws ClassNotFoundException {
     if (StreamingCompletionAgent.class.getClassLoader().getResource(EXECUTOR + ".class") == null) {
       return; // PIT minions have no controlling executor on their client classpath.
     }

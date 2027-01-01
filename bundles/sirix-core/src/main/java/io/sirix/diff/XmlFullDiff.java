@@ -164,7 +164,7 @@ final class XmlFullDiff extends AbstractDiff<XmlNodeReadOnlyTrx, XmlNodeTrx> {
           newRtx.moveTo(nsp);
           oldRtx.moveTo(nsp);
 
-          if (newRtx.getName().equals(oldRtx.getName()))
+          if (checkNamesForEquality(newRtx, oldRtx))
             fireDiff(DiffFactory.DiffType.SAME, newRtx.getNodeKey(), oldRtx.getNodeKey(), depth);
           else
             fireDiff(DiffFactory.DiffType.UPDATED, newRtx.getNodeKey(), oldRtx.getNodeKey(), depth);

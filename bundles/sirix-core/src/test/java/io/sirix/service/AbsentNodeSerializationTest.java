@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JAPI-313: a serializer that is told to start at a node writes that node or refuses; it never
+ * JAPI-320: a serializer that is told to start at a node writes that node or refuses; it never
  * writes another one. Node 2 exists in the first revision and is removed in the second.
  */
 final class AbsentNodeSerializationTest {
@@ -47,7 +47,7 @@ final class AbsentNodeSerializationTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  @Verifies("JAPI-313")
+  @Verifies("JAPI-320")
   void aJsonNodeTheRevisionDoesNotHoldIsRefused(final VersioningType versioning) {
     final Path path = directory.resolve("json");
     Databases.createJsonDatabase(new DatabaseConfiguration(path));
@@ -78,7 +78,7 @@ final class AbsentNodeSerializationTest {
 
   @ParameterizedTest
   @EnumSource(VersioningType.class)
-  @Verifies("JAPI-313")
+  @Verifies("JAPI-320")
   void anXmlNodeTheRevisionDoesNotHoldIsRefused(final VersioningType versioning) {
     final Path path = directory.resolve("xml");
     Databases.createXmlDatabase(new DatabaseConfiguration(path));

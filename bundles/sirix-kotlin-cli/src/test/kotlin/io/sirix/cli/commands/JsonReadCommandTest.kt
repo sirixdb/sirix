@@ -57,7 +57,7 @@ internal class JsonReadCommandTest {
 
     /** A key the revision does not hold is refused; it does not print the whole document instead. */
     @Test
-    @Verifies("JAPI-313")
+    @Verifies("JAPI-320")
     fun anAbsentNodeIsRefused() {
         val database = directory.resolve("absent")
         Databases.createJsonDatabase(DatabaseConfiguration(database))

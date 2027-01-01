@@ -34,6 +34,7 @@ import io.sirix.query.json.BasicJsonDBStore;
 import io.sirix.query.json.JsonDBCollection;
 import io.sirix.query.json.JsonDBItem;
 import io.sirix.query.node.BasicXmlDBStore;
+import io.sirix.query.node.XmlDocumentParser;
 import io.sirix.query.shell.ShellHighlighter;
 import io.sirix.query.shell.ShellOutput;
 import io.sirix.query.shell.ShellPalette;
@@ -45,7 +46,6 @@ import io.brackit.query.Query;
 import io.brackit.query.compiler.CompileChain;
 import io.brackit.query.jdm.node.Node;
 import io.brackit.query.jdm.node.TemporalNodeCollection;
-import io.brackit.query.node.parser.DocumentParser;
 import io.brackit.query.node.parser.NodeSubtreeParser;
 import io.brackit.query.util.io.URIHandler;
 import io.sirix.service.json.shredder.JsonShredder;
@@ -198,7 +198,7 @@ public final class Main {
       throws IOException, QueryException, URISyntaxException {
     URI uri = new URI(file);
     try (InputStream in = URIHandler.getInputStream(uri)) {
-      NodeSubtreeParser parser = new DocumentParser(in);
+      NodeSubtreeParser parser = new XmlDocumentParser(in, false);
       String name = uri.toURL().getFile();
       TemporalNodeCollection<?> coll = nodeStore.create(name, parser);
       Node<?> doc = coll.getDocument();

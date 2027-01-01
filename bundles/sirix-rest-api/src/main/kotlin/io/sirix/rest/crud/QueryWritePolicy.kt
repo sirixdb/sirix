@@ -167,7 +167,8 @@ internal class QueryWritePolicy(
     override fun checkServerFile() {
         throw HttpException(
             HttpResponseStatus.FORBIDDEN.code(),
-            "The query was refused: a query sent to the server cannot open a file, a directory or a URL there."
+            "The query was refused: a query sent to the server cannot open a file, a directory or a URL there, " +
+                "nor a database outside the server's data directory."
         )
     }
 

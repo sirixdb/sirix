@@ -1,7 +1,7 @@
 # Bug: requests the REST server could not read or serve were answered as something else
 
-- Fix / issue: found while the interface was reviewed for 1.0; REST-203, REST-207, REST-223, REST-227 to
-  REST-230 and JAPI-313.
+- Fix / issue: found while the interface was reviewed for 1.0; REST-203, REST-207, REST-223, REST-231 to
+  REST-230 and JAPI-320.
 - Symptom: a read with two revision selectors, or half of a range, answered 200 with one of the
   revisions. A body that cannot be parsed answered 500. An unsupported `Content-Type` answered 404, and
   an `Accept` for the other format 500. A JSON update stored the text `nope` as a string, and a

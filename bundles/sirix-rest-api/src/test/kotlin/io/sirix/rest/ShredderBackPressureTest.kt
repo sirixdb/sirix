@@ -25,7 +25,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * REST-227: the answer to a body that is refused reaches a client that writes its whole body first, so
+ * REST-231: the answer to a body that is refused reaches a client that writes its whole body first, so
  * the server takes the rest of it, also when it had stopped the client because the import was behind.
  */
 @Tag("offline")
@@ -35,7 +35,7 @@ internal class ShredderBackPressureTest {
 
     @Test
     @Timeout(60)
-    @Verifies("REST-227")
+    @Verifies("REST-231")
     fun aRefusedImportLetsAClientItHadStoppedSendTheRest(): Unit = runBlocking {
         val database = directory.resolve("db")
         Databases.createJsonDatabase(DatabaseConfiguration(database))

@@ -43,16 +43,21 @@ info:
     What a query may change is decided where the engine changes it, whichever
     function or expression asks: a writer on a resource, an index or a revert
     needs `modify`, creating a resource or a database `create`, removing one
-    `delete`, and replacing a resource all three. Each right counts when it is
-    held globally or as `{database}-<role>` for the full name of the database
+    `delete`, and replacing a resource all three. Writing or removing a resource
+    or database created by the same request needs only `create`. Each right
+    counts when held globally or as `{database}-<role>` for the full database name
     that changes: `orders-modify` does not authorize a mutation of
-    `tenant-b/orders`. A missing right returns 403 and changes nothing; an
-    updating query of a caller who holds none of the three rights anywhere is
-    refused before evaluation. A query that only reads needs `view` alone.
+    `tenant-b/orders`. A missing right returns 403 before the refused change;
+    earlier commits in the same query remain committed. An updating query of a
+    caller who holds none of the three rights anywhere is refused before
+    evaluation. A query that only reads needs `view` alone.
 
-    A query sent to the server opens no file, directory or URL there. The
-    functions of the namespace `io`, `bit:mkdir`, `bit:load` and `xn:serialize`
-    with a file argument return 403 for every caller.
+    A query sent to the server opens no file, directory or URL there, whatever
+    the caller's roles, and answers 403 instead. That covers the functions of the
+    namespace `io`, `bit:mkdir`, `bit:load`, `jn:load` with two arguments,
+    `xn:serialize` with a file argument, a module import that names a location,
+    `bit:parse` of a document with a document type declaration, and a database
+    name that leads out of the data directory.
 
     Resource PUT, multipart `POST /{database}` and the query functions
     `jn:store`, `jn:load`, `xn:store` and `xn:load` require `create` permission.
@@ -586,6 +591,7 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
       requestBody:
         required: true
         content:
@@ -827,6 +833,7 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
         - $ref: '#/components/parameters/prettyPrint'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
@@ -938,6 +945,8 @@ paths:
         * `application/xml` — **XML update** (requires `modify`): like JSON,
           plus `replace`; when `insert` is omitted the target node is
           **replaced** by the body.
+          An update that would give the document a second root element is
+          refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
@@ -985,6 +994,7 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1698,6 +1708,18 @@ components:
       description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features). `true` or an empty value turns it on, `false` off; anything else is a 400.
       schema: { type: boolean, default: false }
       allowEmptyValue: true
+
+    dropWhitespaceOnlyText:
+      name: dropWhitespaceOnlyText
+      in: query
+      description: |
+        XML only: whether texts of white space only, such as indentation, are
+        left out of the document. Every other text keeps all of its
+        characters, and an element with `xml:space="preserve"` keeps its white
+        space. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
 
   responses:
     BadRequest:

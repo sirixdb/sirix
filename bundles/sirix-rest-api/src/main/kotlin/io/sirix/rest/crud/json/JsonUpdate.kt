@@ -9,6 +9,7 @@ import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.api.json.JsonNodeTrx
 import io.sirix.rest.crud.AbstractUpdateHandler
 import io.sirix.rest.crud.SirixDBUser
@@ -30,7 +31,7 @@ import io.sirix.rest.crud.moveToOrNotFound
 
 /**
  * The insertion modes of a JSON update. A mode only stages its change; [stage] reads the whole body, so
- * nothing is staged for good before the body is known to be one complete document (REST-227).
+ * nothing is staged for good before the body is known to be one complete document (REST-231).
  */
 @Suppress("unused")
 enum class JsonInsertionMode {
@@ -138,7 +139,7 @@ class JsonUpdate(location: Path) :
 
     override suspend fun update(
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
-        resFileToStore: String, ctx: RoutingContext
+        document: Buffer, ctx: RoutingContext
     ) {
         val vertxContext = ctx.vertx().orCreateContext
 
@@ -164,8 +165,7 @@ class JsonUpdate(location: Path) :
                     }
                     val insertionModeByName = getInsertionModeByName(insertionMode)
                     val wtx = manager.beginNodeTrx()
-                    // The head this writer published: it appends at the head, so once it has
-                    // committed, the revision it is based on is the one it published.
+                    // The head this writer published.
                     var revision = -1
                     val maxNodeKey = wtx.use {
                         // REST-204: after writer admission, before any mutation. A supplied
@@ -181,14 +181,16 @@ class JsonUpdate(location: Path) :
                         }
 
                         readingBody {
-                            val jsonReader = JsonShredder.createStringReader(resFileToStore)
+                            val jsonReader = JsonShredder.createStringReader(document.toString(Charsets.UTF_8))
                             jsonReader.strictness = Strictness.STRICT
                             insertionModeByName.stage(wtx, jsonReader)
                         }
                         wtx.commit(commitMessage, commitTimestamp)
 
-                        revision = wtx.revisionNumber - 1
-                        wtx.maxNodeKey
+                        val maxNodeKey = wtx.maxNodeKey
+                        // TXN-307: the insertion is committed, so a close that fails does not fail the request.
+                        revision = CommittedWriter.close(wtx)
+                        maxNodeKey
                     }
 
                     if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {
