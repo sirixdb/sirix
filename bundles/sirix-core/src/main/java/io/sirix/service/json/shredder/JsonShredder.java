@@ -604,6 +604,11 @@ public final class JsonShredder implements Callable<Long> {
         throw new AssertionError();// Should not happen
     }
 
+    if (insert == InsertPosition.AS_LEFT_SIBLING || insert == InsertPosition.AS_RIGHT_SIBLING) {
+      // Only the first member stands beside the node of the call, the others follow it (TXN-923).
+      insert = InsertPosition.AS_FIRST_CHILD;
+    }
+
     final NodeKind cursorKind = wtx.getKind();
 
     // P2: object/array-valued fields emit a single fused OBJECT_NAMED_OBJECT/ARRAY record. The
@@ -623,19 +628,9 @@ public final class JsonShredder implements Callable<Long> {
       return;
     }
 
+    // The cursor stays on the member, which is the left neighbour of the next one.
     parents.popLong();
-    parents.push(wtx.getParentKey());
-    parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
-
-    if (cursorKind == NodeKind.OBJECT || cursorKind == NodeKind.ARRAY) {
-      parents.popLong();
-      parents.push(key);
-      parents.push(Fixed.NULL_NODE_KEY.getStandardProperty());
-    } else {
-      final boolean isNextTokenParentToken = reader.peek() == JsonToken.NAME || reader.peek() == JsonToken.END_OBJECT;
-
-      adaptTrxPosAndStack(isNextTokenParentToken, key);
-    }
+    parents.push(key);
   }
 
   /**

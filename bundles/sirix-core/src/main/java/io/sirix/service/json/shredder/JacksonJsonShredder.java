@@ -837,6 +837,10 @@ public final class JacksonJsonShredder implements Callable<Long> {
       case AS_RIGHT_SIBLING -> key = wtx.insertObjectRecordAsRightSibling(name, value).getNodeKey();
       default -> throw new AssertionError("Unknown insert position: " + insert);
     }
+    if (insert == InsertPosition.AS_LEFT_SIBLING || insert == InsertPosition.AS_RIGHT_SIBLING) {
+      // Only the first member stands beside the node of the call, the others follow it (TXN-923).
+      insert = InsertPosition.AS_FIRST_CHILD;
+    }
 
     if (isContainerValue) {
       // P2: Object/Array-valued fields emit a single fused OBJECT_NAMED_OBJECT/ARRAY record.

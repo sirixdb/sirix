@@ -2167,7 +2167,7 @@ maintain. This cost is checked by `XmlHashRefreshWorkBudgetTest.aRenameWithoutHa
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [RepeatedNames.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/RepeatedNames.java); [PathSummaryWriter.java](../bundles/sirix-core/src/main/java/io/sirix/index/path/summary/PathSummaryWriter.java):`memberAdded`, `memberRemoved`, `remapMovedPath`; [BulkJsonTreeAssembler.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/BulkJsonTreeAssembler.java); [FusedSliceAndScan.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/node/json/FusedSliceAndScan.java); [JsonReplayPaths.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/replay/JsonReplayPaths.java)
-- **Verified by:** [RepeatedNameFlagPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagPropertyTest.java); [RepeatedNameFlagTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagTest.java); [MemberInsertWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/MemberInsertWorkBudgetTest.java)
+- **Verified by:** [RepeatedNameFlagPropertyTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagPropertyTest.java); [RepeatedNameFlagTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/path/summary/RepeatedNameFlagTest.java); [MemberInsertWorkBudgetTest.java](../bundles/sirix-core/src/test/java/io/sirix/budget/MemberInsertWorkBudgetTest.java); [MemberInsertByQueryWorkBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/MemberInsertByQueryWorkBudgetTest.java)
 - **Evidence class:** code+test
 - **Gap/note:** Clause 5 sets the flag without need when an object that was stored before this transaction has members on other pages. Reading those pages instead is open; [REPEATED_NAMES.md](../docs/REPEATED_NAMES.md#what-an-insert-costs) has both prices.
 
@@ -2278,6 +2278,20 @@ none for the cases of clause 4, each member once for 10,000 inserts one after th
    stands between, in front of or behind them, if the array as one document would be refused.
 7. In a text of several documents, such as line-delimited JSON, each document MUST be read by these rules, save that the next one
    may follow it.
+
+### TXN-923 — Where the members of a fragment without its root stand
+
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
+- **Code:** [JsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonShredder.java); [JacksonJsonShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JacksonJsonShredder.java); [JsonItemShredder.java](../bundles/sirix-core/src/main/java/io/sirix/service/json/shredder/JsonItemShredder.java)
+- **Verified by:** [SiblingFragmentTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/SiblingFragmentTest.java)
+- **Evidence class:** code+test
+
+1. An import as left or right sibling that leaves out the root of its text (`SkipRootToken.YES`) MUST put every member of an
+   object and every element of an array directly in front of or behind the node of the call, without a gap, as its siblings and
+   in the order of the text, whatever the kinds of their values.
+2. The hashes, the counts and the differences of the revision MUST be those of the same inserts made one by one.
 
 ## Conditional write preconditions (TXN-311)
 
