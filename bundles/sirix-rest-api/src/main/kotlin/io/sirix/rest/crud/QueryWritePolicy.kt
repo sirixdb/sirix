@@ -88,9 +88,18 @@ internal class QueryWritePolicy(
     var hasChangedSomething = false
         private set
 
-    /** Whether something the request did is durable, however the request ends (REST-229). */
-    var hasSavedSomething = false
-        private set
+    /** The directories of what this request created and has not removed again. */
+    private var created: MutableSet<Path>? = null
+
+    /** Whether the request committed to, replaced or removed something it had not created. */
+    private var savedElsewhere = false
+
+    /**
+     * Whether something the request did stays, however the request ends (REST-229). A creation that
+     * fails is undone by the function that made it and does not count.
+     */
+    val hasSavedSomething: Boolean
+        get() = savedElsewhere || !created.isNullOrEmpty()
 
     fun written(): List<WrittenResource> = written ?: emptyList()
 
@@ -110,7 +119,7 @@ internal class QueryWritePolicy(
 
     override fun databaseCreated(database: DatabaseConfiguration) {
         (ownDatabases ?: HashSet<Long>(2).also { ownDatabases = it }).add(database.databaseId)
-        hasSavedSomething = true
+        created(database.databaseFile)
     }
 
     private fun requireDatabaseMayChange(database: Path) {
@@ -145,6 +154,11 @@ internal class QueryWritePolicy(
 
     override fun resourceCreated(resource: ResourceConfiguration) {
         (ownResources ?: HashSet<Long>(2).also { ownResources = it }).add(resource.incarnationId)
+        if (!DerivedIndexMaintainer.isDerivedResourceName(resource.name)) created(resource.resource)
+    }
+
+    private fun created(directory: Path) {
+        (created ?: HashSet<Path>(4).also { created = it }).add(directory.toAbsolutePath().normalize())
     }
 
     private fun requireResourceMayChange(database: Path, resource: String) {
@@ -184,8 +198,28 @@ internal class QueryWritePolicy(
         hasChangedSomething = true
     }
 
-    override fun saved() {
-        hasSavedSomething = true
+    override fun saved(writer: NodeTrx) {
+        val resource = writer.resourceSession.resourceConfig
+        changed(resource.name, resource.resource)
+    }
+
+    override fun replaced(database: Path, resource: String) {
+        changed(resource, resourceDirectory(database, resource))
+    }
+
+    override fun removed(database: Path, resource: String?) {
+        val directory = if (resource == null) database else resourceDirectory(database, resource)
+        changed(resource, directory)
+        created?.removeIf { it.startsWith(directory.toAbsolutePath().normalize()) }
+    }
+
+    /**
+     * What this request created stays or goes as a whole. A derived index is part of its source, whose
+     * own change counts.
+     */
+    private fun changed(resource: String?, directory: Path) {
+        if (resource != null && DerivedIndexMaintainer.isDerivedResourceName(resource)) return
+        if (!savedElsewhere) savedElsewhere = created?.contains(directory.toAbsolutePath().normalize()) != true
     }
 
     override fun writerAdmitted(writer: NodeTrx) {

@@ -820,7 +820,7 @@ read, no reader and no allocation for each task beyond the one object that carri
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [WriterAdmission.java](../bundles/sirix-query/src/main/java/io/sirix/query/WriterAdmission.java); [RevisionConflictException.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionConflictException.java); `isRevisionRequested` of [NodeReadOnlyTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeReadOnlyTrx.java); `basisFor` of [NodeTrx.java](../bundles/sirix-core/src/main/java/io/sirix/api/NodeTrx.java); [ChangeBasis.java](../bundles/sirix-core/src/main/java/io/sirix/api/ChangeBasis.java); [RevisionOrigin.java](../bundles/sirix-query/src/main/java/io/sirix/query/RevisionOrigin.java); [HistoryWalk.java](../bundles/sirix-core/src/main/java/io/sirix/axis/temporal/HistoryWalk.java)
-- **Verified by:** [StaleUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StaleUpdateTest.java)
+- **Verified by:** [StaleUpdateTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/StaleUpdateTest.java); [ChangeBasisTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/ChangeBasisTest.java) (what a writer answers); [HistoryWalkOriginTest.java](../bundles/sirix-core/src/test/java/io/sirix/axis/temporal/HistoryWalkOriginTest.java) (the origin of the readers of a walk)
 - **Evidence class:** code+test (CI verification pending)
 - **Gap/note:** Before this requirement an update whose item came from a revision that was no longer the newest returned the resource to that revision first, so a change committed in between was missing from the newest revision although its writer had been told that it was saved ([write-up](../docs/postmortems/2027-01-lost-update.md)). The fault was in the query engine and reached embedded callers and the command line as well as the server.
 
@@ -1060,7 +1060,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
-| QRY-811 | `StaleUpdateTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
+| QRY-811 | `StaleUpdateTest`; `ChangeBasisTest`; `HistoryWalkOriginTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
 | QRY-812 | `AutomaticCommitTest`; over the server jqwik `OverlappingUpdateProperty` | partial |
 | QRY-813 | `UpdatingQueryEvaluationTest`; over the server `UpdatingQueryAnswerHttpTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |

@@ -2,6 +2,8 @@ package io.sirix.access;
 
 import io.sirix.api.NodeTrx;
 import io.sirix.api.ResourceSession;
+import org.jspecify.annotations.Nullable;
+
 import java.nio.file.Path;
 import java.util.Objects;
 
@@ -146,11 +148,17 @@ public final class ResourceAccessScope {
     default void commitBegins() {}
 
     /**
-     * Something the caller did on the calling thread is durable and no longer depends on how the caller
-     * ends: a commit, or the replacement or removal of a resource or a database. Not called for a
-     * commit in the background, and not for the content a replacement stages.
+     * The commit of {@code writer} on the calling thread is durable and no longer depends on how the
+     * caller ends. Not called for a commit in the background, and not for the content a replacement
+     * stages.
      */
-    default void saved() {}
+    default void saved(NodeTrx writer) {}
+
+    /** The new content of {@code resource} is published in the place of its old one. */
+    default void replaced(Path database, String resource) {}
+
+    /** {@code resource}, or the whole {@code database} when it is {@code null}, was there and is gone. */
+    default void removed(Path database, @Nullable String resource) {}
   }
 
   public static ScopedValue.Carrier where(final Policy policy) {
@@ -244,14 +252,21 @@ public final class ResourceAccessScope {
   public static void saved(final NodeTrx writer) {
     if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)
         && !ReplacementNames.isReplacementName(writer.getResourceSession().getResourceConfig().getName())) {
-      POLICY.get().saved();
+      POLICY.get().saved(writer);
     }
   }
 
-  /** Tells the bound policy that {@code database} has lost or replaced content for good. */
-  static void saved(final Path database) {
+  /** Tells the bound policy that {@code resource} has its new content; see {@link Policy#replaced}. */
+  static void replaced(final Path database, final String resource) {
     if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
-      POLICY.get().saved();
+      POLICY.get().replaced(database, resource);
+    }
+  }
+
+  /** Tells the bound policy what is gone; see {@link Policy#removed}. */
+  static void removed(final Path database, final @Nullable String resource) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
+      POLICY.get().removed(database, resource);
     }
   }
 

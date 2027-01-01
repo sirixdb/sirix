@@ -2002,7 +2002,6 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
           revision, currentRevision);
       storageEngineWriter.truncateTo(revision);
       headWhenTaken = Math.min(headWhenTaken, revision);
-      baseRevision = revision;
     });
     return self();
   }

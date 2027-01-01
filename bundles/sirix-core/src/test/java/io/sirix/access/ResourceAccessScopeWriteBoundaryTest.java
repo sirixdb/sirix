@@ -13,6 +13,7 @@ import io.sirix.exception.SirixPreconditionFailedException;
 import io.sirix.io.StorageType;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.spec.Verifies;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -659,6 +660,109 @@ final class ResourceAccessScopeWriteBoundaryTest {
     assertEquals(List.of("create database", "created database", "create database", "create resource",
         "created " + RESOURCE, "write " + RESOURCE, "create resource", "replace " + RESOURCE, "-", "remove " + RESOURCE,
         "remove " + RESOURCE, "remove database"), policy.calls);
+  }
+
+  /**
+   * REST-229: the engine says what stays however the caller ends, when it does, and nothing of what it
+   * stages or finds absent. A commit that fails has begun and is not durable.
+   */
+  @Test
+  @Verifies("REST-229")
+  void whatIsDurableIsToldOnce() throws IOException {
+    final Path database = createDatabase();
+    final RecordingPolicy policy = new RecordingPolicy() {
+      @Override
+      public void checkDatabase(final Path path, final boolean write) {}
+
+      @Override
+      public void checkResource(final Path path, final String resource, final boolean write) {}
+
+      @Override
+      public void commitBegins() {
+        // A replacement may take several commits to stage its content.
+        if (calls.isEmpty() || !calls.getLast().equals("begins")) {
+          calls.add("begins");
+        }
+      }
+
+      @Override
+      public void saved(final NodeTrx writer) {
+        calls.add("saved " + writer.getResourceSession().getResourceConfig().getName());
+      }
+
+      @Override
+      public void replaced(final Path path, final String resource) {
+        assertEquals(database, path);
+        calls.add("replaced " + resource);
+      }
+
+      @Override
+      public void removed(final Path path, final @Nullable String resource) {
+        assertEquals(database, path);
+        assertFalse(Files.exists(resource == null
+            ? path
+            : path.resolve("resources").resolve(resource)));
+        calls.add("removed " + resource);
+      }
+    };
+    ResourceAccessScope.where(policy).run(() -> {
+      try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+        try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+            final JsonNodeTrx writer = session.beginNodeTrx()) {
+          policy.calls.clear();
+          policy.calls.add("-");
+          writer.moveToFirstChild();
+          writer.insertNumberValueAsLastChild(3);
+          assertEquals(List.of("-"), policy.calls);
+          writer.commit();
+        }
+        try (final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+            final JsonNodeTrx writer = session.beginNodeTrx()) {
+          final Refusal failure = new Refusal("the commit fails");
+          writer.addPreCommitHook(_ -> {
+            throw failure;
+          });
+          policy.calls.add("-");
+          writer.moveToFirstChild();
+          writer.insertNumberValueAsLastChild(4);
+          assertSame(failure, assertThrows(Refusal.class, writer::commit));
+          writer.rollback();
+        }
+        policy.calls.add("-");
+        try (final var replacement = db.beginResourceReplacement(RESOURCE)) {
+          assertTrue(db.createResource(ResourceConfiguration.newBuilder(replacement.stagedResourceName()).build()));
+          try (final JsonResourceSession session = db.beginResourceSession(replacement.stagedResourceName());
+              final JsonNodeTrx writer = session.beginNodeTrx()) {
+            writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[5]"));
+          }
+          assertFalse(policy.calls.contains("replaced " + RESOURCE));
+          replacement.publish();
+        }
+        policy.calls.add("-");
+        db.removeResource("absent");
+        db.removeResource(RESOURCE);
+      }
+      Databases.removeDatabase(database);
+      Databases.removeDatabase(database);
+    });
+    assertEquals(List.of("-", "begins", "saved " + RESOURCE, "-", "begins", "-", "begins", "replaced " + RESOURCE, "-",
+        "removed " + RESOURCE, "removed null"), policy.calls.stream().filter(call -> !call.equals("write")).toList());
+
+    policy.calls.clear();
+    try (final var staging = new PrivateStagingDatabase(temporary)) {
+      ResourceAccessScope.where(policy).run(() -> staging.scope().run(() -> {
+        Databases.createJsonDatabase(new DatabaseConfiguration(staging.database()));
+        try (final var db = Databases.openJsonDatabase(staging.database())) {
+          assertTrue(db.createResource(ResourceConfiguration.newBuilder(RESOURCE).build()));
+        }
+        write(staging.database());
+        try (final var db = Databases.openJsonDatabase(staging.database())) {
+          db.removeResource(RESOURCE);
+        }
+      }));
+    }
+    assertTrue(policy.calls.stream().noneMatch(call -> call.startsWith("saved") || call.startsWith("removed")),
+        policy.calls.toString());
   }
 
   /** A policy that does not tell the kinds apart is asked for every one of them as for a write. */

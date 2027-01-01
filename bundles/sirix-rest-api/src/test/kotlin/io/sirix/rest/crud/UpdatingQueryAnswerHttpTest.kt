@@ -72,6 +72,9 @@ class UpdatingQueryAnswerHttpTest {
 
         suspend fun content(database: String): String = send(HttpMethod.GET, "/$database/r").bodyAsString()!!
 
+        /** The databases and their resources. */
+        suspend fun databases(): String = send(HttpMethod.GET, "/?withResources=true").bodyAsJsonObject()!!.getJsonArray("databases").map { it.toString() }.sorted().toString()
+
         suspend fun revisions(database: String): Int =
             send(HttpMethod.GET, "/$database/r/history").bodyAsJsonObject()!!.getJsonArray("history").size()
     }
@@ -169,6 +172,25 @@ class UpdatingQueryAnswerHttpTest {
         assertEquals(status, body.getInteger("statusCode"))
         assertTrue("saved" in body.getString("message"), body.encode())
         assertFalse("first" in body.encode(), body.encode())
+    }
+
+    /** A failed creation of a database removes the database again: the answer claims what is left, and only that. */
+    @Test
+    fun aFailedCreationClaimsWhatIsLeftOfIt() = live {
+        everyRoute { post, accept ->
+            for ((query, undone) in listOf(
+                "jn:store('n','new','[1')" to true, "jn:store('n',('one','two'),('[1]','[2'))" to true,
+                "xn:store('n','new','<a>')" to true, "xn:store('x','new','<a>')" to true,
+                "jn:store('j','new','[1')" to false, "jn:drop-resource('k','absent')" to true
+            )) {
+                restore()
+                val before = databases()
+                val answer = query(query, post, accept)
+                assertEquals(400, answer.statusCode(), "$query: ${answer.bodyAsString()}")
+                assertEquals(undone, before == databases(), "$query: ${databases()}")
+                assertEquals(undone, !answer.bodyAsJsonObject()!!.containsKey("commitOutcome"), "$query: ${answer.bodyAsString()}")
+            }
+        }
     }
 
     /** Nothing is saved, so nothing of that kind is claimed. */
