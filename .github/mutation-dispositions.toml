@@ -2069,20 +2069,6 @@ replays insertions on either side of a replaced root, retained neighbours, moves
 and both revision directions against the independently stored target revision."""
 
 [[mutant]]
-class = "io.sirix.rest.crud.PermissionCheckingQuery"
-method = "serialize"
-descriptor = "(Lio/brackit/query/QueryContext;Ljava/io/PrintWriter;)V"
-mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
-indexes = [116, 101]
-description = "removed call to kotlin/jdk7/AutoCloseableKt::closeFinally"
-kind = "equivalent"
-checked_at = "fc3bf318d53b5d6857302713d1dabd3f9e583861"
-justification = """The removed call closes the serializer after its result is written. `close` is the empty default method
-of Brackit's `Serializer`; neither `StringSerializer` nor the final class `SirixStringSerializer` overrides it, and
-`serialize` flushes the writer itself. The call therefore writes, releases and refuses nothing, and leaving it out
-changes neither the output nor an error nor the work beyond one empty call."""
-
-[[mutant]]
 class = "io.sirix.diff.algorithm.fmse.SimilarPairs"
 method = "better"
 descriptor = "(III)Z"
