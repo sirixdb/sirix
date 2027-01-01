@@ -195,11 +195,14 @@ final class UpdatingQueryEvaluationTest {
   @Test
   void aScanBesideAnUpdateIsRefused() {
     final String update = "insert json 5 into jn:doc('j','r')";
-    final String scan = "sum(for $i in jn:doc('j','r')[] return $i.a)";
-    for (final String query : List.of("(" + update + ", " + scan + ")", "(" + scan + ", " + update + ")",
-        "if (jn:doc('j','r')[1] eq 2) then " + update + " else " + scan,
-        "if (jn:doc('j','r')[1] eq 3) then " + scan + " else " + update)) {
-      assertRefusedBesideAScan(query);
+    for (final String scan : List.of("sum(for $i in jn:doc('j','r')[] return $i.a)",
+        "count(for $i in jn:doc('j','r')[] where $i.a gt 0 return $i)",
+        "count(distinct-values(for $i in jn:doc('j','r')[] return $i.a))")) {
+      for (final String query : List.of("(" + update + ", " + scan + ")", "(" + scan + ", " + update + ")",
+          "if (jn:doc('j','r')[1] eq 2) then " + update + " else " + scan,
+          "if (jn:doc('j','r')[1] eq 3) then " + scan + " else " + update)) {
+        assertRefusedBesideAScan(query);
+      }
     }
   }
 

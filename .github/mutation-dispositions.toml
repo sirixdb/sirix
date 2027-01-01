@@ -1932,6 +1932,42 @@ cause are equal; GetHandlerFormatTest.aFailedFormatLookupIsLoggedWithItsCause ob
 HEAD and passes with the mutant. The report of this commit measured SURVIVED."""
 
 [[mutant]]
+class = "io.sirix.rest.crud.QueryAttemptsKt"
+method = "evaluateUntilApplied"
+descriptor = "(Lkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [337]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "8f3b7897c4735b999fbfaffb4baa07f66eb01a43"
+justification = """REST-228: the removed call is the one the compiler emits where the function resumes after
+the last attempt, whose result it returns as it is. After a success the call does nothing. After a failure
+the original throws, and the coroutine machinery resumes the caller with that exception. The mutant returns
+the Result.Failure object it was resumed with, which the machinery hands to the caller as
+Result.success(object); for the inline class Result that is the same failure, and the caller's own
+throwOnFailure raises the same exception. OverlappingUpdateHttpTest.aRequestWhoseLastAttemptConflictsIsRefused
+observes status, code and both revisions of such a failure and passes with the mutant. The call after an
+earlier attempt is inside the try block and its mutant is killed."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.GetHandler$executeGlobalQuery$body$1"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [11]
+description = "removed call to kotlin/ResultKt::throwOnFailure"
+kind = "equivalent"
+checked_at = "8f3b7897c4735b999fbfaffb4baa07f66eb01a43"
+justification = """REST-228: the lambda's only suspension is its last expression, the evaluation of the query,
+and the compiler places one call before it distinguishes the start from the resumption. At the start the
+argument is Unit and the call does nothing. At the resumption the lambda returns its argument: after a
+success the call does nothing, and after a failure the mutant returns the Result.Failure object, which
+BaseContinuationImpl.resumeWith wraps as Result.success(object). For the inline class Result that is the
+same failure, and evaluateUntilApplied, which resumes with it, raises the same exception from its own
+throwOnFailure inside the same try block. UpdatingQueryResultWindowTest observes status and body of refusals
+on this route and passes with the mutant."""
+
+[[mutant]]
 class = "io.sirix.rest.crud.ReadResponseKt"
 method = "requireReadable"
 descriptor = "(Lio/sirix/api/ResourceSession;[I)V"
