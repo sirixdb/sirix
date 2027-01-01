@@ -113,7 +113,8 @@ class OverlappingUpdateHttpTest {
             bothAreSaved("delete json $d[0].a", "j", """[{},2,1001]"""),
             bothAreSaved("sdb:commit($d)", "j", """[{"a":1},2,1001]"""),
             bothAreSaved("let \$e := bit:eval(\"insert json 5 into $d\") return 1", "j", """[{"a":1},2,1001,5]"""),
-            bothAreSaved("let \$d := $d let \$i := jn:create-name-index(\$d,'a') return sdb:commit(\$d)", "j", """[{"a":1},2,1001]""")
+            bothAreSaved("let \$d := $d let \$i := jn:create-name-index(\$d,'a') return sdb:commit(\$d)", "j", """[{"a":1},2,1001]"""),
+            bothAreSaved("let \$d := $d let \$i := jn:create-name-index(\$d,'a') return insert json 5 into \$d", "j", """[{"a":1},2,1001,5]""")
         ))
     }
 
@@ -315,17 +316,56 @@ class OverlappingUpdateHttpTest {
         }
     }
 
-    /** The routes that evaluate no query take the writer first. */
+    /**
+     * The routes that evaluate no query take the writer first. Another writer is at work when the
+     * request arrives and commits while it waits: the change is made on top of the other one.
+     */
     @Test
-    fun theOtherRoutesAddToWhatIsThere() = live {
+    fun theOtherRoutesAddToTheOtherChange() = live {
+        // What the server writes around an XML document.
+        val envelope = Regex("""</?rest:[^>]*>|<\?xml[^>]*>| rest:\w+="[^"]*"|\s+""")
+        suspend fun overlapped(database: String, method: HttpMethod, suffix: String, body: String, status: Int, expected: String,
+                               match: String? = null) {
+            val type = if (body.startsWith("<")) "application/xml" else "application/json"
+            val answer = Overlap.whileAWriterIsAtWork(directory.resolve("sirix-data").resolve(database)) {
+                send(method, "/$database/r$suffix", body, type, match = match)
+            }
+            assertEquals(status, answer.statusCode(), "$method $suffix: ${answer.bodyAsString()}")
+            assertEquals(expected, content(database).replace(envelope, ""), "$method $suffix")
+        }
+        val json = listOf(
+            "nodeId=1&insert=asFirstChild" to """[5,{"a":1},2,1001]""",
+            "nodeId=2&insert=asRightSibling" to """[{"a":1},5,2,1001]""",
+            "nodeId=2&insert=asLeftSibling" to """[5,{"a":1},2,1001]"""
+        )
+        for ((mode, expected) in json) {
+            restore(0)
+            overlapped("j", HttpMethod.POST, "?$mode", "5", 200, expected)
+            assertEquals(3, revisions("j"), mode)
+        }
+        restore(0)
+        overlapped("j", HttpMethod.DELETE, "?nodeId=2", "", 204, """[2,1001]""")
         restore(0)
         val stale = send(HttpMethod.GET, "/j/r").getHeader("ETag")
-        assertEquals(200, query("insert json 1001 into jn:doc('j','r')").statusCode())
-        val inserted = send(HttpMethod.POST, "/j/r?nodeId=1&insert=asFirstChild", "5", "application/json")
-        assertEquals(200, inserted.statusCode(), inserted.bodyAsString())
-        assertEquals("""[5,{"a":1},2,1001]""", content("j"))
-        assertEquals(412, send(HttpMethod.POST, "/j/r?nodeId=1&insert=asFirstChild", "6", "application/json", match = stale).statusCode())
-        assertEquals(204, send(HttpMethod.DELETE, "/j/r?nodeId=2").statusCode())
-        assertEquals("""[5,2,1001]""", content("j"))
+        overlapped("j", HttpMethod.DELETE, "?nodeId=1", "", 412, """[{"a":1},2,1001]""", stale)
+        // These two name the content they want: the other change stays in the history.
+        restore(0)
+        overlapped("j", HttpMethod.POST, "/revert", """{"targetRevision":1}""", 201, """[{"a":1},2]""")
+        assertEquals(3, revisions("j"))
+        restore(0)
+        overlapped("j", HttpMethod.POST, "/revert", """{"targetRevision":1,"expectedHead":1}""", 409, """[{"a":1},2,1001]""")
+        restore(0)
+        overlapped("j", HttpMethod.PUT, "", "[7]", 412, """[{"a":1},2,1001]""", send(HttpMethod.GET, "/j/r").getHeader("ETag"))
+
+        val xml = listOf(
+            "nodeId=2&insert=asFirstChild" to "<b><n/>1</b><c/>", "nodeId=2&insert=asRightSibling" to "<b>1</b><n/><c/>",
+            "nodeId=2&insert=asLeftSibling" to "<n/><b>1</b><c/>", "nodeId=2&insert=replace" to "<n/><c/>"
+        )
+        for ((mode, expected) in xml) {
+            restore(0)
+            overlapped("x", HttpMethod.POST, "?$mode", "<n/>", 200, "<a><f1001/>$expected</a>")
+        }
+        restore(0)
+        overlapped("x", HttpMethod.DELETE, "?nodeId=2", "", 204, "<a><f1001/><c/></a>")
     }
 }

@@ -12,6 +12,7 @@ import io.sirix.query.json.BasicJsonDBStore
 import io.sirix.query.node.BasicXmlDBStore
 import io.sirix.rest.crud.json.JsonSessionDBStore
 import io.sirix.rest.crud.xml.XmlSessionDBStore
+import io.sirix.rest.markSaved
 import io.vertx.core.Context
 import io.vertx.core.buffer.Buffer
 import io.vertx.core.json.JsonObject
@@ -136,10 +137,16 @@ abstract class AbstractGetHandler<T : ResourceSession<*, *>,
                 routingContext.request(), QueryRights(user, location), startResultSeqIndex != null, manager
             )
             attempt.policy = writePolicy
-            evaluateOnce(
-                manager, dbCollection, nodeId, revisionNumber, query, routingContext, user, jsonBody, snapshot,
-                contextRevisionImplicit, startResultSeqIndex, endResultSeqIndex, writePolicy, attempt.writersToTake
-            )
+            try {
+                evaluateOnce(
+                    manager, dbCollection, nodeId, revisionNumber, query, routingContext, user, jsonBody, snapshot,
+                    contextRevisionImplicit, startResultSeqIndex, endResultSeqIndex, writePolicy, attempt.writersToTake
+                )
+            } catch (failure: Throwable) {
+                // REST-229: the client has to know, whatever ended the request.
+                if (writePolicy.hasSavedSomething) routingContext.markSaved()
+                throw failure
+            }
         }, false).coAwait()
     }
 

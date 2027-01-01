@@ -699,7 +699,9 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         dbConfig.getDatabaseFile().resolve(DatabaseConfiguration.DatabasePaths.DATA.getFile()).resolve(canonicalName));
     try (var gate = MutationGate.acquireResource(dbConfig.getDatabaseFile(), canonicalName);
         var retirement = notifications.retire()) {
-      return removeResourceInternal(canonicalName);
+      final Database<T> database = removeResourceInternal(canonicalName);
+      ResourceAccessScope.saved(dbConfig.getDatabaseFile());
+      return database;
     }
   }
 
@@ -964,6 +966,7 @@ public final class LocalDatabase<T extends ResourceSession<? extends NodeReadOnl
         ReplacementNames.writePublishMarker(resourceDirectory(target), target);
         ReplacementNames.writePublishMarker(stagedPath, target);
         completeResourceReplacement(staged, target);
+        ResourceAccessScope.saved(dbConfig.getDatabaseFile());
       }
     }
   }

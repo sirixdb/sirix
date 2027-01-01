@@ -123,8 +123,8 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         endWithErrorResponse(
             failureRoutingContext.response(),
             HttpResponseStatus.CONFLICT.code(),
-            conflict.message,
-            JsonObject()
+            conflict.message + savedNote(failureRoutingContext),
+            savedMembers(failureRoutingContext)
                 .put("code", "${conflict.code.prefix}:${conflict.code.localName}")
                 .put("database", conflict.databaseName())
                 .put("resource", conflict.resourceName())
@@ -177,8 +177,28 @@ internal fun routerFailureHandler(): Handler<RoutingContext> = Handler { failure
         response.putHeader(HttpHeaders.ETAG, currentEntityTag)
     }
 
-    endWithErrorResponse(response, resolvedStatus, safeMessage)
+    endWithErrorResponse(
+        response, resolvedStatus, safeMessage + savedNote(failureRoutingContext), savedMembers(failureRoutingContext)
+    )
 }
+
+/** Marks a request that has saved something although it fails (REST-229). */
+internal fun RoutingContext.markSaved() {
+    put(SAVED, true)
+}
+
+private const val SAVED = "sirix.query.saved"
+
+private fun savedNote(context: RoutingContext): String =
+    if (context.get<Boolean>(SAVED) == true) " $SAVED_WITHOUT_ANSWER_MESSAGE" else ""
+
+private fun savedMembers(context: RoutingContext): JsonObject =
+    JsonObject().apply { if (context.get<Boolean>(SAVED) == true) put("commitOutcome", "committed") }
+
+/** What a client is told whose request has committed something and then could not be answered (REST-229). */
+internal const val SAVED_WITHOUT_ANSWER_MESSAGE =
+    "What the request had committed before is saved; only the answer is incomplete. Do not send the request " +
+        "again as it is: it would repeat those changes."
 
 /**
  * What a client is told when a commit's durability is unknown (TXN-705): not that the request

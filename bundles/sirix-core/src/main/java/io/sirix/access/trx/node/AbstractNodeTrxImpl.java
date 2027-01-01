@@ -1207,6 +1207,7 @@ public abstract class AbstractNodeTrxImpl<R extends NodeReadOnlyTrx & NodeCursor
       if (!isIntermediateCommit) {
         baseRevision = uberPage.getRevisionNumber();
       }
+      ResourceAccessScope.saved(this);
 
       // A cleanup step AFTER the commit point may have failed. Revision N exists, so the caller is
       // told the truth — the commit succeeded — and this writer goes terminal instead of back to

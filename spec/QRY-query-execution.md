@@ -883,6 +883,23 @@ commit message and timestamp of the query context. No writer the updates used st
 
 The resources are committed one after the other. There is no transaction over several resources.
 
+### QRY-813 — An updating query is evaluated once
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** [EvaluatedOnceModule.java](../bundles/sirix-query/src/main/java/io/sirix/query/compiler/EvaluatedOnceModule.java); `compile` of [SirixCompileChain.java](../bundles/sirix-query/src/main/java/io/sirix/query/SirixCompileChain.java); [EvalQuery.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/EvalQuery.java); [PermissionCheckingQuery.kt](../bundles/sirix-rest-api/src/main/kotlin/io/sirix/rest/crud/PermissionCheckingQuery.kt)
+- **Verified by:** [UpdatingQueryEvaluationTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/UpdatingQueryEvaluationTest.java); over the server [UpdatingQueryAnswerHttpTest.kt](../bundles/sirix-rest-api/src/test/kotlin/io/sirix/rest/crud/UpdatingQueryAnswerHttpTest.kt)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** The query library reads the lazy result of an updating query once to collect its updates and returns the same lazy result, so whoever wrote it out evaluated the query again, after the commit. That repeated every side effect, could raise an error for a change that was already saved, and created an index a second time: the server saved it in a revision of its own, and an embedded caller was left with an open writer it had not asked for ([write-up](../docs/postmortems/2027-01-updating-query-evaluated-twice.md)). A query compiled with the chain of the library itself is not covered.
+
+Running a query that a `SirixCompileChain` compiled and whose body is an updating expression, or evaluating
+such a query with `bit:eval`, MUST evaluate the body exactly once, whether its result is executed,
+serialized or read several times. Every side effect of a function happens once, and the updates are
+applied after the evaluation has ended. An index created in such a query together with an update of the
+same resource is part of the one revision the query saves. A variable the query declares has one value in
+one run.
+
+A query that is not updating stays lazy, and MUST NOT pay for this.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1043,6 +1060,9 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-804 | `ReaderOwnershipTest`; `RoutedReaderOwnershipTest`; `ReaderOwnershipFailureTest`; jqwik `ReaderOwnershipPropertyTest`; `TemporalAxisReaderOwnershipTest` | partial |
 | QRY-805 | `XmlKeptDocumentTest`; jqwik `XmlKeptDocumentPropertyTest`; `XmlMoveSelectionHistoryTest`; `XmlKeptDocumentAllocationBudgetTest` | partial |
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
+| QRY-811 | `StaleUpdateTest`; over the server `OverlappingUpdateHttpTest` and jqwik `OverlappingUpdateProperty` | partial |
+| QRY-812 | `AutomaticCommitTest`; over the server jqwik `OverlappingUpdateProperty` | partial |
+| QRY-813 | `UpdatingQueryEvaluationTest`; over the server `UpdatingQueryAnswerHttpTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

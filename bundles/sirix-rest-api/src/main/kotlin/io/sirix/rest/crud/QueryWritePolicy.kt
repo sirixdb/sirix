@@ -88,6 +88,10 @@ internal class QueryWritePolicy(
     var hasChangedSomething = false
         private set
 
+    /** Whether something the request did is durable, however the request ends (REST-229). */
+    var hasSavedSomething = false
+        private set
+
     fun written(): List<WrittenResource> = written ?: emptyList()
 
     override fun checkDatabase(database: Path, write: Boolean) {
@@ -106,6 +110,7 @@ internal class QueryWritePolicy(
 
     override fun databaseCreated(database: DatabaseConfiguration) {
         (ownDatabases ?: HashSet<Long>(2).also { ownDatabases = it }).add(database.databaseId)
+        hasSavedSomething = true
     }
 
     private fun requireDatabaseMayChange(database: Path) {
@@ -177,6 +182,10 @@ internal class QueryWritePolicy(
 
     override fun commitBegins() {
         hasChangedSomething = true
+    }
+
+    override fun saved() {
+        hasSavedSomething = true
     }
 
     override fun writerAdmitted(writer: NodeTrx) {

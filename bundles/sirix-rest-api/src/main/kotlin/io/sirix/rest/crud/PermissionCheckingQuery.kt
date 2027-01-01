@@ -7,14 +7,11 @@ import io.vertx.ext.auth.oauth2.OAuth2Auth
 import io.vertx.ext.web.handler.HttpException
 import io.vertx.kotlin.coroutines.coAwait
 import kotlinx.coroutines.runBlocking
-import io.brackit.query.ErrorCode
+import io.brackit.query.Query
 import io.brackit.query.QueryContext
-import io.brackit.query.QueryException
 import io.brackit.query.compiler.CompileChain
-import io.brackit.query.jdm.Item
 import io.brackit.query.jdm.Sequence
 import io.brackit.query.module.Module
-import io.brackit.query.operator.TupleImpl
 import io.brackit.query.util.serialize.Serializer
 import io.brackit.query.util.serialize.StringSerializer
 import java.io.PrintStream
@@ -60,9 +57,7 @@ class PermissionCheckingQuery {
     }
 
     private fun run(ctx: QueryContext, lazy: Boolean): Sequence? {
-        val body = module.body
-            ?: throw QueryException(ErrorCode.BIT_DYN_INT_ERROR, "Module does not contain a query body.")
-        if (body.isUpdating) {
+        if (module.body?.isUpdating == true) {
             // REST-226: which right an update needs is decided where the engine takes it, for the
             // database it changes. A caller who may change nothing anywhere is refused before the
             // query is evaluated.
@@ -79,21 +74,10 @@ class PermissionCheckingQuery {
             }
         }
 
-        val result = body.evaluate(ctx, TupleImpl())
-
-        if (!lazy || body.isUpdating) {
-            // iterate possibly lazy result sequence to "pull-in" all pending updates
-            if (result != null && result !is Item) {
-                result.iterate().use {
-                    while (it.next() != null) {
-                    }
-                }
-            }
-
-            ctx.applyUpdates()
-        }
-
-        return result
+        // An updating query is evaluated here, once, and its updates are applied; the result is complete
+        // (QRY-813). One execution spans everything, so a declared variable has one value.
+        val query = Query(module)
+        return if (lazy) query.execute(ctx) else query.evaluate(ctx)
     }
 
     fun serialize(ctx: QueryContext, out: PrintStream) {

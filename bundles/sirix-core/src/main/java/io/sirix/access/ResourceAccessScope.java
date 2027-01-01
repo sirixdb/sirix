@@ -144,6 +144,13 @@ public final class ResourceAccessScope {
      * policy tell a request that has saved nothing yet from one that may have.
      */
     default void commitBegins() {}
+
+    /**
+     * Something the caller did on the calling thread is durable and no longer depends on how the caller
+     * ends: a commit, or the replacement or removal of a resource or a database. Not called for a
+     * commit in the background, and not for the content a replacement stages.
+     */
+    default void saved() {}
   }
 
   public static ScopedValue.Carrier where(final Policy policy) {
@@ -230,6 +237,21 @@ public final class ResourceAccessScope {
   public static void commitBegins() {
     if (POLICY.isBound()) {
       POLICY.get().commitBegins();
+    }
+  }
+
+  /** Tells the bound policy that the commit of {@code writer} is durable; see {@link Policy#saved}. */
+  public static void saved(final NodeTrx writer) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(writer)
+        && !ReplacementNames.isReplacementName(writer.getResourceSession().getResourceConfig().getName())) {
+      POLICY.get().saved();
+    }
+  }
+
+  /** Tells the bound policy that {@code database} has lost or replaced content for good. */
+  static void saved(final Path database) {
+    if (POLICY.isBound() && !PrivateStagingDatabase.owns(database)) {
+      POLICY.get().saved();
     }
   }
 

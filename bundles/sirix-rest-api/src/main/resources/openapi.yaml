@@ -111,6 +111,13 @@ info:
     database open any more; a server that is never idle on that database needs a
     restart.
 
+    A query that fails after it has committed something, by `sdb:commit` or
+    `jn:store` for example, is answered with the status of its error and
+    `commitOutcome` `"committed"`: what it had committed before is saved, and
+    only the answer is incomplete. Do not send it again as it is. Status 200 is
+    sent only after every commit, so a client that has received it and loses
+    the connection knows that the changes are saved.
+
     ## Cross-origin requests
     A response to an admitted cross-origin request (`cors.allowedOriginPattern`)
     lists every response header declared in this schema in
@@ -246,6 +253,10 @@ paths:
         that changes several resources commits them one after the other: there
         is no transaction over two resources, so a failure between two of these
         commits leaves the earlier ones saved.
+
+        An updating query is evaluated once (QRY-813). An index it creates
+        together with an update of the same resource is saved in the same
+        revision.
 
         All body fields except `query` may equivalently be passed as query
         parameters of the same name.
@@ -1771,31 +1782,33 @@ components:
           description: With `code`, the newest revision of the resource when the change was refused.
         commitOutcome:
           type: string
-          enum: [unknown, refused]
+          enum: [unknown, refused, committed]
           description: >-
-            Present only on a 500. `unknown`: the commit of this request has an unknown
+            `committed`, with any status and without the members below unless `code` is present:
+            the query failed after it had committed something; that is saved, and only the answer
+            is incomplete. The other values are present only on a 500. `unknown`: the commit of this request has an unknown
             outcome, and the revision may or may not exist. `refused`: this write changed
             nothing in the resource, because an earlier commit of it has an unknown outcome.
         database:
           type: string
           description: >-
-            With `commitOutcome`, the database of the commit with the unknown outcome; with
+            With `commitOutcome` `unknown` or `refused`, the database of the commit with the unknown outcome; with
             `code`, the one of the resource that was overtaken.
         resource:
           type: string
           description: >-
-            With `commitOutcome`, the resource of the commit with the unknown outcome; with
+            With `commitOutcome` `unknown` or `refused`, the resource of the commit with the unknown outcome; with
             `code`, the one that was overtaken.
         revision:
           type: integer
           description: >-
-            With `commitOutcome`, the revision the commit with the unknown outcome would
+            With `commitOutcome` `unknown` or `refused`, the revision the commit with the unknown outcome would
             have created; with `code`, the revision the change was evaluated on.
         commitTimestamp:
           type: string
           format: date-time
           description: >-
-            With `commitOutcome`, the commit timestamp of that revision. The commit
+            With `commitOutcome` `unknown` or `refused`, the commit timestamp of that revision. The commit
             happened only if the resource's history lists the revision with this timestamp;
             its absence is an answer only if the history has no `commitOutcome` member.
 

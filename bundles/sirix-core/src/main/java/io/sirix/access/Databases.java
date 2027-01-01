@@ -508,6 +508,7 @@ public final class Databases {
     // database removed between its check and its write.
     try (var gate = MutationGate.acquireDatabase(dbFile)) {
       removeDatabaseUnderGate(dbFile);
+      ResourceAccessScope.saved(dbFile);
     }
   }
 

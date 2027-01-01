@@ -13,11 +13,13 @@ import io.brackit.query.jdm.type.SequenceType
 import io.brackit.query.module.Functions
 import io.brackit.query.module.Namespaces
 import io.brackit.query.module.StaticContext
+import io.sirix.access.DatabaseType
 import io.sirix.access.Databases
 import io.sirix.access.ResourceConfiguration
 import io.sirix.exception.SirixUsageException
 import io.sirix.query.json.JsonDBItem
 import io.sirix.query.node.XmlDBNode
+import kotlinx.coroutines.coroutineScope
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -89,28 +91,58 @@ internal object Overlap : AbstractFunction(
     private fun databaseOf(resource: ResourceConfiguration): Path = resource.resource.parent.parent
 
     private fun commitJson(resource: ResourceConfiguration, value: Int) =
-        Databases.openJsonDatabase(databaseOf(resource)).use { database ->
-            database.beginResourceSession(resource.name).use { session ->
+        withJsonWriter(databaseOf(resource), resource.name, value) {}
+
+    private fun commitXml(resource: ResourceConfiguration, value: Int) =
+        withXmlWriter(databaseOf(resource), resource.name, value) {}
+
+    /** Inserts [value], runs [beforeTheCommit] with the writer open and commits. */
+    private inline fun withJsonWriter(path: Path, resource: String, value: Int, beforeTheCommit: () -> Unit) =
+        Databases.openJsonDatabase(path).use { database ->
+            database.beginResourceSession(resource).use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.moveToDocumentRoot()
                     writer.moveToFirstChild()
                     writer.insertNumberValueAsLastChild(value)
+                    beforeTheCommit()
                     writer.commit()
                 }
             }
         }
 
-    private fun commitXml(resource: ResourceConfiguration, value: Int) =
-        Databases.openXmlDatabase(databaseOf(resource)).use { database ->
-            database.beginResourceSession(resource.name).use { session ->
+    private inline fun withXmlWriter(path: Path, resource: String, value: Int, beforeTheCommit: () -> Unit) =
+        Databases.openXmlDatabase(path).use { database ->
+            database.beginResourceSession(resource).use { session ->
                 session.beginNodeTrx().use { writer ->
                     writer.moveToDocumentRoot()
                     writer.moveToFirstChild()
                     writer.insertElementAsFirstChild(QNm("f$value"))
+                    beforeTheCommit()
                     writer.commit()
                 }
             }
         }
+
+    /**
+     * Sends [request] while another writer of resource `r` is open, which commits `1001` when the
+     * request has had the time to get as far as its own writer.
+     */
+    suspend fun <T> whileAWriterIsAtWork(database: Path, request: suspend () -> T): T = coroutineScope {
+        val open = CountDownLatch(1)
+        val writer = thread {
+            val hold: () -> Unit = {
+                open.countDown()
+                Thread.sleep(300)
+            }
+            if (Databases.getDatabaseType(database) == DatabaseType.XML) {
+                withXmlWriter(database, "r", 1001, hold)
+            } else {
+                withJsonWriter(database, "r", 1001, hold)
+            }
+        }
+        check(open.await(10, TimeUnit.SECONDS)) { "no writer was opened" }
+        request().also { writer.join(10_000) }
+    }
 
     /** A different database for every evaluation: `j`, `k`, `l`. */
     private object Next : AbstractFunction(QNm("urn:overlap", "ov", "next"), Signature(SequenceType(AtomicType.STR, Cardinality.One)), true) {

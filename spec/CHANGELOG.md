@@ -10,6 +10,18 @@
   A rename that gives descendants new path classes also moves their PATH and CAS postings.
   No stored byte changes its form.
 
+- Add [QRY-811](QRY-query-execution.md#qry-811--an-update-never-drops-a-revision-it-has-not-seen),
+  [QRY-812](QRY-query-execution.md#qry-812--the-automatic-commit-saves-every-resource-a-query-changed) and
+  [REST-228](REST-api.md#rest-228--a-successful-change-is-in-the-newest-revision). A change that names no
+  revision is applied only to the newest one and refused with `sdb:SIRIXDBF0008` when another writer has
+  committed since; the server then evaluates the request again. A change that names a revision starts
+  from it. No stored byte changes its form.
+
+- Add [QRY-813](QRY-query-execution.md#qry-813--an-updating-query-is-evaluated-once) and
+  [REST-229](REST-api.md#rest-229--a-failed-request-that-has-saved-something-says-so). An updating query is
+  evaluated once. A failed query request that has committed something carries `commitOutcome`
+  `"committed"`. No stored byte changes its form.
+
 - Add [REST-227](REST-api.md#rest-227--a-query-request-that-fails-saves-nothing). A query request that
   ends with an error saves nothing it has not committed itself, whoever opened the writer. Successful
   requests, embedded callers and the command line are not affected. No stored byte changes its form.

@@ -20,15 +20,11 @@
   failure to roll back cannot lead to a commit either. The close itself is unchanged.
 - XML: `BasicXmlDBStore.close` closes its databases, and that discards open writers. The same requests over
   XML resources saved nothing before the fix; the tests now hold that.
-- Not fixed, recorded in REST-227: what a function committed by itself stays; a request over several
-  resources commits them one after the other; and the server evaluates an updating query again when it
-  serializes the result, so an error of that second evaluation answers a failure for changes that are
-  saved.
+- Not fixed, recorded in REST-227: what a function committed by itself stays, and a request over several
+  resources commits them one after the other. The third residual, the second evaluation of an updating
+  query, has [a write-up of its own](2027-01-updating-query-evaluated-twice.md).
 - Found beside it, not part of this fix: two query requests that change one resource at the same time and
-  both succeed can lose a change. An update is made on the revision its query has read; when another
-  request has committed in between, the writer goes back to that older revision first, which is meant for
-  editing history. The other change then stays in the history and is missing from the newest revision. A
-  request with `If-Match` is refused instead.
+  both succeed could lose a change ([write-up](2027-01-lost-update.md)).
 - Why tests missed it: the tests of a failed update looked at the writer that the update opens, and the
   tests of a refused request at the resource the refusal names. None asked what the whole request had left
   behind in every resource after its stores were closed, and none opened a writer before the update.

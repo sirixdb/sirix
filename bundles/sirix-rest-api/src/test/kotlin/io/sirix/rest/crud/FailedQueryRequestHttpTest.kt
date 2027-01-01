@@ -329,9 +329,7 @@ class FailedQueryRequestHttpTest {
 
         override fun execute(context: StaticContext?, query: QueryContext?, arguments: Array<Sequence?>): Sequence {
             reached.release()
-            // The serialization evaluates the query again: later calls pass.
             check(proceed.tryAcquire(20, TimeUnit.SECONDS)) { "the test never released the query" }
-            proceed.release()
             return Int32(1)
         }
     }
