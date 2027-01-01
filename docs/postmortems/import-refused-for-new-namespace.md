@@ -22,4 +22,11 @@
   leaves the transaction rollback-only. An element that the script does not touch is not read. Regression test:
   `XmlNamesOfAnImportTest` (10 of its 11 cases failed). The random documents of `XmlModel` had such elements themselves
   and have none now.
+- Second follow-up: the check compared the namespace of the element with that of its declaration as they are read. An
+  element without a namespace has no URI at all (`null`), its declaration `xmlns=""` an empty one. So an import failed
+  with "Prefix conflicts with the owning element" as soon as the new document had `xmlns=""` on an element that the
+  script named, and so did a rename of a declaration to `xmlns=""` on such an element. Both mean the same now. Regression
+  tests: `ImportConformanceTest.anImportStoresNamesThatAreBoundAnew` (three examples) and
+  `XmlStartTagNamesTest`, whose model of a start tag had every declaration but this one; `XmlContentPropertyTest` found
+  it on the joined branches.
 - Lesson: see the fragment `import-refused-for-new-namespace.md` in [lessons.d](../lessons.d/README.md).

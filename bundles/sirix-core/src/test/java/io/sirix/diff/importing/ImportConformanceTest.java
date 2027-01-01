@@ -87,6 +87,10 @@ final class ImportConformanceTest {
           <l><p xmlns="urn:1" id="1">a</p></l> | <l><p xmlns="urn:2" id="1">a</p></l>
           <l><p xmlns="urn:1" id="1">a</p></l> | <l><p id="1">a</p></l>
           <l><p id="1">a</p></l> | <l><p xmlns="urn:1" id="1">a</p></l>
+          # none, said by a declaration: on an element that is kept and on a new one
+          <l><p xmlns="urn:1" id="1">a</p></l> | <l><p xmlns="" id="1">a</p></l>
+          <l id="1"/> | <l id="1"><p xmlns="">a</p></l>
+          <l xmlns="urn:1" id="1"/> | <l xmlns="urn:1" id="1"><p xmlns="">a</p></l>
           # a prefix of the element, without and with an attribute that uses it
           <l><m:p xmlns:m="urn:1" id="1">a</m:p></l> | <l><m:p xmlns:m="urn:2" id="1">a</m:p></l>
           <l><m:p xmlns:m="urn:1" id="1" m:b="x">a</m:p></l> | <l><m:p xmlns:m="urn:2" id="1" m:b="x">a</m:p></l>
