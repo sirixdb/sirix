@@ -179,6 +179,28 @@ final class IndexAnswersTest {
     }
   }
 
+  @Test
+  @DisplayName("more elements than arrays, and the last array stands in front")
+  void theOrderOfElements() {
+    try (var database = open(true);
+        var session = database.beginResourceSession("r");
+        var writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("[{\"a\":[1,2,3]},{\"a\":[4]}]"),
+          JsonNodeTrx.Commit.NO);
+      session.getWtxIndexController(writer.getRevisionNumber()).createIndexes(definitions("PATH"), writer);
+      writer.commit();
+      writer.moveToDocumentRoot();
+      writer.moveToFirstChild();
+      writer.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"a\":[5,6,7]}"), JsonNodeTrx.Commit.NO);
+      writer.commit();
+    }
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var indexed = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      assertEquals("5 6 7 1 2 3 4", answer(indexed, context, "jn:doc('d','r')[].a[]"));
+    }
+  }
+
   @ParameterizedTest(name = "{0}, DeweyIDs: {1}")
   @CsvSource(delimiter = '|', quoteCharacter = '`', textBlock = """
       PATH | false | [].a.t                         | 5 [1] 6 | 5 [1] 6

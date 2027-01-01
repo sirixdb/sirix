@@ -4,6 +4,18 @@
 package io.sirix.query.compiler.expression;
 
 import com.sun.management.ThreadMXBean;
+import io.brackit.query.jdm.Item;
+import io.sirix.access.DatabaseConfiguration;
+import io.sirix.access.Databases;
+import io.sirix.access.ResourceConfiguration;
+import io.sirix.api.json.JsonNodeReadOnlyTrx;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBCollection;
+import io.sirix.service.json.shredder.JsonShredder;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.io.TempDir;
+import java.nio.file.Path;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.DisplayName;
@@ -15,6 +27,7 @@ import java.util.stream.LongStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -57,6 +70,64 @@ final class IndexKeysTest {
     final long bound = 3 * (lists + lists / 2) * (long) Long.BYTES + 64L * lists;
     final long allocated = least;
     assertTrue(allocated <= bound, () -> allocated + " bytes instead of " + bound);
+  }
+
+  @Test
+  @DisplayName("the parents of the members are sorted only if they do not ascend")
+  void parentsThatAscendAreNotSorted(@TempDir final Path directory) {
+    final Path path = directory.resolve("d");
+    Databases.createJsonDatabase(new DatabaseConfiguration(path));
+    try (final var database = Databases.openJsonDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("r").build());
+      try (final var session = database.beginResourceSession("r"); final var wtx = session.beginNodeTrx()) {
+        wtx.insertSubtreeAsFirstChild(
+            JsonShredder.createStringReader("[{\"a\":1},{\"a\":2},{\"a\":3,\"b\":0,\"a\":4}]"));
+      }
+    }
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final JsonDBCollection collection = store.lookup("d");
+      try (final var rtx = collection.getDatabase().beginResourceSession("r").beginNodeReadOnlyTrx()) {
+        final long[] members = new long[4];
+        int found = 0;
+        for (long key = 1; key <= rtx.getMaxNodeKey(); key++) {
+          assertTrue(rtx.moveTo(key));
+          if (rtx.getName() != null && rtx.getName().getLocalName().equals("a")) {
+            members[found++] = key;
+          }
+        }
+        assertEquals(4, found);
+
+        final CountedKeys ascending = new CountedKeys(members[0], members[1], members[2]);
+        assertEquals(3, items(ascending, rtx, collection).length);
+        assertEquals(0, ascending.sorts);
+
+        final CountedKeys descending = new CountedKeys(members[2], members[1], members[0]);
+        assertEquals(3, items(descending, rtx, collection).length);
+        assertEquals(1, descending.sorts);
+
+        assertNull(items(new CountedKeys(members), rtx, collection), "two members of one object");
+      }
+    }
+  }
+
+  private static Item @Nullable [] items(final LongArrayList keys, final JsonNodeReadOnlyTrx rtx,
+      final JsonDBCollection collection) {
+    return IndexExpr.itemsOf(keys, true, IndexExpr.THE_NODE, rtx, collection, null);
+  }
+
+  /** Counts how often its array is handed out, which is what sorting it takes. */
+  private static final class CountedKeys extends LongArrayList {
+    private int sorts;
+
+    private CountedKeys(final long... keys) {
+      super(keys);
+    }
+
+    @Override
+    public long[] elements() {
+      sorts++;
+      return super.elements();
+    }
   }
 
   private static NodeReferences list(final long... keys) {

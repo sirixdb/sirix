@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,6 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("HOT Internal Methods Tests")
 class HOTInternalMethodsTest {
+
+  @RegisterExtension
+  final LeafPages leaves = new LeafPages();
 
   @BeforeAll
   static void initAllocator() {
@@ -329,7 +333,7 @@ class HOTInternalMethodsTest {
     @DisplayName("splitLeafPageOptimal with many entries")
     void testSplitLeafPageOptimal() {
       // Create a full leaf page
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       for (int i = 0; i < 64; i++) {
         byte[] key = new byte[] {(byte) (i * 4), (byte) i};
         byte[] value = new byte[] {(byte) i};
@@ -347,7 +351,7 @@ class HOTInternalMethodsTest {
       assertTrue(splitPoint >= 0);
 
       // Perform split
-      HOTLeafPage target = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] splitKey = page.splitTo(target);
       assertNotNull(splitKey);
     }
@@ -372,7 +376,7 @@ class HOTInternalMethodsTest {
     @DisplayName("splitLeafPage creates proper split result")
     void testSplitLeafPageDirect() {
       // Create a leaf page with many entries
-      HOTLeafPage sourcePage = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage sourcePage = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Add enough entries to require splitting
       for (int i = 0; i < 50; i++) {
@@ -382,7 +386,7 @@ class HOTInternalMethodsTest {
       }
 
       // Create target page for split
-      HOTLeafPage targetPage = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage targetPage = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
 
       // Perform split
       byte[] splitKey = sourcePage.splitTo(targetPage);
@@ -501,9 +505,9 @@ class HOTInternalMethodsTest {
     @Test
     @DisplayName("mergeLeafPages combines two pages")
     void testMergeLeafPages() {
-      HOTLeafPage left = new HOTLeafPage(1L, 1, IndexType.PATH);
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
-      HOTLeafPage target = new HOTLeafPage(3L, 1, IndexType.PATH);
+      HOTLeafPage left = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(3L, 1, IndexType.PATH));
 
       // Add entries to left
       for (int i = 0; i < 10; i++) {
@@ -524,9 +528,9 @@ class HOTInternalMethodsTest {
     @Test
     @DisplayName("mergeLeafPages fails when too many entries")
     void testMergeLeafPagesOverflow() {
-      HOTLeafPage left = new HOTLeafPage(1L, 1, IndexType.PATH);
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
-      HOTLeafPage target = new HOTLeafPage(3L, 1, IndexType.PATH);
+      HOTLeafPage left = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(3L, 1, IndexType.PATH));
 
       // Fill left page completely
       for (int i = 0; i < HOTLeafPage.MAX_ENTRIES; i++) {
@@ -671,12 +675,12 @@ class HOTInternalMethodsTest {
     @DisplayName("splitTo with various sizes")
     void testSplitTo() {
       for (int numEntries = 4; numEntries <= 64; numEntries += 4) {
-        HOTLeafPage source = new HOTLeafPage(1L, 1, IndexType.PATH);
+        HOTLeafPage source = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
         for (int i = 0; i < numEntries; i++) {
           source.put(new byte[] {(byte) (i * 4)}, new byte[] {(byte) i});
         }
 
-        HOTLeafPage target = new HOTLeafPage(2L, 1, IndexType.PATH);
+        HOTLeafPage target = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
         byte[] splitKey = source.splitTo(target);
 
         assertNotNull(splitKey);
@@ -689,7 +693,7 @@ class HOTInternalMethodsTest {
     @Test
     @DisplayName("getFirstKey and getLastKey")
     void testGetFirstLastKey() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       for (int i = 0; i < 20; i++) {
         page.put(new byte[] {(byte) (i * 10)}, new byte[] {(byte) i});
       }
@@ -706,8 +710,8 @@ class HOTInternalMethodsTest {
     @Test
     @DisplayName("mergeFrom")
     void testMergeFrom() {
-      HOTLeafPage page1 = new HOTLeafPage(1L, 1, IndexType.PATH);
-      HOTLeafPage page2 = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage page1 = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
+      HOTLeafPage page2 = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
 
       for (int i = 0; i < 10; i++) {
         page1.put(new byte[] {(byte) i}, new byte[] {1});

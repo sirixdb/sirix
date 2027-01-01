@@ -14,6 +14,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,6 +26,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @DisplayName("HOT Leaf Page Split")
 class HOTLeafPageSplitTest {
+
+  @RegisterExtension
+  final LeafPages leaves = new LeafPages();
 
   @BeforeAll
   static void initAllocator() {
@@ -38,7 +42,7 @@ class HOTLeafPageSplitTest {
     @Test
     @DisplayName("splitTo moves right half of entries to target page")
     void testSplitToBasic() {
-      HOTLeafPage source = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage source = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Add 10 entries
       for (int i = 0; i < 10; i++) {
@@ -50,7 +54,7 @@ class HOTLeafPageSplitTest {
       assertEquals(10, source.getEntryCount());
 
       // Create target page
-      HOTLeafPage target = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
 
       // Split
       byte[] splitKey = source.splitTo(target);
@@ -76,7 +80,7 @@ class HOTLeafPageSplitTest {
     @Test
     @DisplayName("splitTo with odd number of entries")
     void testSplitToOddEntries() {
-      HOTLeafPage source = new HOTLeafPage(1L, 1, IndexType.CAS);
+      HOTLeafPage source = leaves.keep(new HOTLeafPage(1L, 1, IndexType.CAS));
 
       // Add 7 entries
       for (int i = 0; i < 7; i++) {
@@ -85,7 +89,7 @@ class HOTLeafPageSplitTest {
         source.mergeWithNodeRefs(key, key.length, value, value.length);
       }
 
-      HOTLeafPage target = new HOTLeafPage(2L, 1, IndexType.CAS);
+      HOTLeafPage target = leaves.keep(new HOTLeafPage(2L, 1, IndexType.CAS));
       source.splitTo(target);
 
       // 7 / 2 = 3 (integer division)
@@ -96,7 +100,7 @@ class HOTLeafPageSplitTest {
     @Test
     @DisplayName("getFirstKey and getLastKey work correctly")
     void testFirstAndLastKey() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Add entries in sorted order (they're inserted sorted)
       page.mergeWithNodeRefs("aaa".getBytes(), 3, "v1".getBytes(), 2);
@@ -163,7 +167,7 @@ class HOTLeafPageSplitTest {
     @Test
     @DisplayName("Page fills up, splits, and both pages are usable")
     void testFullSplitScenario() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
 
       // Fill page until it needs split (or close to it)
       int inserted = 0;
@@ -180,7 +184,7 @@ class HOTLeafPageSplitTest {
 
       // If page needs split, perform it
       if (page.needsSplit()) {
-        HOTLeafPage rightPage = new HOTLeafPage(2L, 1, IndexType.PATH);
+        HOTLeafPage rightPage = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
         byte[] splitKey = page.splitTo(rightPage);
 
         assertNotNull(splitKey);
@@ -217,11 +221,11 @@ class HOTLeafPageSplitTest {
     @DisplayName("Phase 4b-vb.0: newSideOut reports which half got the new key")
     void testNewSideOutReportsCorrectHalf() {
       // Case A: new key has β=0 → stays in `this` (LEFT).
-      HOTLeafPage pageA = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage pageA = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       pageA.put("b1".getBytes(), "v1".getBytes());
       pageA.put("b2".getBytes(), "v2".getBytes());
       pageA.put("b3".getBytes(), "v3".getBytes());
-      HOTLeafPage rightA = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage rightA = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKeyA = "a0".getBytes();
       final int[] sideA = new int[] {-9};
       boolean okA = pageA.splitToWithInsert(rightA, newKeyA, newKeyA.length, "vn".getBytes(), 2, sideA);
@@ -230,11 +234,11 @@ class HOTLeafPageSplitTest {
       assertEquals("a0", new String(pageA.getFirstKey()), "Left half's first key is the new key (smallest)");
 
       // Case B: new key has β=1 → moved to `target` (RIGHT).
-      HOTLeafPage pageB = new HOTLeafPage(3L, 1, IndexType.PATH);
+      HOTLeafPage pageB = leaves.keep(new HOTLeafPage(3L, 1, IndexType.PATH));
       pageB.put("aaa1".getBytes(), "v1".getBytes());
       pageB.put("aaa2".getBytes(), "v2".getBytes());
       pageB.put("aaa3".getBytes(), "v3".getBytes());
-      HOTLeafPage rightB = new HOTLeafPage(4L, 1, IndexType.PATH);
+      HOTLeafPage rightB = leaves.keep(new HOTLeafPage(4L, 1, IndexType.PATH));
       byte[] newKeyB = "zzz9".getBytes();
       final int[] sideB = new int[] {-9};
       boolean okB = pageB.splitToWithInsert(rightB, newKeyB, newKeyB.length, "vn".getBytes(), 2, sideB);
@@ -243,18 +247,18 @@ class HOTLeafPageSplitTest {
       assertEquals("zzz9", new String(rightB.getFirstKey()), "Right half's first key is the new key (alone)");
 
       // Case C: null newSideOut is accepted (backward-compat path).
-      HOTLeafPage pageC = new HOTLeafPage(5L, 1, IndexType.PATH);
+      HOTLeafPage pageC = leaves.keep(new HOTLeafPage(5L, 1, IndexType.PATH));
       pageC.put("k1".getBytes(), "v1".getBytes());
       pageC.put("k2".getBytes(), "v2".getBytes());
-      HOTLeafPage rightC = new HOTLeafPage(6L, 1, IndexType.PATH);
+      HOTLeafPage rightC = leaves.keep(new HOTLeafPage(6L, 1, IndexType.PATH));
       assertTrue(pageC.splitToWithInsert(rightC, "k3".getBytes(), 2, "v3".getBytes(), 2, null),
           "null newSideOut must work");
 
       // Case D: failure path leaves newSideOut untouched.
-      HOTLeafPage pageD = new HOTLeafPage(7L, 1, IndexType.PATH);
+      HOTLeafPage pageD = leaves.keep(new HOTLeafPage(7L, 1, IndexType.PATH));
       byte[] dup = "same".getBytes();
       pageD.put(dup, "v1".getBytes());
-      HOTLeafPage rightD = new HOTLeafPage(8L, 1, IndexType.PATH);
+      HOTLeafPage rightD = leaves.keep(new HOTLeafPage(8L, 1, IndexType.PATH));
       final int[] sideD = new int[] {-7};
       boolean okD = pageD.splitToWithInsert(rightD, dup, dup.length, "v2".getBytes(), 2, sideD);
       assertFalse(okD, "Single-key split with duplicate should fail (msdb=-1)");
@@ -266,12 +270,12 @@ class HOTLeafPageSplitTest {
     void testNewKeyIntroducesMoreSignificantBit() {
       // All existing keys share prefix "aaa", new key "zzz" differs at byte 0.
       // MSDB comes from (existing_last, new_key) → all existing stay left, new key alone right.
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("aaa1".getBytes(), "v1".getBytes());
       page.put("aaa2".getBytes(), "v2".getBytes());
       page.put("aaa3".getBytes(), "v3".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "zzz9".getBytes();
       byte[] newVal = "vn".getBytes();
 
@@ -287,12 +291,12 @@ class HOTLeafPageSplitTest {
     @DisplayName("New key less significant than existing — degenerate right")
     void testNewKeyAllRight() {
       // Existing: "b1","b2","b3". New: "a0" — all existing go right, new key alone left.
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("b1".getBytes(), "v1".getBytes());
       page.put("b2".getBytes(), "v2".getBytes());
       page.put("b3".getBytes(), "v3".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "a0".getBytes();
       byte[] newVal = "vn".getBytes();
 
@@ -309,13 +313,13 @@ class HOTLeafPageSplitTest {
     void testBalancedSplit() {
       // Keys: "aa","ab","ba","bb". New: "am". MSDB at 'a' vs 'b' (byte 0 bit 6).
       // Left (bit=0): "aa","ab","am". Right (bit=1): "ba","bb".
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("aa".getBytes(), "v1".getBytes());
       page.put("ab".getBytes(), "v2".getBytes());
       page.put("ba".getBytes(), "v3".getBytes());
       page.put("bb".getBytes(), "v4".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "am".getBytes();
       byte[] newVal = "vn".getBytes();
 
@@ -329,10 +333,10 @@ class HOTLeafPageSplitTest {
     @Test
     @DisplayName("Single entry + new key produces valid split")
     void testSingleEntryPlusNewKey() {
-      HOTLeafPage page = new HOTLeafPage(1L, 1, IndexType.PATH);
+      HOTLeafPage page = leaves.keep(new HOTLeafPage(1L, 1, IndexType.PATH));
       page.put("only".getBytes(), "v1".getBytes());
 
-      HOTLeafPage right = new HOTLeafPage(2L, 1, IndexType.PATH);
+      HOTLeafPage right = leaves.keep(new HOTLeafPage(2L, 1, IndexType.PATH));
       byte[] newKey = "new".getBytes();
       byte[] newVal = "vn".getBytes();
 

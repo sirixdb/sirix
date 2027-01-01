@@ -81,6 +81,9 @@ public class JsonNodeFactoryImplTest {
   private ResourceConfiguration resourceConfig;
   private long nodeCounter = 1;
 
+  /** Stands for the leaf page of the writer and holds frames of the memory pool. */
+  private KeyValueLeafPage testKvl;
+
   @Before
   public void setUp() {
     JsonTestHelper.deleteEverything();
@@ -108,7 +111,7 @@ public class JsonNodeFactoryImplTest {
     when(storageEngineWriter.createNameKey(anyString(), any(NodeKind.class))).thenReturn(5); // Return a dummy name key
 
     // Mock allocation methods for direct-to-heap creation
-    final KeyValueLeafPage testKvl = new KeyValueLeafPage(0, IndexType.DOCUMENT, resourceConfig, 0, null, null);
+    testKvl = new KeyValueLeafPage(0, IndexType.DOCUMENT, resourceConfig, 0, null, null);
     final long[] allocatedKey = {0};
     doAnswer(inv -> {
       allocatedKey[0] = nodeCounter++;
@@ -124,6 +127,9 @@ public class JsonNodeFactoryImplTest {
 
   @After
   public void tearDown() {
+    if (testKvl != null) {
+      testKvl.close();
+    }
     if (resourceSession != null) {
       resourceSession.close();
     }

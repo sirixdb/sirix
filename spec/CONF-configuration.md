@@ -308,7 +308,7 @@ checksum. A name outside ASCII gives the same bytes under another default charse
 - **Status:** partial
 - **Since:** 1.0
 - **Code:** [IndexCatalogueForm.java](../bundles/sirix-core/src/main/java/io/sirix/index/IndexCatalogueForm.java); [Indexes.java](../bundles/sirix-core/src/main/java/io/sirix/index/Indexes.java):`init`, `materialize`
-- **Verified by:** [IndexCatalogueFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/IndexCatalogueFormConformanceTest.java) (each attribute and element of a hand-made catalogue renamed, removed, added and repeated)
+- **Verified by:** [IndexCatalogueFormConformanceTest.java](../bundles/sirix-core/src/test/java/io/sirix/index/IndexCatalogueFormConformanceTest.java) (each attribute and element of a hand-made catalogue renamed, removed, added and repeated); [ValidTimeIndexOfAnotherFormatTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/json/ValidTimeIndexOfAnotherFormatTest.java) (the valid-time index that is not used)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** A reader ignored the names it did not know, so a definition of a later release would have been read as another definition ([audit, S3](../docs/FORMAT_FREEZE_AUDIT.md#2-should-be-changed-before-the-freeze)). This form has no optional extension: a release that adds a name to a catalogue raises the version, or sets a feature bit (FMT-205), because an engine that does not know a part of a definition cannot maintain the index.
 

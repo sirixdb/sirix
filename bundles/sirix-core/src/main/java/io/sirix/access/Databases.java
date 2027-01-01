@@ -738,7 +738,7 @@ public final class Databases {
     if (GLOBAL_BUFFER_MANAGER != null) {
       GLOBAL_BUFFER_MANAGER.clearCachesForResource(databaseId, resourceId);
     }
-    AbstractResourceSession.invalidateRevisionInfoCache(databaseId);
+    AbstractResourceSession.invalidateRevisionInfoCache(databaseId, resourceId);
   }
 
   private static void removeResources(Database<?> database) {

@@ -3,6 +3,15 @@
  */
 package io.sirix.query.scan;
 
+import io.brackit.query.Query;
+import io.brackit.query.jdm.Item;
+import io.brackit.query.jdm.Iter;
+import io.brackit.query.jdm.Stream;
+import io.sirix.query.SirixCompileChain;
+import io.sirix.query.SirixQueryContext;
+import io.sirix.query.json.BasicJsonDBStore;
+import io.sirix.query.json.JsonDBArray;
+import java.util.ArrayList;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
@@ -18,6 +27,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -141,5 +151,49 @@ final class StoredItemPositionTest {
     fixture.store("e.jn", "{\"a\":[{\"b\":1}]}");
     assertEquals("true", answer("empty(sdb:path(E))"));
     assertEquals("/a/[0]/b", answer("sdb:path(E.a[0].b)"));
+  }
+
+  @Test
+  @Verifies("QRY-930")
+  @DisplayName("the later revisions of an array are its own, whichever item was asked before")
+  void theFutureOfAnArray() throws Exception {
+    fixture.store("e.jn", "[[1],[2]]");
+    QryRows.update(fixture, "append json 3 into jn:doc('" + DATABASE + "','e.jn')[0]");
+    final String first = "jn:doc('" + DATABASE + "','e.jn',1)";
+    assertEquals("[1,3]", answer("let $d := " + first + " let $a := $d[0] let $b := $d[1] return jn:future($a)"));
+    // The rows are compared sorted.
+    assertEquals("[1,3] [1]",
+        answer("let $d := " + first + " let $a := $d[0] let $b := $d[1] return jn:future($a, true())"));
+  }
+
+  /** jn:future does not ask the item; other users of the library do. */
+  @Test
+  @Verifies("QRY-930")
+  @DisplayName("an array item gives its own later versions after its neighbour was read")
+  void anArrayItemKnowsItsFuture() throws Exception {
+    fixture.store("e.jn", "[[1],[2]]");
+    QryRows.update(fixture, "append json 3 into jn:doc('" + DATABASE + "','e.jn')[0]");
+    try (BasicJsonDBStore store = fixture.newStore();
+        SirixQueryContext ctx = SirixQueryContext.createWithJsonStore(store);
+        SirixCompileChain chain = SirixCompileChain.createWithJsonStoreWithoutAutoWiring(store)) {
+      final List<JsonDBArray> arrays = new ArrayList<>();
+      try (Iter items = new Query(chain, "jn:doc('" + DATABASE + "','e.jn',1)[]").evaluate(ctx).iterate()) {
+        for (Item item = items.next(); item != null; item = items.next()) {
+          arrays.add(assertInstanceOf(JsonDBArray.class, item));
+        }
+      }
+      assertEquals(2, arrays.size());
+      for (final boolean includeSelf : new boolean[] {false, true}) {
+        final List<String> elements = new ArrayList<>();
+        try (Stream<JsonDBArray> future = arrays.getFirst().getFuture(includeSelf)) {
+          for (JsonDBArray version = future.next(); version != null; version = future.next()) {
+            elements.addAll(QryRows.unsortedTexts(version));
+          }
+        }
+        assertEquals(includeSelf
+            ? List.of("1", "1", "3")
+            : List.of("1", "3"), elements);
+      }
+    }
   }
 }
