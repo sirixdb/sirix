@@ -451,15 +451,10 @@ public final class IndexExpr implements Expr {
       final @Nullable Long2IntOpenHashMap arrayLengths) {
     final int size = keys.size();
     final ItemList items = new ItemList(rtx, collection, size);
-    long previousParent = Fixed.NULL_NODE_KEY.getStandardProperty();
-    boolean isAscending = true;
     for (int i = 0; i < size; i++) {
       rtx.moveTo(keys.getLong(i));
       if (areMembers) {
-        final long parent = rtx.getParentKey();
-        isAscending &= parent > previousParent;
-        previousParent = parent;
-        keys.set(i, parent);
+        keys.set(i, rtx.getParentKey());
       }
       if (position == THE_NODE) {
         items.add();
@@ -483,16 +478,16 @@ public final class IndexExpr implements Expr {
         }
       }
     }
-    return isAscending || !hasEqualKeys(keys)
-        ? items.inOrder()
-        : null;
+    return areMembers && hasEqualKeys(keys)
+        ? null
+        : items.inOrder();
   }
 
   /** Whether a key is there twice. Sorts the keys. */
   private static boolean hasEqualKeys(final LongArrayList keys) {
     final long[] sorted = keys.elements();
     final int size = keys.size();
-    // This sort is fast where the keys ascend for the most part, as they do after some late inserts.
+    // This sort takes one pass over keys that ascend, and little more after some late inserts.
     Arrays.sort(sorted, 0, size);
     for (int i = 1; i < size; i++) {
       if (sorted[i - 1] == sorted[i]) {

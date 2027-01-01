@@ -33,6 +33,9 @@ import java.nio.file.Path;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * QRY-940, small documents: a document with fewer nodes than the minimum is scanned, whatever its
@@ -94,6 +97,55 @@ final class MinimumDocumentSizeTest {
   }
 
   @Test
+  @DisplayName("also where the revision is a member of a variable, which the scan reads again and again")
+  void aRevisionFromAVariableKeepsItsIndex() {
+    create(IndexDefs.createPathIdxDef(Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final QNm name = new QNm("records");
+      final AST variable = new AST(XQ.TypedVariableBinding);
+      variable.addChild(new AST(XQ.Variable, name));
+      final AST revision = new AST(XQ.DerefExpr);
+      revision.addChild(new AST(XQ.VariableRef, name));
+      revision.addChild(new AST(XQ.Str, new Str("a")));
+      final AST path = membersOfAllElements("small");
+      path.getChild(0).getChild(0).addChild(revision);
+      final AST let = new AST(XQ.LetBind);
+      let.addChild(variable);
+      let.addChild(allElements("r"));
+      let.addChild(path);
+      final AST query = new AST(XQ.SequenceExpr);
+      query.addChild(let);
+      new JsonPathStep(store, 7).walk(query);
+      final AST scan = query.getChild(0).getChild(2);
+      assertEquals(XQ.DerefExpr, scan.getType());
+      assertEquals(XQExt.IndexExpr, scan.getChild(0).getChild(0).getChild(2).getType());
+    }
+  }
+
+  @Test
+  @DisplayName("a loop over the larger document keeps its index inside of a loop over the small one")
+  void aLoopInsideOfAScanKeepsItsIndex() {
+    create(IndexDefs.createCASIdxDef(false, Type.INR, Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
+    try (final var store = BasicJsonDBStore.newBuilder().location(directory).build()) {
+      final AST inner = loopOverAnEqualMember("r", "inner", new AST(XQ.End));
+      final AST outer = loopOverAnEqualMember("small", "outer", inner);
+      final AST query = new AST(XQ.PipeExpr);
+      query.addChild(outer);
+      new JsonCASSourceStep(store, 7).walk(query);
+      assertEquals(XQ.ArrayAccess, query.getChild(0).getChild(1).getType());
+      assertEquals(XQExt.IndexExpr, query.getChild(0).getChild(2).getChild(1).getChild(1).getType());
+    }
+  }
+
+  @Test
+  @DisplayName("without a minimum nobody asks a document for its size")
+  void withoutAMinimumNothingIsRead() {
+    final JsonResourceSession session = mock(JsonResourceSession.class);
+    assertFalse(AbstractJsonPathWalker.isSmallerThan(0, session, 1));
+    verifyNoInteractions(session);
+  }
+
+  @Test
   @DisplayName("so is an equality over its elements")
   void anEqualityInsideOfAScanKeepsItsIndex() {
     create(IndexDefs.createCASIdxDef(false, Type.INR, Set.of(JsonPathText.parse("/[]/a")), 0, IndexDef.DbType.JSON));
@@ -129,17 +181,39 @@ final class MinimumDocumentSizeTest {
     }
   }
 
-  /** {@code jn:doc('d',resource)[][?$$.a eq 1]} */
-  private static AST elementsWithAnEqualMember(final String resource) {
+  /**
+   * {@code for $variable in jn:doc('d',resource)[] where $variable.a eq 1}, and what comes behind it.
+   */
+  private static AST loopOverAnEqualMember(final String resource, final String variable, final AST next) {
+    final QNm name = new QNm(variable);
+    final AST binding = new AST(XQ.TypedVariableBinding);
+    binding.addChild(new AST(XQ.Variable, name));
+    final AST selection = new AST(XQ.Selection);
+    selection.addChild(memberEqualsOne(new AST(XQ.VariableRef, name)));
+    selection.addChild(next);
+    final AST loop = new AST(XQ.ForBind);
+    loop.addChild(binding);
+    loop.addChild(allElements(resource));
+    loop.addChild(selection);
+    return loop;
+  }
+
+  /** {@code object.a eq 1} */
+  private static AST memberEqualsOne(final AST object) {
     final AST member = new AST(XQ.DerefExpr);
-    member.addChild(new AST(XQ.ContextItemExpr));
+    member.addChild(object);
     member.addChild(new AST(XQ.QNm, new QNm("a")));
     final AST comparison = new AST(XQ.ComparisonExpr);
     comparison.addChild(new AST(XQ.ValueCompEQ));
     comparison.addChild(member);
     comparison.addChild(new AST(XQ.Int, new Int32(1)));
+    return comparison;
+  }
+
+  /** {@code jn:doc('d',resource)[][?$$.a eq 1]} */
+  private static AST elementsWithAnEqualMember(final String resource) {
     final AST predicate = new AST(XQ.Predicate);
-    predicate.addChild(comparison);
+    predicate.addChild(memberEqualsOne(new AST(XQ.ContextItemExpr)));
     final AST filter = new AST(XQ.FilterExpr);
     filter.addChild(allElements(resource));
     filter.addChild(predicate);
