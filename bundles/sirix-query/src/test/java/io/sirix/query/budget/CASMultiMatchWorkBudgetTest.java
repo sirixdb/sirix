@@ -121,10 +121,7 @@ final class CASMultiMatchWorkBudgetTest {
             : 2_048, ((Numeric) query.evaluate(context)).intValue());
         assertEquals(1, cursors.size());
         final JsonNodeReadOnlyTrx cursor = cursors.getFirst();
-        // A repeated array name is known before the index is read (QRY-940), so no match of it is looked at.
-        verify(cursor, times(duplicateArray
-            ? 0
-            : 2)).getParentKey();
+        verify(cursor, times(2)).getParentKey();
         verify(cursor, atMost(16)).moveTo(anyLong());
         verify(cursor, atMost(4)).moveToParent();
         verify(cursor, never()).moveToRightSibling();

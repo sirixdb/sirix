@@ -543,6 +543,10 @@ public final class IndexExpr implements Expr {
     return context.getJsonItemStore().implicitRevisions().revision(session);
   }
 
+  /**
+   * The elements that may satisfy the condition of a loop, which stays in the query. So an element that
+   * is found by a later member of a repeated name is dropped there (QRY-940).
+   */
   @SuppressWarnings("unchecked")
   private @Nullable Sequence evaluateCASSource(final QueryContext context, final Tuple tuple,
       final JsonDBCollection collection, final JsonResourceSession session, final int revisionNumber) {
@@ -556,10 +560,6 @@ public final class IndexExpr implements Expr {
     final JsonNodeReadOnlyTrx rtx = session.beginNodeReadOnlyTrx(revisionNumber);
     boolean retained = false;
     try {
-      if (new JsonPCRCollector(rtx).getPCRsForPaths(Set.of(path)).isNameRepeated()) {
-        rtx.close();
-        return requireNonNull(fallback).evaluate(context, tuple);
-      }
       final long arrayKey = resolveSourceArray(rtx, collection);
       if (arrayKey < 0) {
         rtx.close();

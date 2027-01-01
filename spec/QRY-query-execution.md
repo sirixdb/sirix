@@ -1144,6 +1144,8 @@ Nobody searches for a repetition when a query runs: the path class of a member s
   index and every form of the vectorized executor, MUST read the flag of each class of an object member along each path
   that it uses, once for each query and revision. If one has the flag, the route MUST leave the query to the scan.
 - If a route knows its members by their name alone, the classes are all those with this name.
+- A CAS lookup that only chooses elements for a loop, whose condition the query still tests, need not read a flag: an
+  element that was found by a later member fails that test.
 - If no flag is set, the route MUST NOT look for a repetition in any other way.
 
 **Small documents.** Every lookup, of a path and of a filter, MUST be left to the scan if the document has fewer
