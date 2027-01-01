@@ -6,6 +6,7 @@ import io.vertx.core.buffer.Buffer
 import io.vertx.ext.web.RoutingContext
 import io.vertx.kotlin.coroutines.coAwait
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.access.trx.node.json.objectvalue.ArrayValue
 import io.sirix.access.trx.node.json.objectvalue.BooleanValue
 import io.sirix.access.trx.node.json.objectvalue.NullValue
@@ -306,8 +307,9 @@ class JsonUpdate(location: Path) :
 
     override suspend fun update(
         databaseName: String, resPathName: String, nodeId: Long?, insertionMode: String?,
-        resFileToStore: String, ctx: RoutingContext
+        document: Buffer, ctx: RoutingContext
     ) {
+        val json = textOf(document)
         val vertxContext = ctx.vertx().orCreateContext
 
         vertxContext.executeBlocking {
@@ -330,8 +332,7 @@ class JsonUpdate(location: Path) :
                     }
                     val insertionModeByName = getInsertionModeByName(insertionMode)
                     val wtx = manager.beginNodeTrx()
-                    // The head this writer published: it appends at the head, so once it has
-                    // committed, the revision it is based on is the one it published.
+                    // The head this writer published.
                     var revision = -1
                     val maxNodeKey = wtx.use {
                         // REST-204: after writer admission, before any mutation. A supplied
@@ -346,7 +347,7 @@ class JsonUpdate(location: Path) :
                             wtx.moveToFirstChild()
                         }
 
-                        val jsonReader = JsonShredder.createStringReader(resFileToStore)
+                        val jsonReader = JsonShredder.createStringReader(json)
 
                         if (jsonReader.peek() != JsonToken.BEGIN_ARRAY && jsonReader.peek() != JsonToken.BEGIN_OBJECT) {
                             insertScalar(insertionModeByName, wtx, jsonReader, commitMessage, commitTimestamp)
@@ -354,8 +355,10 @@ class JsonUpdate(location: Path) :
                             insertionModeByName.insertSubtree(wtx, jsonReader, commitMessage, commitTimestamp)
                         }
 
-                        revision = wtx.revisionNumber - 1
-                        wtx.maxNodeKey
+                        val maxNodeKey = wtx.maxNodeKey
+                        // TXN-307: the insertion is committed, so a close that fails does not fail the request.
+                        revision = CommittedWriter.close(wtx)
+                        maxNodeKey
                     }
 
                     if (maxNodeKey <= MAX_ECHOED_NODE_KEY) {

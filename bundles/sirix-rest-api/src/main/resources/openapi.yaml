@@ -40,14 +40,24 @@ info:
     the global roles. `/health`, `/metrics` and `/openapi.yaml` are
     unauthenticated.
 
-    Queries classified as XQuery Update expressions require the global
-    `modify` role before evaluation. Index creation/deletion, `sdb:commit`
-    and `sdb:rollback` also check permission at the mutation itself, before
-    opening, reverting or committing a write transaction, even when the query
-    is not classified as updating. These checks accept global `modify` or
-    `{database}-modify` for the target document's full collection name:
-    `orders-modify` does not authorize a mutation of `tenant-b/orders`.
-    Missing mutation permission returns 403 and leaves pending work intact.
+    What a query may change is decided where the engine changes it, whichever
+    function or expression asks: a writer on a resource, an index or a revert
+    needs `modify`, creating a resource or a database `create`, removing one
+    `delete`, and replacing a resource all three. Writing or removing a resource
+    or database created by the same request needs only `create`. Each right
+    counts when held globally or as `{database}-<role>` for the full database name
+    that changes: `orders-modify` does not authorize a mutation of
+    `tenant-b/orders`. A missing right returns 403 before the refused change;
+    earlier commits in the same query remain committed. An updating query of a
+    caller who holds none of the three rights anywhere is refused before
+    evaluation. A query that only reads needs `view` alone.
+
+    A query sent to the server opens no file, directory or URL there, whatever
+    the caller's roles, and answers 403 instead. That covers the functions of the
+    namespace `io`, `bit:mkdir`, `bit:load`, `jn:load` with two arguments,
+    `xn:serialize` with a file argument, a module import that names a location,
+    `bit:parse` of a document with a document type declaration, and a database
+    name that leads out of the data directory.
 
     Resource PUT, multipart `POST /{database}` and the query functions
     `jn:store`, `jn:load`, `xn:store` and `xn:load` require `create` permission.
@@ -167,6 +177,7 @@ paths:
         - $ref: '#/components/parameters/plan'
         - $ref: '#/components/parameters/planStage'
         - $ref: '#/components/parameters/snapshot'
+        - $ref: '#/components/parameters/prettyPrintXml'
       responses:
         '200':
           description: |
@@ -240,6 +251,7 @@ paths:
       operationId: executeQuery
       parameters:
         - $ref: '#/components/parameters/nodeIdentity'
+        - $ref: '#/components/parameters/prettyPrintXml'
       requestBody:
         required: true
         content:
@@ -578,6 +590,7 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
       requestBody:
         required: true
         content:
@@ -708,10 +721,11 @@ paths:
         `POST` on this path.
 
         JSON-only serialization parameters: `maxChildren`,
-        `prettyPrint`, `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
-        (XML supports `maxLevel`, `nodeId` and `withMetaData` and is always
-        pretty-printed in the RESTful `rest:item` wrapping with `rest:id`
-        node-key attributes).
+        `nextTopLevelNodes`, `startNodeKey`, `numberOfNodes`
+        (XML supports `maxLevel`, `nodeId`, `withMetaData` and `prettyPrint`
+        and is written in the RESTful `rest:item` wrapping with `rest:id`
+        node-key attributes; without `prettyPrint` the document in it holds
+        exactly the stored content).
         With `diffAgainst` and full `withMetaData`, returns the aggregated tree
         of two JSON revisions, including deleted ghosts, endpoint change counts,
         collapsed unchanged subtrees and grouped changes. In this mode `maxLevel`
@@ -856,6 +870,8 @@ paths:
         - $ref: '#/components/parameters/hashType'
         - $ref: '#/components/parameters/descendantCounts'
         - $ref: '#/components/parameters/useDeweyIDs'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - $ref: '#/components/parameters/commitMessage'
         - $ref: '#/components/parameters/commitTimestamp'
         - name: maxNodes
@@ -964,6 +980,8 @@ paths:
         * `application/xml` — **XML update** (requires `modify`): like JSON,
           plus `replace`; when `insert` is omitted the target node is
           **replaced** by the body.
+          An update that would give the document a second root element is
+          refused with 400 and commits nothing.
         * any other `Content-Type` — **resource-scoped query** (requires
           `view` only): the body is parsed as the same JSON object
           `POST /` accepts (`{"query": …}`), evaluated with the resource as
@@ -1009,6 +1027,8 @@ paths:
         - $ref: '#/components/parameters/nodeId'
         - $ref: '#/components/parameters/startResultSeqIndex'
         - $ref: '#/components/parameters/endResultSeqIndex'
+        - $ref: '#/components/parameters/dropWhitespaceOnlyText'
+        - $ref: '#/components/parameters/prettyPrintXml'
         - name: insert
           in: query
           description: Insertion mode (updates only). Required for JSON updates; XML defaults to `replace`.
@@ -1524,7 +1544,13 @@ components:
     prettyPrint:
       name: prettyPrint
       in: query
-      description: 'JSON only: write each member and element on its own line, indented by two spaces per nesting level (any value, including empty, enables it). A record page (`nextTopLevelNodes`) is not indented.'
+      description: 'Indent the output (any value, including empty, enables it). In JSON each member and element is on its own line, indented by two spaces per nesting level; a record page (`nextTopLevelNodes`) is not indented. In XML nothing is added inside an element that has text among its children.'
+      schema: { type: string }
+      allowEmptyValue: true
+    prettyPrintXml:
+      name: prettyPrint
+      in: query
+      description: 'Indent an XML answer (any value, including empty, enables it): a query result, or the echo of a creation or an update. Without it the answer holds the content exactly as it is stored. Nothing is added inside an element that has text among its children. A JSON query result and a JSON echo are the same with and without it.'
       schema: { type: string }
       allowEmptyValue: true
     startResultSeqIndex:
@@ -1615,6 +1641,18 @@ components:
       in: query
       description: Store DeweyIDs (hierarchical node labels; required for diff filtering and some index features).
       schema: { type: boolean, default: false }
+
+    dropWhitespaceOnlyText:
+      name: dropWhitespaceOnlyText
+      in: query
+      description: |
+        XML only: whether texts of white space only, such as indentation, are
+        left out of the document. Every other text keeps all of its
+        characters, and an element with `xml:space="preserve"` keeps its white
+        space. Any value other than `true` or `false` is a 400.
+      schema:
+        type: boolean
+        default: false
 
   responses:
     BadRequest:

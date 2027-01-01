@@ -14,7 +14,8 @@ class Update(
     val resource: String,
     private val insertMode: String?,
     private val nodeId: Long?,
-    val user: User?
+    val user: User?,
+    private val dropWhitespaceOnlyText: Boolean = false
 ) : CliCommand(options) {
 
     override fun execute() {
@@ -113,7 +114,9 @@ class Update(
                         "Node $nodeId is an attribute or a namespace: nothing can be inserted at it or replace it."
                     }
 
-                    val xmlReader = XmlShredder.createStringReader(updateStr)
+                    val content = XmlShredder.createStringReader(updateStr)
+                    val xmlReader =
+                        if (dropWhitespaceOnlyText) XmlShredder.dropWhitespaceOnlyText(content) else content
 
                     // Without a mode the addressed node is replaced, as in the REST update.
                     val mode = insertMode?.let { XmlInsertionMode.getInsertionModeByName(it) } ?: XmlInsertionMode.REPLACE

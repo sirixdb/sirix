@@ -33,7 +33,6 @@ import io.sirix.Holder;
 import io.sirix.XmlTestHelper;
 import io.sirix.XmlTestHelper.PATHS;
 import io.sirix.exception.SirixException;
-import io.sirix.service.xml.shredder.XmlShredder;
 
 public class XPathAxisWideTest {
 
@@ -43,7 +42,7 @@ public class XPathAxisWideTest {
   public void setUp() throws Exception {
     XmlTestHelper.deleteEverything();
     // Setup parsed session.
-    XmlShredder.main(XML.toAbsolutePath().toString(), PATHS.PATH1.getFile().toAbsolutePath().toString());
+    XmlTestHelper.loadWithoutIndentation(XML, PATHS.PATH1.getFile());
 
   }
 

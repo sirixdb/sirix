@@ -3357,12 +3357,13 @@ final class JsonNodeTrxImpl extends
         pathNodeKey = nameNode.getPathNodeKey();
       } else if (currentNode instanceof ArrayNode arrayNode) {
         pathNodeKey = arrayNode.getPathNodeKey();
-      } else if ((currentNode.getKind() == NodeKind.STRING_VALUE || currentNode.getKind() == NodeKind.NUMBER_VALUE
-          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE || currentNode.getKind() == NodeKind.NULL_VALUE)
-          && currentNode.getParentKey() != Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+      } else if (currentNode.getKind() == NodeKind.STRING_VALUE || currentNode.getKind() == NodeKind.NUMBER_VALUE
+          || currentNode.getKind() == NodeKind.BOOLEAN_VALUE || currentNode.getKind() == NodeKind.NULL_VALUE) {
+        // A null has no entry, but a numeric CAS index has to learn that its path holds one.
         final long nodeKey = currentNode.getNodeKey();
         moveToParent();
-        pathNodeKey = getPathNodeKey();
+        // The path an insertion and a removal use: a value below the document root has path 0.
+        pathNodeKey = getPathNodeKey(nodeReadOnlyTrx.getStructuralNode());
         moveTo(nodeKey);
       }
       if (pathNodeKey != -1) {

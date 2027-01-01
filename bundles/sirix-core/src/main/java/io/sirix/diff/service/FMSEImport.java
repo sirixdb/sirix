@@ -25,23 +25,26 @@ import javax.xml.stream.XMLStreamException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.function.Consumer;
 
 import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
+import io.sirix.access.MutationGate;
+import io.sirix.access.PrivateStagingDatabase;
+import io.sirix.access.ResourceAccessScope;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.diff.algorithm.fmse.DefaultNodeComparisonFactory;
+import io.sirix.access.trx.node.CommittedWriter;
+import io.sirix.access.trx.node.InternalNodeTrx;
+import io.sirix.api.xml.XmlNodeTrx;
+import io.sirix.api.xml.XmlResourceSession;
 import io.sirix.diff.algorithm.fmse.FMSE;
-import io.sirix.exception.SirixException;
 import io.sirix.exception.SirixIOException;
 import io.sirix.service.InsertPosition;
 import io.sirix.service.xml.shredder.XmlShredder;
-import io.sirix.utils.SirixFiles;
 import io.brackit.query.atomic.QNm;
-import io.sirix.utils.LogWrapper;
-import org.slf4j.LoggerFactory;
+import org.jspecify.annotations.Nullable;
 
 import static java.util.Objects.requireNonNull;
 
@@ -53,9 +56,6 @@ import static java.util.Objects.requireNonNull;
  */
 public final class FMSEImport {
 
-  /** {@link LogWrapper} reference. */
-  private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(FMSEImport.class));
-
   /**
    * Shredder new revision as temporal resource.
    *
@@ -65,11 +65,17 @@ public final class FMSEImport {
    * @throws NullPointerException if {@code resNewRev} or {@code newRev} is {@code null}
    */
   public void shredder(final Path resNewRev, final Path newRev) {
+    shredder(resNewRev, newRev, false);
+  }
+
+  private void shredder(final Path resNewRev, final Path newRev, final boolean dropWhitespaceOnlyText) {
     requireNonNull(resNewRev, "resNewRev");
     try (final var input = new FileInputStream(resNewRev.toFile())) {
       final XMLEventReader reader = XmlShredder.createFileReader(input);
       try {
-        shredder(reader, newRev);
+        shredder(dropWhitespaceOnlyText
+            ? XmlShredder.dropWhitespaceOnlyText(reader)
+            : reader, newRev);
       } finally {
         reader.close();
       }
@@ -86,8 +92,10 @@ public final class FMSEImport {
     Databases.removeDatabase(newRev);
     Databases.createXmlDatabase(conf);
     try (final var db = Databases.openXmlDatabase(newRev)) {
-      db.createResource(new ResourceConfiguration.Builder("shredded").buildPathSummary(true).useDeweyIDs(true).build());
-      try (final var session = db.beginResourceSession("shredded"); final var writer = session.beginNodeTrx()) {
+      db.createResource(
+          new ResourceConfiguration.Builder(StagedDatabase.RESOURCE).buildPathSummary(true).useDeweyIDs(true).build());
+      try (final var session = db.beginResourceSession(StagedDatabase.RESOURCE);
+          final var writer = session.beginNodeTrx()) {
         new XmlShredder.Builder(writer, reader, InsertPosition.AS_FIRST_CHILD).commitAfterwards().build().call();
       }
     } catch (final RuntimeException failure) {
@@ -116,27 +124,111 @@ public final class FMSEImport {
     importData(resOldRev, resNewRev, null);
   }
 
-  private void importData(final Path resOldRev, final Path resNewRev, final QNm idName) {
-    try {
-      final var newRevTarget = Files.createTempDirectory(resNewRev.getFileName().toString());
-      if (Files.exists(newRevTarget)) {
-        SirixFiles.recursiveRemove(newRevTarget);
-      }
-      shredder(requireNonNull(resNewRev), newRevTarget);
+  private void importData(final Path resOldRev, final Path resNewRev, final @Nullable QNm idName) {
+    requireNonNull(resOldRev, "resOldRev");
+    requireNonNull(resNewRev, "resNewRev");
+    try (final var database = Databases.openXmlDatabase(resOldRev);
+        final var session = database.beginResourceSession(StagedDatabase.RESOURCE)) {
+      importNewVersion(session, resNewRev, idName);
+    } catch (final IOException failure) {
+      throw new SirixIOException(failure);
+    }
+  }
 
-      try (final var databaseOld = Databases.openXmlDatabase(resOldRev);
-          final var resMgrOld = databaseOld.beginResourceSession("shredded");
-          final var wtx = resMgrOld.beginNodeTrx();
-          final var databaseNew = Databases.openXmlDatabase(newRevTarget);
-          final var resourceNew = databaseNew.beginResourceSession("shredded");
-          final var rtx = resourceNew.beginNodeReadOnlyTrx();
-          final var fmes = idName == null
-              ? FMSE.createInstance(new DefaultNodeComparisonFactory())
-              : FMSE.createWithIdentifier(idName, new DefaultNodeComparisonFactory())) {
-        fmes.diff(wtx, rtx);
+  /**
+   * Compares an XML document with the newest revision of {@code target} and commits the edits that
+   * turn one into the other as exactly one revision. No write transaction stays open after a failure.
+   * The call fails only if the revision is not stored or its commit has an unknown outcome (JAPI-310,
+   * rule 6); an unknown outcome does not prove that nothing was committed.
+   *
+   * @param target the session of the resource; stays open
+   * @param document the new document; stays open
+   * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   * @return the number of the new revision; the document was compared with the one before it
+   * @throws IOException if the document cannot be staged beside the resource
+   */
+  public int importNewVersion(final XmlResourceSession target, final XMLEventReader document,
+      final @Nullable QNm idName) throws IOException {
+    requireNonNull(document, "document");
+    return importNewVersion(target, staged -> shredder(document, staged), idName);
+  }
+
+  /**
+   * Imports a file as {@link #importNewVersion(XmlResourceSession, XMLEventReader, QNm)} does.
+   *
+   * @param target the session of the resource; stays open
+   * @param document the file with the new document
+   * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   * @return the number of the new revision
+   * @throws IOException if the document cannot be staged beside the resource
+   */
+  public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName)
+      throws IOException {
+    return importNewVersion(target, document, idName, false);
+  }
+
+  /**
+   * Imports a file as {@link #importNewVersion(XmlResourceSession, XMLEventReader, QNm)} does.
+   *
+   * @param target the session of the resource; stays open
+   * @param document the file with the new document
+   * @param idName the name of the id attribute by which elements are matched, or {@code null}
+   * @param dropWhitespaceOnlyText whether texts of white space only are left out, as
+   *        {@link XmlShredder#dropWhitespaceOnlyText(XMLEventReader)} does it
+   * @return the number of the new revision
+   * @throws IOException if the document cannot be staged beside the resource
+   */
+  public int importNewVersion(final XmlResourceSession target, final Path document, final @Nullable QNm idName,
+      final boolean dropWhitespaceOnlyText) throws IOException {
+    requireNonNull(document, "document");
+    return importNewVersion(target, staged -> shredder(document, staged, dropWhitespaceOnlyText), idName);
+  }
+
+  private static int importNewVersion(final XmlResourceSession target, final Consumer<Path> shredding,
+      final @Nullable QNm idName) throws IOException {
+    final ResourceConfiguration resource = requireNonNull(target, "target").getResourceConfig();
+    final Path databasePath = resource.getResource().getParent().getParent();
+    // The database must not be replaced or removed while its directory holds the staged document.
+    try (final var _ = MutationGate.acquireResource(databasePath, resource.getName())) {
+      ResourceAccessScope.checkWrite(target);
+      try (final var staging = new PrivateStagingDatabase(databasePath)) {
+        return staging.scope().call(() -> {
+          shredding.accept(staging.database());
+          return importStaged(target, staging.database(), idName);
+        });
       }
-    } catch (final SirixException | IOException e) {
-      LOGWRAPPER.error(e.getMessage(), e);
+    }
+  }
+
+  private static int importStaged(final XmlResourceSession target, final Path staged, final @Nullable QNm idName) {
+    try (final var staging = new StagedDatabase<>(Databases.openXmlDatabase(staged))) {
+      final var reader = staging.session().beginNodeReadOnlyTrx();
+      final XmlNodeTrx writer = target.beginNodeTrx();
+      try {
+        try (final var fmse = idName == null
+            ? FMSE.createInstance()
+            : FMSE.createWithIdentifier(idName)) {
+          fmse.diff(writer, reader); // committed when fmse is closed
+        }
+        return CommittedWriter.close(writer);
+      } catch (final RuntimeException | Error failure) {
+        abort(writer, failure);
+        throw failure;
+      }
+    }
+  }
+
+  /**
+   * Closes a writer whose commit may have failed. A plain close refuses that while edits are pending.
+   */
+  @SuppressWarnings("java:S1181")
+  private static void abort(final XmlNodeTrx writer, final Throwable primary) {
+    try {
+      ((InternalNodeTrx<?>) writer).abort();
+    } catch (final RuntimeException | Error failure) {
+      if (failure != primary) {
+        primary.addSuppressed(failure);
+      }
     }
   }
 

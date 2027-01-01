@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -383,6 +384,7 @@ public final class ProjectionIndexStressTest extends AbstractJsonTest {
     final AtomicBoolean running = new AtomicBoolean(true);
     final AtomicReference<Throwable> readerFailure = new AtomicReference<>();
     final int readerCount = 3;
+    final CountDownLatch firstChecks = new CountDownLatch(readerCount);
     final ExecutorService readers = Executors.newFixedThreadPool(readerCount);
 
     try (final Database<JsonResourceSession> writerDatabase = openStressDatabase(CONC_DB);
@@ -412,7 +414,9 @@ public final class ProjectionIndexStressTest extends AbstractJsonTest {
                   executor.close();
                 }
               }
-              performed++;
+              if (performed++ == 0) {
+                firstChecks.countDown();
+              }
             }
           } catch (final Throwable t) {
             readerFailure.compareAndSet(null, t);
@@ -435,18 +439,17 @@ public final class ProjectionIndexStressTest extends AbstractJsonTest {
         expectedSumByRevision.put(writerSession.getMostRecentRevisionNumber(), oracleStats(oracle)[0]);
       }
 
+      Assertions.assertTrue(firstChecks.await(60, TimeUnit.SECONDS), "every reader completes a revision check");
       running.set(false);
-      long totalChecks = 0;
       for (final Future<Long> check : checks) {
-        totalChecks += check.get(60, TimeUnit.SECONDS);
+        final long performed = check.get(60, TimeUnit.SECONDS);
+        Assertions.assertTrue(performed > 0, "each reader completes a revision check");
       }
       readers.shutdown();
       Assertions.assertTrue(readers.awaitTermination(30, TimeUnit.SECONDS));
       if (readerFailure.get() != null) {
         Assertions.fail("a concurrent reader observed an inconsistency", readerFailure.get());
       }
-      Assertions.assertTrue(totalChecks >= readerCount,
-          "every reader must have completed at least one revision check, got " + totalChecks);
     } finally {
       readers.shutdownNow();
     }
