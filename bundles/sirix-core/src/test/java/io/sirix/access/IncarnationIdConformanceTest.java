@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import io.brackit.query.atomic.QNm;
+import io.sirix.access.trx.node.InternalResourceSession;
 import io.sirix.api.Database;
 import io.sirix.api.json.JsonNodeTrx;
 import io.sirix.api.json.JsonResourceSession;
@@ -651,6 +652,22 @@ final class IncarnationIdConformanceTest {
     assertNotEquals(afterTruncate, restoredId, "nor MAY it collide with the live resource's post-truncate id");
     assertEquals(3, model.mostRecentRevision(restored, RESOURCE),
         "the restored resource carries the old timeline's history");
+  }
+
+  @Test
+  @DisplayName("a closed session still says which life of which resource it had open")
+  void aClosedSessionKnowsItsResource() {
+    final Path database = newDatabase(Model.JSON);
+    Model.JSON.createResource(database, RESOURCE);
+    final InternalResourceSession<?, ?> session;
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database)) {
+      session = (InternalResourceSession<?, ?>) db.beginResourceSession(RESOURCE);
+      session.close();
+    }
+    assertEquals(RESOURCE, session.getRetainedConfig().getName());
+    assertEquals(session.getIncarnationId(), session.getRetainedConfig().getIncarnationId());
+    assertEquals(incarnationId(database, RESOURCE),
+        ResourceConfiguration.formatIncarnationId(session.getRetainedConfig().getIncarnationId()));
   }
 
   // ---------------------------------------------------------------------------------------------

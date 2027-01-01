@@ -2197,7 +2197,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
 
   @Override
   public int reserveNameKey(final String name, final NodeKind nodeKind) {
-    storageEngineReader.assertNotClosed();
     requireNonNull(name);
     requireNonNull(nodeKind);
     final NamePage current = namePageForLookup();

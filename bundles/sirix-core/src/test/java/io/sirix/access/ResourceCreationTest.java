@@ -1000,4 +1000,14 @@ final class ResourceCreationTest {
     }
     assertEquals(List.of(), unexpected);
   }
+
+  /** A resource is called by its place, and one that is not published by the place it will have. */
+  @Test
+  void aReportSaysWhereTheResourceIs() {
+    final Path resources = databasePath.resolve("resources");
+    assertTrue(ReplacementNames.reported(resources.resolve("a")).contains(resources.resolve("a").toString()));
+    final String unpublished = ReplacementNames.reported(resources.resolve(ReplacementNames.creationName("a")));
+    assertTrue(unpublished.contains(resources.toString()), unpublished);
+    assertFalse(unpublished.contains(ReplacementNames.CREATION_MARKER), unpublished);
+  }
 }
