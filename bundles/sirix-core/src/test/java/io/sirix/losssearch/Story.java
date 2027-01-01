@@ -331,7 +331,7 @@ abstract class Story<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx &
 
   private void truncate(final Random random) {
     pending();
-    if (model.head() < 2 || plan.storage != StorageType.FILE_CHANNEL) {
+    if (model.head() < 2 || plan.storage != StorageType.FILE_CHANNEL || Scenario.READERS > 0) {
       return;
     }
     final int to = 1 + random.nextInt(model.head() - 1);

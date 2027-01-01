@@ -176,6 +176,14 @@ final class Model {
     revisions.add(new Revision(0, new Rec[0], List.of(), null, false));
   }
 
+  /** The committed revisions as they are now, for a reader in another thread. */
+  Model committed() {
+    final Model copy = new Model();
+    copy.revisions.clear();
+    copy.revisions.addAll(revisions);
+    return copy;
+  }
+
   int head() {
     return revisions.size() - 1;
   }

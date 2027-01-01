@@ -160,12 +160,16 @@ public final class LossSearch {
     final List<Story<?, ?>> stories = new ArrayList<>();
     Database<?> database = database(plan, store);
     String counts = null;
+    Readers readers = null;
     try {
       for (int i = 0; i < plan.resources; i++) {
         final String name = "r" + i;
         database.createResource(plan.settings(name));
         stories.add(story(plan, store, name, new Model()));
         stories.getLast().open(database);
+      }
+      if (Scenario.READERS > 0) {
+        readers = new Readers(stories, plan.seed);
       }
       for (int step = FIRST_STEP; step < FIRST_STEP + plan.steps; step++) {
         if (keep != null && !keep.get(step - FIRST_STEP)) {
@@ -175,7 +179,10 @@ public final class LossSearch {
         if (Story.TRACE) {
           System.out.print("step " + step + ": ");
         }
-        if (random.nextInt(150) == 0 && plan.storage != StorageType.IN_MEMORY) {
+        if (readers != null) {
+          readers.publish();
+        }
+        if (random.nextInt(150) == 0 && readers == null && plan.storage != StorageType.IN_MEMORY) {
           Story.trace("reopen the database");
           stories.forEach(Story::close);
           database.close();
@@ -199,6 +206,9 @@ public final class LossSearch {
         edits += story.edits;
         readings += story.readings;
       }
+      if (readers != null) {
+        readings += readers.stop();
+      }
       counts = "histories=1 resources=" + stories.size() + " commits=" + commits + " edits=" + edits + " midReads="
           + readings;
       if (plan.storage == StorageType.IN_MEMORY) {
@@ -208,6 +218,9 @@ public final class LossSearch {
       }
     } finally {
       boolean done = counts != null;
+      if (readers != null && !done) {
+        readers.abandon();
+      }
       for (final Story<?, ?> story : stories) {
         try {
           story.close();

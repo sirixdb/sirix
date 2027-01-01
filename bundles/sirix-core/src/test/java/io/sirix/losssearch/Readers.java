@@ -1,0 +1,83 @@
+/*
+ * Copyright (c) 2027, SirixDB. All rights reserved.
+ */
+package io.sirix.losssearch;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Threads that read random committed revisions, and compare them, while the history is written. */
+final class Readers {
+
+  private final List<Story<?, ?>> stories;
+  private final AtomicReference<List<Model>> published = new AtomicReference<>();
+  private final AtomicReference<Throwable> failure = new AtomicReference<>();
+  private final AtomicLong readings = new AtomicLong();
+  private final List<Thread> threads = new ArrayList<>();
+  private volatile boolean stopped;
+
+  Readers(final List<Story<?, ?>> stories, final long seed) {
+    this.stories = List.copyOf(stories);
+    publish();
+    for (int i = 0; i < Scenario.READERS; i++) {
+      final Random random = new Random(seed * 31 + i);
+      threads.add(Thread.ofPlatform().daemon().name("reader-" + i).start(() -> read(random)));
+    }
+  }
+
+  /** Called by the writer: what is committed now may be read from now on. */
+  void publish() {
+    final Throwable thrown = failure.get();
+    if (thrown != null) {
+      throw new IllegalStateException("a reader beside the writer failed", thrown);
+    }
+    final List<Model> models = new ArrayList<>(stories.size());
+    for (final Story<?, ?> story : stories) {
+      models.add(story.model.committed());
+    }
+    published.set(models);
+  }
+
+  private void read(final Random random) {
+    try {
+      while (!stopped) {
+        final List<Model> models = published.get();
+        final int which = random.nextInt(models.size());
+        final Model model = models.get(which);
+        if (model.head() < 1) {
+          Thread.onSpinWait();
+          continue;
+        }
+        // Half of the time one of the newest, which the writer is building on.
+        final int revision = random.nextBoolean()
+            ? Math.max(1, model.head() - random.nextInt(3))
+            : 1 + random.nextInt(model.head());
+        new Checker<>(stories.get(which).session, model, random.nextLong()).revision(revision);
+        readings.incrementAndGet();
+      }
+    } catch (final Throwable e) {
+      failure.compareAndSet(null, e);
+    }
+  }
+
+  /** Ends the reading and returns how many revisions were read. */
+  long stop() {
+    abandon();
+    publish();
+    return readings.get();
+  }
+
+  void abandon() {
+    stopped = true;
+    for (final Thread thread : threads) {
+      try {
+        thread.join(60_000);
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+}

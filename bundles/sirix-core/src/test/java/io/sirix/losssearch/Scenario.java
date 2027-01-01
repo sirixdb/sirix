@@ -31,6 +31,7 @@ final class Scenario {
   static final int[] WINDOWS = {1, 2, 3, 8, 32};
 
   /** Keeps away from the listed findings, so that a history can go on behind them. */
+  static final int READERS = Integer.getInteger("loss.readers", 0);
   static final boolean AVOID = Boolean.parseBoolean(System.getProperty("loss.avoid", "true"));
 
   final long seed;
