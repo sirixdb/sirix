@@ -26,6 +26,7 @@ import io.sirix.index.IndexType;
 import io.sirix.index.aggregate.DerivedIndexTestSupport;
 import io.sirix.index.aggregate.TemporalAggregateDeclarations;
 import io.sirix.io.StorageType;
+import io.sirix.losssearch.BitFlips;
 import io.sirix.query.SirixCompileChain;
 import io.sirix.query.SirixQueryContext;
 import io.sirix.query.compiler.translator.TemporalAggregateRoute;
@@ -109,8 +110,14 @@ public final class AggregateSearch {
       final long served = TemporalAggregateRoute.servedCount();
       try {
         search.run();
-        System.out.println("OK aggregates histories=1 commits=" + search.committed.size() + " queries="
-            + search.compared + " refused=" + search.refused + " served=" + (TemporalAggregateRoute.servedCount() - served) + " | " + plan);
+        final int flips = Integer.getInteger("loss.flips", 0);
+        final String damage = flips == 0
+            ? ""
+            : ' ' + search.flips(flips);
+        System.out.println("OK " + (flips == 0
+            ? "aggregates"
+            : "aggregateFlips") + " histories=1 commits=" + search.committed.size() + " queries="
+            + search.compared + " refused=" + search.refused + " served=" + (TemporalAggregateRoute.servedCount() - served) + damage + " | " + plan);
       } catch (final Throwable e) {
         failed = true;
         System.out.println("FAILED aggregates | " + plan);
@@ -523,40 +530,7 @@ public final class AggregateSearch {
         var context = SirixQueryContext.createWithJsonStore(store);
         var chain = SirixCompileChain.createWithJsonStore(store)) {
       for (int i = 0; i < queries; i++) {
-        final int revision = 1 + random.nextInt(committed.size());
-        final String group = random.nextInt(3) == 0
-            ? "tier"
-            : "zone";
-        final String point = Instant.ofEpochMilli(START + DAY * random.nextInt(90) + (random.nextInt(3) == 0
-            ? random.nextInt(86_400_000)
-            : 0)).toString();
-        final String source = random.nextInt(4) == 0
-            ? "jn:doc('" + DATABASE + "','RESOURCE'," + revision + ")[]"
-            : "jn:open-bitemporal('" + DATABASE + "','RESOURCE',xs:dateTime('"
-                + Instant.ofEpochMilli(committed.get(revision - 1) + 1) + "'),xs:dateTime('" + point + "'))";
-        final List<String> lanes = new ArrayList<>(List.of("\"n\":count($r)"));
-        final List<String> lets = new ArrayList<>();
-        for (final String lane : List.of("sum(U)", "sum(P)", "sum(A)", "min(P)", "max(P)", "min(U)", "count(P)")) {
-          if (random.nextInt(3) == 0) {
-            final String call = lane.replace("U", "$u").replace("P", "$p").replace("A", "$a");
-            lets.add(call);
-            lanes.add("\"" + lane.toLowerCase().replaceAll("[()]", "") + "\":$v" + lets.size());
-          }
-        }
-        final StringBuilder query = new StringBuilder("for $r in ").append(source)
-                                                                   .append(" let $g := $r.")
-                                                                   .append(group)
-                                                                   .append(
-                                                                       ", $p := $r.price, $u := $r.units")
-                                                                   .append(lets.contains("sum($a)")
-                                                                       ? ", $a := $r.price * $r.units"
-                                                                       : "")
-                                                                   .append(" group by $g ");
-        for (int lane = 0; lane < lets.size(); lane++) {
-          query.append("let $v").append(lane + 1).append(" := ").append(lets.get(lane)).append(' ');
-        }
-        query.append("order by $g return {\"g\":$g,").append(String.join(",", lanes)).append('}');
-        final String text = query.toString();
+        final String text = query();
         final String right = answer(chain, context, text.replace("RESOURCE", "without"));
         final String given = answer(chain, context, text.replace("RESOURCE", "with"));
         compared++;
@@ -569,11 +543,88 @@ public final class AggregateSearch {
           System.out.println(text + "\n  " + right + "\n  " + given);
         }
         if (!right.equals(given)) {
-          throw new IllegalStateException("query " + compared + " of revision " + revision + "\n  " + text
+          throw new IllegalStateException("query " + compared + "\n  " + text
               + "\n  without: " + right + "\n  with:    " + given);
         }
       }
     }
+  }
+
+  private String query() {
+    final int revision = 1 + random.nextInt(committed.size());
+    final String group = random.nextInt(3) == 0
+        ? "tier"
+        : "zone";
+    final String point = Instant.ofEpochMilli(START + DAY * random.nextInt(90) + (random.nextInt(3) == 0
+        ? random.nextInt(86_400_000)
+        : 0)).toString();
+    final String source = random.nextInt(4) == 0
+        ? "jn:doc('" + DATABASE + "','RESOURCE'," + revision + ")[]"
+        : "jn:open-bitemporal('" + DATABASE + "','RESOURCE',xs:dateTime('"
+            + Instant.ofEpochMilli(committed.get(revision - 1) + 1) + "'),xs:dateTime('" + point + "'))";
+    final List<String> lanes = new ArrayList<>(List.of("\"n\":count($r)"));
+    final List<String> lets = new ArrayList<>();
+    for (final String lane : List.of("sum(U)", "sum(P)", "sum(A)", "min(P)", "max(P)", "min(U)", "count(P)")) {
+      if (random.nextInt(3) == 0) {
+        final String call = lane.replace("U", "$u").replace("P", "$p").replace("A", "$a");
+        lets.add(call);
+        lanes.add("\"" + lane.toLowerCase().replaceAll("[()]", "") + "\":$v" + lets.size());
+      }
+    }
+    final StringBuilder query = new StringBuilder("for $r in ").append(source)
+                                                               .append(" let $g := $r.")
+                                                               .append(group)
+                                                               .append(
+                                                                   ", $p := $r.price, $u := $r.units")
+                                                               .append(lets.contains("sum($a)")
+                                                                   ? ", $a := $r.price * $r.units"
+                                                                   : "")
+                                                               .append(" group by $g ");
+    for (int lane = 0; lane < lets.size(); lane++) {
+      query.append("let $v").append(lane + 1).append(" := ").append(lets.get(lane)).append(' ');
+    }
+    query.append("order by $g return {\"g\":$g,").append(String.join(",", lanes)).append('}');
+    return query.toString();
+  }
+
+  /** Turns single bits of the store and asks the same queries again. */
+  private String flips(final int flips) throws IOException {
+    final List<String> queries = new ArrayList<>();
+    final List<String> answers = new ArrayList<>();
+    while (queries.size() < Integer.getInteger("loss.flipQueries", 100)) {
+      final String text = query();
+      for (final String name : List.of("with", "without")) {
+        queries.add(text.replace("RESOURCE", name));
+      }
+    }
+    answers.addAll(answers(queries));
+    return new BitFlips(directory.resolve(DATABASE)).run(flips, random, () -> {
+      final List<String> now = answers(queries);
+      String reported = null;
+      for (int i = 0; i < now.size(); i++) {
+        if (!now.get(i).equals(answers.get(i))) {
+          if (!now.get(i).startsWith("error ")) {
+            throw new BitFlips.WrongAnswer(queries.get(i) + " gives " + now.get(i) + " and not " + answers.get(i));
+          }
+          reported = now.get(i);
+        }
+      }
+      if (reported != null) {
+        throw new IOException(reported);
+      }
+    });
+  }
+
+  private List<String> answers(final List<String> queries) throws IOException {
+    final List<String> answers = new ArrayList<>();
+    try (var store = BasicJsonDBStore.newBuilder().location(directory).storageType(storage).build();
+        var context = SirixQueryContext.createWithJsonStore(store);
+        var chain = SirixCompileChain.createWithJsonStore(store)) {
+      for (final String query : queries) {
+        answers.add(answer(chain, context, query));
+      }
+    }
+    return answers;
   }
 
   private static String answer(final SirixCompileChain chain, final SirixQueryContext context, final String query)

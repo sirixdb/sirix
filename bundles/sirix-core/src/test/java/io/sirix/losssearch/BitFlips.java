@@ -23,7 +23,7 @@ import java.util.stream.Stream;
  * Three of four places are in a page, each page kind with the same chance; the others are spread over
  * all kinds of places, header regions and the small files included.
  */
-final class BitFlips {
+public final class BitFlips {
 
   private static final Map<Integer, String> KINDS = Map.ofEntries(Map.entry(1, "records"), Map.entry(2, "names"),
       Map.entry(3, "uber"), Map.entry(4, "indirect"), Map.entry(5, "revisionRoot"), Map.entry(6, "pathSummary"),
@@ -42,16 +42,25 @@ final class BitFlips {
     private int wrong;
   }
 
+  /** A reading that found another answer than the right one. */
+  public static final class WrongAnswer extends RuntimeException {
+    private static final long serialVersionUID = 1L;
+
+    public WrongAnswer(final String message) {
+      super(message);
+    }
+  }
+
   /** What is read after each change; it throws when it finds a fault. */
   @FunctionalInterface
-  interface Reading {
+  public interface Reading {
     void read() throws IOException;
   }
 
   private final Map<String, List<Range>> places = new TreeMap<>();
   private final Map<String, Count> counts = new TreeMap<>();
 
-  BitFlips(final Path database) throws IOException {
+  public BitFlips(final Path database) throws IOException {
     final List<Path> files;
     try (Stream<Path> walk = Files.walk(database)) {
       files = walk.filter(Files::isRegularFile).sorted().toList();
@@ -91,8 +100,10 @@ final class BitFlips {
   }
 
   /** Changes {@code flips} bits, one after the other, and says what came of each. */
-  String run(final int flips, final Random random, final Reading reading) {
-    final List<String> kinds = List.copyOf(places.keySet());
+  public String run(final int flips, final Random random, final Reading reading) {
+    final String only = System.getProperty("loss.flipKinds");
+    final List<String> kinds =
+        places.keySet().stream().filter(kind -> only == null || kind.matches(only)).toList();
     final List<String> pages = kinds.stream().filter(kind -> kind.startsWith("page")).toList();
     for (int flip = 0; flip < flips; flip++) {
       final String kind = random.nextInt(4) > 0
@@ -131,7 +142,7 @@ final class BitFlips {
     boolean wrong = false;
     boolean own = false;
     while (true) {
-      wrong |= cause instanceof Checker.Wrong;
+      wrong |= cause instanceof Checker.Wrong || cause instanceof WrongAnswer;
       own |= cause.getClass().getName().startsWith("io.sirix.") || cause instanceof UncheckedIOException
           || cause instanceof IOException;
       if (cause.getCause() == null) {
