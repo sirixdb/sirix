@@ -2,6 +2,9 @@
 
 ## 1.0.0 (unreleased)
 
+- Add [QRY-809](QRY-query-execution.md#qry-809--a-step-that-leads-nowhere-selects-nothing): a step from a
+  node that has nothing on the axis selects nothing, from a document node above all. `sdb:select-parent` and
+  `sdb:path` of a document node are empty.
 - Add [QRY-808](QRY-query-execution.md#qry-808--every-declared-form-of-an-index-creating-function-works): an
   argument that an index-creating function does not get means every path, every name, or `xs:string`.
 - Add [QRY-807](QRY-query-execution.md#qry-807--the-shell-loads-its-default-document-as-the-type-the-caller-names):

@@ -11,6 +11,7 @@ QRY-802, which is `partial` since the failed-query release, QRY-803 and QRY-804,
 QRY-806, which is `partial` since that release is bounded,
 QRY-807, which is `partial` since the shell loads JSON,
 QRY-808, which is `partial` since the one-argument forms work,
+QRY-809, which is `partial` since a document node answers every step,
 and QRY-910, which is `partial` on the
 exact scan.
 The named sirix tests now have sources in
@@ -857,6 +858,30 @@ names of a scan MUST select every node the index covers.
 So `jn:create-path-index($doc)` MUST create the same definition, number it the same way and answer the
 same scans as `jn:create-path-index($doc, ())`.
 
+### QRY-809 — A step that leads nowhere selects nothing
+
+- **Level:** MUST · **Status:** partial · **Since:** 1.0
+- **Code:** `getAttribute` and `isAttributeOf` of [XmlDBNode.java](../bundles/sirix-query/src/main/java/io/sirix/query/node/XmlDBNode.java); `execute` of [GetPath.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/GetPath.java) and [SelectParent.java](../bundles/sirix-query/src/main/java/io/sirix/query/function/sdb/trx/SelectParent.java)
+- **Verified by:** [DocumentNodeStepsTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/node/DocumentNodeStepsTest.java)
+- **Evidence class:** code+test (CI verification pending)
+- **Gap/note:** [Write-up](../docs/postmortems/2027-01-attribute-step-from-a-document.md). Partial until the tests have passed in a default CI lane. Not covered, because the cause lies in the query library: `..` is parsed as `parent::*`, so that it does not reach the document node; `<<` and `>>` leave out ancestors; and, when a program compiles with the library's own `CompileChain`, `preceding::` leaves out the nodes before the root element. The engine has no `fn:id`, `fn:idref`, `fn:element-with-id` or `fn:path`.
+
+A node that has nothing on an axis, above all a document node, MUST give the empty sequence for a step on
+that axis and MUST NOT raise an error (XPath 3.1, 3.3.2). A document node has no attribute, no parent, no
+sibling, and nothing precedes or follows it. This holds
+
+- for a step by a name as for a step without one: `$doc//@name` passes through the document node, through
+  text and comments and through elements without that attribute, and MUST select the attributes there are;
+- for whichever compile chain evaluates the query over SirixDB's nodes, `SirixCompileChain` or the query
+  library's own `CompileChain`;
+- with and without stored Dewey IDs;
+- for the functions that step from an item, for XML and JSON: `sdb:select-parent` of the document node is
+  empty, and so is `sdb:path` of a node that has no path, which the document node is. `sdb:path` MUST NOT
+  answer with the path of another node.
+
+In the programming interface of a node "nothing" is `null` for a single node. `isAttributeOf` is true for
+an attribute and its element, and false for every other pair.
+
 ## Requirements — diff functions
 
 ### QRY-901 — An `xn:diff` script applied to the first revision yields the second
@@ -1030,6 +1055,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-806 | `StalledTaskReleaseTest`; `ReadTransactionScopeTest`; jqwik `ReadTransactionScopePropertyTest` | partial |
 | QRY-807 | `ShellCommandLineTest` | partial |
 | QRY-808 | `CreateIndexDeclaredFormsTest` | partial |
+| QRY-809 | `DocumentNodeStepsTest` | partial |
 | QRY-901 | `XmlDiffScriptPropertyTest`; `XmlDiffScriptTest`; `DiffNamespaceReplayTest`; `XmlProcessingInstructionDiffTest` | partial |
 | QRY-902 | `XmlDiffSessionTest`; `XmlDiffScriptPropertyTest` | partial |
 | QRY-910 | See [QRY-910 verification](#qry-910--xml-temporal-functions). | partial |

@@ -53,9 +53,7 @@ import io.sirix.exception.XmlNameConflictException;
 import io.sirix.node.SirixDeweyID;
 import io.sirix.service.InsertPosition;
 import io.sirix.settings.Fixed;
-import io.sirix.utils.LogWrapper;
 import io.sirix.query.StructuredDBItem;
-import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
 import java.util.Objects;
@@ -70,9 +68,6 @@ import static java.util.Objects.requireNonNull;
  *
  */
 public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements StructuredDBItem<XmlNodeReadOnlyTrx> {
-
-  /** {@link LogWrapper} reference. */
-  private static final LogWrapper LOGWRAPPER = new LogWrapper(LoggerFactory.getLogger(XmlDBNode.class));
 
   /** Sirix {@link XmlNodeReadOnlyTrx}. */
   private final XmlNodeReadOnlyTrx rtx;
@@ -435,19 +430,8 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
   @Override
   public boolean isAttributeOf(final Node<?> other) {
     moveRtx();
-    boolean retVal = false;
-    if (other instanceof XmlDBNode node && isSameDocument(node)) {
-      assert node.getNodeClassID() == this.getNodeClassID();
-      try {
-        // noinspection ConstantConditions
-        if (getParent().getImmutableNode().getNodeKey() == node.getImmutableNode().getNodeKey()) {
-          retVal = true;
-        }
-      } catch (final DocumentException e) {
-        LOGWRAPPER.error(e.getMessage(), e);
-      }
-    }
-    return retVal;
+    return kind == NodeKind.ATTRIBUTE && other instanceof XmlDBNode node && isSameDocument(node)
+        && rtx.getParentKey() == node.nodeKey;
   }
 
   @Override
@@ -1311,13 +1295,19 @@ public final class XmlDBNode extends AbstractTemporalNode<XmlDBNode> implements 
     return new SirixNodeStream(new AttributeAxis(rtx), collection);
   }
 
+  /**
+   * The attribute with the given name.
+   *
+   * @param name expanded name of the attribute
+   * @return the attribute, or {@code null} if this node has none with that name, which holds for
+   *         every node that is no element
+   */
   @Override
-  public XmlDBNode getAttribute(final QNm name) {
+  public @Nullable XmlDBNode getAttribute(final QNm name) {
     moveRtx();
-    if (rtx.isElement() && rtx.moveToAttributeByName(name)) {
-      return new XmlDBNode(rtx, collection);
-    }
-    throw new DocumentException("No element selected!");
+    return rtx.isElement() && rtx.moveToAttributeByName(name)
+        ? new XmlDBNode(rtx, collection)
+        : null;
   }
 
   @Override

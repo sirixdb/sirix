@@ -836,7 +836,7 @@ tests = ["io.sirix.query.compiler.optimizer.stats.DescendantCountPlannerConforma
 
 [[association]]
 class = "io.sirix.query.function.sdb.SDBFun"
-tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest"]
+tests = ["io.sirix.query.function.sdb.trx.DescendantCountFunctionConformanceTest", "io.sirix.query.node.DocumentNodeStepsTest"]
 
 [[association]]
 class = "io.sirix.query.function.sdb.trx.GetDescendantCount"
@@ -1587,7 +1587,7 @@ tests = ["io.sirix.query.function.sdb.trx.RecordStampHistoryTest", "io.sirix.que
 
 [[association]]
 class = "io.sirix.query.node.XmlDBNode"
-tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNodeReplacementCopyTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest"]
+tests = ["io.sirix.query.node.XmlNameConflictTest", "io.sirix.query.node.XmlNodeReplacementCopyTest", "io.sirix.query.node.XmlDBNodeRootElementTest", "io.sirix.query.node.XmlDBNodeContentPlaceTest", "io.sirix.query.node.XmlDBNodeReplacementTest", "io.sirix.query.node.DocumentNodeStepsTest", "io.sirix.query.node.XmlDBNodeComparisonTest"]
 
 [[association]]
 class = "io.sirix.service.xml.shredder.AbstractShredder"
@@ -1738,3 +1738,11 @@ tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
 [[association]]
 class = "io.sirix.query.function.jn.index.scan.ScanNameIndex"
 tests = ["io.sirix.query.function.jn.index.CreateIndexDeclaredFormsTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.GetPath"
+tests = ["io.sirix.query.node.DocumentNodeStepsTest"]
+
+[[association]]
+class = "io.sirix.query.function.sdb.trx.SelectParent"
+tests = ["io.sirix.query.node.DocumentNodeStepsTest"]

@@ -22,8 +22,11 @@ import java.util.ArrayDeque;
  * Function for getting a path. The result is the path. Supported signature is:
  * </p>
  * <ul>
- * <li><code>sdb:path($doc as xs:structured-item) as xs:string</code></li>
+ * <li><code>sdb:path($doc as xs:structured-item) as xs:string?</code></li>
  * </ul>
+ * <p>
+ * The empty sequence for an item without a path, for example the document node.
+ * </p>
  *
  * @author Johannes Lichtenberger
  */
@@ -53,10 +56,10 @@ public final class GetPath extends AbstractFunction {
     if (rtx.getResourceSession().getResourceConfig().withPathSummary) {
       try (final PathSummaryReader pathSummaryReader =
           rtx.getResourceSession().openPathSummary(rtx.getRevisionNumber())) {
-        if (!pathSummaryReader.moveTo(rtx.getPathNodeKey())) {
+        // QRY-809: the document node has no path. The reader would answer for its first path instead.
+        if (!pathSummaryReader.moveTo(rtx.getPathNodeKey()) || pathSummaryReader.getPathNode() == null) {
           return null;
         }
-        assert pathSummaryReader.getPathNode() != null;
         var path = pathSummaryReader.getPath();
 
         if (path == null) {
@@ -91,8 +94,7 @@ public final class GetPath extends AbstractFunction {
             // For LEGACY ARRAY → OBJECT_KEY transition, kind is OBJECT_KEY (not OBJECT) so
             // the flag stays false and the FIELD step's moveToParent runs as before.
             final NodeKind postKind = trx.getKind();
-            fusedSkipNextFieldMTP = postKind == NodeKind.OBJECT
-                || postKind == NodeKind.OBJECT_NAMED_OBJECT;
+            fusedSkipNextFieldMTP = postKind == NodeKind.OBJECT || postKind == NodeKind.OBJECT_NAMED_OBJECT;
           } else {
             // CHILD_OBJECT_FIELD step. Skip the moveToParent if we just collapsed the
             // OBJECT_KEY layer through a fused record (see flag above).
