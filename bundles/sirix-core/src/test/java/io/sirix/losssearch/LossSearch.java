@@ -344,7 +344,7 @@ public final class LossSearch {
     final Checker<R, W> checker = new Checker<>(session, model, seed);
     checker.everything();
     return "revisions=" + checker.comparedRevisions + " records=" + checker.comparedRecords + " indexes="
-        + checker.comparedIndexes + " diffs=" + checker.comparedDiffs + " projections=" + checker.servedProjections
+        + checker.comparedIndexes + " diffs=" + checker.comparedDiffs + " travels=" + checker.comparedTravels + " projections=" + checker.servedProjections
         + " stale=" + checker.staleProjections;
   }
 

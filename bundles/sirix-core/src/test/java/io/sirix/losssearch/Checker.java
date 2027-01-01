@@ -18,9 +18,9 @@ import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
 import io.brackit.query.expr.Cast;
 import io.brackit.query.jdm.Type;
+import io.sirix.access.ResourceConfiguration;
 import io.sirix.access.trx.node.HashType;
 import io.sirix.access.trx.node.IndexController;
-import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Axis;
 import io.sirix.api.NodeCursor;
 import io.sirix.api.NodeReadOnlyTrx;
@@ -31,15 +31,29 @@ import io.sirix.api.StorageEngineReader;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonResourceSession;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
+import io.sirix.axis.AbstractTemporalAxis;
 import io.sirix.axis.AncestorAxis;
+import io.sirix.axis.BatchDescendantAxis;
 import io.sirix.axis.ChildAxis;
 import io.sirix.axis.DescendantAxis;
 import io.sirix.axis.FollowingAxis;
 import io.sirix.axis.FollowingSiblingAxis;
 import io.sirix.axis.IncludeSelf;
+import io.sirix.axis.JsonDescendantAxis;
 import io.sirix.axis.PostOrderAxis;
 import io.sirix.axis.PrecedingAxis;
 import io.sirix.axis.PrecedingSiblingAxis;
+import io.sirix.axis.temporal.AllTimeAxis;
+import io.sirix.axis.temporal.FirstAxis;
+import io.sirix.axis.temporal.FutureAxis;
+import io.sirix.axis.temporal.LastAxis;
+import io.sirix.axis.temporal.NextAxis;
+import io.sirix.axis.temporal.PastAxis;
+import io.sirix.axis.temporal.PrefetchedAllTimeAxis;
+import io.sirix.axis.temporal.PrefetchedFutureAxis;
+import io.sirix.axis.temporal.PrefetchedPastAxis;
+import io.sirix.axis.temporal.PreviousAxis;
+import io.sirix.axis.temporal.RecordRevisionsLookup;
 import io.sirix.index.IndexDef;
 import io.sirix.index.IndexType;
 import io.sirix.index.SearchMode;
@@ -48,8 +62,8 @@ import io.sirix.index.cas.CASFilterRange;
 import io.sirix.index.interval.IntervalDomain;
 import io.sirix.index.interval.ValidTimeIntervalIndexFactory;
 import io.sirix.index.name.NameFilter;
-import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.PCRCollector;
+import io.sirix.index.path.json.JsonPCRCollector;
 import io.sirix.index.path.summary.PathSummaryReader;
 import io.sirix.index.path.xml.XmlPCRCollector;
 import io.sirix.index.projection.GlobalValueDictionary;
@@ -61,8 +75,13 @@ import io.sirix.losssearch.Model.Index;
 import io.sirix.losssearch.Model.Rec;
 import io.sirix.losssearch.Model.Revision;
 import io.sirix.node.NodeKind;
+import io.sirix.node.interfaces.BooleanValueNode;
+import io.sirix.node.interfaces.DataRecord;
+import io.sirix.node.interfaces.NumericValueNode;
+import io.sirix.node.interfaces.ValueNode;
 import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.serialize.JsonSerializer;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 
 import java.io.StringWriter;
 import java.math.BigDecimal;
@@ -112,6 +131,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
   long comparedRecords;
   long comparedIndexes;
   long comparedDiffs;
+  long comparedTravels;
 
   Checker(final ResourceSession<R, W> session, final Model model, final long seed) {
     this.session = session;
@@ -152,6 +172,7 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
     }
     if (head > 0) {
       nodeHistories();
+      travels();
       for (int i = 0; json && i < 6 && head > 1; i++) {
         final int one = 1 + random.nextInt(head);
         diff(one, i < 3
@@ -435,6 +456,17 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
       final int from = place.get(rec.key());
       final int after = from + 1 + (int) rec.descendants();
       axis(trx, rec, DescendantAxis::new, keys(structural.subList(from + 1, after)), at + "descendant");
+      if (json) {
+        axis(trx, rec, JsonDescendantAxis::new, keys(structural.subList(from + 1, after)), at + "JSON descendant");
+      }
+      final LongArrayList batch = new LongArrayList();
+      final List<Long> batches = new ArrayList<>();
+      trx.moveTo(rec.key());
+      final BatchDescendantAxis batched = new BatchDescendantAxis(trx, IncludeSelf.YES);
+      while (batched.nextBatch(batch, 1 + random.nextInt(100)) > 0) {
+        batches.addAll(batch);
+      }
+      same(keys(structural.subList(from, after)), batches, at + "descendant in batches");
       axis(trx, rec, FollowingAxis::new, keys(structural.subList(after, structural.size())), at + "following");
       final Set<Long> above = new HashSet<>(ancestors);
       final List<Long> preceding = new ArrayList<>();
@@ -1254,6 +1286,135 @@ final class Checker<R extends NodeReadOnlyTrx & NodeCursor, W extends NodeTrx & 
         same(Arrays.toString(model.history(key, head, byKey)), Arrays.toString(session.getRecordChangeRevisions(key)),
             "revisions in which key " + key + " changed");
       }
+    }
+  }
+
+  /** VER-208 and VER-207: some nodes through time, by every temporal axis and by both history scans. */
+  private void travels() {
+    if (SKIP.contains("travels")) {
+      return;
+    }
+    final int head = model.head();
+    byKey(head);
+    for (int i = 0; i < 6; i++) {
+      final int start = 1 + random.nextInt(head);
+      final List<Long> keys = new ArrayList<>(byKey.get(start).keySet());
+      if (keys.isEmpty()) {
+        continue;
+      }
+      Collections.sort(keys);
+      travel(start, keys.get(random.nextInt(keys.size())), 1 + random.nextInt(head));
+    }
+  }
+
+  private void travel(final int start, final long key, final int bound) {
+    final int head = model.head();
+    final List<Integer> all = new ArrayList<>();
+    for (int revision = 1; revision <= head; revision++) {
+      if (byKey.get(revision).containsKey(key)) {
+        all.add(revision);
+      }
+    }
+    final List<Integer> future = all.stream().filter(revision -> revision > start).toList();
+    final List<Integer> futureSelf = all.stream().filter(revision -> revision >= start).toList();
+    final List<Integer> past = all.reversed().stream().filter(revision -> revision < start).toList();
+    final List<Integer> pastSelf = all.reversed().stream().filter(revision -> revision <= start).toList();
+    try (R trx = session.beginNodeReadOnlyTrx(start)) {
+      trx.moveTo(key);
+      final String at = "key " + key + " from revision " + start + ", ";
+      yields(new AllTimeAxis<>(session, trx), all, key, at + "all times");
+      yields(new PrefetchedAllTimeAxis<>(session, trx), all, key, at + "all times, prefetched");
+      yields(new PrefetchedAllTimeAxis<>(session, trx, bound),
+          all.stream().filter(revision -> revision <= bound).toList(), key, at + "all times up to " + bound);
+      yields(new FutureAxis<>(session, trx), future, key, at + "future");
+      yields(new FutureAxis<>(session, trx, IncludeSelf.YES), futureSelf, key, at + "future or self");
+      yields(new PrefetchedFutureAxis<>(session, trx, IncludeSelf.YES), futureSelf, key,
+          at + "future or self, prefetched");
+      yields(new PastAxis<>(session, trx), past, key, at + "past");
+      yields(new PastAxis<>(session, trx, IncludeSelf.YES), pastSelf, key, at + "past or self");
+      yields(new PrefetchedPastAxis<>(session, trx), past, key, at + "past, prefetched");
+      yields(new NextAxis<>(session, trx), all.contains(start + 1)
+          ? List.of(start + 1)
+          : List.of(), key, at + "next");
+      yields(new PreviousAxis<>(session, trx), all.contains(start - 1)
+          ? List.of(start - 1)
+          : List.of(), key, at + "previous");
+      yields(new FirstAxis<>(session, trx), all.contains(1)
+          ? List.of(1)
+          : List.of(), key, at + "first");
+      yields(new LastAxis<>(session, trx), all.contains(head)
+          ? List.of(head)
+          : List.of(), key, at + "last");
+      final boolean stored = json && settings.storeNodeHistory();
+      final boolean vague = all.stream().anyMatch(revision -> byKey.get(revision).get(key).vague());
+      if (stored && !vague && !SKIP.contains("histories")) {
+        same(Arrays.toString(model.history(key, start, byKey)),
+            Arrays.toString(RecordRevisionsLookup.revisionsFor(trx, key)), at + "changes up to there");
+      }
+      scans(key, all, stored, vague);
+      comparedTravels++;
+    }
+  }
+
+  private void yields(final AbstractTemporalAxis<R, W> axis, final List<Integer> expected, final long key,
+      final String what) {
+    final List<Integer> found = new ArrayList<>();
+    try (axis) {
+      while (axis.hasNext()) {
+        try (R trx = axis.next()) {
+          final int revision = trx.getRevisionNumber();
+          found.add(revision);
+          same(key, trx.getNodeKey(), what + ": node in revision " + revision);
+          final Rec rec = byKey.get(revision).get(key);
+          if (rec != null) {
+            record(trx, rec, what + ", revision " + revision, null);
+          }
+        }
+      }
+    }
+    same(expected.toString(), found.toString(), what);
+  }
+
+  private void scans(final long key, final List<Integer> all, final boolean stored, final boolean vague) {
+    final List<Integer> visited = new ArrayList<>();
+    session.scanRecordHistory(key, (revision, record) -> {
+      visited.add(revision);
+      scanned(key, revision, record);
+    });
+    if (!stored) {
+      same(all.toString(), visited.toString(), "scan of the history of key " + key);
+    } else if (!vague && !SKIP.contains("histories")) {
+      final List<Integer> expected = Arrays.stream(model.history(key, model.head(), byKey))
+                                           .boxed()
+                                           .filter(all::contains)
+                                           .toList();
+      same(expected.toString(), visited.toString(), "scan of the history of key " + key);
+    }
+    final List<Integer> covered = new ArrayList<>();
+    session.scanValueRuns(key, (from, to, record) -> {
+      for (int revision = from; revision <= to; revision++) {
+        covered.add(revision);
+        scanned(key, revision, record);
+      }
+    });
+    same(all.toString(), covered.toString(), "revisions of the value runs of key " + key);
+  }
+
+  private void scanned(final long key, final int revision, final DataRecord record) {
+    final Rec rec = byKey.get(revision).get(key);
+    final String what = "history scan of key " + key + " at revision " + revision;
+    if (rec == null) {
+      throw new Wrong(what + ": the node does not exist there");
+    }
+    same(key, record.getNodeKey(), what + ": key");
+    if (rec.value() != null && record instanceof ValueNode node) {
+      same(rec.value(), node.getValue(), what + ": value");
+    } else if (rec.value() instanceof Number number && record instanceof NumericValueNode node) {
+      if (!Model.sameValue(number, node.getValue())) {
+        throw new Wrong(what + ": expected " + number + ", found " + node.getValue());
+      }
+    } else if (rec.value() instanceof Boolean bool && record instanceof BooleanValueNode node) {
+      same(bool, node.getValue(), what + ": value");
     }
   }
 
