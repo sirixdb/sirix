@@ -365,17 +365,20 @@ vectorized route or the interpreter runs it. The value `v` of a compared field, 
 
 ### QRY-209 — The pages a scan leaves out belong to one revision
 
-- **Level:** MUST · **Status:** implemented · **Since:** 1.0
+- **Level:** MUST
+- **Status:** partial
+- **Since:** 1.0
 - **Code:** sirix `PageSkipRegistry`; `SirixVectorizedExecutor` `planPageScan`, `PageScanSchedule`
-- **Verified by:** `PageSkipRegistryTest`; `WhereConditionTest.theNextRevisionIsScannedByItsOwnPages`; `WhereConditionTest.aPageWithoutAMatchIsNotLeftOutLater`; `WhereConditionPropertyTest`.
+- **Verified by:** `PageSkipRegistryTest`; `WhereConditionTest.theNextRevisionIsScannedByItsOwnPages`; `WhereConditionTest.aPageWithoutAMatchIsNotLeftOutLater`; `WhereConditionPropertyTest`; `ReissuedRevisionAnswersTest` (a revision number that a truncation freed).
 - **Evidence class:** code+test (local execution)
+- **Gap/note:** Clause 3 is checked through whole queries only.
 
 A scan that goes by one field visits every page the first time and remembers which pages hold the field, so
 that the next scan by the same field leaves out the others.
 
 1. The remembered pages MUST be used only for a scan of the revision they were read from. The number and the
-   commit time identify the revision. The number of pages does not: a change can give the field to a record on
-   an existing page.
+   incarnation of the resource (FMT-209) identify the revision. The number of pages does not: a change can give the
+   field to a record on an existing page. Nor does the commit time, which a caller may choose.
 2. Changes of an open write transaction belong to no revision. A `where` clause over them MUST be left to the
    interpreter.
 3. A scan that stopped early MUST NOT leave remembered pages.
@@ -1191,7 +1194,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-206 | `GroupByManyValuesTest`; jqwik `GroupingAndMembershipPropertyTest`; `GroupTableTest`; `CompressedTextRoutesTest`; `CompressedFieldTextReadTest`; `GroupTableAllocationBudgetTest` | partial |
 | QRY-207 | `MembershipBehindAggregatesTest`; jqwik `GroupingAndMembershipPropertyTest` | partial |
 | QRY-208 | jqwik `WhereConditionPropertyTest`; `WhereConditionTest`; `WhereRulesTest`; `WhereOrderTest`; `TextComparisonExprTest`; `CheapFirstConjunctTest`; `WhereConditionWorkBudgetTest`; `ValueKindsAllocationBudgetTest`; `ValueKindsOnReadTest`; `SlotKindsOfAPageTest`; `ValueKindsOfNamesTest`; jqwik `SirixLZ77PrefixDecodeTest` | partial |
-| QRY-209 | `PageSkipRegistryTest`; `WhereConditionTest`; jqwik `WhereConditionPropertyTest` | implemented |
+| QRY-209 | `PageSkipRegistryTest`; `WhereConditionTest`; jqwik `WhereConditionPropertyTest` | partial |
 | QRY-301 | `RegionPredicatedAggregateScopeTest` with mutation seams | proposed |
 | QRY-302 | `RegionPredicatedAggregateAttributionTest`; QRY-501 fixture | proposed |
 | QRY-303 | `RegionPredicatedAggregateSeamTest` | proposed |
