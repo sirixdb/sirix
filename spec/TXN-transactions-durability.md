@@ -1784,7 +1784,7 @@ background part has ended by itself.
 - **Code:** [BoundedParallelPass.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/BoundedParallelPass.java); [NodeStorageEngineWriter.java](../bundles/sirix-core/src/main/java/io/sirix/access/trx/page/NodeStorageEngineWriter.java):`executeSnapshotWrite`, `startSnapshotWindow`, `requireQuiescentSerialization`, `writeAbandonedSnapshot`
 - **Verified by:** [CommitThreadLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/node/CommitThreadLossTest.java):`aDeadSerializerDoesNotKeepTheWriter`; [FlushWriterThreadLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushWriterThreadLossTest.java); [FlushSerializerLossTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushSerializerLossTest.java); [FlushSerializerFailureTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushSerializerFailureTest.java); [BoundedParallelPassTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/BoundedParallelPassTest.java); [FlushOfManyWindowsTest.java](../bundles/sirix-core/src/test/java/io/sirix/access/trx/page/FlushOfManyWindowsTest.java)
 - **Evidence class:** code+test (local execution of the mapped classes)
-- **Gap/note:** The model of the flush is [Flush.tla](../docs/model-checking/flush/Flush.tla); its configuration `MC_repaired` describes clauses 1 and 4. It has one writer, so clause 5 is not in it. A lost flush holds one of the few places of the shared queue until its own writer waits for it. If enough writers lose theirs and stand idle, another writer waits the stall time for a place and fails.
+- **Gap/note:** The model of the flush is [Flush.tla](../docs/model-checking/flush/Flush.tla); its configuration `MC_repaired` describes clauses 1 and 4. It has one writer, so neither clause 5 nor the wait for a place is in it. A lost flush holds one of the few places of the shared queue until its own writer waits for it. While lost flushes of idle writers hold all of them, each flush of another writer waits about 100 milliseconds and is then written by that writer, so its inserts do not go on meanwhile; `sirix.asyncFlush.appendParallelism` does not bound these writes.
 
 One thread writes the flush of a writer (`KEEP_OPEN_ASYNC_FLUSH`, TXN-702); the threads of a second pool, the *serializers*, encode the pages for it in advance.
 
@@ -1802,9 +1802,13 @@ One thread writes the flush of a writer (`KEEP_OPEN_ASYNC_FLUSH`, TXN-702); the 
    and no thread of the pool is at work, and if both are still so 50 milliseconds later. The flush is
    written exactly once, also when the other thread comes late. A late thread MAY write a later flush, once that one is
    ready to be written.
+   The same holds for a flush behind threads of the pool that stand still: once none has advanced for the stall time, they are given
+   up, and the waiting call writes the flush.
+   A flush that finds every place of the queue taken is written by its own writer in the same two cases: no thread of the pool is at
+   work and none has ended a flush within 50 milliseconds, or none has advanced for the stall time. Neither the
+   places that other writers keep for their lost flushes nor the wait for a turn MUST fail a flush.
 5. **A flush that waits for its turn** behind the flushes of other writers MUST be left to the pool, however long that
-   takes, as long as a thread of the pool advances: `sirix.asyncFlush.appendParallelism` bounds the number of threads that write flushes at the same time.
-   If none has advanced for the stall time, they are given up, and the waiting call writes the flush. The wait for a turn MUST NOT fail a flush.
+   takes: `sirix.asyncFlush.appendParallelism` bounds the number of threads that write flushes at the same time.
 
 ### TXN-709 — An import needs bounded memory
 

@@ -21,4 +21,8 @@
 - A third one: the stall time of a flush ran while it waited for its turn. With slow writers in front of it, or with threads there that stood still, its
   transaction failed although nothing was wrong with its pages. Steps of the pool count as progress now, and behind threads without any the writer writes the
   flush: `aFlushBehindAThreadThatAdvancesOutlastsTheStallTime`, `aFlushBehindThreadsThatStandStillIsWrittenByTheWriter`.
+- A fourth one: a lost flush keeps its place in the queue of the pool until its own writer waits for it. When idle writers held all places in that way,
+  another writer waited the stall time for a place and failed for threads that were not its own. A writer without a place now writes
+  its flush itself. It looks for one 50 milliseconds first and then twice at the pool, so a flush that finds a place does not pay for it.
+  `aWriterDoesNotFailForThePlacesOfLostFlushes` reached its limit of 60 seconds on the old code.
 - Lesson: see [the lessons](../LESSONS.md), "A bounded wait was taken for a repaired one".

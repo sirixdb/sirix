@@ -58,4 +58,15 @@ Left out of the count: `Finished`, the end of a finite program.
 - `commit` allows zeros behind the last record or page at any time; they change no state of the model.
 
 The recorded traces are beside the models. To record them again, set `SIRIX_MODEL_TRACES` to an empty
-directory and run the five tests.
+directory and run the five tests. With the same setting, `FlushTraceTest` checks the new executions of the flush.
+
+## Two executions of the flush that TLC has not seen
+
+The table above is the last run of TLC. Two executions were recorded since: `coordinator-dies`, a lost writing thread whose flush the
+waiting writer takes over, and `no-place`, a writer that finds every place of the queue taken and writes its flushes itself. `FlushTraceTest`
+checked these and the other six without TLC and explains all eight. It holds the model in Java (`FlushModel`), which has for `MC`, `MC_repaired`,
+`MC_repaired_stands` and `MC_serializer_dies_safety` the same numbers of generated and distinct states as TLC found.
+
+The eight take 18 of the 20 actions, `CoordinatorDies` among them. Missing are `GivePermitBack`, and `CoordinatorReplaced`, a new thread of the pool
+for the lost one: nothing reports it, and the executions are explained without it. `FlushTrace.tla` has both steps of a lost
+thread, but TLC has not read that change.
