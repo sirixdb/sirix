@@ -754,6 +754,10 @@ class = "io.sirix.cli.commands.CliCommand"
 tests = ["io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
 [[association]]
+class = "io.sirix.cli.commands.Query"
+tests = ["io.sirix.cli.commands.UpdatingQueryTest"]
+
+[[association]]
 class = "io.sirix.cli.commands.CreateResource"
 tests = ["io.sirix.cli.commands.HashKindCommandTest", "io.sirix.cli.commands.DescendantCountCliConformanceTest", "io.sirix.cli.commands.DescendantCountCommandTest", "io.sirix.cli.commands.HashTypeOptionCommandTest"]
 
