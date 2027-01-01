@@ -359,6 +359,7 @@ def zeroAllocationBudgetTest = tasks.register('zeroAllocationBudgetTest', Test) 
         includeTestsMatching 'io.sirix.query.budget.XmlDocumentParserAllocationBudgetTest'
         includeTestsMatching 'io.sirix.query.budget.XmlKeptDocumentAllocationBudgetTest'
         includeTestsMatching 'io.sirix.query.budget.GroupTableAllocationBudgetTest'
+        includeTestsMatching 'io.sirix.query.budget.StoredItemComparisonAllocationBudgetTest'
     }
 }
 gradle.projectsEvaluated {
@@ -375,6 +376,7 @@ tasks.named('test', Test).configure {
     exclude 'io/sirix/query/budget/XmlDocumentParserAllocationBudgetTest*.class'
     exclude 'io/sirix/query/budget/XmlKeptDocumentAllocationBudgetTest.class'
     exclude 'io/sirix/query/budget/GroupTableAllocationBudgetTest.class'
+    exclude 'io/sirix/query/budget/StoredItemComparisonAllocationBudgetTest.class'
     dependsOn zeroAllocationBudgetTest
 }
 

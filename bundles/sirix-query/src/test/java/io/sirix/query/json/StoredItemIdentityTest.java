@@ -3,13 +3,11 @@
  */
 package io.sirix.query.json;
 
-import com.sun.management.ThreadMXBean;
 import io.brackit.query.atomic.Int32;
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.jdm.Item;
 import io.sirix.api.json.JsonNodeReadOnlyTrx;
 import io.sirix.api.json.JsonNodeTrx;
-import io.sirix.budget.ZeroAllocationBudget;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,8 +30,6 @@ final class StoredItemIdentityTest {
 
   /** The array has the same node key in every document of this text. */
   private static final String DOCUMENT = "{\"a\":[1,2,3],\"b\":[1,2,3],\"n\":1}";
-
-  private static volatile boolean answer;
 
   @TempDir
   Path directory;
@@ -194,34 +190,16 @@ final class StoredItemIdentityTest {
   }
 
   @Test
-  @DisplayName("comparing and hashing move no cursor and allocate nothing")
-  void comparingCostsNothing() {
+  @DisplayName("comparing and hashing move no cursor")
+  void comparingMovesNoCursor() {
     final var session = ((JsonDBObject) collection.getDocument("r")).getResourceSession();
     try (var one = session.beginNodeReadOnlyTrx(1); var other = session.beginNodeReadOnlyTrx(1)) {
-      final List<Item> items = List.of(object(one, collection), object(other, collection), array(one, collection, "a"),
-          array(other, collection, "a"));
+      final JsonDBArray array = array(one, collection, "a");
+      final JsonDBArray same = array(other, collection, "a");
       one.moveToDocumentRoot();
       other.moveToDocumentRoot();
-      final ThreadMXBean counter = ZeroAllocationBudget.counter();
-      final long thread = Thread.currentThread().threadId();
-      compareAll(items);
-      // What a comparison allocates is in every round; what the JVM allocates once for itself is not.
-      long fewest = Long.MAX_VALUE;
-      for (int round = 0; round < 5; round++) {
-        final long before = counter.getThreadAllocatedBytes(thread);
-        compareAll(items);
-        fewest = Math.min(fewest, counter.getThreadAllocatedBytes(thread) - before);
-      }
-      assertEquals(0, fewest);
+      assertSameItem(array, same);
       assertTrue(one.isDocumentRoot() && other.isDocumentRoot());
-    }
-  }
-
-  private static void compareAll(final List<Item> items) {
-    for (int i = 0; i < items.size(); i++) {
-      for (int j = 0; j < items.size(); j++) {
-        answer ^= items.get(i).equals(items.get(j)) ^ items.get(i).hashCode() == items.get(j).hashCode();
-      }
     }
   }
 }

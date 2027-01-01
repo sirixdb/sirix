@@ -1313,7 +1313,7 @@ object without members is no update, and a query without an update adds no revis
 
 - **Level:** MUST · **Status:** partial · **Since:** 1.0
 - **Code:** [StoredItems.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/StoredItems.java):`sameState`; `equals` and `hashCode` of [AbstractJsonDBArray.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/AbstractJsonDBArray.java), [JsonDBArraySlice.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBArraySlice.java) and [JsonDBObject.java](../bundles/sirix-query/src/main/java/io/sirix/query/json/JsonDBObject.java)
-- **Verified by:** [StoredItemIdentityTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/StoredItemIdentityTest.java); [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java) (items of a writer)
+- **Verified by:** [StoredItemIdentityTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/StoredItemIdentityTest.java); [JsonUpdatesTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/json/JsonUpdatesTest.java) (items of a writer); [StoredItemComparisonAllocationBudgetTest.java](../bundles/sirix-query/src/test/java/io/sirix/query/budget/StoredItemComparisonAllocationBudgetTest.java)
 - **Evidence class:** code+test (local execution)
 - **Gap/note:** Partial until its tests have passed in a default CI lane for an assessed baseline.
 
@@ -1418,7 +1418,7 @@ closed, QRY-801 claims the JSON temporal functions only.
 | QRY-941 | `IndexUpdatesPropertyTest`; `IndexUpdatesTest` | partial |
 | QRY-942 | `CASMomentDifferentialTest`; `CASKeySerializerEdgeCaseTest.keysAgreeWithTheValues` | partial |
 | QRY-950 | `JsonUpdatesTest`; `JsonUpdatesModelTest`; `SirixQueryContextFailedApplyTest` | partial |
-| QRY-951 | `StoredItemIdentityTest` | partial |
+| QRY-951 | `StoredItemIdentityTest`; `StoredItemComparisonAllocationBudgetTest`; `JsonUpdatesTest` | partial |
 
 [VectorizedGroupByDetection.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/walker/topdown/VectorizedGroupByDetection.java
 [PredicateNode.java]: https://github.com/sirixdb/brackit/blob/master/src/main/java/io/brackit/query/compiler/optimizer/PredicateNode.java
