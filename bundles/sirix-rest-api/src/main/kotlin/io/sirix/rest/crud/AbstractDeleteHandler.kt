@@ -10,6 +10,7 @@ import io.vertx.kotlin.coroutines.dispatcher
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import io.sirix.access.Databases
+import io.sirix.access.trx.node.CommittedWriter
 import io.sirix.access.ResourceAccessScope
 import io.sirix.access.User
 import io.sirix.api.Database
@@ -129,9 +130,10 @@ abstract class AbstractDeleteHandler(protected val location: Path) {
                     wtx.remove()
                     wtx.commit()
                     // REST-205: the delete of a node publishes one surviving resource head.
+                    // TXN-307: a close that fails after the commit does not fail the request.
                     routingCtx.response().putHeader(
                         HttpHeaders.ETAG,
-                        ConditionalToken.entityTag(manager.resourceConfig, wtx.revisionNumber - 1)
+                        ConditionalToken.entityTag(manager.resourceConfig, CommittedWriter.close(wtx))
                     )
                 }
             }

@@ -23,6 +23,13 @@ mutation = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(mutation)
 
 
+def instrumented_execution(command, root, log, timeout):
+    instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+    instrumentation.parent.mkdir(parents=True, exist_ok=True)
+    instrumentation.write_text('')
+    return 0
+
+
 def class_bytes(name, source):
     # Minimal class with a SourceFile attribute; includes double-slot and modern CP tags.
     def utf8(value):
@@ -423,7 +430,7 @@ class SelectionTest(unittest.TestCase):
             selected = ['src/main/java/' + name for name in sources]
             if crowded:
                 sources['crowded/Overflow.java'] = 'crowded'
-                tests.extend(f'crowded/OverflowCase{j:02d}Test.java' for j in range(61))
+                tests.extend(f'crowded/OverflowCase{j:02d}Test.java' for j in range(81))
                 selected.append('src/main/java/crowded/Overflow.java')
             with self.subTest(crowded=crowded), module_tree(sources, tests) as root:
                 together = mutation.test_scope(root, selected)
@@ -440,13 +447,13 @@ class SelectionTest(unittest.TestCase):
                 self.assertEqual(together[2][selected[-1]], 'over-limit')
 
     def test_source_limit_admits_exactly_the_cap_and_rejects_one_more(self):
-        for count, kind in ((60, 'related'), (61, 'over-limit')):
+        for count, kind in ((80, 'related'), (81, 'over-limit')):
             with self.subTest(count=count), module_tree(
                     {'a/Foo.java': 'a'}, [f'a/FooCase{i}Test.java' for i in range(count)]) as root:
                 patterns, unmapped, kinds = mutation.test_scope(root, ['src/main/java/a/Foo.java'])
             self.assertEqual(kinds, {'src/main/java/a/Foo.java': kind})
-            self.assertEqual(len(patterns), count if count == 60 else 0)
-            self.assertEqual(unmapped, [] if count == 60 else ['src/main/java/a/Foo.java'])
+            self.assertEqual(len(patterns), count if count == 80 else 0)
+            self.assertEqual(unmapped, [] if count == 80 else ['src/main/java/a/Foo.java'])
 
     def test_unresolved_sources_are_still_mutated_when_any_test_maps(self):
         sources = {'a/Foo.java': 'a', 'c/Baz.java': 'c'}
@@ -572,6 +579,9 @@ class ReportingTest(unittest.TestCase):
                            {'sirix-core': {'src/main/java/a/Foo.java': [2]}})
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 report = output / 'sirix-core/report/mutations.xml'
                 report.parent.mkdir(parents=True, exist_ok=True)
                 report.write_text('<mutations><mutation detected="true" status="KILLED">'
@@ -701,6 +711,9 @@ class ReportingTest(unittest.TestCase):
             write_manifest(output, {'sirix-core': ['unused.java']})
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 report = output / 'sirix-core/report/mutations.xml'
                 report.parent.mkdir(parents=True, exist_ok=True)
                 report.write_text('<mutations><mutation detected="false" status="NO_COVERAGE">'
@@ -848,6 +861,7 @@ class ReportingTest(unittest.TestCase):
                     'if sys.argv[1] == ":sirix-core:pitest":\n'
                     f'    subprocess.Popen([sys.executable,"-c",{daemon_code!r}],start_new_session=True)\n'
                     + ('    report.parent.mkdir(parents=True,exist_ok=True)\n'
+                       '    (report.parent / "uninstrumented.tsv").write_text("")\n'
                        f'    report.write_text({report_text!r})\n' if phase == 'analysis' else '')
                     + '    time.sleep(60)\n'
                     'else:\n'
@@ -858,6 +872,7 @@ class ReportingTest(unittest.TestCase):
                     '        assert not state or state.startswith("Z"), "previous work still running"\n'
                     '    Path("next.started").write_text("stopped")\n'
                     '    report.parent.mkdir(parents=True,exist_ok=True)\n'
+                    '    (report.parent / "uninstrumented.tsv").write_text("")\n'
                     f'    report.write_text({report_text!r})\n')
                 wrapper.chmod(0o755)
                 attach = mutation.attach_report
@@ -927,7 +942,7 @@ class ReportingTest(unittest.TestCase):
             self.assertEqual(result['state'], 'timed out')
             execute.assert_not_called()
             with patch.object(mutation, 'prepare_analysis', return_value=['unused']), \
-                 patch.object(mutation, 'execute', return_value=0):
+                 patch.object(mutation, 'execute', side_effect=instrumented_execution):
                 result = mutation.analyze_module(output, output, 'sirix-core', [], {},
                                                  float('inf'), 10, None, False)
             self.assertEqual(result['state'], 'error')  # no XML despite zero process exit
@@ -1141,6 +1156,9 @@ class LaneCommandTest(unittest.TestCase):
             invocations = []
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 invocations.append(timeout)
                 return 0
             with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
@@ -1186,6 +1204,9 @@ class LaneCommandTest(unittest.TestCase):
             shares = []
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 shares.append(round(timeout))
                 return 1
             with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
@@ -1214,6 +1235,9 @@ class LaneCommandTest(unittest.TestCase):
             invocations = []
 
             def execute(command, root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 invocations.append(command[1])
                 return 1
             with patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
@@ -1427,6 +1451,9 @@ class FullScopeTest(unittest.TestCase):
             commands = []
 
             def execute(command, root_path, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 commands.append(command)
                 target = output / 'sirix-core/report/mutations.xml'
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -1548,6 +1575,9 @@ class FullScopeTest(unittest.TestCase):
             output.mkdir()
 
             def execute(command, root_path, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 target = output / 'sirix-core/report/mutations.xml'
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text('<mutations>' + self.mutant('SURVIVED', 3) + '</mutations>')
@@ -1740,7 +1770,7 @@ class FullScopeTest(unittest.TestCase):
                                             {'sirix-core': {self.SOURCE: [11]}})), \
                  patch.object(mutation, 'resolve_targets', return_value=(['a.Foo'], [])), \
                  patch.object(mutation, 'test_scope', return_value=(['a.FooTest*'], [], {})), \
-                 patch.object(mutation, 'execute', return_value=0):
+                 patch.object(mutation, 'execute', side_effect=instrumented_execution):
                 self.assertEqual(mutation.full_scope(root, output, 30, 7), 0)
             results = json.loads((output / 'results.json').read_text())
             summary = (output / 'summary.md').read_text()
@@ -2077,6 +2107,9 @@ class ChangedLineVerdictTest(unittest.TestCase):
                        self.mutant('SURVIVED', 'Foo.java', 'a.Foo', 7)]
 
             def execute(command, module_root, log, timeout):
+                instrumentation = log.parent / 'report' / mutation.UNINSTRUMENTED_FILE
+                instrumentation.parent.mkdir(parents=True, exist_ok=True)
+                instrumentation.write_text('')
                 report = output / 'sirix-core/report/mutations.xml'
                 report.parent.mkdir(parents=True, exist_ok=True)
                 report.write_text('<mutations>' + ''.join(mutants) + '</mutations>')

@@ -35,7 +35,6 @@ io.sirix.diff.algorithm
 io.sirix.diff.algorithm.doctreediff
 io.sirix.diff.algorithm.fmse
 io.sirix.diff.algorithm.fmse.json
-io.sirix.diff.algorithm.fmse.utils
 io.sirix.diff.export
 io.sirix.diff.service
 io.sirix.encryption

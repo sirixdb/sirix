@@ -168,7 +168,7 @@ class JsonCreate(
      * Imports one staged upload of `POST /{database}`. The reader streams the file, so an upload is
      * never held in memory as a whole.
      */
-    override fun insertUploadedResource(manager: JsonResourceSession, file: Path) {
+    override fun insertUploadedResource(manager: JsonResourceSession, file: Path, dropWhitespaceOnlyText: Boolean) {
         manager.beginNodeTrx().use { wtx ->
             JsonReader(Files.newBufferedReader(file)).use { reader ->
                 reader.setStrictness(Strictness.STRICT)

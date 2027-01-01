@@ -4239,62 +4239,46 @@ revisions 5 → 6: book[0].price changed 12 → 19.99, and a "discount" field wa
 \end{diagramS}
 
 A third operation imports an \emph{external} document \emph{as} a diff. The \textbf{FMES} service
-(\code{FMSEImport} and \code{JsonFMSEImport}, \pp{io/sirix/diff/service/}) implements the Fast-Match\,/\,Edit-Script
-tree-correction algorithm of Chawathe, Rajaraman, Garcia-Molina and Widom~\cite{chawathe}. Its job is to fold a
-new version of a document into the store as a \emph{structural delta} that keeps the identity, the
-stable node keys, of everything that did not change, instead of re-shredding the document and losing
-that identity. The pipeline has three steps. First the new document is shredded into a throwaway
+(\code{FMSEImport} and \code{JsonFMSEImport}, \pp{io/sirix/diff/service/}) combines a shared content-based
+matcher with an edit script derived from Chawathe, Rajaraman, Garcia-Molina and Widom~\cite{chawathe}. Its job is to fold a
+new version of a document into the store as a \emph{structural delta}, preserving node identity under
+\href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
+The pipeline has three steps. First the new document is shredded into a throwaway
 resource (the import service's \code{shredder}), so both versions are now SirixDB trees with cursors. Second, a
 \emph{matching} is computed between the stored (old) tree and the new one. Third, the algorithm walks
-the new tree and applies a minimal edit script \textbf{in place against the stored tree} through an
+the new tree and applies an edit script \textbf{in place against the stored tree} through an
 ordinary write transaction, then commits, so the import lands as one new revision that \code{jn:diff}
 can later reproduce.
 
-\textbf{Phase~1, the fast match}, pairs nodes bottom-up and label-first. JSON first anchors matching
-objects and their fields by name and kind; the identity rules are owned by
-\href{../spec/JAPI-java-api.md\#japi-308--a-new-version-keeps-the-identity-of-its-fields}{JAPI-308}.
-The remaining nodes are bucketed by
-\code{NodeKind} (a \code{LabelFMSEVisitor} pass), and only nodes of the same kind are ever paired.
-\emph{Leaves} are matched first: two leaves match when their values are similar enough, scored by a
-Levenshtein ratio (\code{Levenshtein}, via \code{FMSENodeComparisonUtils.calculateRatio}, which
-substitutes a character-frequency \emph{quick ratio} for strings longer than 50 characters) that must
-exceed the threshold \code{FMESF}~$=0.5$. The JSON comparator scores typed values directly (numbers by
-exact stored numeric payload, booleans and nulls exactly) rather than stringifying them. Ties are broken by the path
-summary, where equal root-to-leaf paths force a match and unequal-length paths forbid one, and for XML
-by an optional \code{id}-attribute fast path that forces a match when ancestor ids agree. \emph{Inner}
-nodes are then matched by structural overlap: two inner nodes match when the fraction of their
-descendants already matched to one another, $\lvert\text{common}\rvert / \max(\lvert x\rvert,\lvert
-y\rvert)$, reaches \code{FMESTHRESHOLD}~$=0.5$. Within each same-kind bucket the pairing itself is a
-longest-common-subsequence pass (Myers'~\cite{myers} $O(ND)$ diff, \code{Util.longestCommonSubsequence}) followed by
-a greedy sweep over whatever the LCS left unpaired. The result is a \code{Matching}: two directional
-maps, old to new and back, plus a subtree-containment index that answers ``how many matched descendants
-do these two share'' in time proportional to the subtree. The JSON driver also pairs
-same-kind document-root objects or arrays even when descendant overlap is low, so matched
-children can retain their node keys.
+\textbf{Phase~1, the match}, is done by \code{TreeMatcher}, which XML and JSON share. Both trees are read
+once into primitive arrays (\code{TreeSnapshot}) with a hash of every node and of every subtree. The
+matching uses subtree hashes and an index of words to find content evidence before falling back to
+names and positions. The evidence order, JSON member priority and identity guarantees are owned by
+\href{../spec/JAPI-java-api.md\#japi-308--a-new-version-keeps-the-identity-of-its-fields}{JAPI-308} and
+\href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
+Work and memory grow with the number of nodes and not with the product of the two documents.
 
-\textbf{Phase~2 builds and applies the edit script} in Chawathe's order. It iterates the new tree
-breadth-first and, for each node $x$ under parent $y$, does exactly one of \textbf{insert} (when $x$ has
-no partner; XML copies its subtree with \code{copySubtreeAs\ldots}, while JSON inserts
-only the node and processes descendants in the breadth-first pass), \textbf{update} (when the partner's
-value or key name differs, \code{setValue} or \code{setObjectKeyName}), or \textbf{move} (when $x$'s
-partner sits under the wrong parent, \code{moveSubtreeTo\ldots}, which keeps the subtree's node keys).
-After each node it \textbf{aligns children}: a second LCS, this time over the \emph{matched} children of
-the pair, decides which children are already in relative order and which must be repositioned. A final
-post-order pass over the \emph{old} tree (\code{DeleteFMSEVisitor}) removes every node that never found
-a partner.
+\textbf{Phase~2 builds and applies the edit script} (\code{EditScript}). It takes the new nodes in
+document order, so a parent stands at its final place before its children are placed. A node without a
+partner is \textbf{inserted}, with its whole subtree if nothing below it has a partner; a partner whose
+name or value differs is \textbf{updated}; and a partner under another parent, or out of order, is
+\textbf{moved} with its subtree and keeps its node keys. Among the children that stay with their parent
+a longest increasing subsequence stays where it is, so the fewest children move. What the stored tree
+has alone is removed at the end. The result is exactly the new document for every matching, good or bad
+(\href{../spec/JAPI-java-api.md\#japi-310--an-import-ends-and-holds-exactly-the-imported-document}{JAPI-310}):
+the hashes only suggest partners.
 
-\dcap{FMES import: fast match, then a minimal, identity-preserving edit script}
+\dcap{FMES import: match, then an identity-preserving edit script}
 \begin{diagram}
 new document  ──shred──▶  throwaway resource ─┐
-                                              ├──▶ fast match ──▶ Matching (old/new maps)
+                                              ├──▶ TreeMatcher ─▶ partner of each new node
 stored resource (old revision) ───────────────┘                       │
                                                                       ▼
-  edit script, breadth-first over the new tree:
-    no partner                     ──▶ insert   XML: subtree copy; JSON: node only
-    value or key-name differs      ──▶ update   setValue / setObjectKeyName
-    partner under the wrong parent ──▶ move     moveSubtreeTo*   (keeps node keys)
-    children mis-ordered           ──▶ align    LCS over matched children, move the rest
-  then, post-order over the old tree:
+  edit script, over the new tree in document order:
+    no partner                     ──▶ insert   the subtree, or the node if a descendant has one
+    value or name differs          ──▶ update   in place
+    partner elsewhere              ──▶ move     moveSubtreeTo*   (keeps node keys)
+  then, over the old tree:
     no partner                     ──▶ delete
                                                                       │
                                                            wtx.commit() ──▶ one new revision
@@ -4302,18 +4286,16 @@ stored resource (old revision) ───────────────┘ 
 
 Identity is preserved exactly where it should be: a matched node is updated or moved in place and keeps
 its node key, newly inserted nodes are fresh material, and a deletion is old material with no
-partner. JSON's shallow insertion lets the edit pass move already matched descendants into new
-containers instead of duplicating them. The query entry points and content contracts are documented
-in the \href{../README.md}{repository README}. The JSON driver (\code{JsonFMSE}) shares its matching
-core \code{FMSEAlgorithm} with the XML driver. The paper's ``in-order'' traversal is realised as
-\emph{post-order}, the code noting that the paper's wording is wrong for non-binary trees.
+partner. A new container is inserted alone if stored nodes move into it, instead of a copy of them.
+The query entry points and content contracts are documented
+in the \href{../README.md}{repository README}.
 
 \dcap{A worked FMES import: an edited document becomes a structural delta}
 \begin{diagramS}
 stored (old)          new document        FMES decision
-  <a>                   <a>                 match a↔a (same kind, overlapping descendants)
-   <b id=1>x</b>         <b id=1>x</b>      match b↔b via the id fast-path → unchanged
-   <c>y</c>              <c>Y</c>           match c↔c, value differs → UPDATE c := "Y"
+  <a>                   <a>                 match a↔a (outermost element, same name)
+   <b id=1>x</b>         <b id=1>x</b>      match b↔b (equal, first in both lists) → unchanged
+   <c>y</c>              <c>Y</c>           match c↔c (only c on both sides) → UPDATE its text := "Y"
                         <d>z</d>           no partner → INSERT <d>z</d> right of c
    <e>w</e>                                no partner in new → DELETE <e>
 
@@ -6980,7 +6962,7 @@ Secondary index point/range scan & $O(L+k)$ & HOT descent in key-byte length $L$
 Path-summary lookup & $O(p)$ & descend the summary trie one node per path segment (\S\ref{sec:pathsummary})\\
 DeweyID order comparison & $O(\min\text{ divisions})$ & lexicographic over tier-encoded divisions; siblings differ in the last (\S\ref{sec:deweyids})\\
 Vectorised aggregate / count & $O(n/W + n\bmod W)$ & $\lfloor n/W\rfloor$ SIMD steps plus a scalar tail; the projection-index fast path is an $O(n)$ byte-scan ($\sim$1\,ms for $10^8$ rows) (Ch.~\ref{ch:vector})\\
-FMES import match & $O(ND)$ \dots\ $O(n^2)$ & Myers $O(ND)$ LCS per same-kind bucket then a greedy sweep; near-linear when most nodes match, quadratic in the unmatched leaves (\S\ref{sec:diff})\\
+FMES import match & $O(n\log n)$ & hashes of subtrees and an index of words propose the partners; at most 4,096 words of a node count, and a value is read once more per open level above it (\S\ref{sec:diff})\\
 Buffer-pool hit / eviction & $O(1)$ & concurrent-map probe; guard-aware clock eviction is amortised $O(1)$ (\S\ref{sec:buffering})\\
 \bottomrule
 \end{xltabular}}
@@ -7139,8 +7121,8 @@ thesis~\cite{baechle}, and its parallel and vectorised operators follow the now-
 columnar group-by kernel in the vein of the column-at-a-time tradition above. The cost-based join
 ordering is the connected-subgraph/complement-pair dynamic program \emph{DPhyp} (Moerkotte \&
 Neumann~\cite{dphyp}), with a greedy fallback past twenty relations. The structural diff and the
-identity-preserving import rest on classic tree-differencing: the Fast-Match/Edit-Script algorithm of
-Chawathe et al.~\cite{chawathe} over a longest-common-subsequence core (Myers~\cite{myers}). SirixDB's
+identity-preserving import rest on classic tree-differencing: the edit script of
+Chawathe et al.~\cite{chawathe}, over a matching that starts with equal subtrees as XyDiff and GumTree do. SirixDB's
 contribution is not these algorithms but their composition over a \emph{versioned, immutable} store, where
 a diff can short-circuit to a hash comparison and an import lands as one new revision.
 
@@ -7603,8 +7585,8 @@ $f$ (page fan-out) & $1024$ & references per \code{IndirectPage}; fixes trie hei
 $h$ (trie height) & $\le 5$ & levels Uber\,$\to$\,leaf; $\le 5$ for $N<f^{5}\approx1.1\times10^{15}$\\
 $R$ (\code{revisionsToRestore}) & default $3$ & sliding-snapshot window; also the period of full dumps in the differential strategy (\code{revision \% R == 0}) (Ch.~\ref{ch:versioning})\\
 slot page capacity & varies & records per \code{KeyValueLeafPage}, bounded by the page byte budget, not a fixed count (\S\ref{sec:slotted})\\
-\code{FMESF} & $0.5$ & leaf-match threshold: a Levenshtein ratio above it pairs two leaves (\S\ref{sec:diff})\\
-\code{FMESTHRESHOLD} & $0.5$ & inner-node match threshold: fraction of shared matched descendants (\S\ref{sec:diff})\\
+\code{SIMILAR} & $0.5$ & import: the share of common words that pairs two texts anywhere (\S\ref{sec:diff})\\
+\code{SIMILAR\_SIBLING} & $0.3$ & import: the same for two children of one matched parent (\S\ref{sec:diff})\\
 DeweyID tier prefixes & 0, 10, 110, 1110, 1111 & unary-style selectors for tiers $0$–$4$ of the division encoding (\S\ref{sec:deweyids})\\
 \code{maxDivisionValue[3]} & $270{,}549{,}119$ & upper bound of tier-3 division values before tier-4 is used (\S\ref{sec:deweyids})\\
 hash word & $64$ bits & optional rolling node hash (\code{HashType.NONE} default) propagated up the ancestor spine (Ch.~\ref{ch:pds})\\
@@ -8429,14 +8411,8 @@ diff(old, new):
      matched child pair  → diff(child_old, child_new)         // recurse only where hashes differ
 \end{diagramS}
 
-\dcap{FMES fast match (\texttt{FMSEAlgorithm.match}), per NodeKind bucket}
-\begin{diagramS}
-for each NodeKind present in both trees:
-   pairs ← longestCommonSubsequence(old_nodes, new_nodes, cmp)   // Myers O(ND) diff
-   add each LCS pair to the matching ; remove them
-   greedily pair any remaining equal nodes
-// leaf match: similarity > FMESF = 0.5    inner match: |common| / max(|x|,|y|) >= 0.5
-\end{diagramS}
+Import matching is described in \S\ref{sec:diff}; its evidence order is owned by
+\href{../spec/JAPI-java-api.md\#japi-309--an-import-keeps-the-identity-of-what-did-not-change}{JAPI-309}.
 
 \dcap{Access-path cost (\texttt{JsonCostModel})}
 \begin{diagramS}

@@ -1054,8 +1054,9 @@ jobs:
           # Pinned: a contract shared with the client can then change on either side first without
           # breaking this lane. This commit, the client's merged change for SirixDB 1.0, has tests
           # that accept NONE and ROLLING and expect POSTORDER to be refused (CONF-111 / REST-216).
-          # Move the pin when the client changes.
-          ref: 3f69734b9b43232c32231b0689086a6c326c26a6
+          # Its tests compare XML answers by content, so they pass with indented and with exact
+          # answers (REST-227). Move the pin when the client changes.
+          ref: 52f8af866127f560d7aff4178f93c1720d585c27
           path: ./sirix-python-client
       - name: Setup Python
         uses: actions/setup-python@v5

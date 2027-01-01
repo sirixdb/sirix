@@ -13,6 +13,7 @@ import io.sirix.exception.SirixException;
 import io.sirix.node.immutable.xml.ImmutableElement;
 import io.sirix.node.immutable.xml.ImmutableText;
 import io.sirix.service.xml.shredder.XmlShredder;
+import io.sirix.settings.Fixed;
 import org.slf4j.LoggerFactory;
 
 import java.util.Random;
@@ -101,6 +102,10 @@ public final class ModificationVisitor extends AbstractXmlNodeVisitor {
       try {
         switch (random.nextInt(4)) {
           case 0:
+            if (wtx.getParentKey() == Fixed.DOCUMENT_NODE_KEY.getStandardProperty()) {
+              // No element fits beside the root element (JAPI-304).
+              return VisitResultType.CONTINUE;
+            }
             final QNm insert = new QNm("testInsert");
             final long key = wtx.getNodeKey();
             wtx.insertElementAsLeftSibling(insert);

@@ -1,4 +1,4 @@
-/**
+/*
  * Copyright (c) 2011, University of Konstanz, Distributed Systems Group All rights reserved.
  * 
  * Redistribution and use in source and binary forms, with or without modification, are permitted
@@ -20,11 +20,11 @@
  */
 
 /**
- * Provides the fast match / edit script (FMES) tree to tree correction algorithm as described in
- * "Change detection in hierarchically structured information" by S. Chawathe, A. Rajaraman, H.
- * Garcia-Molina and J. Widom Stanford University, 1996 ([CRGMW95]).
- * 
+ * Takes a stored document to a new version as an edit script. The script follows "Change detection
+ * in hierarchically structured information" by S. Chawathe, A. Rajaraman, H. Garcia-Molina and J.
+ * Widom, Stanford University, 1996 ([CRGMW95]). The matching before it takes equal subtrees first,
+ * as XyDiff (Cobena, Abiteboul, Marian, 2002) and GumTree (Falleri et al., 2014) do.
+ *
  * @author Johannes Lichtenberger, University of Konstanz
  */
 package io.sirix.diff.algorithm.fmse;
-

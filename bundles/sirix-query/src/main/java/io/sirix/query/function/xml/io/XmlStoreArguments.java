@@ -28,12 +28,13 @@ final class XmlStoreArguments {
    *
    * @param args the call's arguments
    * @param function the function the caller used, for example {@code xn:store}
+   * @param loadsText whether the function reads the text of documents, not nodes
    * @param dateTimeToInstant the timestamp conversion of the function
    * @return the options; never {@code null}
    * @throws QueryException for the retired boolean flag, a fourth argument of another kind, an
    *         invalid options object and a fifth argument beside an options object
    */
-  static XmlStoreOptions options(final Sequence[] args, final String function,
+  static XmlStoreOptions options(final Sequence[] args, final String function, final boolean loadsText,
       final DateTimeToInstant dateTimeToInstant) {
     final @Nullable Sequence fourth = args.length >= 4
         ? args[3]
@@ -47,7 +48,9 @@ final class XmlStoreArguments {
               "With an options object the commit timestamp of %s is its commitTimestamp member, not a fifth argument",
               function);
         }
-        return XmlStoreOptions.of(object, function);
+        return loadsText
+            ? XmlStoreOptions.ofLoad(object, function)
+            : XmlStoreOptions.of(object, function);
       }
       if (!(fourth instanceof Str)) {
         throw new QueryException(ErrorCode.ERR_TYPE_INAPPROPRIATE_TYPE,

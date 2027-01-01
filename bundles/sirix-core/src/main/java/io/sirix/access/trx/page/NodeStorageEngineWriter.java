@@ -32,7 +32,6 @@ import io.sirix.utils.ReplayWorkDiagnostics;
 import io.sirix.HftBoundaryTelemetry;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
-import io.sirix.access.User;
 import io.sirix.access.trx.node.CommitCredentials;
 import io.sirix.access.trx.node.IndexController;
 import io.sirix.access.trx.node.InternalResourceSession;
@@ -144,7 +143,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.LongConsumer;
@@ -4482,8 +4480,7 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
         uberPage.addFeatures(StoreFeatures.CONDITIONAL_WRITE_METADATA_FEATURES);
       }
 
-      setUserIfPresent();
-      setCommitMessageAndTimestampIfRequired(commitMessage, commitTimestamp);
+      assignCommitMetadata(commitMessage, commitTimestamp);
 
       // PIPELINING: Serialize pages WHILE previous fsync may still be running.
       // This overlaps CPU work (serialization) with IO work (fsync).
@@ -4718,12 +4715,14 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     }
   }
 
-  private void setCommitMessageAndTimestampIfRequired(@Nullable String commitMessage,
-      @Nullable Instant commitTimestamp) {
-    if (commitMessage != null) {
-      newRevisionRootPage.setCommitMessage(commitMessage);
-    }
-
+  /**
+   * VER-209: describes this commit in its revision root. The root starts as a copy of an older one,
+   * so the author and the message are assigned even when they are absent; what is not assigned here
+   * is a statement about the older revision.
+   */
+  private void assignCommitMetadata(final @Nullable String commitMessage, final @Nullable Instant commitTimestamp) {
+    newRevisionRootPage.setUser(storageEngineReader.resourceSession.getUser().orElse(null));
+    newRevisionRootPage.setCommitMessage(commitMessage);
     newRevisionRootPage.assignCommitTimestampMicros(commitTimestamp);
     storageEngineReader.resourceSession.prepareRevisionIndexForCommit(newRevisionRootPage.getRevision());
     final PageReference rootReference = storageEngineReader.getUberPage().getRevisionRootReference();
@@ -5325,11 +5324,6 @@ final class NodeStorageEngineWriter extends AbstractForwardingStorageEngineReade
     } catch (final IOException e) {
       throw new SirixIOException(e);
     }
-  }
-
-  private void setUserIfPresent() {
-    final Optional<User> optionalUser = storageEngineReader.resourceSession.getUser();
-    optionalUser.ifPresent(newRevisionRootPage::setUser);
   }
 
   @Override

@@ -217,7 +217,7 @@ final class FailedWriteConformanceTest {
                      storage -> Stream.of(FaultedShape.values())
                                       .filter(shape -> storage != StorageType.IN_MEMORY || writesFilesInMemory(shape))
                                       .map(shape -> DynamicTest.dynamicTest(storage + " " + shape,
-                                          () -> sweep(shape, storage, Program.COMMITS, null))));
+                                          () -> sweepCommits(shape, storage))));
   }
 
   /**
@@ -359,6 +359,15 @@ final class FailedWriteConformanceTest {
   /** Recovery cannot truncate a file on Windows while a mapping of it may be live (TXN-705, note). */
   private static boolean recoverable(final StorageType storage) {
     return storage != StorageType.MEMORY_MAPPED || !OS.isWindows();
+  }
+
+  private void sweepCommits(final FaultedShape shape, final StorageType storage) throws IOException {
+    final Reference reference = reference(shape, storage, Program.COMMITS, new FaultyFileSystem(), null);
+    if (shape == FaultedShape.JSON_DERIVED) {
+      assertTrue(reference.trace().stream().anyMatch(line -> line.endsWith("WRITE 1.xml")),
+          "the first commit of the derived resource must be among the writes that fail");
+    }
+    sweep(shape, storage, Program.COMMITS, null, reference);
   }
 
   private void sweep(final FaultedShape shape, final StorageType storage, final Program program,
