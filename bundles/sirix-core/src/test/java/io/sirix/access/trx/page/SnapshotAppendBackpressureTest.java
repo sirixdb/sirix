@@ -3,7 +3,11 @@ package io.sirix.access.trx.page;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.Test;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -169,26 +173,28 @@ final class SnapshotAppendBackpressureTest {
   }
 
   /**
-   * An idle pool is looked at every 50 milliseconds, so two waits of that length tell that nobody is
-   * coming. Every flush of a writer pays for them as long as the places are lost. The machine may
-   * stop this thread at any time, so only one of twenty rounds has to end within five such waits.
+   * A writer that finds the places taken and no thread at work looks again 50 milliseconds later, and
+   * then writes its flush itself. Every flush pays for these waits as long as the places are lost. The
+   * test counts the waits that the writer asks for, not the time that they take.
    */
   @Test
   @Verifies("TXN-708")
-  void anIdlePoolIsLookedAtInShortIntervals() throws Exception {
+  void anIdlePoolIsLookedAtAgainAfterFiftyMilliseconds() throws Exception {
     final NodeStorageEngineWriter.SnapshotAppendExecutor executor =
         NodeStorageEngineWriter.createSnapshotAppendExecutor(1, 1);
+    final List<Long> waits = new ArrayList<>();
     try {
-      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
-      assertTrue(executor.acquireAdmissionUntilProgressStalls(TimeUnit.SECONDS.toNanos(5)));
-      long shortest = Long.MAX_VALUE;
-      for (int round = 0; round < 20 && shortest >= TimeUnit.MILLISECONDS.toNanos(250); round++) {
-        final long start = System.nanoTime();
-        assertFalse(executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2)));
-        shortest = Math.min(shortest, System.nanoTime() - start);
-      }
-      assertTrue(shortest < TimeUnit.MILLISECONDS.toNanos(250),
-          "the shortest wait took " + TimeUnit.NANOSECONDS.toMillis(shortest) + " ms");
+      final Field places = NodeStorageEngineWriter.SnapshotAppendExecutor.class.getDeclaredField("admissions");
+      places.setAccessible(true);
+      places.set(executor, new Semaphore(0, true) {
+        @Override
+        public boolean tryAcquire(final long timeout, final TimeUnit unit) {
+          waits.add(unit.toMillis(timeout));
+          return false;
+        }
+      });
+      assertFalse(executor.acquireAdmissionUntilProgressStalls(TimeUnit.MINUTES.toNanos(2)));
+      assertEquals(List.of(50L, 50L), waits);
     } finally {
       executor.shutdownNow();
       assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
