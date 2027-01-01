@@ -162,7 +162,7 @@ final class Patch {
           ? found.get(i)
           : null;
       if (rec == null || node == null || rec.key() != node.key || rec.kind() != node.kind
-          || rec.parent() != node.parent.key || !Objects.equals(rec.name(), node.name)
+          || rec.parent() != node.parent.key || !sameName(rec.name(), node.name)
           || !Model.sameValue(rec.value(), node.value)) {
         throw new Wrong(where + ": applied, it gives at " + i + " " + (node == null
             ? "nothing"
@@ -170,5 +170,11 @@ final class Patch {
             + Model.brief(rec));
       }
     }
+  }
+
+  /** Finding 8: names with one hash code may have had one key, and then a diff does not tell them apart. */
+  private static boolean sameName(final String one, final String other) {
+    return Objects.equals(one, other)
+        || Scenario.AVOID && one != null && other != null && one.hashCode() == other.hashCode();
   }
 }

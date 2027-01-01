@@ -20,6 +20,7 @@ another process compares every revision with the model. Product code is not chan
 | 5 | After a truncation, the path summary of a removed revision answers for the next revision with its number | yes | yes, and names of the document as well |
 | 6 | An array put among the records of a projection index gets no row | yes | yes |
 | 7 | After a truncation, a pooled reader of a removed revision makes the writer unusable once its number is reached again | yes | yes |
+| 8 | A rename between two names with the same Java hash code changes neither the stored hash nor the diff | yes | yes |
 
 ### 1. A commit without a message stores the message of an older commit
 
@@ -124,3 +125,31 @@ another process compares every revision with the model. Product code is not chan
   Here the bytes at the old offset happen to be no page; a page of the right kind there would be taken
   for the path summary.
 - This is a second cause beside finding 5: clearing all caches does not help.
+
+### 8. A rename between two names with the same hash code is not seen by hash and diff
+
+**This one touches the format:** the hash is stored, and so are the name keys.
+
+- Wrong: a member `AaBB` is renamed to `BBBB` and committed. The new name is stored and read correctly,
+  but the hash of the member, and with it of all its ancestors, stays as it was, and the diff of the two
+  revisions is empty. The same happens to an XML element with the full comparison (`SAME`) and with the
+  hashed one (`SAMEHASH`). The change file of the commit comes from the change log and was not looked at.
+- Specification: TXN-909 clause 4 says that a change of a name MUST change the hash up to a 64-bit
+  collision, and that the hashed diff MUST report what the full comparison reports. Clause 2 only asks
+  that the hash covers the *name keys*. These agree only if one key never means two names, but FMT-503
+  takes the entry of a name away with its last use and gives the key to the next name of that chain.
+- History: `aRenameToANameWithTheSameHashCodeIsADifference`; one member, one rename. Names with equal
+  hash codes are not rare in real data: `Aa`/`BB` at the same place of two otherwise equal names is enough.
+  The name that comes second has to come when the first has no use left in the resource.
+- Cause: the key is the hash code of the name or the next free number (`index/name/Names.java:296`), and
+  `releaseUnusedEntries` (line 249) frees it. Every record hashes the key, not the name, for example
+  `node/json/ObjectNamedNumberNode.java:678` and `node/xml/ElementNode.java:1379`. The comparisons look
+  at the keys only: `diff/JsonDiff.java:118`, `diff/XmlFullDiff.java:278`, `diff/XmlStructuralDiff.java:113`.
+- To be decided before the format is fixed: to hash the name instead of its key changes stored hashes; to
+  keep every entry forever changes FMT-503.
+
+## Seen, and not a fault by the specification
+
+- An integer value index keeps one key for everything beyond 64 bit at either end, so a range that ends
+  there gives candidates outside of it when the index is read directly. Queries look at the values again
+  and were right in 15 of 15 comparisons with and without the index.

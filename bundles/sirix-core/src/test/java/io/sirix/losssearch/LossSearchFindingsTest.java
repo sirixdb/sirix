@@ -27,6 +27,7 @@ import io.sirix.index.projection.ProjectionIndexHOTStorage;
 import io.sirix.index.projection.ProjectionIndexMetadata;
 import io.sirix.index.projection.ProjectionIndexRowGroupPage;
 import io.sirix.index.redblacktree.keyvalue.NodeReferences;
+import io.sirix.service.json.BasicJsonDiff;
 import io.sirix.service.json.shredder.JsonShredder;
 import io.sirix.service.xml.shredder.XmlShredder;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,6 +44,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 /**
  * The shortest histories that show what the search for lost or wrong data found. Each test states
@@ -202,6 +205,23 @@ final class LossSearchFindingsTest {
       }
       assertEquals(4, session.getMostRecentRevisionNumber());
     }
+  }
+
+  @Test
+  @Disabled("LOSS-SEARCH.md finding 8: a name that gets the key of a removed one changes neither hash nor diff")
+  void aRenameToANameWithTheSameHashCodeIsADifference() {
+    withSession(settings(), session -> {
+      try (JsonNodeTrx trx = session.beginNodeTrx()) {
+        trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader("{\"AaBB\":28}"), JsonNodeTrx.Commit.NO).commit();
+        trx.moveTo(2);
+        final long before = trx.getHash();
+        trx.setObjectKeyName("BBBB").commit();
+        trx.moveTo(2);
+        assertEquals("BBBB", trx.getName().getLocalName());
+        assertNotEquals(before, trx.getHash(), "TXN-909 clause 4");
+        assertTrue(new BasicJsonDiff("database").generateDiff(session, 1, 2).contains("BBBB"), "JAPI-306");
+      }
+    });
   }
 
   private static void addMember(final JsonResourceSession session, final String name) {
