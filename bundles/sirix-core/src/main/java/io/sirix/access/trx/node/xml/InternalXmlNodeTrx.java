@@ -61,12 +61,15 @@ public interface InternalXmlNodeTrx extends InternalNodeTrx<XmlNodeTrx>, XmlNode
    * Runs the edit script of an import as one change (JAPI-304, JAPI-310): no commit publishes a state
    * in between, and the document may hold the old and the new root element beside each other until
    * the script ends, so that a part of the stored document can become the new one and keep its node
-   * keys. For the same time the names on one element may bind a prefix to two namespaces. A failure
-   * leaves the transaction rollback-only. The position of the cursor afterwards is not defined.
+   * keys. For the same time the names on one element may bind a prefix to two namespaces; they are
+   * checked when the script has ended. A failure leaves the transaction rollback-only. The position
+   * of the cursor afterwards is not defined.
    *
    * @param script changes the document through this transaction; called once
    * @return the transaction instance
    * @throws io.sirix.exception.SecondRootElementException if the script leaves two root elements
+   * @throws io.sirix.exception.XmlNameConflictException if the script leaves an element whose names
+   *         bind a prefix to two namespaces, or that has an attribute twice
    */
   XmlNodeTrx applyEditScript(Runnable script);
 

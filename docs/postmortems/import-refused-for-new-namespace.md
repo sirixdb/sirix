@@ -16,4 +16,10 @@
   remove an attribute and insert it again would avoid the conflict, but it would change the node key.
 - Regression test: `ImportConformanceTest.anImportStoresNamesThatAreBoundAnew` (7 of its 9 examples failed),
   `ImportExactnessPropertyTest`, `ImportIndexPropertyTest`.
+- Follow-up: the first repair let the check wait, but nothing made it up when the script ended. An import whose source
+  was written name by name through the API, with `<m:p xmlns:m="urn:1">` and an element `m:p` of `urn:2`, stored it.
+  The writer now notes the elements that a script names and checks them at the end; a contradiction fails the import and
+  leaves the transaction rollback-only. An element that the script does not touch is not read. Regression test:
+  `XmlNamesOfAnImportTest` (10 of its 11 cases failed). The random documents of `XmlModel` had such elements themselves
+  and have none now.
 - Lesson: see the fragment `import-refused-for-new-namespace.md` in [lessons.d](../lessons.d/README.md).
