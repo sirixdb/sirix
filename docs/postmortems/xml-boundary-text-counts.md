@@ -21,14 +21,22 @@
 - Regression: `SubtreeImportPositionCountTest#aJoinedBoundaryTextIsCountedOnce` checks
   hand-counted totals and CountOracle for all three positions, both hash kinds,
   thresholds 0 and 2, in the writer and committed reader. The generated
-  `fragmentHistoriesKeepCountsExact` checks descendant and child counts after three
+  `fragmentHistoriesKeepCountsExact` checks descendant and child counts after four
   insertions and in every revision. Its event queues deliberately omit START_DOCUMENT;
   JAPI-318 still ends their consumption at the first element. Adjacent fixture texts
   normalize into one run before insertion, as required by the XML model.
+- Review follow-up: the property uses a standard temporary directory rather than requiring
+  a `build` directory in the working directory. Every generated history starts with
+  text/text and comment/text fragments before old text in the two affected directions,
+  under all four hash/automatic-commit combinations. Twelve trials retain randomized
+  suffixes while guaranteeing regression exposure for every seed. Both affected Java
+  files use the repository formatter.
 - Verification command: `./gradlew --no-daemon :sirix-core:test --tests
   io.sirix.access.trx.node.SubtreeImportPositionCountTest`.
-- Evidence: the focused class passed after the repair, including 48 generated histories
-  (144 insertions, 11 following-text joins; seed `1447111329129257871`). A temporary
+- Evidence: the focused class passed after the review follow-up, including 12 trials
+  replayed under all four configurations (192 insertions, 112 following-text joins,
+  including 28 with NONE and no automatic commits; seed `1990907494140783549`). The
+  test task ran from a fresh working directory without a `build` subdirectory. A temporary
   Gradle init script restricted the test task dependencies to test compilation, excluding
   unrelated startup/allocation suites. The failing-before run and mutation validation
   remain with their dedicated pipeline gates.

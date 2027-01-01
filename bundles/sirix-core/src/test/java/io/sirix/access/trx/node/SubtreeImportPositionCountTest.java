@@ -445,8 +445,8 @@ final class SubtreeImportPositionCountTest {
   @ParameterizedTest(name = "{0} {1} maxNodes={2} comment={3}")
   @MethodSource("boundaryCases")
   @Verifies("TXN-901")
-  void aJoinedBoundaryTextIsCountedOnce(final CountModel.Settings settings, final Position position,
-      final int maxNodes, final boolean comment) throws Exception {
+  void aJoinedBoundaryTextIsCountedOnce(final CountModel.Settings settings, final Position position, final int maxNodes,
+      final boolean comment) throws Exception {
     final CountModel model = CountModel.XML;
     final Path database = model.create(Files.createDirectories(temporary.resolve("boundary")), settings);
     try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db)) {
@@ -454,7 +454,9 @@ final class SubtreeImportPositionCountTest {
         model.importAsFirstChild(writer, "<r><p><a/>right</p></r>");
         writer.commit();
       }
-      try (final NodeTrx writer = maxNodes == 0 ? session.beginNodeTrx() : session.beginNodeTrx(maxNodes)) {
+      try (final NodeTrx writer = maxNodes == 0
+          ? session.beginNodeTrx()
+          : session.beginNodeTrx(maxNodes)) {
         final XmlNodeTrx xml = (XmlNodeTrx) writer;
         xml.moveToDocumentRoot();
         xml.moveToFirstChild();
@@ -479,7 +481,12 @@ final class SubtreeImportPositionCountTest {
         events.add(factory.createCharacters(" "));
         insert(xml, position, XmlShredder.createQueueReader(events));
         xml.moveToDocumentRoot();
-        final long expected = (position == Position.RIGHT_SIBLING ? 4 : 3) + (comment ? 1 : 0);
+        final long expected = (position == Position.RIGHT_SIBLING
+            ? 4
+            : 3)
+            + (comment
+                ? 1
+                : 0);
         assertEquals(expected, xml.getDescendantCount());
         model.assertExact(writer, "joined boundary, writer");
         assertChildCounts(xml);
@@ -496,34 +503,60 @@ final class SubtreeImportPositionCountTest {
   }
 
   static Stream<Arguments> boundaryCases() {
-    return Arrays.stream(CountModel.Settings.withCounts()).flatMap(settings ->
-        Stream.of(Position.values()).flatMap(position ->
-            Stream.of(0, 2).flatMap(maxNodes -> Stream.of(false, true)
-                .map(comment -> Arguments.of(settings, position, maxNodes, comment)))));
+    return Arrays.stream(CountModel.Settings.withCounts())
+                 .flatMap(
+                     settings -> Stream.of(Position.values())
+                                       .flatMap(
+                                           position -> Stream.of(0, 2)
+                                                             .flatMap(maxNodes -> Stream.of(false, true)
+                                                                                        .map(comment -> Arguments.of(
+                                                                                            settings, position,
+                                                                                            maxNodes, comment)))));
   }
 
-  private enum Item { TEXT, COMMENT, PI }
+  private enum Item {
+    TEXT, COMMENT, PI
+  }
 
-  private record Fragment(Position position, int neighbours, Item first, Item last, boolean element) { }
+  private record Fragment(Position position, int neighbours, Item first, Item last, boolean element) {
+  }
 
   @Provide
   Arbitrary<List<Fragment>> fragments() {
     return Combinators.combine(Arbitraries.of(Position.values()), Arbitraries.integers().between(0, 3),
         Arbitraries.of(Item.values()), Arbitraries.of(Item.values()), Arbitraries.of(false, true))
-        .as(Fragment::new).list().ofSize(3);
+                      .as(Fragment::new)
+                      .list()
+                      .ofSize(2);
   }
 
-  @Property(tries = 48)
+  @Property(tries = 12)
   @Verifies("TXN-901")
-  void fragmentHistoriesKeepCountsExact(@ForAll("fragments") final List<Fragment> fragments,
-      @ForAll final boolean rolling, @ForAll final boolean automatic) throws Exception {
-    final Path directory = Files.createTempDirectory(Path.of("build"), "boundary-counts-");
+  void fragmentHistoriesKeepCountsExact(@ForAll("fragments") final List<Fragment> fragments) throws Exception {
+    final List<Fragment> history = new ArrayList<>(fragments.size() + 2);
+    history.add(new Fragment(Position.FIRST_CHILD, 2, Item.TEXT, Item.TEXT, false));
+    history.add(new Fragment(Position.RIGHT_SIBLING, 2, Item.COMMENT, Item.TEXT, false));
+    history.addAll(fragments);
+    for (final boolean rolling : new boolean[] {false, true}) {
+      for (final boolean automatic : new boolean[] {false, true}) {
+        checkFragmentHistory(history, rolling, automatic);
+      }
+    }
+  }
+
+  private static void checkFragmentHistory(final List<Fragment> fragments, final boolean rolling,
+      final boolean automatic) throws Exception {
+    final Path directory = Files.createTempDirectory("boundary-counts-");
     final CountModel model = CountModel.XML;
     final Path database = model.create(directory, rolling
-        ? CountModel.Settings.COUNTS_ROLLING : CountModel.Settings.COUNTS_NONE);
+        ? CountModel.Settings.COUNTS_ROLLING
+        : CountModel.Settings.COUNTS_NONE);
     try {
-      try (final Database<?> db = model.open(database); final ResourceSession<?, ?> session = model.session(db);
-          final NodeTrx writer = automatic ? session.beginNodeTrx(2) : session.beginNodeTrx()) {
+      try (final Database<?> db = model.open(database);
+          final ResourceSession<?, ?> session = model.session(db);
+          final NodeTrx writer = automatic
+              ? session.beginNodeTrx(2)
+              : session.beginNodeTrx()) {
         final XmlNodeTrx xml = (XmlNodeTrx) writer;
         xml.insertElementAsFirstChild(new QNm("r"));
         final long root = xml.getNodeKey();
@@ -534,16 +567,23 @@ final class SubtreeImportPositionCountTest {
           final boolean before = (fragment.neighbours() & 1) != 0;
           final boolean behind = (fragment.neighbours() & 2) != 0;
           if (fragment.position() == Position.FIRST_CHILD) {
-            if (behind) xml.insertTextAsFirstChild("right");
-            else xml.insertElementAsFirstChild(new QNm("a"));
+            if (behind)
+              xml.insertTextAsFirstChild("right");
+            else
+              xml.insertElementAsFirstChild(new QNm("a"));
             xml.moveTo(parent);
           } else {
-            if (before) xml.insertTextAsFirstChild("left");
-            else xml.insertElementAsFirstChild(new QNm("a"));
+            if (before)
+              xml.insertTextAsFirstChild("left");
+            else
+              xml.insertElementAsFirstChild(new QNm("a"));
             final long left = xml.getNodeKey();
-            if (behind) xml.insertTextAsRightSibling("right");
-            else xml.insertElementAsRightSibling(new QNm("b"));
-            if (fragment.position() == Position.RIGHT_SIBLING) xml.moveTo(left);
+            if (behind)
+              xml.insertTextAsRightSibling("right");
+            else
+              xml.insertElementAsRightSibling(new QNm("b"));
+            if (fragment.position() == Position.RIGHT_SIBLING)
+              xml.moveTo(left);
           }
           final long anchor = xml.getNodeKey();
           final boolean hasBoundary = switch (fragment.position()) {
@@ -551,7 +591,9 @@ final class SubtreeImportPositionCountTest {
             case LEFT_SIBLING -> true;
             case RIGHT_SIBLING -> xml.moveToRightSibling();
           };
-          final long boundary = hasBoundary && xml.getKind() == NodeKind.TEXT ? xml.getNodeKey() : -1;
+          final long boundary = hasBoundary && xml.getKind() == NodeKind.TEXT
+              ? xml.getNodeKey()
+              : -1;
           xml.moveTo(anchor);
           final XMLEventFactory factory = XMLEventFactory.newInstance();
           final Queue<XMLEvent> events = new ArrayDeque<>();
@@ -562,7 +604,9 @@ final class SubtreeImportPositionCountTest {
           }
           events.add(event(factory, fragment.last()));
           insert(xml, fragment.position(), XmlShredder.createQueueReader(events));
-          Statistics.label("joined following text").collect(boundary >= 0 && !xml.moveTo(boundary));
+          final boolean joined = boundary >= 0 && !xml.moveTo(boundary);
+          Statistics.label("joined following text").collect(joined);
+          Statistics.label("join configuration").collect(rolling, automatic, joined);
           Statistics.label("position").collect(fragment.position());
           Statistics.label("neighbours").collect(fragment.neighbours());
           model.assertExact(writer, fragment.toString());
@@ -604,7 +648,9 @@ final class SubtreeImportPositionCountTest {
       final long stored = xml.getChildCount();
       long children = 0;
       if (xml.moveToFirstChild()) {
-        do { children++; } while (xml.moveToRightSibling());
+        do {
+          children++;
+        } while (xml.moveToRightSibling());
       }
       assertEquals(children, stored, "child count of " + key);
     }

@@ -1118,10 +1118,14 @@ final class XmlNodeTrxImpl extends
         final long leftKey = currentNode.getLeftSiblingKey();
         final boolean hasLeft = leftKey != Fixed.NULL_NODE_KEY.getStandardProperty();
         final long nodeKey = countFromLeft
-            ? (hasLeft ? leftKey : currentNode.getParentKey())
+            ? (hasLeft
+                ? leftKey
+                : currentNode.getParentKey())
             : currentNode.getNodeKey();
         final InsertPosition countPosition = countFromLeft
-            ? (hasLeft ? InsertPosition.AS_RIGHT_SIBLING : InsertPosition.AS_FIRST_CHILD)
+            ? (hasLeft
+                ? InsertPosition.AS_RIGHT_SIBLING
+                : InsertPosition.AS_FIRST_CHILD)
             : insertionPosition;
         final XmlShredder shredder = new XmlShredder.Builder(this, reader, insertionPosition).build();
         // The path nodes the import creates report their count deltas together (TXN-901).
