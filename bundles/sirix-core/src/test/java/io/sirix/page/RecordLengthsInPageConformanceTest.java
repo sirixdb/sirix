@@ -159,6 +159,40 @@ final class RecordLengthsInPageConformanceTest {
   }
 
   @Test
+  @DisplayName("a page with more offset tables than templates is refused for such a record as well")
+  void recordsWithoutTemplates() {
+    final int records = 300;
+    final StringJoiner json = new StringJoiner(",", "[", "]");
+    for (int index = 0; index < records; index++) {
+      json.add("\"" + TEXT + "\"");
+    }
+    final Path database = createJson(json.toString(), false);
+    try (final Database<JsonResourceSession> db = Databases.openJsonDatabase(database);
+        final JsonResourceSession session = db.beginResourceSession(RESOURCE);
+        final JsonNodeReadOnlyTrx transaction = session.beginNodeReadOnlyTrx()) {
+      final KeyValueLeafPage page = page(transaction, IndexType.DOCUMENT);
+      // The fields in front of the value begin somewhere else in each record. Nothing here reads them.
+      for (int index = 0; index < records; index++) {
+        final long offsets = recordBase(page, 2 + index) + 1;
+        for (int field = 1, rest = index; field <= 4; field++, rest /= 5) {
+          page.getSlottedPage().set(ValueLayout.JAVA_BYTE, offsets + field, (byte) (rest % 5));
+        }
+      }
+      final byte[] text = TEXT.getBytes(StandardCharsets.UTF_8);
+      try (final KeyValueLeafPage read = readLazily(write(page, false), configuration(false))) {
+        assertArrayEquals(text, read.readStringValueBytes(1 + records));
+      }
+      for (final int record : new int[] {2, 150, 1 + records}) {
+        final long length = indexOf(page, record, text) - 1;
+        page.getSlottedPage().set(ValueLayout.JAVA_BYTE, length, signed(text.length + 1));
+        final byte[] image = write(page, false);
+        assertRefused("record " + record, () -> readAll(image, configuration(false), false));
+        page.getSlottedPage().set(ValueLayout.JAVA_BYTE, length, signed(text.length));
+      }
+    }
+  }
+
+  @Test
   @DisplayName("a page with a side image whose value ends behind the image is refused")
   void sideSlotValue() {
     final Path database = createJson(false);

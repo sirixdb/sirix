@@ -26,6 +26,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -329,6 +330,53 @@ final class StoredRecordLengthsConformanceTest {
     assertLoads(1, element, new byte[] {14, 1, 2, 3, 4, 5, 6, 7, 0});
     assertLoads(1, element, new byte[] {2, 1, 2, 1});
     assertLoads(1, text, longValue(8_192));
+  }
+
+  @Test
+  @DisplayName("one comparison decides a value below 64 bytes, an element without attributes and a plain number")
+  void oneComparisonDecidesTheUsualPayloads() {
+    final long text = plan(KINDS.getFirst());
+    for (int length = 0; length < 64; length++) {
+      assertFalse(StoredRecordLengths.unusual(word(1, 2 * length, 0xFF), length, text), "a value of " + length);
+      assertTrue(StoredRecordLengths.unusual(word(1, 2 * length + 2, 0xFF), length, text), "a value behind its end");
+      assertTrue(StoredRecordLengths.unusual(word(1, 2 * length, 0xFF), length + 1, text), "a byte behind the value");
+    }
+    assertTrue(StoredRecordLengths.unusual(word(1, 0x80, 1), 65, text), "a length of two bytes");
+    assertFalse(StoredRecordLengths.unusual(word(0, 0, 0xFF), 0, plan(KINDS.getLast())), "no attributes");
+    assertTrue(StoredRecordLengths.unusual(word(2, 1, 0), 1, plan(KINDS.getLast())), "one attribute");
+    final long number = plan(KINDS.get(6));
+    for (final int tag : new int[] {0, 1, 2, 3}) {
+      assertFalse(StoredRecordLengths.unusual(word(tag, 0xFF, 0xFF), 3, number), "a number of tag " + tag);
+    }
+    assertTrue(StoredRecordLengths.unusual(word(1, 0, 0), -2, number), "a number without its tag");
+  }
+
+  @Test
+  @DisplayName("the first eight bytes decide a length of one byte up to the end of the record")
+  void theFirstBytesDecide() {
+    final long text = plan(KINDS.getFirst());
+    for (int length = 0; length < 64; length++) {
+      assertTrue(StoredRecordLengths.fit(word(1, 2 * length, 0), length, text), "a value to the end");
+      assertTrue(StoredRecordLengths.fit(word(1, 2 * length, 0), length + 70, text), "a value with bytes behind it");
+      assertFalse(StoredRecordLengths.fit(word(1, 2 * length, 0), length - 1, text), "a value behind the end");
+      assertFalse(StoredRecordLengths.fit(word(1, 2 * length + 1, 0), 100, text), "a negative length");
+    }
+    // Two lists in exactly eight bytes, and one byte more, which the first eight do not show.
+    final long element = plan(KINDS.getLast());
+    assertTrue(StoredRecordLengths.fit(0x0001_0101_0101_010CL, 6, element));
+    assertFalse(StoredRecordLengths.fit(0x0101_0101_0101_010EL, 7, element));
+  }
+
+  private static long plan(final Kind kind) {
+    final byte[] template = new byte[2 + kind.offsets()];
+    template[0] = kind.kind().getId();
+    template[1] = (byte) kind.offsets();
+    return StoredRecordLengths.plan(template, 0);
+  }
+
+  /** The first bytes of a payload, and the third one again in all that follow. */
+  private static long word(final int first, final int second, final int others) {
+    return first | (long) second << 8 | (others * 0x0101_0101_0101L) << 16;
   }
 
   private static byte[] longValue(final int length) {

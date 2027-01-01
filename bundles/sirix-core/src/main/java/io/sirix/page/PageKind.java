@@ -9825,9 +9825,9 @@ public enum PageKind {
         final long added = fields - 1L + parent + right + left;
         templateShapes[template] = kindId | (added & 0xFF) << 16 | (long) parent << 24 | (long) right << 32
             | (long) left << 40 | (long) path << 48;
-        templatePlaces[template] = place(template, fields, NodeFieldLayout.hashFieldIndexForKind(kindId))
-            | place(template, fields, rightField) << 8 | place(template, fields, leftField) << 16
-            | place(template, fields, pathField) << 24;
+        templatePlaces[template] = place(template, NodeFieldLayout.hashFieldIndexForKind(kindId))
+            | place(template, rightField) << 8 | place(template, leftField) << 16
+            | place(template, pathField) << 24;
         lengthPlans[template] = StoredRecordLengths.plan(templatePool, templateOffsets[template]);
       }
       // No record has this kind, so one that names a template the page does not have is refused.
@@ -9850,8 +9850,9 @@ public enum PageKind {
       }
     }
 
-    private long place(final int template, final int fields, final int field) {
-      return field < 0 || field >= fields
+    /** Where a field of the kind begins. A template has all fields of its kind. */
+    private long place(final int template, final int field) {
+      return field < 0
           ? NO_FIELD
           : OffsetTableTemplatePool.templateFieldOffset(templatePool, templateOffsets, template, field);
     }
@@ -9979,7 +9980,7 @@ public enum PageKind {
       int pnkWidth = 0;
       if (pathNodeKeyColumnActive && pathNodeKeyColumnBytes != null) {
         final int width = (int) (shape >>> 48) & 0xFF;
-        if (width > 0 && PathNodeKeyRegion.pathNodeKeyForSlot(pathNodeKeyColumnBytes, slotBit) >= 0) {
+        if (width != 0 && PathNodeKeyRegion.pathNodeKeyForSlot(pathNodeKeyColumnBytes, slotBit) >= 0) {
           pnkWidth = width;
           inMemLen += width;
         }
