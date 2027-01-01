@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Random;
 import java.util.TreeSet;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * does not matter (FMT-305). The model tests the bits of a key one by one.
  */
 @Verifies("FMT-305")
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 class HOTExtractionDistancePropertyTest {
 
   private static final int KEY_BYTES = 4096;

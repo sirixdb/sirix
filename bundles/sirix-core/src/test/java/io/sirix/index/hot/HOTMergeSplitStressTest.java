@@ -36,6 +36,7 @@ import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static io.brackit.query.util.path.Path.parse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -53,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 // the shared session for the rest of the module. Full coverage stays on the Linux jobs; the
 // platform lanes exclude 'heavy' via -PexcludeHeavyTests.
 @Tag("heavy")
+@ExtendWith(ExhaustiveStructuralChecks.class)
 class HOTMergeSplitStressTest {
 
   private static final String RESOURCE_NAME = "testResource";

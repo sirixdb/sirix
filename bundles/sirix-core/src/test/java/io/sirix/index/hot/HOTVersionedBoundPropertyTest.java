@@ -20,6 +20,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeMap;
+import net.jqwik.api.lifecycle.AddLifecycleHook;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** LB1–LB7 on PATH slots. Deleting the only posting leaves a physical key with an empty value. */
+@AddLifecycleHook(ExhaustiveStructuralChecks.class)
 final class HOTVersionedBoundPropertyTest {
   @Property(tries = 4)
   void boundsFollowTheSelectedRevision(@ForAll final long seed) throws IOException {

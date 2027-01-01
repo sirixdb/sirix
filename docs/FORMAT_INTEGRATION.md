@@ -416,7 +416,8 @@ range once while it grows, but one that stays small and changes rarely stays in 
 commit has returned.
 
 **A limit on the leaves of the aggregate tree removes it, and it is built in** (FMT-604): a leaf splits before its
-slots take more than 4,128 bytes, two full chunks of a part. It is one line in the constructor of
+slots take more than 10,320 bytes, five full chunks of a part (the first limit was 4,128 bytes, two chunks; the
+count that moved it is at the end of this section). It is one line in the constructor of
 `TemporalAggregateStorage`, the rule the change log already has, and a rule of the writer: no byte of any page gets
 another meaning, a reader accepts every split, and it can also change after the format is frozen. Counted on 2026-12-30
 on the final reader, for the publication of one changed record, instructions of all threads of the program:
@@ -453,6 +454,36 @@ store without a limit and with 4,128 bytes, against main:
 
 One run each; two runs of the same code differ by up to 5 %. One read is above main with and without the limit, the
 extrema of SH1 at the first revision. SH1 t100k grows by 0.1 % with the limit, the store of one part per group by 1.9 %.
+
+**The limit is five chunks since 2026-12-31.** The counts above ran 200 publications after 600. Over a longer history
+two chunks do not hold: the keys of a tree grow with the commits, a leaf that has split is seldom filled again, and
+after 10,000 publications the two trees of a store of 1,500 records hold 19,127 and 19,968 leaves of 1.7 and 1.2
+slots under roots of height 10 and 13, where main holds 3,815 and 1,258 leaves under roots of height 9 and 8. One
+publication then reads 11 to 13 different leaves where main reads 7, and more nodes above them. Counted for one
+publication of one changed record, with the checks of
+[FMT-311](../spec/FMT-disk-format.md#fmt-311--what-a-hot-insert-checks-before-its-pages-enter-the-transaction-log),
+after 200, 800, 2,000 and 10,000 publications (mean of 100 each; instructions of the publishing thread, read calls of
+that thread, growth of the store for one commit and its publication between 2,000 and 10,000):
+
+| Limit | Instructions against main | Read calls against main | Store growth |
+|---|---|---|---:|
+| main, no limit | 4.51, 3.16, 2.91, 2.69 million | 61.7, 78.5, 80.4, 81.4 | 116,457 |
+| 2 chunks | −14.1 %, −5.6 %, +5.0 %, +3.6 % | +3.1 %, −10.3 %, +3.2 %, −0.5 % | 88,146 |
+| 4 chunks | −4.8 %, −8.3 %, −9.7 %, −2.5 % | +4.1 %, −17.3 %, −13.3 %, −1.6 % | 89,194 |
+| **5 chunks** | −12.8 %, −1.6 %, −10.9 %, −15.0 % | −4.5 %, −17.6 %, −17.7 %, −13.5 % | 89,194 |
+| 6 chunks | −2.5 %, −1.9 %, −6.4 %, −13.8 % | +1.6 %, −20.1 %, −15.5 %, −9.5 % | 90,243 |
+| 8 chunks | +3.8 %, −13.0 %, −4.1 %, −10.5 % | −0.2 %, −24.1 %, −18.5 %, −12.0 % | 90,243 |
+| 16 chunks | +15.0 %, +33.1 %, +13.9 %, +22.5 % | −5.8 %, −22.8 %, −20.6 %, −16.2 % | 95,486 |
+| no limit | +23.2 %, +30.7 %, +19.5 %, +37.0 % | −14.6 %, −30.7 %, −27.6 %, −21.7 % | 99,680 |
+
+A larger leaf costs instructions, because it is copied and written as a whole, and a smaller one costs reads. Five
+chunks is the smallest limit with instructions at or below main at all four marks and read calls at or below main at
+the first; four chunks make 4.1 % more read calls after 200 publications. A second count of main gave 4.33, 3.12, 2.93
+and 2.73 million instructions. With five chunks the two trees hold 5,762 and 3,952 leaves of 5.5 and 6.1 slots after 10,000 publications, under
+roots of height 9 and 10. SH1 Q6 warm, the one query
+that was said to cost more because of the small leaves, takes 11.93 to 12.00 million instructions with two chunks and
+11.94 to 12.12 million on main (five processes each, 150 runs to warm up, 300 counted). The reads of the table above
+were counted with two chunks and are timed again with five.
 
 ### Nodes that change together
 

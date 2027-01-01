@@ -7,10 +7,12 @@ import io.sirix.crash.PowerLossRecorder.TargetFile;
 import io.sirix.durability.StoredHistory;
 import io.sirix.durability.StoredHistory.Plan;
 import io.sirix.durability.StoredHistoryCheck;
+import io.sirix.index.hot.ExhaustiveStructuralChecks;
 import io.sirix.settings.VersioningType;
 import io.sirix.spec.Verifies;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -50,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * seed.
  */
 @Isolated
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class StoredHistoryPowerLossTest {
 
   private static final int COUNT = Integer.getInteger("sirix.history.crashes", 0);

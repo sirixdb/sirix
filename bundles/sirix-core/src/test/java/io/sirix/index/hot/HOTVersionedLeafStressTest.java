@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.TreeMap;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  */
 @DisplayName("HOT versioned leaf stress tests")
+@ExtendWith(ExhaustiveStructuralChecks.class)
 final class HOTVersionedLeafStressTest {
 
   private Path tempDir;
