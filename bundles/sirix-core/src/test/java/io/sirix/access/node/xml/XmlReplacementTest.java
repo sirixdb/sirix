@@ -220,6 +220,59 @@ final class XmlReplacementTest {
     }
   }
 
+  /**
+   * Clause 3: an attribute or a namespace for an element is refused for its kind, also where the
+   * parent of the element could not take its name either.
+   */
+  @Test
+  void anAttributeOrANamespaceForAnElementIsRefusedForItsKind() {
+    try (final XmlResourceSession session = resource("target", HashType.ROLLING);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(
+          XmlShredder.createStringReader("<r xmlns:p=\"u\" k=\"v\"><a xmlns:p=\"w\" k=\"x\"/></r>"),
+          XmlNodeTrx.Commit.No);
+      writer.commit();
+      try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
+        moveToChild(writer, 0);
+        final long element = writer.getNodeKey();
+        moveToChild(source, 0);
+        source.moveToAttribute(0);
+        assertRefused(IllegalStateException.class, writer, element, source);
+        source.moveToParent();
+        source.moveToNamespace(0);
+        assertRefused(IllegalStateException.class, writer, element, source);
+      }
+    }
+  }
+
+  /** Clauses 1 and 2 for a namespace declaration. */
+  @Test
+  void aNamespaceIsReplacedByACopy() {
+    try (final XmlResourceSession session = resource("target", HashType.ROLLING);
+        final XmlNodeTrx writer = session.beginNodeTrx()) {
+      writer.insertSubtreeAsFirstChild(XmlShredder.createStringReader("<r xmlns:p=\"u\"><a xmlns:q=\"w\"/></r>"),
+          XmlNodeTrx.Commit.No);
+      writer.commit();
+      try (final XmlNodeReadOnlyTrx source = session.beginNodeReadOnlyTrx()) {
+        moveToChild(source, 0);
+        source.moveToNamespace(0);
+        moveToRootElement(writer);
+        final long root = writer.getNodeKey();
+        writer.moveToNamespace(0);
+
+        assertSame(writer, writer.replaceNode(source));
+
+        assertEquals(NodeKind.NAMESPACE, writer.getKind());
+        assertEquals("q", writer.getName().getPrefix());
+        assertEquals("w", writer.getName().getNamespaceURI());
+        assertEquals(root, writer.getParentKey());
+        writer.moveToParent();
+        assertEquals(1, writer.getNamespaceCount());
+        writer.commit();
+      }
+    }
+  }
+
   private static void assertRefused(final Class<? extends RuntimeException> type, final XmlNodeTrx writer,
       final long target, final XmlNodeReadOnlyTrx source) {
     assertTrue(writer.moveTo(target));

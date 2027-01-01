@@ -4313,3 +4313,60 @@ leave the position behind it and allocate nothing. Within CONV-201's boundary-st
 decoder reads forward, so it stands eight bytes before the end at most once for each source, and the
 extra step there is a loop over at most eight bytes that are already in the same cache line or its
 neighbour. No answer, refusal, stored byte or page read differs. The report measured SURVIVED."""
+
+# JAPI-314: the replacement of a namespace by a copy, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.access.trx.node.xml.XmlNodeTrxImpl"
+method = "replaceNamespace"
+descriptor = "(Lio/brackit/query/atomic/QNm;)Lio/sirix/api/xml/XmlNodeTrx;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [24]
+description = "removed call to io/sirix/access/trx/node/xml/XmlNodeTrxImpl::checkName"
+kind = "equivalent"
+checked_at = "92ef143df7a9fc283e71009d6d570c5b9caf2b9f"
+justification = """The method is private and its one caller passes the name of a namespace node that a
+read transaction stands on. A name is stored only after this same check: insertNamespace and setName
+call it first, and the XML parser refuses a declaration that it would refuse. The check can therefore
+refuse no name here. insertNamespace, which the replacement calls next, makes it again. No answer,
+refusal, stored byte or page read differs, and the mutant does one check less."""
+
+# REST-226: null checks that the Kotlin compiler generates, from the changed-line PIT report of this change.
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [47]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNull"
+kind = "equivalent"
+checked_at = "92ef143df7a9fc283e71009d6d570c5b9caf2b9f"
+justification = """beginResourceSession returns a session or throws; it never returns null. Removing this check, which the
+Kotlin compiler adds for a value from Java, changes no answer, refusal, stored byte or allocation. The
+offline PIT report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$handleUploads$2$1$1"
+method = "invokeSuspend"
+descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [56]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+kind = "equivalent"
+checked_at = "92ef143df7a9fc283e71009d6d570c5b9caf2b9f"
+justification = """Path.of returns a path or throws; it never returns null. Removing this check, which the
+Kotlin compiler adds for a value from Java, changes no answer, refusal, stored byte or allocation. The
+offline PIT report measured SURVIVED."""
+
+[[mutant]]
+class = "io.sirix.rest.crud.AbstractCreateHandler$Companion"
+method = "strictBoolean"
+descriptor = "(Lio/vertx/ext/web/RoutingContext;Ljava/lang/String;)Z"
+mutator = "org.pitest.mutationtest.engine.gregor.mutators.VoidMethodCallMutator"
+indexes = [8]
+description = "removed call to kotlin/jvm/internal/Intrinsics::checkNotNullExpressionValue"
+kind = "equivalent"
+checked_at = "92ef143df7a9fc283e71009d6d570c5b9caf2b9f"
+justification = """RoutingContext.queryParam returns a list, which is empty for a parameter that the request does not
+have; it never returns null. Removing this check, which the
+Kotlin compiler adds for a value from Java, changes no answer, refusal, stored byte or allocation. The
+offline PIT report measured SURVIVED."""

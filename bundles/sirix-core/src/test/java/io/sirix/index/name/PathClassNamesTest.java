@@ -5,6 +5,7 @@ package io.sirix.index.name;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.brackit.query.atomic.QNm;
 import io.brackit.query.atomic.Str;
@@ -14,6 +15,7 @@ import io.sirix.access.DatabaseConfiguration;
 import io.sirix.access.Databases;
 import io.sirix.access.ResourceConfiguration;
 import io.sirix.api.Database;
+import io.sirix.api.StorageEngineWriter;
 import io.sirix.api.xml.XmlNodeReadOnlyTrx;
 import io.sirix.api.xml.XmlNodeTrx;
 import io.sirix.api.xml.XmlResourceSession;
@@ -79,6 +81,26 @@ final class PathClassNamesTest {
         final XmlResourceSession session = database.beginResourceSession("data");
         final XmlNodeReadOnlyTrx reader = session.beginNodeReadOnlyTrx()) {
       return read.apply(session, reader);
+    }
+  }
+
+  /**
+   * A name for the dictionary of a writer that is closed is a fault of the caller, like any other
+   * use.
+   */
+  @Test
+  void aClosedWriterTakesNoNameForAPathClass() {
+    final java.nio.file.Path path = directory.resolve("store");
+    Databases.createXmlDatabase(new DatabaseConfiguration(path));
+    try (final Database<XmlResourceSession> database = Databases.openXmlDatabase(path)) {
+      database.createResource(ResourceConfiguration.newBuilder("data").buildPathSummary(true).build());
+      try (final XmlResourceSession session = database.beginResourceSession("data")) {
+        final StorageEngineWriter names;
+        try (final XmlNodeTrx writer = session.beginNodeTrx()) {
+          names = writer.getStorageEngineWriter();
+        }
+        assertThrows(AssertionError.class, () -> names.reserveNameKey("a", NodeKind.ELEMENT));
+      }
     }
   }
 

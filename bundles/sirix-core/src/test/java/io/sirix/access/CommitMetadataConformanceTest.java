@@ -195,9 +195,9 @@ final class CommitMetadataConformanceTest {
 
   /**
    * The bytes from the revision root of an empty commit to the root of the next one, where the first
-   * of the two follows a commit with {@code message}. The size of the file says
-   * nothing, since it grows ahead of the commits. The offsets in a revision root take fewer bytes
-   * near the start of a file, so a long text in the document comes first in each history.
+   * of the two follows a commit with {@code message}. The size of the file says nothing, since it
+   * grows ahead of the commits. The offsets in a revision root take fewer bytes near the start of a
+   * file, so a long text in the document comes first in each history.
    */
   private long bytesOfAnEmptyCommitAfter(final DatabaseType type, final String message) throws Exception {
     create(type, StorageType.FILE_CHANNEL, VersioningType.SLIDING_SNAPSHOT);
