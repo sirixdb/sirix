@@ -444,7 +444,10 @@ final class XmlQueryContentTest {
     assertEquals(XmlContent.of(document), XmlContent.of(serialized("xn:doc('db','r')")));
   }
 
-  /** Pretty printing ends a line as the platform does; the documents here have no line break of their own. */
+  /**
+   * Pretty printing ends a line as the platform does; the documents here have no line break of their
+   * own.
+   */
   private static String withLineFeeds(final String written) {
     return written.replace(System.lineSeparator(), "\n");
   }
