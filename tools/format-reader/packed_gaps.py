@@ -22,8 +22,8 @@ def long_list(value: bytes) -> set:
     c = Cursor(value)
     form, count = c.u8(), c.u16() + 1
     if form == BITMAP:
-        raw = c.take(8192)
-        c.finish("a bitmap")
+        raw = c.take(len(value) - 3)
+        require(raw and raw[-1], "a bitmap that does not end with an ordinal")
         out = [8 * i + j for i, x in enumerate(raw) for j in range(8) if x >> j & 1]
         require(len(out) == count, "a bitmap of another number of ordinals")
         return set(out)

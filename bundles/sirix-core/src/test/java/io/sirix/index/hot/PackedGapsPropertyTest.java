@@ -76,7 +76,7 @@ final class PackedGapsPropertyTest {
       read.set(key);
       before = key;
     }
-    assertEquals(before, PackedGaps.last(list, 0));
+    assertEquals(before, PackedGaps.last(list, 0, length));
     return read;
   }
 
@@ -128,8 +128,9 @@ final class PackedGapsPropertyTest {
     assertEquals(keys, read(list, list.length));
     assertEquals(keys.cardinality(), PackedGaps.count(list, 0));
     final int packed = lengthOfPackedGaps(keys);
-    assertEquals(Math.min(packed, 8_195), list.length);
-    assertEquals(packed > 8_195
+    final int bitmap = 3 + (keys.length() + 7) / 8;
+    assertEquals(Math.min(packed, bitmap), list.length);
+    assertEquals(packed > bitmap
         ? 2
         : 1, list[0]);
     for (int key = 0; key < ORDINALS; key++) {
@@ -187,10 +188,11 @@ final class PackedGapsPropertyTest {
         assertEquals(-1, length);
         return;
       }
+      assertTrue(length <= 3 + (after.length() + 7) / 8 || target[0] == PackedGaps.GAPS_FORMAT);
       assertTrue(length <= PackedGaps.MAX_LENGTH);
       assertEquals(after, read(target, length));
       if (target[0] == PackedGaps.BITMAP_FORMAT) {
-        assertTrue(after.cardinality() > 4_096, "a bitmap of few ordinals");
+        assertTrue(after.cardinality() >= length - 3, "a bitmap of few ordinals");
       } else {
         assertBlocksAreFilled(target);
         assertUnusedBitsAreZero(target, length);
@@ -282,9 +284,18 @@ final class PackedGapsPropertyTest {
     final int newLeast = fits
         ? storedLeast
         : gaps(changed).min().getAsInt();
-    final byte[] expected = list(changed, block(changed, newLeast, fits
+    final byte[] packed = list(changed, block(changed, newLeast, fits
         ? storedWidth
         : widthFor(changed, newLeast)));
+    final byte[] bits = after.toByteArray();
+    final byte[] expected = packed.length <= 3 + bits.length
+        ? packed
+        : ByteBuffer.allocate(3 + bits.length)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .put((byte) 2)
+                    .putShort((short) (changed.length - 1))
+                    .put(bits)
+                    .array();
     assertArrayEquals(expected, Arrays.copyOf(target, length));
   }
 

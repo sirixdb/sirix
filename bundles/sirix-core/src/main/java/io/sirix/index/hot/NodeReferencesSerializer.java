@@ -348,7 +348,7 @@ public final class NodeReferencesSerializer {
   /** The greatest key of a chunk payload, -1 if it has none. */
   static int chunkLast(final byte[] bytes, final int offset, final int length) {
     if (PackedGaps.isLong(bytes[offset])) {
-      return PackedGaps.last(bytes, offset);
+      return PackedGaps.last(bytes, offset, length);
     }
     final int count = chunkCount(bytes, offset, length);
     return count == 0

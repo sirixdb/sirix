@@ -362,9 +362,9 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
       baseExists = true;
     }
 
-    /** Whether changes of the chunk are deltas: a long list always, however few bytes it takes. */
+    /** Whether changes of the chunk are deltas. */
     private boolean isHot(final int hotChunkBytes) {
-      return baseLength >= hotChunkBytes || baseLength > 0 && PackedGaps.isLong(base[0]);
+      return PackedGaps.weight(base, baseLength) >= hotChunkBytes;
     }
 
     private void readBase(final byte[] payload) {
@@ -485,7 +485,7 @@ public final class HOTIndexWriter<K extends Comparable<? super K>> extends Abstr
             storageEngineWriter.getResourceSession().getResourceConfig().verifyChecksumsOnRead,
             storageEngineWriter::readSideOverflowPage));
       } else {
-        if (length < hotChunkBytes && !PackedGaps.isLong(baseLeaf.refByteAt(ref, 0))) {
+        if (PackedGaps.weight(baseLeaf, ref) < hotChunkBytes) {
           return view; // A cold base cannot have live deltas: only a fold changes the base.
         }
         view.readBase(baseLeaf, ref, length);

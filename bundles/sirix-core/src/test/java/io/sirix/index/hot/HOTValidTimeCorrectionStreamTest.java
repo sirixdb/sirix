@@ -144,8 +144,7 @@ final class HOTValidTimeCorrectionStreamTest {
   @MethodSource("deltaGeometries")
   void correctionStreamAcrossDeltaGeometries(final VersioningType versioningType, final int hotChunkBytes,
       final int foldBound) {
-    // The recorded load had 256 bytes. Packed gaps count twice, and its leaves split alike at 512.
-    final boolean capturedGeometry = hotChunkBytes == 512 && foldBound == 64;
+    final boolean capturedGeometry = hotChunkBytes == 256 && foldBound == 64;
     final long foldsBefore = HOTIndexWriter.postingDeltaFolds();
     final long delegatedBefore = AbstractHOTIndexWriter.BRANCH_SPINE_ORDER_DELEGATED.get();
     final long deltasBefore = HOTIndexWriter.postingDeltaWrites();

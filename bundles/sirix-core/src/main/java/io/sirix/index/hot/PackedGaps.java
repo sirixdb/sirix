@@ -5,14 +5,16 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteOrder;
 import java.util.Arrays;
 
+import io.sirix.index.hot.page.HOTLeafPage;
+
 /**
  * The stored form of a posting chunk of more than 64 keys (FMT-269): ascending numbers of 16 bits as
- * packed gaps in blocks, or as a bitmap where that is shorter.
+ * packed gaps in blocks, or as a bitmap up to its last key where that is shorter.
  *
  * <pre>
  * gaps:   [01][count - 1: u16][last key: u16][first key: u16, offset: u16]...[block]...
  * block:  [count - 1: u8][width: u8][least gap: varint][(gap - least) in width bits]...
- * bitmap: [02][count - 1: u16][8192 bytes]
+ * bitmap: [02][count - 1: u16][up to 8192 bytes, the last one with a key]
  * </pre>
  *
  * Numbers are little-endian, bits are taken from the lowest. The offset of a block counts from the
@@ -30,18 +32,19 @@ public final class PackedGaps {
   static final int MAX_BLOCK = 256;
   /** The keys of a block that a writer fills, and what is left of a block that it cuts. */
   static final int BLOCK = 128;
-  /** A bitmap with no more keys than this becomes packed gaps again. */
-  static final int SPARSE = 4_096;
-
   private static final int KEYS = 1 << 16;
   private static final int HEAD = 5;
   private static final int ENTRY = 4;
   private static final int BITMAP_HEAD = 3;
-  /** The length of a bitmap and the greatest one of a stored list. */
+  /** The words of a bitmap that are read at a time. */
+  private static final int PART_WORDS = MAX_BLOCK / Long.SIZE;
+  /** The length of the longest bitmap and the greatest one of a stored list. */
   public static final int MAX_LENGTH = BITMAP_HEAD + KEYS / Byte.SIZE;
   /** What a writer needs: a changed list that became too long, and the bitmap made from it. */
   public static final int BUFFER_LENGTH = 3 * MAX_LENGTH;
   private static final int MAX_GAP_BYTES = 3;
+  /** What a list counts besides its keys. With it a list has 256 bytes, and so gets deltas, from 99 keys on. */
+  private static final int WEIGHT_BYTES = 59;
   /** The bits that a load of eight bytes gives behind any bit of its first byte. */
   private static final int WORD_BITS = Long.SIZE - (Byte.SIZE - 1);
 
@@ -80,14 +83,26 @@ public final class PackedGaps {
   }
 
   /**
-   * What a stored value of a posting index counts where its bytes decide how it is placed. Packed gaps take half the
-   * bytes of their keys or fewer, and who places them by their bytes alone writes more of them at a time again: they
-   * count twice, but no more than a bitmap.
+   * What a stored value of a posting index counts where its bytes decide how it is placed and whether its changes are
+   * deltas. A long list counts as if it had two bytes for each key, whatever its gaps are. By its own bytes, which are a
+   * half of that or less, a leaf would get more lists, and each change of one of them writes the others again.
    */
   static int weight(final byte[] value, final int length) {
-    return length > 0 && isLong(value[0])
-        ? Math.min(2 * length, MAX_LENGTH)
+    return length >= HEAD && isLong(value[0])
+        ? weight(count(value, 0))
         : length;
+  }
+
+  /** The same of a value in a leaf. */
+  static int weight(final HOTLeafPage leaf, final long ref) {
+    final int length = HOTLeafPage.refLength(ref);
+    return length >= HEAD && isLong(leaf.refByteAt(ref, 0))
+        ? weight((leaf.refByteAt(ref, 1) & 0xFF | (leaf.refByteAt(ref, 2) & 0xFF) << Byte.SIZE) + 1)
+        : length;
+  }
+
+  private static int weight(final int count) {
+    return Math.min(WEIGHT_BYTES + count * Short.BYTES, MAX_LENGTH);
   }
 
   /**
@@ -99,7 +114,7 @@ public final class PackedGaps {
     final int count = count(list, 0);
     int keys = 0;
     if (list[0] == BITMAP_FORMAT) {
-      keys = bits(list, 0);
+      keys = bits(list, 0, length);
     } else {
       final int firstBlock = HEAD + u16(list, HEAD + 2);
       for (int entry = HEAD; entry < firstBlock; entry += ENTRY) {
@@ -116,19 +131,51 @@ public final class PackedGaps {
     return count;
   }
 
-  private static int bits(final byte[] list, final int start) {
+  /** The keys of a bitmap, which has to end with one. */
+  private static int bits(final byte[] list, final int start, final int length) {
+    requireLastKey(list, start + length);
     int keys = 0;
-    for (int word = 0; word < KEYS / Long.SIZE; word++) {
-      keys += Long.bitCount((long) LONG.get(list, start + BITMAP_HEAD + word * Long.BYTES));
+    for (int word = 0; word < words(length); word++) {
+      keys += Long.bitCount(bitmapWord(list, start, length, word));
     }
     return keys;
   }
 
-  /** The parts in which a list that starts an array can be read: its blocks, or 256 keys of its bitmap each. */
+  /** The words of eight bytes that a bitmap of a length begins. */
+  private static int words(final int length) {
+    return (length - BITMAP_HEAD + Long.BYTES - 1) / Long.BYTES;
+  }
+
+  /** A word of a bitmap. Bytes behind its end have no keys. */
+  private static long bitmapWord(final byte[] list, final int start, final int length, final int word) {
+    final int position = start + BITMAP_HEAD + word * Long.BYTES;
+    final int end = start + length;
+    if (position <= end - Long.BYTES) {
+      return (long) LONG.get(list, position);
+    }
+    long bits = 0;
+    for (int at = end - 1; at >= position; at--) {
+      bits = bits << Byte.SIZE | list[at] & 0xFF;
+    }
+    return bits;
+  }
+
+  /** The length of a bitmap that ends with a key. */
+  private static int bitmapLength(final int last) {
+    return BITMAP_HEAD + (last >>> 3) + 1;
+  }
+
+  private static void requireLastKey(final byte[] list, final int end) {
+    if (list[end - 1] == 0) {
+      throw malformed("its bitmap ends without a key");
+    }
+  }
+
+  /** The parts in which a list that starts an array can be read: its blocks, or its bitmap by 256 places. */
   static int parts(final byte[] list, final int length) {
     requireHead(list, 0, length);
     return list[0] == BITMAP_FORMAT
-        ? KEYS / MAX_BLOCK
+        ? (words(length) + PART_WORDS - 1) / PART_WORDS
         : u16(list, HEAD + 2) / ENTRY;
   }
 
@@ -151,8 +198,11 @@ public final class PackedGaps {
   static void requireNext(final byte[] list, final int length, final int part, final int read, final int before) {
     final int count = count(list, 0);
     if (list[0] == BITMAP_FORMAT) {
-      if (part == KEYS / MAX_BLOCK && read != count) {
-        throw malformed("its bitmap has " + read + " keys, not " + count);
+      if (part == parts(list, length)) {
+        requireLastKey(list, length);
+        if (read != count) {
+          throw malformed("its bitmap has " + read + " keys, not " + count);
+        }
       }
       return;
     }
@@ -172,8 +222,8 @@ public final class PackedGaps {
   static int readPart(final byte[] list, final int length, final int part, final char[] target, final int from) {
     if (list[0] == BITMAP_FORMAT) {
       int keys = 0;
-      for (int word = part * (MAX_BLOCK / Long.SIZE); word < (part + 1) * (MAX_BLOCK / Long.SIZE); word++) {
-        for (long bits = (long) LONG.get(list, BITMAP_HEAD + word * Long.BYTES); bits != 0; bits &= bits - 1) {
+      for (int word = part * PART_WORDS; word < Math.min((part + 1) * PART_WORDS, words(length)); word++) {
+        for (long bits = bitmapWord(list, 0, length, word); bits != 0; bits &= bits - 1) {
           target[from + keys++] = (char) ((word << 6) + Long.numberOfTrailingZeros(bits));
         }
       }
@@ -197,17 +247,13 @@ public final class PackedGaps {
   }
 
   /** The greatest key of a stored list. */
-  public static int last(final byte[] list, final int start) {
+  public static int last(final byte[] list, final int start, final int length) {
     if (list[start] == GAPS_FORMAT) {
       return u16(list, start + 3);
     }
-    for (int word = KEYS / Long.SIZE - 1; word >= 0; word--) {
-      final long bits = (long) LONG.get(list, start + BITMAP_HEAD + word * Long.BYTES);
-      if (bits != 0) {
-        return (word << 6) + 63 - Long.numberOfLeadingZeros(bits);
-      }
-    }
-    throw malformed("a bitmap without keys");
+    requireLastKey(list, start + length);
+    return (length - BITMAP_HEAD) * Byte.SIZE - 1
+        - (Integer.numberOfLeadingZeros(list[start + length - 1] & 0xFF) - (Integer.SIZE - Byte.SIZE));
   }
 
   /**
@@ -223,16 +269,17 @@ public final class PackedGaps {
   public static int write(final char[] keys, final int from, final int count, final byte[] target, final int start) {
     final int blocks = (count + BLOCK - 1) / BLOCK;
     final int directory = start + HEAD;
+    final int longest = bitmapLength(keys[from + count - 1]);
     int position = directory + blocks * ENTRY;
     for (int block = 0; block < blocks; block++) {
-      if (position - start > MAX_LENGTH) {
+      if (position - start > longest) {
         return writeBitmap(keys, from, count, target, start);
       }
       final int first = from + block * BLOCK;
       entry(target, directory + block * ENTRY, keys[first], position - directory);
       position = writeBlock(keys, first, Math.min(BLOCK, from + count - first), target, position);
     }
-    if (position - start > MAX_LENGTH) {
+    if (position - start > longest) {
       return writeBitmap(keys, from, count, target, start);
     }
     head(target, start, GAPS_FORMAT, count);
@@ -242,12 +289,13 @@ public final class PackedGaps {
 
   private static int writeBitmap(final char[] keys, final int from, final int count, final byte[] target,
       final int start) {
-    Arrays.fill(target, start + BITMAP_HEAD, start + MAX_LENGTH, (byte) 0);
+    final int length = bitmapLength(keys[from + count - 1]);
+    Arrays.fill(target, start + BITMAP_HEAD, start + length, (byte) 0);
     head(target, start, BITMAP_FORMAT, count);
     for (int index = from; index < from + count; index++) {
       target[start + BITMAP_HEAD + (keys[index] >>> 3)] |= (byte) (1 << (keys[index] & 7));
     }
-    return MAX_LENGTH;
+    return length;
   }
 
   /** Writes one block and returns its end. The eight bytes behind it may be overwritten. */
@@ -307,7 +355,7 @@ public final class PackedGaps {
     requireHead(list, start, length);
     final int count = count(list, start);
     if (list[start] == BITMAP_FORMAT) {
-      readBitmap(list, start, count, target, from);
+      readBitmap(list, start, length, count, target, from);
       return count;
     }
     final int directory = start + HEAD;
@@ -366,11 +414,12 @@ public final class PackedGaps {
     return key;
   }
 
-  private static void readBitmap(final byte[] list, final int start, final int count, final char[] target,
-      final int from) {
+  private static void readBitmap(final byte[] list, final int start, final int length, final int count,
+      final char[] target, final int from) {
+    requireLastKey(list, start + length);
     int next = from;
-    for (int word = 0; word < KEYS / Long.SIZE; word++) {
-      long bits = (long) LONG.get(list, start + BITMAP_HEAD + word * Long.BYTES);
+    for (int word = 0; word < words(length); word++) {
+      long bits = bitmapWord(list, start, length, word);
       if (Long.bitCount(bits) > from + count - next) {
         next = -1;
         break;
@@ -397,7 +446,7 @@ public final class PackedGaps {
     requireHead(list, start, length);
     final int count = count(list, start);
     if (list[start] == BITMAP_FORMAT) {
-      final int keys = bits(list, start);
+      final int keys = bits(list, start, length);
       if (keys != count) {
         throw malformed("its bitmap has " + keys + " keys, not " + count);
       }
@@ -470,7 +519,7 @@ public final class PackedGaps {
   public static boolean contains(final byte[] list, final int start, final int length, final int key) {
     requireHead(list, start, length);
     if (list[start] == BITMAP_FORMAT) {
-      return (list[start + BITMAP_HEAD + (key >>> 3)] >>> (key & 7) & 1) != 0;
+      return bitmapLength(key) <= length && (list[start + BITMAP_HEAD + (key >>> 3)] >>> (key & 7) & 1) != 0;
     }
     final int directory = start + HEAD;
     final int entry = entryOf(list, directory, key);
@@ -551,13 +600,13 @@ public final class PackedGaps {
       final boolean[] removals, final int changed, final byte[] target, final char[] scratch, final int shortest) {
     requireHead(list, start, length);
     return list[start] == BITMAP_FORMAT
-        ? changeBitmap(list, start, changes, removals, changed, target, scratch, shortest)
+        ? changeBitmap(list, start, length, changes, removals, changed, target, scratch, shortest)
         : changeGaps(list, start, length, changes, removals, changed, target, scratch, shortest);
   }
 
   /** The keys that {@link #change} holds at a time. */
   public static int scratchLength(final int changed) {
-    return Math.max(SPARSE, 2 * MAX_BLOCK + changed);
+    return Math.max(KEYS / Byte.SIZE, 2 * MAX_BLOCK + changed);
   }
 
   private static int changeGaps(final byte[] list, final int start, final int length, final char[] changes,
@@ -828,15 +877,16 @@ public final class PackedGaps {
     head(target, 0, GAPS_FORMAT, count);
     SHORT.set(target, 3, (short) last);
     final int length = directoryEnd + end - blocks;
-    return length <= MAX_LENGTH
+    return length <= bitmapLength(last)
         ? length
-        : toBitmap(target, length, scratch);
+        : toBitmap(target, length, last, scratch);
   }
 
   /** Turns a list into a bitmap, which is put together behind it in the same array. */
-  private static int toBitmap(final byte[] target, final int length, final char[] scratch) {
+  private static int toBitmap(final byte[] target, final int length, final int last, final char[] scratch) {
     final int count = count(target, 0);
-    Arrays.fill(target, length, length + MAX_LENGTH, (byte) 0);
+    final int bitmap = bitmapLength(last);
+    Arrays.fill(target, length, length + bitmap, (byte) 0);
     final int directoryEnd = HEAD + u16(target, HEAD + 2);
     for (int entry = HEAD; entry < directoryEnd; entry += ENTRY) {
       final int block = HEAD + u16(target, entry + 2);
@@ -846,21 +896,32 @@ public final class PackedGaps {
       }
     }
     head(target, length, BITMAP_FORMAT, count);
-    System.arraycopy(target, length, target, 0, MAX_LENGTH);
-    return MAX_LENGTH;
+    System.arraycopy(target, length, target, 0, bitmap);
+    return bitmap;
   }
 
-  private static int changeBitmap(final byte[] list, final int start, final char[] changes, final boolean[] removals,
-      final int changed, final byte[] target, final char[] scratch, final int shortest) {
-    System.arraycopy(list, start, target, 0, MAX_LENGTH);
+  /** A bitmap stays one until less than one place in eight has a key. Packed gaps are then the shorter form. */
+  private static int changeBitmap(final byte[] list, final int start, final int length, final char[] changes,
+      final boolean[] removals, final int changed, final byte[] target, final char[] scratch, final int shortest) {
+    requireLastKey(list, start + length);
+    System.arraycopy(list, start, target, 0, length);
+    int end = length;
     int count = count(list, start);
     for (int index = 0; index < changed; index++) {
       final int key = changes[index];
+      final boolean removal = removals[index];
       final int at = BITMAP_HEAD + (key >>> 3);
+      if (at >= end) {
+        if (removal) {
+          continue;
+        }
+        Arrays.fill(target, end, at + 1, (byte) 0);
+        end = at + 1;
+      }
       final int bit = 1 << (key & 7);
-      if ((target[at] & bit) != 0 == removals[index]) {
+      if ((target[at] & bit) != 0 == removal) {
         target[at] ^= (byte) bit;
-        count += removals[index]
+        count += removal
             ? -1
             : 1;
       }
@@ -868,11 +929,16 @@ public final class PackedGaps {
     if (count <= shortest) {
       return -1;
     }
-    head(target, 0, BITMAP_FORMAT, count);
-    if (count > SPARSE) {
-      return MAX_LENGTH;
+    while (target[end - 1] == 0) {
+      if (--end == BITMAP_HEAD) {
+        throw malformed("a bitmap without keys");
+      }
     }
-    readBitmap(target, 0, count, scratch, 0);
+    head(target, 0, BITMAP_FORMAT, count);
+    if (count >= end - BITMAP_HEAD) {
+      return end;
+    }
+    readBitmap(target, 0, end, count, scratch, 0);
     return write(scratch, 0, count, target, 0);
   }
 
@@ -942,7 +1008,7 @@ public final class PackedGaps {
   /** Refuses a list whose parts do not fit into its length. */
   private static void requireHead(final byte[] list, final int start, final int length) {
     if (length > 0 && list[start] == BITMAP_FORMAT) {
-      if (length != MAX_LENGTH) {
+      if (length <= BITMAP_HEAD || length > MAX_LENGTH) {
         throw malformed("a bitmap of " + length + " bytes");
       }
       return;

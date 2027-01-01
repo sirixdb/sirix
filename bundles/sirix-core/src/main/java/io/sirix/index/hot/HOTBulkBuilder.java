@@ -349,8 +349,8 @@ public final class HOTBulkBuilder {
 
     /**
      * Whether the long posting lists of {@code keys[lo..hi]} may share a leaf page (FMT-269). A commit that changes
-     * one posting writes the whole leaf, so a leaf filled by {@link PackedGaps#weight} holds no more lists than their
-     * keys in two bytes each would leave room for.
+     * one posting writes the whole leaf, so a leaf filled by {@link PackedGaps#weight} gets no more lists than
+     * with two bytes for each of their keys.
      */
     private boolean longListsFitLeafPage(final int lo, final int hi) {
       if (!storesPostings) {

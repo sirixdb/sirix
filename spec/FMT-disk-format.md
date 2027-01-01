@@ -3370,16 +3370,17 @@ The first distance is `4 × b`, so it gives the number of blocks; there is at le
 The first ordinal of a block is in the directory; each further one is the ordinal before it plus its gap. A writer
 MUST write 0 into bits of the last byte that no gap uses; a reader ignores them.
 
-**Bitmap.** The tag `02`, the count as `n − 1` in a u16, and 8,192 bytes: ordinal `o` is in the list if and only if bit `o mod 8`
-(the lowest is bit 0) of byte `o ÷ 8` is 1. The value has 8,195 bytes.
+**Bitmap.** The tag `02`, the count as `n − 1` in a u16, and 1 to 8,192 bytes up to the end of the value: ordinal `o` is in the list if and only if
+byte `o ÷ 8` is there and bit `o mod 8` of it (the lowest is bit 0) is 1. The last byte is not 0, so the greatest ordinal gives the length.
 
 A writer MUST store a chunk of up to 64 ordinals as a plain posting and a longer one in one of these two forms. A value
 MUST NOT be longer than 8,195 bytes. How many ordinals go into a block is left to the writer, and so a reader MUST NOT expect a certain number.
 The writer of 1.0 fills blocks of 128. A change touches the blocks that it falls into and copies the bytes of all others. Where the new gaps of such a block
 fit to its `g` and `w`, and its first ordinal stays, the block keeps both, and only the numbers of the new gaps and the place of those behind them change; else it is packed again. The writer cuts a block that has more
 than 256 ordinals after a change, and joins one that has less than 64 with the next. Where the bytes of a value decide how it is placed, on a side page or
-in which leaf of a load, packed gaps count twice, so that a commit writes no more lists again than with two bytes for each ordinal. It takes the bitmap when packed gaps are longer, and leaves it
-when 4,096 ordinals or fewer remain.
+in which leaf of a load, and whether its changes are deltas, a long list counts two bytes for each ordinal and 59 more, but not more than 8,195, whatever it takes. So a commit writes no more
+lists again than with that many bytes. It takes the bitmap when packed gaps are longer, and leaves it
+when it has fewer ordinals than bytes of bits.
 
 Where a block is packed, `g` is its least gap and `w` the smallest width that holds all its numbers. A reader does not depend on that: it takes the value
 of a wider or lower form, of a block of one ordinal with a width, and of a long list of 64 ordinals or fewer.
@@ -3387,7 +3388,7 @@ of a wider or lower form, of a block of one ordinal with a width, and of a long 
 A reader that takes all ordinals MUST refuse, by name and without an answer: another tag than `01` and `02`; a value of more than 8,195 bytes; a value that ends inside a field; a first distance that is
 0 or no multiple of 4; a distance that is not the end of the block before it; a first ordinal that is not above the last one of the block before it; a width above 16; a least gap that is out of its limits
 or not in its shortest form; an ordinal above 65,535; ordinals of all blocks that are not `n`, or whose greatest is not
-*last*; bytes behind the last block; a bitmap of another length, or with another number of bits than `n`. A reader that looks for one ordinal reads the
+*last*; bytes behind the last block; a bitmap without bytes, with a last byte of 0, or with another number of bits than `n`. A reader that looks for one ordinal reads the
 directory and one block, and MUST refuse a block that does not end inside the value. A reader that counts the ordinals MUST compare `n` with the sum over
 all blocks, or with the bits of the bitmap. One that looks for an ordinal that two lists share reads only blocks that can hold one. What a reader does
 not read it does not check; the page checksum (FMT-202) protects it.

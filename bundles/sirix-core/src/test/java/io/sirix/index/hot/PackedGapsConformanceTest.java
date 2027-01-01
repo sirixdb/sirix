@@ -57,7 +57,7 @@ final class PackedGapsConformanceTest {
   void readsThePinnedBytes() {
     final byte[] list = HEX.parseHex(PINNED);
     assertArrayEquals(PINNED_KEYS, read(list));
-    assertEquals(65_535, PackedGaps.last(list, 0));
+    assertEquals(65_535, PackedGaps.last(list, 0, list.length));
     int next = 0;
     for (int key = 0; key < 1 << 16; key++) {
       final boolean there = next < PINNED_KEYS.length && PINNED_KEYS[next] == key;
@@ -98,14 +98,14 @@ final class PackedGapsConformanceTest {
               : 1;
     }
     final byte[] list = stored(keys);
-    assertEquals(PackedGaps.MAX_LENGTH, list.length);
+    assertEquals(3 + keys[keys.length - 1] / 8 + 1, list.length);
     assertEquals(PackedGaps.BITMAP_FORMAT, list[0]);
     assertEquals("3f9c", HEX.formatHex(list, 1, 3));
     for (final char present : keys) {
       assertEquals(1, list[3 + present / 8] >>> present % 8 & 1);
     }
     assertArrayEquals(keys, read(list));
-    assertEquals(keys[keys.length - 1], PackedGaps.last(list, 0));
+    assertEquals(keys[keys.length - 1], PackedGaps.last(list, 0, list.length));
   }
 
   @ParameterizedTest(name = "FMT-269: {1} ordinals with a gap of {0}")
@@ -189,14 +189,103 @@ final class PackedGapsConformanceTest {
     assertRefused(Arrays.copyOf(list, list.length + 1), "a byte behind the last block");
   }
 
-  @ParameterizedTest(name = "FMT-269: a bitmap of {0} bytes more is refused")
-  @ValueSource(ints = {-1, 1, -8_190})
-  void aBitmapHasOneLength(final int more) {
-    final byte[] list = new byte[PackedGaps.MAX_LENGTH + more];
+  @ParameterizedTest(name = "FMT-269: a bitmap of {0} bytes with {1} in the last one is refused")
+  @CsvSource({"0, 2", "8192, 0", "8193, 1", "100, 0", "1, 0"})
+  void aBitmapEndsWithItsLastOrdinal(final int bytes, final int last) {
+    final byte[] list = new byte[3 + bytes];
+    if (bytes > 9) {
+      Arrays.fill(list, 3, 12, (byte) 0xFF);
+      list[1] = 71;
+    }
+    list[list.length - 1] = (byte) last;
     list[0] = PackedGaps.BITMAP_FORMAT;
-    list[3] = 1;
     assertRefused(list, "a bitmap of another length");
-    assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(list, 0, list.length, 0));
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.size(list, list.length));
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.change(list, 0, list.length, new char[] {1},
+        new boolean[] {false}, 1, new byte[PackedGaps.BUFFER_LENGTH], new char[PackedGaps.scratchLength(1)], 64));
+    if (last == 0) {
+      assertThrows(IllegalArgumentException.class, () -> PackedGaps.last(list, 0, list.length));
+    } else {
+      assertThrows(IllegalArgumentException.class, () -> PackedGaps.contains(list, 0, list.length, 0));
+      assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(list, 0, list.length));
+    }
+  }
+
+  /** Five ordinals in seven. Their gaps need two bits each, and so a bitmap is the shorter form. */
+  private static char[] fiveInSeven(final int count) {
+    final char[] keys = new char[count];
+    for (int i = 0; i < count; i++) {
+      keys[i] = (char) (i / 5 * 7 + i % 5);
+    }
+    return keys;
+  }
+
+  @ParameterizedTest(name = "FMT-269: a bitmap of {0} ordinals has no byte behind its last one")
+  @ValueSource(ints = {128, 129, 1_000, 1_001, 1_002, 1_003, 1_004, 1_005, 1_006, 1_007, 20_000, 46_811, 46_812})
+  void aBitmapOfEveryLength(final int count) {
+    final char[] keys = fiveInSeven(count);
+    final int greatest = keys[count - 1];
+    final byte[] list = stored(keys);
+    assertEquals(PackedGaps.BITMAP_FORMAT, list[0]);
+    assertEquals(3 + greatest / 8 + 1, list.length);
+    assertArrayEquals(keys, read(list));
+    assertEquals(greatest, PackedGaps.last(list, 0, list.length));
+    assertEquals(count, PackedGaps.size(list, list.length));
+    PackedGaps.requireWhole(list, 0, list.length, new char[PackedGaps.MAX_BLOCK]);
+    for (int key = 0; key < 1 << 16; key++) {
+      assertEquals(key <= greatest && key % 7 < 5, PackedGaps.contains(list, 0, list.length, key), "ordinal " + key);
+    }
+    final char[] inParts = new char[count + PackedGaps.MAX_BLOCK];
+    int read = 0;
+    final int parts = PackedGaps.parts(list, list.length);
+    assertEquals(greatest / 256 + 1, parts);
+    for (int part = 0; part < parts; part++) {
+      assertEquals(part * 256, PackedGaps.firstOf(list, part));
+      PackedGaps.requireNext(list, list.length, part, read, read == 0 ? -1 : inParts[read - 1]);
+      read += PackedGaps.readPart(list, list.length, part, inParts, read);
+    }
+    PackedGaps.requireNext(list, list.length, parts, read, greatest);
+    assertArrayEquals(keys, Arrays.copyOf(inParts, read));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a bitmap grows to a new last ordinal, shrinks to the one before, and passes over removals behind its end")
+  void aBitmapFollowsItsLastOrdinal() {
+    final char[] keys = fiveInSeven(2_000);
+    final byte[] list = stored(keys);
+    assertEquals(3 + 2_797 / 8 + 1, list.length);
+    final char[] behind = {2_797, 2_815, 2_816, 65_535};
+    final byte[] grown = changed(list, behind, false, true, false, true);
+    assertEquals(3 + 2_816 / 8 + 1, grown.length);
+    assertEquals(2_816, PackedGaps.last(grown, 0, grown.length));
+    assertEquals(2_001, PackedGaps.size(grown, grown.length));
+    final byte[] same = changed(grown, behind, false, true, true, true);
+    assertArrayEquals(list, same);
+    final byte[] shrunk = changed(list, new char[] {2_793, 2_794, 2_795, 2_796, 2_797}, true, true, true, true, true);
+    assertEquals(2_790, PackedGaps.last(shrunk, 0, shrunk.length));
+    assertEquals(3 + 2_790 / 8 + 1, shrunk.length);
+    assertArrayEquals(Arrays.copyOf(keys, 1_995), read(shrunk));
+  }
+
+  @Test
+  @DisplayName("FMT-269: a bitmap with fewer ordinals than bytes becomes packed gaps, one with as many stays")
+  void aThinBitmapBecomesPackedGaps() {
+    final byte[] list = new byte[3 + 100];
+    list[0] = PackedGaps.BITMAP_FORMAT;
+    list[1] = 100;
+    Arrays.fill(list, 3, 103, (byte) 2);
+    list[3] = 3;
+    assertEquals(PackedGaps.BITMAP_FORMAT, changed(list, new char[] {0}, true)[0]);
+    final byte[] thin = changed(list, new char[] {0, 1}, true, true);
+    assertEquals(PackedGaps.GAPS_FORMAT, thin[0]);
+    assertEquals(99, PackedGaps.size(thin, thin.length));
+  }
+
+  private static byte[] changed(final byte[] list, final char[] keys, final boolean... removals) {
+    final byte[] target = new byte[PackedGaps.BUFFER_LENGTH];
+    Arrays.fill(target, (byte) 0xA5);
+    return Arrays.copyOf(target, PackedGaps.change(list, 0, list.length, keys, removals, keys.length, target,
+        new char[PackedGaps.scratchLength(keys.length)], 64));
   }
 
   @ParameterizedTest(name = "FMT-269: a bitmap of 65 bits that says {0}")
@@ -208,7 +297,7 @@ final class PackedGapsConformanceTest {
     list[8_194] = (byte) 0x80;
     list[1] = 64;
     assertEquals(65, PackedGaps.read(list, 0, list.length, new char[65], 0));
-    assertEquals(65_535, PackedGaps.last(list, 0));
+    assertEquals(65_535, PackedGaps.last(list, 0, list.length));
     list[1] = (byte) (count - 1);
     list[2] = (byte) (count - 1 >>> 8);
     assertRefused(list, "another number of bits");
@@ -250,7 +339,7 @@ final class PackedGapsConformanceTest {
     final byte[] bitmap = new byte[PackedGaps.MAX_LENGTH];
     bitmap[0] = PackedGaps.BITMAP_FORMAT;
     PackedGaps.requireDirectory(bitmap, 0, bitmap.length);
-    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(bitmap, 0, bitmap.length - 1));
+    assertThrows(IllegalArgumentException.class, () -> PackedGaps.requireDirectory(bitmap, 0, 3));
   }
 
   @Test

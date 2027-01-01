@@ -43,7 +43,7 @@ public final class PostingDeltas {
 
   /**
    * A chunk payload at least this long makes its postings "hot": further changes are written as
-   * deltas.
+   * deltas. A long list counts more than its bytes ({@link PackedGaps#weight}).
    */
   public static final int HOT_CHUNK_BYTES = 256;
 

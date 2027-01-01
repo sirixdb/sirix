@@ -1,6 +1,6 @@
 # Packed gaps: a candidate form for long posting lists
 
-A candidate for the 1.0 format. It is **not decided**: the project owner decides on it. It is one commit of its own, so that it can be taken out again. What is stored is
+A candidate for the 1.0 format. It is **not decided**: the project owner decides on it. It is in commits of its own, each with "packed gaps" in its first line, so that it can be taken out again. What is stored is
 specified in [FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists) and [FMT-270](../spec/FMT-disk-format.md#fmt-270--keys-of-the-live-names);
 this document says what was compared, what was measured and what was rejected.
 
@@ -17,7 +17,7 @@ this document says what was compared, what was measured and what was rejected.
 
 An index keeps for each key the list of its node keys, cut into chunks of 65,536. A chunk of up to 64 node keys is stored as it was. A longer
 one was the serialized form of the Java class `Roaring64Bitmap`; now it is *packed gaps* (blocks of 128 distances, each in as few bits as the largest of the block
-needs, behind a directory with the first key and the place of each block), or a bitmap of 8,192 bytes where that is shorter. A name page keeps the
+needs, behind a directory with the first key and the place of each block), or a bitmap up to the last key where that is shorter. A name page keeps the
 keys of its live names in the same kind of blocks.
 
 What does not change: the keys of an index, the deltas that a writer appends to a long list and folds at the sixteenth, the side pages, the
@@ -171,7 +171,7 @@ What is allocated belongs to the pages that the writer changes; the change of th
 
 | A commit that changes 100 lists of 1,000 | Instructions | Allocated | Bytes written | Cache misses |
 |---|---:|---:|---:|---:|
-| add, gaps 1 to 15 | 18.24 M → 8.29 M | 1,378,788 → 435,142 | 21,246 → 8,929 | 225,389 → 87,280 |
+| add, gaps 1 to 15 | 20.19 M → 16.96 M | 1,650,338 → 458,920 | 26,568 → 10,312 | 263,451 → 185,746 |
 | add, gaps to 1,000 | 36.89 M → 36.71 M | 1,323,500 → 1,071,244 | 36,955 → 34,993 | 199,113 → 194,736 |
 | remove, gaps 1 to 15 | 83.28 M → 70.33 M | 891,029 → 437,996 | 16,325 → 8,517 | 1,150,296 → 921,814 |
 | remove, gaps to 1,000 | 165.40 M → 166.62 M | 839,785 → 677,321 | 87,200 → 57,193 | 2,140,155 → 2,143,708 |
@@ -220,8 +220,9 @@ Nanoseconds on a shared machine with four cores, so only a check that no count m
 |---|---|---|
 | A form of our own | portable 32 bit (b2) | about 80,000 bytes more for the long lists of the corpus: 54 to 59 % more than packed gaps for gaps up to 1,000, and 1.8 to 3.6 times as many for gaps up to 15. The test of one key would take 35 to 86 % of the instructions, and other tools could read a list once they know the page around it. Each change would rewrite the chunk, as today |
 | Blocks of 128, and a directory | blocks of 64 | 4 bytes of directory for 64 keys instead of 128, for half the work in the last step of a test. Readers take any size up to 256, so it can be changed later without a new format |
-| Packed gaps count twice where the place of a list is chosen | their own length | more lists in a page, so that a commit that changes one writes the others again. Measured: more bytes per commit than today. It can be changed later; readers do not depend on it |
+| Where bytes decide, on a side page, in which leaf, or whether changes are deltas, a long list counts two for each key and 59 more: as many as today | its own length, or twice that | the trees would have more lists in a page or more deltas than today. Measured with twice the length: up to four times the entries after many removals and a fifth more instructions per commit. Now the trees are those of today, entry for entry. It can be changed later; readers do not depend on it |
 | A changed block keeps its width and its least gap while they fit | pack it anew each time | a few bytes less after removals, and more instructions than today for a removal |
 | A bitmap where packed gaps are longer | packed gaps only | half of the keys of a chunk at random would take about 10,000 bytes instead of 8,195 |
+| A bitmap ends with its last key | always 8,192 bytes, as today | in the last chunk of a store, a dense list of 10,000 keys at random among 20,000 would take 8,195 bytes instead of 2,503. In return the end has to be looked at |
 | No form for runs | a third form with the two ends of each run | 15 bytes instead of 558 for 10,000 keys without any gap, as an array of equal values gives them; one more form to specify, to change in place and to test |
 | The same blocks for live names | the list of names left out, and found by trying each number | 2,744 bytes less in the corpus, and a walk over all numbers ever given to open a dictionary |

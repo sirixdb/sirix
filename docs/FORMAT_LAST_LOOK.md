@@ -153,7 +153,7 @@ written as zero and be named reserved, so that a later release can use them.
 
 ### S3. Bytes that belong to the version of a library
 
-*Status: a candidate is built, in one commit that can be taken out again; the project owner decides on it. The forms are
+*Status: a candidate is built, in commits of its own that can be taken out again; the project owner decides on it. The forms are
 compared in [S3, the proposal](#s3-the-proposal), and the candidate is measured in the engine in
 [PACKED_GAPS.md](PACKED_GAPS.md).*
 
@@ -636,7 +636,7 @@ longer lists and the 418 bitmaps of live keys that are not empty.
   is a u64 count of 32-bit bitmaps and a u32 with the high bits before each. As a chunk needs no more than 16 bits, the 32-bit form is
   enough and is 12 bytes shorter.
 - **(c)** a form of our own, *packed gaps*: a form byte; count − 1 and the first key as u16; then for each 128 gaps their width as u8, the
-  least gap as a varint, and each gap minus the least in that width. Form byte 1 is a bitmap of 8,192 bytes, taken when
+  least gap as a varint, and each gap minus the least in that width. Form byte 1 is a bitmap, taken when
   it is shorter. It is the technique that FMT-235 already uses for its columns.
 
 **Bytes per list.** Three kinds of keys: gaps of 1 to 15 at random, consecutive keys, and keys at random below 10 million (1,000 keys then lie in 153

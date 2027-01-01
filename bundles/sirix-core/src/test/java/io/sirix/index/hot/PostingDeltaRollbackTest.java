@@ -21,8 +21,8 @@ import io.sirix.index.hot.page.HOTLeafPage;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -220,42 +220,53 @@ final class PostingDeltaRollbackTest {
   }
 
   /**
-   * A leaf that holds the lists themselves is written with all of them at its next full image. Packed gaps of 128 bytes
-   * hold about the keys of 256 bytes with two bytes for each, so they go to a side page; a list of a few bytes does not,
-   * as its marker is no shorter.
+   * A long list counts two bytes for each key and 59 more, whatever it takes. With the bound of 256 bytes, one of 98 keys
+   * is changed where it lies; of one with 99 keys the changes are deltas, and the fold puts it on a side page.
    */
   @ParameterizedTest
-  @CsvSource({"130, 440, true", "65, 800, false", "1000, 1, false"})
+  @ValueSource(ints = {1, 15, 440})
   @Verifies("FMT-269")
-  void aFoldedListGoesToASidePageByTwiceItsBytes(final int count, final int gap, final boolean referenced) {
+  void aListGetsDeltasAndASidePageByTheNumberOfItsKeys(final int gap) {
     final ValidTimeKey key = new ValidTimeKey((byte) 0, 1, 2);
-    final ValidTimeKeySerializer serializer = ValidTimeKeySerializer.INSTANCE;
-    final Path path = directory.resolve("sides");
-    final TreeSet<Long> expected = new TreeSet<>();
-    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(path)));
-    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(path)) {
+    final int cold = (PostingDeltas.HOT_CHUNK_BYTES - 60) / 2;
+    assertTrue(Databases.createJsonDatabase(new DatabaseConfiguration(directory)));
+    try (Database<JsonResourceSession> database = Databases.openJsonDatabase(directory)) {
       database.createResource(ResourceConfiguration.newBuilder("resource").storeDiffs(false).build());
       try (JsonResourceSession session = database.beginResourceSession("resource");
           JsonNodeTrx trx = session.beginNodeTrx()) {
-        final HOTIndexWriter<ValidTimeKey> writer =
-            HOTIndexWriter.create(trx.getStorageEngineWriter(), serializer, IndexType.VALIDTIME, 0);
+        final HOTIndexWriter<ValidTimeKey> writer = HOTIndexWriter.create(trx.getStorageEngineWriter(),
+            ValidTimeKeySerializer.INSTANCE, IndexType.VALIDTIME, 0);
         final HOTBulkIndexLoader<ValidTimeKey> loader = writer.createBulkLoader();
-        for (int i = 0; i < count; i++) {
-          final long posting = (long) i * gap + 7L * i * i % (gap / 2 + 1);
-          expected.add(posting);
+        final TreeSet<Long> expected = new TreeSet<>();
+        for (long posting = 0; posting < cold * (long) gap; posting += gap) {
           loader.add(key, posting);
+          expected.add(posting);
         }
         loader.flush();
-        for (int i = 0; i < PostingDeltas.FOLD_BOUND; i++) {
-          final long posting = (long) (count + i) * gap;
-          expected.add(posting);
-          writer.indexNodeKey(key, posting);
+
+        add(writer, key, expected, cold * (long) gap);
+        assertInline(writer, key, cold + 1, "changed where it lies");
+        for (int i = 1; i < PostingDeltas.FOLD_BOUND; i++) {
+          add(writer, key, expected, (cold + i) * (long) gap);
+          assertInline(writer, key, cold + 1, "delta " + i);
         }
-        final byte[] base = base(writer, key);
-        assertEquals(referenced, NodeReferencesSerializer.isReferenced(base, 0, base.length));
+        add(writer, key, expected, (cold + PostingDeltas.FOLD_BOUND) * (long) gap);
+        baseMarker(writer, key);
         assertArrayEquals(keys(expected), requireNonNull(writer.get(key, SearchMode.EQUAL)).toSortedArray());
       }
     }
+  }
+
+  private static void add(final HOTIndexWriter<ValidTimeKey> writer, final ValidTimeKey key, final Set<Long> expected,
+      final long posting) {
+    writer.indexNodeKey(key, posting);
+    expected.add(posting);
+  }
+
+  private static void assertInline(final HOTIndexWriter<ValidTimeKey> writer, final ValidTimeKey key, final int count,
+      final String when) {
+    final byte[] base = base(writer, key);
+    assertEquals(count, NodeReferencesSerializer.chunkCount(base, 0, base.length), when);
   }
 
   /** Gaps of 150 and 100: a posting that moves by one changes no width and no length of the stored list. */

@@ -123,8 +123,7 @@ final class PostingDeltaTest {
                                                    .build());
       try (final JsonResourceSession session = database.beginResourceSession(RESOURCE);
           final JsonNodeTrx trx = session.beginNodeTrx()) {
-        // Rows of different length: gaps that differ make a list whose payload goes to a side page.
-        final StringBuilder json = new StringBuilder(BASE_ROWS * 120).append('[');
+        final StringBuilder json = new StringBuilder(BASE_ROWS * 20).append('[');
         for (int i = 0; i < BASE_ROWS; i++) {
           json.append(i > 0
               ? ","
@@ -133,9 +132,7 @@ final class PostingDeltaTest {
               .append(i % 5 == 0
                   ? "cold"
                   : HOT)
-              .append("\",\"others\":[0")
-              .append(",0".repeat(i * 31 % 97))
-              .append("]}");
+              .append("\"}");
         }
         json.append(']');
         trx.insertSubtreeAsFirstChild(JsonShredder.createStringReader(json.toString()), JsonNodeTrx.Commit.NO);

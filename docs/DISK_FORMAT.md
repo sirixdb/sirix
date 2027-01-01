@@ -677,8 +677,9 @@ VALIDTIME prefixes remain fixed at 17 bytes.
 A chunk of more than 64 node keys is a long list, packed gaps or a bitmap, as
 [FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists) says.
 
-For chunks below index `0x80000000`, a base payload of at least 256 bytes or a long list of any length
-activates append-only changes. Each delta is `baseKey || suffix_BE4`, where
+For chunks below index `0x80000000`, a base payload of at least 256 bytes activates append-only changes. Where
+bytes decide, a long list counts two for each key and 59 more, whatever it takes, so this is a long list of 99 keys or more, or a
+plain posting of 32 or more. A reader takes deltas behind any base. Each delta is `baseKey || suffix_BE4`, where
 `suffix = 0x80000000 | (sequence << 1) | removal`. Its payload contains exactly one low-16 posting
 bit. It sorts after its base and before the next chunk. The 16th effective change folds the prior 15
 deltas plus that operation in memory, replaces the base once, and tombstones the old delta
@@ -686,8 +687,7 @@ slots. Subsequent changes reuse sequence slots. Duplicate additions and absent r
 nothing. Higher chunk indices retain direct updates; they cannot be confused with suffixes because
 readers identify the logical key boundary, not the high bit of a chunk index.
 
-A folded payload of at least 256 bytes lives in an `OverflowPage`; packed gaps count twice here, so a long list of at
-least 128 bytes does. This is a choice of the writer: a reader takes a payload in either place. The leaf slot stores the
+A folded payload of at least 256 bytes lives in an `OverflowPage`, where a long list counts as above. This is a choice of the writer: a reader takes a payload in either place. The leaf slot stores the
 21-byte marker `[FD][referenceKey_BE8][payloadLength_BE4][payloadHash_BE8]`; the payload length must be
 in `[1, 65535]`. The payload hash uses the same XXH3-64 function as projection side-page descriptors.
 The side-map key is a 47-bit FNV-1a hash of the composite key, mixed with `hash ^= hash >>> 29`,

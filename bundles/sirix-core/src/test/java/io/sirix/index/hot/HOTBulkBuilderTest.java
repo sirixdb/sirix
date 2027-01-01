@@ -486,7 +486,8 @@ final class HOTBulkBuilderTest {
     // The invariant is not shape-specific: across every adversarial generator the built leaf count
     // must equal the number of maximal page-fitting R(S) subtrees. Values are 8 bytes (tombstones
     // 1), so 512 * (4 + 8 + 8) bytes stay far inside HOTLeafPage.DEFAULT_SIZE and the entry count
-    // is the only binding capacity — which is what lets the oracle stop purely on group size.
+    // is the only binding capacity — which is what lets the oracle stop purely on group size. They are
+    // no postings, so the index is one whose values are opaque.
     final int[] sizes = {2_000, 8_000, 20_000};
     int checked = 0;
     final List<String> failures = new ArrayList<>();
@@ -501,7 +502,7 @@ final class HOTBulkBuilderTest {
           }
           final List<HOTBulkBuilder.Entry> entries = entriesFromSortedLongs(keys);
           final HOTBulkBuilder.BuildResult result =
-              HOTBulkBuilder.build(entries, /* revision */ 1, IndexType.CAS, new AtomicLong()::getAndIncrement);
+              HOTBulkBuilder.build(entries, /* revision */ 1, IndexType.PROJECTION, new AtomicLong()::getAndIncrement);
           checked++;
           final int oracle = maximalFittingSubtrees(keys, 0, keys.length - 1);
           if (result.leafCount() != oracle && failures.size() < 12) {
@@ -549,13 +550,13 @@ final class HOTBulkBuilderTest {
   }
 
   /**
-   * A commit that changes one posting writes the leaf that holds it. Half a leaf of packed gaps holds about the keys
-   * of a leaf with two bytes for each; a full one would hold twice as many lists, and each commit would write them all.
+   * A commit that changes one posting writes the leaf that holds it. A leaf filled by the bytes of packed gaps would
+   * hold many more lists than one with two bytes for each key, and each commit would write them all.
    */
   @Test
   @Verifies("FMT-269")
-  @DisplayName("a loaded leaf gives at most half its bytes to packed gaps")
-  void aLeafGivesHalfItsBytesToPackedGaps() {
+  @DisplayName("a loaded leaf has no more long lists than with two bytes for each key")
+  void aLeafHasNoMoreLongListsThanWithTwoBytesForEachKey() {
     for (final int keysOfAList : new int[] {65, 300, 1_500, 4_000, 8_000, 60_000}) {
       final char[] keys = new char[keysOfAList];
       for (int key = 0; key < keysOfAList; key++) {
@@ -567,7 +568,7 @@ final class HOTBulkBuilderTest {
       final int length = NodeReferencesSerializer.serializeChunk(keys, keysOfAList, buffer);
       final byte[] list = Arrays.copyOf(buffer, length);
       for (final IndexType type : new IndexType[] {IndexType.PATH, IndexType.CAS, IndexType.NAME, IndexType.VALIDTIME}) {
-        final int room = Math.min(400, HOTLeafPage.DEFAULT_SIZE / Math.min(2 * length, 8_195));
+        final int room = Math.min(400, HOTLeafPage.DEFAULT_SIZE / Math.min(59 + 2 * keysOfAList, 8_195));
         final HOTBulkBuilder.BuildResult result = build(type, list, 400);
         try {
           final int most = leafStats(result.rootPage()).maxFill();

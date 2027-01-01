@@ -2107,9 +2107,9 @@ insert-driven consolidation of §4.5.1.
    (`#buildR`, `#msdb`, zero-padding bit semantics).
 3. **Phase 2** `bulk(r)` (`#BulkContext.bulk`): if the group has ≤ 512 entries and
    `Σ(4 + keyLen + valueLen) ≤ 64 KiB`, emit a leaf (`#BulkContext.fitsLeafPage`, `#BulkContext.tryBuildLeaf`); a single entry that does not fit
-   throws. Long posting lists ([FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists)) count twice, up to the size of a
-   bitmap, in a second sum with the same limit (`#BulkContext.longListsFitLeafPage`): a commit that changes one posting
-   writes the whole leaf, so a leaf gives at most half its bytes to packed gaps; otherwise `buildIndirect`.
+   throws. Long posting lists ([FMT-269](../spec/FMT-disk-format.md#fmt-269--long-posting-lists)) count two bytes for
+   each key and 59 more, up to the size of a bitmap, in a second sum with the same limit (`#BulkContext.longListsFitLeafPage`): a commit
+   that changes one posting writes the whole leaf, so a leaf gets no more lists than with that many bytes; otherwise `buildIndirect`.
 4. `buildIndirect` (`#BulkContext.buildIndirect`): start the frontier with the root's two children; repeatedly expand
    the **largest** expandable frontier node (one whose group does not fit a leaf) until 32 children
    or nothing is expandable; D = union of the expanded BiNodes' bits; sparse partial keys from the
